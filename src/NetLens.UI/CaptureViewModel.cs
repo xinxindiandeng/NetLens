@@ -226,9 +226,10 @@ public sealed class CaptureViewModel : ObservableObject
             return;
         }
 
-        if (!_interfacesAvailable)
+        // 先校验用户输入，再检查运行环境：输入错误与是否有 Npcap 无关，CI 上也要能给出对应提示
+        if (!TryParseMaxPackets(out var maxPackets))
         {
-            StatusText = "失败：抓包驱动不可用（需要安装 Npcap 并以管理员身份运行）。";
+            StatusText = $"失败：包数上限必须是正整数：{MaxPacketsText}";
             return;
         }
 
@@ -238,9 +239,9 @@ public sealed class CaptureViewModel : ObservableObject
             return;
         }
 
-        if (!TryParseMaxPackets(out var maxPackets))
+        if (!_interfacesAvailable)
         {
-            StatusText = $"失败：包数上限必须是正整数：{MaxPacketsText}";
+            StatusText = "失败：抓包驱动不可用（需要安装 Npcap 并以管理员身份运行）。";
             return;
         }
 
