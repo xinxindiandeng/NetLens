@@ -2,10 +2,39 @@ namespace NetLens.UI;
 
 using System.ComponentModel;
 
-/// <summary>外壳视图模型：三个页签（实时抓包 / 会话与包 / 工具箱）+ 统一状态栏文本。</summary>
+/// <summary>左侧导航页面（原型：抓包工作台 / 应用抓包 / Web 抓包 / 归属诊断 / 微信与小程序 + 会话管理 / 协议工具箱 / 配置中心）。</summary>
+public enum ShellPage
+{
+    /// <summary>抓包工作台（网卡通道，四视图）。</summary>
+    Nic,
+
+    /// <summary>应用抓包（应用通道，四视图）。</summary>
+    App,
+
+    /// <summary>Web 抓包（基于导入会话的事务视图）。</summary>
+    Web,
+
+    /// <summary>归属诊断。</summary>
+    Diag,
+
+    /// <summary>微信与小程序（模块未启用时显示占位）。</summary>
+    WeChat,
+
+    /// <summary>会话管理（导入 / 会话 / 包 / 过滤 / 搜索 / 导出）。</summary>
+    Sessions,
+
+    /// <summary>协议工具箱。</summary>
+    Toolbox,
+
+    /// <summary>配置中心（抓包环境 / 接口 / 运行中应用）。</summary>
+    Config,
+}
+
+/// <summary>外壳视图模型：左侧导航页面（一页一条通道）+ 统一状态栏文本。</summary>
 public sealed class ShellViewModel : ObservableObject
 {
     private int _selectedTabIndex;
+    private ShellPage _page = ShellPage.Nic;
 
     /// <summary>构造外壳视图模型。</summary>
     public ShellViewModel(CaptureViewModel capture, MainViewModel library, ToolboxViewModel toolbox)
@@ -21,7 +50,7 @@ public sealed class ShellViewModel : ObservableObject
         Toolbox.PropertyChanged += OnChildChanged;
     }
 
-    /// <summary>实时抓包页。</summary>
+    /// <summary>实时抓包页（网卡 / 应用两个通道共用同一采集状态）。</summary>
     public CaptureViewModel Capture { get; }
 
     /// <summary>会话与包（资料库）页。</summary>
@@ -30,7 +59,24 @@ public sealed class ShellViewModel : ObservableObject
     /// <summary>协议工具箱页。</summary>
     public ToolboxViewModel Toolbox { get; }
 
-    /// <summary>当前页签序号。</summary>
+    /// <summary>当前导航页面。</summary>
+    public ShellPage Page
+    {
+        get => _page;
+        set
+        {
+            if (SetProperty(ref _page, value))
+            {
+                OnPropertyChanged(nameof(IsChannelPage));
+                OnPropertyChanged(nameof(StatusText));
+            }
+        }
+    }
+
+    /// <summary>当前页是否抓包通道页（显示会话条 / 目标条 / 工具栏 / 菜单栏 / 筛选栏）。</summary>
+    public bool IsChannelPage => Page is ShellPage.Nic or ShellPage.App or ShellPage.Web;
+
+    /// <summary>当前页签序号（兼容旧接口；0 实时抓包 / 1 会话与包 / 2 工具箱）。</summary>
     public int SelectedTabIndex
     {
         get => _selectedTabIndex;
@@ -43,15 +89,21 @@ public sealed class ShellViewModel : ObservableObject
         }
     }
 
-    /// <summary>状态栏文本（跟随当前页签）。</summary>
-    public string StatusText => SelectedTabIndex switch
+    /// <summary>状态栏文本（跟随当前页面）。</summary>
+    public string StatusText => Page switch
     {
-        0 => Capture.StatusText,
-        1 => Library.StatusText,
-        _ => Toolbox.StatusText,
+        ShellPage.Nic or ShellPage.App => Capture.StatusText,
+        ShellPage.Web or ShellPage.Diag or ShellPage.Sessions => Library.StatusText,
+        ShellPage.Toolbox => Toolbox.StatusText,
+        ShellPage.Config => "配置中心：抓包环境与运行中应用",
+        _ => "微信与小程序模块未启用（M23 未加载）",
     };
 
-    /// <summary>初始化三页数据；任一页失败只影响自己的状态文本，不影响其它页。</summary>
+    /// <summary>导航到指定页面。</summary>
+    /// <param name="page">目标页面。</param>
+    public void Navigate(ShellPage page) => Page = page;
+
+    /// <summary>初始化各页数据；任一页失败只影响自己的状态文本，不影响其它页。</summary>
     public async Task LoadAsync(CancellationToken ct = default)
     {
         await Capture.LoadAsync(ct).ConfigureAwait(true);

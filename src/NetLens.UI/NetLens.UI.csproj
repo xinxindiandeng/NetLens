@@ -6,6 +6,9 @@
     <Description>NetLens Avalonia 桌面宿主：设置/引用/会话/包列表/详情/搜索/导出（MVVM 手写视图模型，见 ADR-0001）。</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="NetLens.UI.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />

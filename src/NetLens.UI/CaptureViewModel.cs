@@ -307,6 +307,35 @@ public sealed class CaptureViewModel : ObservableObject
         await Task.Yield();
     }
 
+    /// <summary>清空当前表格显示（只影响界面行，不删除会话库中已落库的包）。</summary>
+    public void ClearPackets()
+    {
+        Packets.Clear();
+        SelectedPacket = null;
+        DetailText = "选择包表中的一行查看协议树。";
+        StatusText = "已清空表格显示（会话库中的包不受影响）";
+        OnPropertyChanged(nameof(SeenCount));
+        OnPropertyChanged(nameof(StatisticsText));
+    }
+
+    /// <summary>重新开始：停止当前抓包（如有），等待收尾后按当前参数重新启动。</summary>
+    public async Task RestartAsync(CancellationToken ct = default)
+    {
+        if (IsCapturing)
+        {
+            _cancel?.Invoke();
+            for (var i = 0; i < 100 && IsCapturing; i++)
+            {
+                await Task.Delay(50, ct).ConfigureAwait(true);
+            }
+
+            // 让上一次 StartAsync 的收尾拉取先完成，避免旧会话的尾包混入新会话
+            await Task.Delay(150, ct).ConfigureAwait(true);
+        }
+
+        await StartAsync(ct).ConfigureAwait(true);
+    }
+
     /// <summary>增量拉取一轮新包（界面用 500ms 定时器驱动；停机后会再调用一次收尾）。</summary>
     public async Task PollAsync(CancellationToken ct = default)
     {

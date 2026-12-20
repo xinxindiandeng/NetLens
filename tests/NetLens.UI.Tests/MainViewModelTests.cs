@@ -151,6 +151,42 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
+    public async Task ViewModel_PopulatesStructuredCollections_AndKeepsSelectedSession()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var temp = CreateTempDirectory();
+        try
+        {
+            var pcapPath = Path.Combine(temp, "structured.pcap");
+            File.WriteAllBytes(pcapPath, BuildPcap(HttpGetFrame()));
+            using var graph = AppComposition.Build(Path.Combine(temp, "netlens.db"));
+            var vm = graph.Get<MainViewModel>();
+
+            vm.ImportPath = pcapPath;
+            await vm.ImportAsync(ct);
+
+            var session = Assert.Single(vm.SessionItems);
+            Assert.Equal(vm.CurrentSessionId, session.Id);
+            Assert.NotNull(vm.SelectedSession);
+            Assert.Equal(session.Id, vm.SelectedSession!.Id);
+            Assert.Equal(session.Name, vm.SelectedSession.Name);
+
+            var packet = Assert.Single(vm.PacketRows);
+            Assert.Equal(1, packet.Sequence);
+            Assert.Equal("10.0.0.1", TrafficAnalysis.ParseFlow(packet.Flow).SrcIp);
+            Assert.Equal("80", TrafficAnalysis.ParseFlow(packet.Flow).DstPort);
+
+            await vm.RefreshAsync(ct);
+            Assert.NotNull(vm.SelectedSession);
+            Assert.Equal(session.Id, vm.SelectedSession!.Id);
+        }
+        finally
+        {
+            DeleteTempDirectory(temp);
+        }
+    }
+
+    [Fact]
     public async Task AsyncCommand_DisablesWhileRunning_AndPreventsDoubleExecution()
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

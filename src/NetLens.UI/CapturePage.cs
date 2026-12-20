@@ -1,145 +1,462 @@
 namespace NetLens.UI;
 
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
-using Avalonia.Data;
-using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using NetLens.Application.Dto;
-using TKCode.Arc;
 
-/// <summary>实时抓包页：左参数（模式/网卡/应用/BPF/包上限）→ 右统计 + 包表 + 协议树详情。</summary>
-internal static class CapturePage
+/// <summary>
+/// 抓包工作台（网卡通道，原型 <c>renderNicWs</c> §29.12）：四视图（数据包 / 通信会话 / 统计分析 / 进程分析）
+/// + 分类子标签 + 右侧详情坞。视图数据全部由 <see cref="TrafficAnalysis"/> 纯函数从实时包表派生，
+/// 分类与筛选只影响显示（CH22），不丢包、不改序号。
+/// </summary>
+internal sealed class CapturePage
 {
-    /// <summary>构建抓包页。</summary>
-    public static Control Build(CaptureViewModel vm, MainWindow host)
+    private static readonly (string Key, string Label)[] Views =
+    [
+        ("packet", "数据包"),
+        ("flow", "通信会话"),
+        ("stats", "统计分析"),
+        ("process", "进程分析"),
+    ];
+
+    private static readonly (string Key, string Label)[] PacketTabs =
+    [
+        ("all", "全部数据包"),
+        ("arp", "ARP"),
+        ("icmp", "ICMP"),
+        ("icmpv6", "ICMPv6"),
+        ("tcp", "TCP"),
+        ("udp", "UDP"),
+        ("dns", "DNS"),
+        ("http", "HTTP"),
+        ("tls", "TLS"),
+        ("ssh", "SSH"),
+    ];
+
+    private static readonly (string Key, string Label)[] FlowTabs =
+    [
+        ("all", "全部会话"),
+        ("tcp", "TCP"),
+        ("udp", "UDP"),
+        ("dns", "DNS"),
+        ("http", "HTTP"),
+        ("tls", "TLS"),
+        ("ssh", "SSH"),
+    ];
+
+    private static readonly (string Key, string Label)[] StatsTabs =
+    [
+        ("ip", "IP 统计"),
+        ("protocol", "协议统计"),
+        ("country", "国家统计"),
+    ];
+
+    private readonly CaptureViewModel _vm;
+    private readonly MainWindow _host;
+    private readonly DetailDock _dock;
+    private readonly FilterBar _filterBar = new();
+    private readonly ViewBar _viewBar;
+    private readonly SubBar _subBar;
+    private readonly ObservableCollection<NicPacketRow> _packetRows = [];
+    private readonly ObservableCollection<NicFlowRow> _flowRows = [];
+    private readonly ObservableCollection<StatRow> _statRows = [];
+    private readonly ObservableCollection<NicProcessRow> _processRows = [];
+    private readonly Control _packetTable;
+    private readonly Control _flowTable;
+    private readonly Control _statTable;
+    private readonly Control _processTable;
+    private List<NicFlowRow> _flows = [];
+    private string _view = "packet";
+    private string _tab = "all";
+    private bool _posted;
+
+    /// <summary>构建网卡工作台页。</summary>
+    /// <param name="vm">抓包视图模型。</param>
+    /// <param name="host">宿主窗口。</param>
+    public CapturePage(CaptureViewModel vm, MainWindow host)
     {
         ArgumentNullException.ThrowIfNull(vm);
-        var mono = new FontFamily("Consolas");
-        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("340,*"), Margin = new Thickness(8), DataContext = vm };
+        ArgumentNullException.ThrowIfNull(host);
+        _vm = vm;
+        _host = host;
+        _dock = new DetailDock(host);
+        _dock.SetChannel("网卡通道");
+        _viewBar = new ViewBar(Views, _view, OnViewSelected);
+        _subBar = new SubBar(OnTabSelected);
 
-        var left = BuildParameters(vm);
-        Grid.SetColumn(left, 0);
+        _packetTable = Ui.TableList(
+            BuildPacketColumns(),
+            _packetRows,
+            row => SelectPacket(row.Packet),
+            "暂无数据包",
+            "选择网卡后点击「启动」开始抓包；若已选分类，切回「全部数据包」可查看全部。",
+            30);
+        _flowTable = Ui.TableList(
+            BuildFlowColumns(),
+            _flowRows,
+            row => SelectPacket(row.FirstPacket),
+            "当前分类无会话",
+            "会话由包聚合而成（同传输层 + 同一对端点）；开始抓包或切换分类后显示。",
+            30);
+        _statTable = Ui.TableList(
+            BuildStatColumns(),
+            _statRows,
+            null,
+            "当前筛选无数据",
+            "统计分析按字节占比排序；切换维度查看 IP / 协议 / 国家。",
+            28);
+        _processTable = Ui.TableList(
+            BuildProcessColumns(),
+            _processRows,
+            null,
+            "当前筛选无进程流量",
+            "进程归属来自 §21 的 PID / 套接字证据：无归属证据的流量归入「未知」。",
+            30,
+            "进程归属来自 §21 的 PID / 套接字证据：路径用于核对是否为目标进程，无归属证据的流量归入「未知」。");
+
+        var tableHost = new Grid();
+        tableHost.Children.Add(_packetTable);
+        tableHost.Children.Add(_flowTable);
+        tableHost.Children.Add(_statTable);
+        tableHost.Children.Add(_processTable);
+
+        var left = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto,*"),
+        };
+        left.Children.Add(_viewBar.Root);
+        Grid.SetRow(_subBar.Root, 1);
+        left.Children.Add(_subBar.Root);
+        Grid.SetRow(tableHost, 2);
+        left.Children.Add(tableHost);
+        tableHost.Margin = new Thickness(0, 8, 0, 0);
+
+        var root = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,274"),
+            Margin = new Thickness(12, 10, 12, 10),
+        };
         root.Children.Add(left);
+        Grid.SetColumn(_dock.Root, 1);
+        root.Children.Add(_dock.Root);
+        _dock.Root.Margin = new Thickness(10, 0, 0, 0);
 
-        var right = new Grid { RowDefinitions = new RowDefinitions("Auto,*,260"), Margin = new Thickness(8, 0, 0, 0) };
-        var badges = BuildStatistics(vm);
-        Grid.SetRow(badges, 0);
-        right.Children.Add(badges);
-
-        var table = BuildPacketTable(vm, host);
-        Grid.SetRow(table, 1);
-        right.Children.Add(table);
-
-        var detail = new Textarea
-        {
-            Label = "协议树详情",
-            IsReadOnly = true,
-            FontFamily = mono,
-            FontSize = 12,
-            TextWrapping = TextWrapping.NoWrap,
-            Margin = new Thickness(0, 8, 0, 0),
-        };
-        detail.Bind(TextBox.TextProperty, new Binding(nameof(CaptureViewModel.DetailText)));
-        Grid.SetRow(detail, 2);
-        right.Children.Add(detail);
-
-        Grid.SetColumn(right, 1);
-        root.Children.Add(right);
-        return root;
+        Root = root;
+        _vm.Packets.CollectionChanged += OnPacketsChanged;
+        _vm.PropertyChanged += OnVmChanged;
+        _filterBar.Changed += RefreshAll;
+        SetView("packet", "all");
     }
 
-    private static StackPanel BuildParameters(CaptureViewModel vm)
+    /// <summary>页面根控件。</summary>
+    public Control Root { get; }
+
+    /// <summary>本通道的筛选栏控件（由主窗口放进筛选栏行；各通道筛选状态互不影响）。</summary>
+    public Control FilterRoot => _filterBar.Root;
+
+    /// <summary>当前筛选后显示的包数（工具栏「已显示」计数）。</summary>
+    public int DisplayedCount { get; private set; }
+
+    private IReadOnlyList<UiColumn<NicPacketRow>> BuildPacketColumns()
     {
-        var panel = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 8, 0) };
-
-        var driver = new Badge { Tone = BadgeTone.Neutral };
-        driver.Bind(ContentControl.ContentProperty, new Binding(nameof(CaptureViewModel.DriverText)));
-        panel.Children.Add(driver);
-
-        var mode = new Combobox { Label = "抓包模式", ItemsSource = vm.Modes, Placeholder = "网卡" };
-        mode.Bind(SelectingItemsControl.SelectedItemProperty, new Binding(nameof(CaptureViewModel.SelectedMode)) { Mode = BindingMode.TwoWay });
-        panel.Children.Add(mode);
-
-        var iface = new Combobox { Label = "网卡", Placeholder = "选择要抓包的网卡", ItemsSource = vm.Interfaces };
-        iface.TextSelector = item => item is NetworkInterfaceDto nic ? nic.Name : item?.ToString() ?? string.Empty;
-        iface.Bind(SelectingItemsControl.SelectedItemProperty, new Binding(nameof(CaptureViewModel.SelectedInterface)) { Mode = BindingMode.TwoWay });
-        panel.Children.Add(iface);
-
-        var app = new Combobox { Label = "应用", Placeholder = "选择要抓包的应用", ItemsSource = vm.RunningApps };
-        app.TextSelector = item => item is RunningAppDto running ? $"{running.Name}（PID {running.Pid}）" : item?.ToString() ?? string.Empty;
-        app.Bind(SelectingItemsControl.SelectedItemProperty, new Binding(nameof(CaptureViewModel.SelectedApp)) { Mode = BindingMode.TwoWay });
-        app.Bind(Visual.IsVisibleProperty, new Binding(nameof(CaptureViewModel.IsAppMode)));
-        panel.Children.Add(app);
-
-        var filter = new Input { Label = "BPF 过滤（可空）", Placeholder = "例如 tcp port 80" };
-        filter.Bind(TextBox.TextProperty, new Binding(nameof(CaptureViewModel.BpfFilter)) { Mode = BindingMode.TwoWay });
-        panel.Children.Add(filter);
-
-        var maxPackets = new Input { Label = "包数上限（空表示不限）", Placeholder = "例如 500" };
-        maxPackets.Bind(TextBox.TextProperty, new Binding(nameof(CaptureViewModel.MaxPacketsText)) { Mode = BindingMode.TwoWay });
-        panel.Children.Add(maxPackets);
-
-        var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
-        buttons.Children.Add(new TKCode.Arc.Button
-        {
-            Content = "开始抓包",
-            Variant = ButtonVariant.Primary,
-            Command = vm.StartCommand,
-            Margin = new Thickness(0, 0, 8, 0),
-        });
-        buttons.Children.Add(new TKCode.Arc.Button
-        {
-            Content = "停止",
-            Variant = ButtonVariant.Secondary,
-            Command = vm.StopCommand,
-        });
-        panel.Children.Add(buttons);
-        return panel;
+        var palette = Ui.P;
+        return
+        [
+            new UiColumn<NicPacketRow>("时间", new GridLength(62), row => Ui.Text(row.Time, 10, palette.Muted, mono: true)),
+            new UiColumn<NicPacketRow>("源 IP", new GridLength(108), row => IpCell(row.Endpoints.SrcIp, row.SrcGeo)),
+            new UiColumn<NicPacketRow>("归属地", new GridLength(74), row => Ui.Text(row.SrcGeo.Region, 10, palette.Muted, ellipsis: true)),
+            new UiColumn<NicPacketRow>("源端口", new GridLength(42), row => Ui.Text(row.Endpoints.SrcPort, 10, palette.Muted, mono: true)),
+            new UiColumn<NicPacketRow>("目的 IP", new GridLength(108), row => IpCell(row.Endpoints.DstIp, row.DstGeo)),
+            new UiColumn<NicPacketRow>("归属地", new GridLength(74), row => Ui.Text(row.DstGeo.Region, 10, palette.Muted, ellipsis: true)),
+            new UiColumn<NicPacketRow>("目的端口", new GridLength(48), row => Ui.Text(row.Endpoints.DstPort, 10, palette.Muted, mono: true)),
+            new UiColumn<NicPacketRow>("协议", new GridLength(62), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey)),
+            new UiColumn<NicPacketRow>("大小", new GridLength(44), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<NicPacketRow>("信息", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Info, 10.5, palette.Text, ellipsis: true)),
+            new UiColumn<NicPacketRow>("操作", new GridLength(44), row => FlowJumpButton(row)),
+        ];
     }
 
-    private static WrapPanel BuildStatistics(CaptureViewModel vm)
+    private static IReadOnlyList<UiColumn<NicFlowRow>> BuildFlowColumns()
     {
-        var panel = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-        var stats = new Badge { Tone = BadgeTone.Info, Margin = new Thickness(0, 0, 8, 0) };
-        stats.Bind(ContentControl.ContentProperty, new Binding(nameof(CaptureViewModel.StatisticsText)));
-        panel.Children.Add(stats);
-        var hint = new TextBlock
-        {
-            Text = "表格每 500ms 增量刷新；点一行看协议树",
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = Brushes.DimGray,
-        };
-        panel.Children.Add(hint);
-        return panel;
+        var palette = Ui.P;
+        return
+        [
+            new UiColumn<NicFlowRow>("端点 1", new GridLength(158), row => EndpointCell(row.Ep1, row.Geo1)),
+            new UiColumn<NicFlowRow>("端点 2", new GridLength(158), row => EndpointCell(row.Ep2, row.Geo2)),
+            new UiColumn<NicFlowRow>("进程", new GridLength(74), row => Ui.Text(row.ProcessName, 11, palette.Text, ellipsis: true)),
+            new UiColumn<NicFlowRow>("应用协议", new GridLength(88), row => ProtoWithTransport(row)),
+            new UiColumn<NicFlowRow>("开始", new GridLength(62), row => Ui.Text(row.Start, 10, palette.Muted, mono: true)),
+            new UiColumn<NicFlowRow>("持续", new GridLength(52), row => Ui.Text(row.Duration, 10, palette.Muted, mono: true), Right: true),
+            new UiColumn<NicFlowRow>("包 / 字节", new GridLength(86), row => Ui.Text($"{row.Packets} / {row.Bytes} B", 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<NicFlowRow>("域名信息", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Domains, 10.5, palette.Muted, ellipsis: true)),
+        ];
     }
 
-    private static Table BuildPacketTable(CaptureViewModel vm, MainWindow host)
+    private static IReadOnlyList<UiColumn<StatRow>> BuildStatColumns()
     {
-        var table = new Table
+        var palette = Ui.P;
+        return
+        [
+            new UiColumn<StatRow>("#", new GridLength(40), row => Ui.Text(row.Rank.ToString(CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
+            new UiColumn<StatRow>("对象", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Label, 11, palette.Text, ellipsis: true)),
+            new UiColumn<StatRow>("包数", new GridLength(64), row => Ui.Text(row.Count.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<StatRow>("字节", new GridLength(84), row => Ui.Text($"{row.Bytes} B", 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<StatRow>("占比（按字节）", new GridLength(196), row => Ui.PercentBar(row.Pct)),
+        ];
+    }
+
+    private static IReadOnlyList<UiColumn<NicProcessRow>> BuildProcessColumns()
+    {
+        var palette = Ui.P;
+        return
+        [
+            new UiColumn<NicProcessRow>("进程", new GridLength(110), row => Ui.Text(row.Name, 11.5, palette.Text, FontWeight.SemiBold, ellipsis: true)),
+            new UiColumn<NicProcessRow>("可执行文件", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Path, 9.5, palette.Muted, mono: true, ellipsis: true)),
+            new UiColumn<NicProcessRow>("包数", new GridLength(60), row => Ui.Text(row.Packets.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<NicProcessRow>("字节", new GridLength(84), row => Ui.Text($"{row.Bytes} B", 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<NicProcessRow>("会话", new GridLength(52), row => Ui.Text(row.Flows.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<NicProcessRow>("应用协议", new GridLength(160), row => Ui.Text(row.Protos, 10.5, palette.Muted, ellipsis: true)),
+        ];
+    }
+
+    private static Grid IpCell(string ip, IpGeo geo)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 4 };
+        var tag = Ui.CcTag(geo.Code, geo.Tone);
+        tag.Margin = new Thickness(0, 0, 2, 0);
+        Grid.SetColumn(tag, 0);
+        var text = Ui.Text(ip, 10.5, Ui.P.Text, mono: true, ellipsis: true);
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(tag);
+        grid.Children.Add(text);
+        return grid;
+    }
+
+    private static Grid EndpointCell(string endpoint, IpGeo geo)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 4 };
+        var tag = Ui.CcTag(geo.Code, geo.Tone);
+        Grid.SetColumn(tag, 0);
+        var text = Ui.Text(endpoint, 10.5, Ui.P.Text, mono: true, ellipsis: true);
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(tag);
+        grid.Children.Add(text);
+        return grid;
+    }
+
+    private static StackPanel ProtoWithTransport(NicFlowRow row)
+    {
+        var stack = Ui.HStack(4);
+        stack.Children.Add(Ui.ProtoTag(row.ProtoLabel, row.ProtoKey));
+        stack.Children.Add(Ui.Text(row.Transport, 9.5, Ui.P.Muted, mono: true));
+        return stack;
+    }
+
+    private Border FlowJumpButton(NicPacketRow row)
+    {
+        var button = Ui.Clickable(
+            Ui.Text("会话", 10, Ui.P.Muted),
+            () => OpenFlowOf(row.Packet),
+            radius: 999,
+            padding: new Thickness(6, 2, 6, 2));
+        return button;
+    }
+
+    private void OpenFlowOf(PacketRowDto packet)
+    {
+        if (TrafficAnalysis.FlowKeyOf(packet).Length == 0)
         {
-            ItemsSource = vm.Packets,
-            IsSelectable = true,
-            SelectsOnRowClick = true,
-            IsStriped = true,
-            EmptyMessage = "还没有包：设置参数后点「开始抓包」。",
+            return;
+        }
+
+        SetView("flow", "all");
+    }
+
+    private void OnViewSelected(string view) => SetView(view, DefaultTab(view));
+
+    private void OnTabSelected(string tab)
+    {
+        _tab = tab;
+        RefreshAll();
+    }
+
+    private static string DefaultTab(string view) => view == "stats" ? "ip" : "all";
+
+    private void SetView(string view, string tab)
+    {
+        _view = view;
+        _tab = tab;
+        _viewBar.SetActive(view);
+        _packetTable.IsVisible = view == "packet";
+        _flowTable.IsVisible = view == "flow";
+        _statTable.IsVisible = view == "stats";
+        _processTable.IsVisible = view == "process";
+        _subBar.Root.IsVisible = view != "process";
+        RefreshAll();
+    }
+
+    private void RefreshAll()
+    {
+        var all = _vm.Packets.ToList();
+        _filterBar.Refresh(all);
+        var filtered = TrafficAnalysis.ApplyFilter(all, _filterBar.Filter);
+        DisplayedCount = filtered.Count;
+        _flows = TrafficAnalysis.Flows(filtered, null).ToList();
+        var iface = _vm.SelectedInterface?.Name ?? "未选网卡";
+        _viewBar.SetRight($"已捕获 {all.Count.ToString(CultureInfo.InvariantCulture)} · 会话 {_flows.Count.ToString(CultureInfo.InvariantCulture)} · {iface}");
+        UpdateSubs(filtered);
+        UpdateBody(filtered);
+        if (_vm.SelectedPacket is null)
+        {
+            _dock.ShowEmpty();
+        }
+    }
+
+    private void UpdateSubs(IReadOnlyList<PacketRowDto> filtered)
+    {
+        if (_view == "process")
+        {
+            return;
+        }
+
+        var definitions = _view switch
+        {
+            "flow" => FlowTabs,
+            "stats" => StatsTabs,
+            _ => PacketTabs,
         };
-        table.Columns.Add(new DataTableColumn { Header = "序号", Binding = new Binding(nameof(PacketRowDto.Sequence)), IsNumeric = true, Width = new GridLength(72) });
-        table.Columns.Add(new DataTableColumn { Header = "时间", Binding = new Binding(nameof(PacketRowDto.Timestamp)) { StringFormat = "HH:mm:ss.fff" }, Width = new GridLength(104) });
-        table.Columns.Add(new DataTableColumn { Header = "协议", Binding = new Binding(nameof(PacketRowDto.TopProtocol)), Width = new GridLength(84) });
-        table.Columns.Add(new DataTableColumn { Header = "应用协议", Binding = new Binding(nameof(PacketRowDto.AppProtocol)), Width = new GridLength(92) });
-        table.Columns.Add(new DataTableColumn { Header = "方向", Binding = new Binding(nameof(PacketRowDto.Direction)), Width = new GridLength(72) });
-        table.Columns.Add(new DataTableColumn { Header = "长度", Binding = new Binding(nameof(PacketRowDto.CapturedLength)), IsNumeric = true, Width = new GridLength(72) });
-        table.Columns.Add(new DataTableColumn { Header = "流", Binding = new Binding(nameof(PacketRowDto.Flow)) });
-        table.SelectionChanged += (_, e) =>
+        var items = new List<(string Key, string Label, int? Count)>(definitions.Length);
+        foreach (var (key, label) in definitions)
         {
-            if (e.SelectedItems.Count > 0 && e.SelectedItems[0] is PacketRowDto row)
+            int? count = _view switch
             {
-                vm.SelectedPacket = row;
-                _ = host.RunSafeAsync(() => vm.InspectSelectedAsync());
+                "packet" => filtered.Count(packet => TrafficAnalysis.MatchesNicCat(packet, key)),
+                "flow" => _flows.Count(flow => key == "all" || flow.Cats.Contains(key, StringComparer.Ordinal)),
+                _ => null,
+            };
+            items.Add((key, label, count));
+        }
+
+        _subBar.SetItems(items, _tab);
+    }
+
+    private void UpdateBody(IReadOnlyList<PacketRowDto> filtered)
+    {
+        switch (_view)
+        {
+            case "flow":
+                _flowRows.Clear();
+                foreach (var flow in _flows)
+                {
+                    if (_tab == "all" || flow.Cats.Contains(_tab, StringComparer.Ordinal))
+                    {
+                        _flowRows.Add(flow);
+                    }
+                }
+
+                break;
+            case "stats":
+                ReplaceAll(_statRows, TrafficAnalysis.Stats(_tab, filtered));
+                break;
+            case "process":
+                ReplaceAll(_processRows, TrafficAnalysis.Processes(filtered, null));
+                break;
+            default:
+                SyncPacketRows(TrafficAnalysis.PacketRows(filtered.Where(packet => TrafficAnalysis.MatchesNicCat(packet, _tab)).ToList()));
+                break;
+        }
+    }
+
+    private void SyncPacketRows(IReadOnlyList<NicPacketRow> next)
+    {
+        var prefix = true;
+        for (var i = 0; i < _packetRows.Count && i < next.Count; i++)
+        {
+            if (_packetRows[i].Packet.Id != next[i].Packet.Id)
+            {
+                prefix = false;
+                break;
             }
-        };
-        return table;
+        }
+
+        if (prefix && next.Count >= _packetRows.Count)
+        {
+            for (var i = _packetRows.Count; i < next.Count; i++)
+            {
+                _packetRows.Add(next[i]);
+            }
+
+            return;
+        }
+
+        _packetRows.Clear();
+        foreach (var row in next)
+        {
+            _packetRows.Add(row);
+        }
+    }
+
+    private static void ReplaceAll<T>(ObservableCollection<T> target, IReadOnlyList<T> items)
+    {
+        target.Clear();
+        foreach (var item in items)
+        {
+            target.Add(item);
+        }
+    }
+
+    private void SelectPacket(PacketRowDto packet)
+    {
+        _vm.SelectedPacket = packet;
+        _dock.ShowPacket(packet);
+        _ = _host.RunSafeAsync(async () =>
+        {
+            await _vm.InspectSelectedAsync().ConfigureAwait(true);
+            if (ReferenceEquals(_dock.Current, packet) && _vm.StatusText.StartsWith("失败", StringComparison.Ordinal))
+            {
+                _dock.SetDetail(_vm.StatusText);
+            }
+        });
+    }
+
+    private void OnPacketsChanged(object? sender, NotifyCollectionChangedEventArgs e) => ScheduleRefresh();
+
+    private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(CaptureViewModel.DetailText))
+        {
+            if (_vm.SelectedPacket is { } selected && ReferenceEquals(_dock.Current, selected))
+            {
+                _dock.SetDetail(_vm.DetailText);
+            }
+
+            return;
+        }
+
+        if (e.PropertyName is nameof(CaptureViewModel.IsCapturing) or nameof(CaptureViewModel.SessionId) or nameof(CaptureViewModel.SelectedInterface) or nameof(CaptureViewModel.StatisticsText))
+        {
+            ScheduleRefresh();
+        }
+    }
+
+    private void ScheduleRefresh()
+    {
+        if (_posted)
+        {
+            return;
+        }
+
+        _posted = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _posted = false;
+            RefreshAll();
+        });
     }
 }

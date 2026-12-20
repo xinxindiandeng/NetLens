@@ -1,83 +1,160 @@
 namespace NetLens.UI;
 
+using System.ComponentModel;
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
+using Avalonia.Layout;
 using Avalonia.Media;
 using NetLens.Application.Dto;
-using TKCode.Arc;
 
-/// <summary>工具箱页：左工具清单（规划中灰显说明）→ 中输入 → 右输出，可带入当前包 Hex。</summary>
-internal static class ToolboxPage
+/// <summary>
+/// 协议工具箱页（TUL-1001）：左工具清单（规划中灰显）→ 中输入 → 右输出，可带入当前包 Hex。
+/// 保留 <see cref="ToolboxViewModel"/> 的全部既有行为，换成原型风格的三段布局。
+/// </summary>
+internal sealed class ToolboxPage
 {
-    /// <summary>构建工具箱页。</summary>
-    public static Control Build(ShellViewModel shell, MainWindow host)
+    private readonly ShellViewModel _shell;
+    private readonly ToolboxViewModel _vm;
+    private readonly MainWindow _host;
+    private readonly Border _runButton;
+    private readonly TextBlock _stateTag;
+    private readonly TextBlock _inputLabel;
+    private readonly TextBlock _outputLabel;
+
+    /// <summary>构建协议工具箱页。</summary>
+    /// <param name="shell">外壳视图模型（带入当前包时读取资料库当前包）。</param>
+    /// <param name="host">宿主窗口。</param>
+    public ToolboxPage(ShellViewModel shell, MainWindow host)
     {
         ArgumentNullException.ThrowIfNull(shell);
-        var vm = shell.Toolbox;
-        var mono = new FontFamily("Consolas");
-        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("340,*"), Margin = new Thickness(8), DataContext = vm };
+        ArgumentNullException.ThrowIfNull(host);
+        _shell = shell;
+        _vm = shell.Toolbox;
+        _host = host;
+        var palette = Ui.P;
 
-        var tools = new Table
+        var left = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        var leftHeader = Ui.HStack(8);
+        leftHeader.Children.Add(Ui.Icon("sliders", 14, palette.Text));
+        leftHeader.Children.Add(Ui.Text("协议工具", 12, palette.Text, FontWeight.SemiBold));
+        leftHeader.Margin = new Thickness(0, 0, 0, 8);
+        left.Children.Add(leftHeader);
+        var tools = Ui.TableList(
+            BuildToolColumns(),
+            _vm.Tools,
+            tool => _vm.SelectedTool = tool,
+            "工具清单加载中…",
+            "工具箱按协议分组列出可执行的解析 / 校验工具。",
+            28);
+        Grid.SetRow(tools, 1);
+        left.Children.Add(tools);
+        left.Width = 330;
+
+        // 右侧：工具状态 + 输入 + 操作 + 输出
+        var right = new Grid
         {
-            ItemsSource = vm.Tools,
-            IsSelectable = true,
-            Caption = "协议工具",
-            EmptyMessage = "工具清单加载中…",
+            RowDefinitions = new RowDefinitions("Auto,170,Auto,*"),
+            RowSpacing = 8,
         };
-        tools.Columns.Add(new DataTableColumn { Header = "工具", Binding = new Binding(nameof(ProtocolToolDto.Name)), Width = new GridLength(150) });
-        tools.Columns.Add(new DataTableColumn { Header = "分组", Binding = new Binding(nameof(ProtocolToolDto.Family)), Width = new GridLength(78) });
-        tools.Columns.Add(new DataTableColumn { Header = "状态", ValueSelector = item => item is ProtocolToolDto tool ? (tool.Implemented ? "可执行" : "规划中") : string.Empty, Width = new GridLength(78) });
-        tools.SelectionChanged += (_, e) =>
-        {
-            if (e.SelectedItems.Count > 0 && e.SelectedItems[0] is ProtocolToolDto tool)
-            {
-                vm.SelectedTool = tool;
-            }
-        };
-        Grid.SetColumn(tools, 0);
-        root.Children.Add(tools);
-
-        var right = new Grid { RowDefinitions = new RowDefinitions("Auto,180,Auto,*"), Margin = new Thickness(8, 0, 0, 0) };
-
-        var header = new WrapPanel();
-        header.Children.Add(new Badge { Content = "工具状态", Tone = BadgeTone.Neutral, Margin = new Thickness(0, 0, 8, 0) });
-        var state = new Badge { Tone = BadgeTone.Info };
-        state.Bind(ContentControl.ContentProperty, new Binding(nameof(ToolboxViewModel.SelectedToolState)));
-        header.Children.Add(state);
-        Grid.SetRow(header, 0);
+        var header = Ui.HStack(8);
+        header.Children.Add(Ui.Tag("工具状态", palette.TagSlateBg, palette.TagSlateFg, 10, 18, 3));
+        _stateTag = new TextBlock { FontSize = 10, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        header.Children.Add(_stateTag);
         right.Children.Add(header);
 
-        var input = new Textarea { Label = "输入", Placeholder = "Hex 或文本，按工具语义解释", FontFamily = mono, FontSize = 12, Margin = new Thickness(0, 8, 0, 0) };
-        input.Bind(TextBox.TextProperty, new Binding(nameof(ToolboxViewModel.Input)) { Mode = BindingMode.TwoWay });
-        input.Bind(FieldTextBox.LabelProperty, new Binding(nameof(ToolboxViewModel.InputHint)));
+        var inputStack = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 4 };
+        _inputLabel = Ui.Text("输入", 10.5, palette.Muted, FontWeight.SemiBold);
+        inputStack.Children.Add(_inputLabel);
+        var input = Ui.TextArea("Hex 或文本，按工具语义解释");
+        input.Bind(TextBox.TextProperty, new Binding(nameof(ToolboxViewModel.Input)) { Source = _vm, Mode = BindingMode.TwoWay });
         Grid.SetRow(input, 1);
-        right.Children.Add(input);
+        inputStack.Children.Add(input);
+        Grid.SetRow(inputStack, 1);
+        right.Children.Add(inputStack);
 
-        var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 8) };
-        buttons.Children.Add(new TKCode.Arc.Button
-        {
-            Content = "执行",
-            Variant = ButtonVariant.Primary,
-            Command = vm.RunCommand,
-            Margin = new Thickness(0, 0, 8, 0),
-        });
-        var takePacket = new TKCode.Arc.Button { Content = "带入当前包", Variant = ButtonVariant.Secondary, Margin = new Thickness(0, 0, 8, 0) };
-        takePacket.Click += (_, _) => _ = host.RunSafeAsync(() => vm.LoadPacketHexAsync(shell.Library.CurrentPacketId ?? 0));
-        buttons.Children.Add(takePacket);
-        var copy = new TKCode.Arc.Button { Content = "复制输出", Variant = ButtonVariant.Ghost };
-        copy.Click += (_, _) => _ = host.RunSafeAsync(() => host.CopyAsync(vm.Output));
-        buttons.Children.Add(copy);
+        var buttons = Ui.HStack(6);
+        _runButton = Ui.Clickable(
+            Ui.Text("执行", 10.5, palette.AccentFg, FontWeight.SemiBold),
+            () => _ = _host.RunSafeAsync(() => _vm.RunAsync()),
+            bg: palette.Accent,
+            hover: palette.Accent,
+            radius: 4,
+            padding: new Thickness(12, 4, 12, 4));
+        buttons.Children.Add(_runButton);
+        buttons.Children.Add(Ui.Clickable(
+            Ui.Text("带入当前包", 10.5, palette.Text),
+            () => _ = _host.RunSafeAsync(() => _vm.LoadPacketHexAsync(_shell.Library.CurrentPacketId ?? 0)),
+            bg: palette.Surface,
+            border: palette.Border,
+            radius: 4,
+            padding: new Thickness(10, 4, 10, 4)));
+        buttons.Children.Add(Ui.Clickable(
+            Ui.Text("复制输出", 10.5, palette.Muted),
+            () => _ = _host.RunSafeAsync(() => _host.CopyAsync(_vm.Output)),
+            radius: 4,
+            padding: new Thickness(10, 4, 10, 4)));
         Grid.SetRow(buttons, 2);
         right.Children.Add(buttons);
 
-        var output = new Textarea { Label = "输出", IsReadOnly = true, FontFamily = mono, FontSize = 12, TextWrapping = TextWrapping.NoWrap };
-        output.Bind(TextBox.TextProperty, new Binding(nameof(ToolboxViewModel.Output)));
-        Grid.SetRow(output, 3);
-        right.Children.Add(output);
+        var outputStack = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 4 };
+        _outputLabel = Ui.Text("输出", 10.5, palette.Muted, FontWeight.SemiBold);
+        outputStack.Children.Add(_outputLabel);
+        var output = Ui.TextArea("执行结果", readOnly: true);
+        output.Bind(TextBox.TextProperty, new Binding(nameof(ToolboxViewModel.Output)) { Source = _vm });
+        Grid.SetRow(output, 1);
+        outputStack.Children.Add(output);
+        Grid.SetRow(outputStack, 3);
+        right.Children.Add(outputStack);
 
+        var root = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            ColumnSpacing = 12,
+            Margin = new Thickness(12, 10, 12, 10),
+        };
+        root.Children.Add(left);
         Grid.SetColumn(right, 1);
         root.Children.Add(right);
-        return root;
+        Root = root;
+
+        _vm.PropertyChanged += OnVmChanged;
+        UpdateState();
+    }
+
+    /// <summary>页面根控件。</summary>
+    public Control Root { get; }
+
+    private static IReadOnlyList<UiColumn<ProtocolToolDto>> BuildToolColumns()
+    {
+        var palette = Ui.P;
+        return
+        [
+            new UiColumn<ProtocolToolDto>("工具", new GridLength(1, GridUnitType.Star), tool => Ui.Text(tool.Name, 11, palette.Text, ellipsis: true)),
+            new UiColumn<ProtocolToolDto>("分组", new GridLength(74), tool => Ui.Text(tool.Family, 10.5, palette.Muted, ellipsis: true)),
+            new UiColumn<ProtocolToolDto>("状态", new GridLength(58), tool => Ui.ProtoTag(tool.Implemented ? "可执行" : "规划中", tool.Implemented ? "dec" : "unknown")),
+        ];
+    }
+
+    private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(ToolboxViewModel.SelectedTool) or nameof(ToolboxViewModel.CanRun) or nameof(ToolboxViewModel.InputHint) or nameof(ToolboxViewModel.SelectedToolState))
+        {
+            UpdateState();
+        }
+    }
+
+    private void UpdateState()
+    {
+        var palette = Ui.P;
+        var state = _vm.SelectedToolState;
+        _stateTag.Text = state;
+        _stateTag.Foreground = _vm.CanRun ? palette.OkFg : palette.Muted;
+        _inputLabel.Text = $"输入 · {_vm.InputHint}";
+        _outputLabel.Text = _vm.SelectedTool is { } tool
+            ? $"输出 · {tool.Name}（{(tool.Implemented ? "可执行" : "规划中")}）"
+            : "输出";
+        _runButton.Opacity = _vm.CanRun ? 1 : 0.45;
     }
 }

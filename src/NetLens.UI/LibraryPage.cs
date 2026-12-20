@@ -1,159 +1,311 @@
 namespace NetLens.UI;
 
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
-using TKCode.Arc;
+using NetLens.Application.Dto;
+using NetLens.Kernel.Models;
 
-/// <summary>会话与包（资料库）页：现有 MainViewModel 行为不变，只换成 Arc 控件与表格。</summary>
-internal static class LibraryPage
+/// <summary>
+/// 会话管理页（原「会话与包」资料库）：导入 / 导出 / 会话列表 / 显示过滤 / 搜索 / 包列表 / 协议树详情。
+/// 保留 <see cref="MainViewModel"/> 的全部既有行为，只换成原型风格的控件与布局（三栏：操作 + 包列表 + 详情坞）。
+/// </summary>
+internal sealed class LibraryPage
 {
-    /// <summary>构建资料库页。</summary>
-    public static Control Build(MainViewModel vm, MainWindow host)
+    private readonly MainViewModel _vm;
+    private readonly MainWindow _host;
+    private readonly DetailDock _dock;
+    private readonly List<(string Format, Border Root, TextBlock Label)> _formatChips = [];
+    private readonly TextBlock _sessionTitle;
+
+    /// <summary>构建会话管理页。</summary>
+    /// <param name="vm">会话与包视图模型。</param>
+    /// <param name="host">宿主窗口。</param>
+    public LibraryPage(MainViewModel vm, MainWindow host)
     {
         ArgumentNullException.ThrowIfNull(vm);
-        var mono = new FontFamily("Consolas");
+        ArgumentNullException.ThrowIfNull(host);
+        _vm = vm;
+        _host = host;
+        var palette = Ui.P;
+        _dock = new DetailDock(host);
+        _dock.SetChannel("会话库");
+
+        var left = BuildLeftPanel();
+        var leftScroll = new ScrollViewer
+        {
+            Content = left,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Width = 306,
+        };
+
+        _sessionTitle = Ui.Text("包列表", 12, palette.Text, FontWeight.SemiBold);
+        var middle = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        var header = Ui.HStack(8);
+        header.Children.Add(_sessionTitle);
+        header.Margin = new Thickness(0, 0, 0, 8);
+        middle.Children.Add(header);
+        var packetTable = Ui.TableList(
+            BuildPacketColumns(),
+            _vm.PacketRows,
+            row => SelectPacket(row),
+            "选择左侧会话后显示包列表",
+            "先在「导入」输入 pcap / pcapng / har 路径并导入，再在会话列表选择会话。",
+            30);
+        Grid.SetRow(packetTable, 1);
+        middle.Children.Add(packetTable);
+
         var root = new Grid
         {
-            RowDefinitions = new RowDefinitions("Auto,*"),
-            Margin = new Thickness(8),
-            DataContext = vm,
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,274"),
+            ColumnSpacing = 10,
+            Margin = new Thickness(12, 10, 12, 10),
         };
+        root.Children.Add(leftScroll);
+        Grid.SetColumn(middle, 1);
+        root.Children.Add(middle);
+        Grid.SetColumn(_dock.Root, 2);
+        root.Children.Add(_dock.Root);
+        Root = root;
 
-        var toolbar = BuildToolbar(vm, host);
-        Grid.SetRow(toolbar, 0);
-        root.Children.Add(toolbar);
-
-        var content = new Grid { ColumnDefinitions = new ColumnDefinitions("340,*"), Margin = new Thickness(0, 8, 0, 0) };
-        var left = BuildSidebar(vm, host);
-        Grid.SetColumn(left, 0);
-        content.Children.Add(left);
-
-        var right = new Grid { RowDefinitions = new RowDefinitions("*,260"), Margin = new Thickness(8, 0, 0, 0) };
-        var packets = BuildPacketTable(vm, host);
-        Grid.SetRow(packets, 0);
-        right.Children.Add(packets);
-
-        var detail = new Textarea
-        {
-            Label = "协议树详情",
-            IsReadOnly = true,
-            FontFamily = mono,
-            FontSize = 12,
-            TextWrapping = TextWrapping.NoWrap,
-            Margin = new Thickness(0, 8, 0, 0),
-        };
-        detail.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.DetailText)));
-        Grid.SetRow(detail, 1);
-        right.Children.Add(detail);
-
-        Grid.SetColumn(right, 1);
-        content.Children.Add(right);
-        Grid.SetRow(content, 1);
-        root.Children.Add(content);
-        return root;
+        _vm.PropertyChanged += OnVmChanged;
+        _vm.PacketRows.CollectionChanged += OnPacketsChanged;
+        UpdateFormatChips();
+        UpdateSessionTitle();
     }
 
-    private static WrapPanel BuildToolbar(MainViewModel vm, MainWindow host)
+    /// <summary>页面根控件。</summary>
+    public Control Root { get; }
+
+    private static IReadOnlyList<UiColumn<SessionDto>> BuildSessionColumns()
     {
-        var panel = new WrapPanel();
-
-        var importBox = new Input { Placeholder = "pcap / pcapng / har 路径", Width = 280, Margin = new Thickness(0, 0, 8, 0) };
-        importBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.ImportPath)) { Mode = BindingMode.TwoWay });
-        panel.Children.Add(importBox);
-        panel.Children.Add(CommandButton("导入", () => vm.ImportAsync(), host));
-
-        panel.Children.Add(CommandButton("刷新会话", () => vm.RefreshAsync(), host, new Thickness(8, 0, 8, 0)));
-
-        var format = new Combobox { ItemsSource = vm.ExportFormats, Width = 120, Margin = new Thickness(0, 0, 8, 0) };
-        format.Bind(SelectingItemsControl.SelectedItemProperty, new Binding(nameof(MainViewModel.Format)) { Mode = BindingMode.TwoWay });
-        panel.Children.Add(format);
-
-        var exportBox = new Input { Placeholder = "留空导出到临时目录", Width = 260, Margin = new Thickness(0, 0, 8, 0) };
-        exportBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.ExportPath)) { Mode = BindingMode.TwoWay });
-        panel.Children.Add(exportBox);
-        panel.Children.Add(CommandButton("导出", () => vm.ExportAsync(), host));
-        return panel;
+        var palette = Ui.P;
+        return
+        [
+            new UiColumn<SessionDto>("#", new GridLength(36), item => Ui.Text(item.Id.ToString(CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
+            new UiColumn<SessionDto>("名称", new GridLength(1, GridUnitType.Star), item => Ui.Text(item.Name, 11, palette.Text, FontWeight.SemiBold, ellipsis: true)),
+            new UiColumn<SessionDto>("包数", new GridLength(52), item => Ui.Text(item.PacketCount.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<SessionDto>("字节", new GridLength(68), item => Ui.Text(item.ByteCount.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<SessionDto>("开始", new GridLength(104), item => Ui.Text(item.StartedAt.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
+        ];
     }
 
-    private static StackPanel BuildSidebar(MainViewModel vm, MainWindow host)
+    private static IReadOnlyList<UiColumn<PacketRowDto>> BuildPacketColumns()
     {
-        var panel = new StackPanel { Spacing = 6, Margin = new Thickness(0, 0, 8, 0) };
+        var palette = Ui.P;
+        return
+        [
+            new UiColumn<PacketRowDto>("序号", new GridLength(54), row => Ui.Text("#" + row.Sequence.ToString(CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
+            new UiColumn<PacketRowDto>("时间", new GridLength(88), row => Ui.Text(row.Timestamp.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
+            new UiColumn<PacketRowDto>("协议", new GridLength(74), row => ProtoCell(row)),
+            new UiColumn<PacketRowDto>("应用协议", new GridLength(76), row => Ui.Text(row.AppProtocol == ProtocolId.Unknown ? "—" : TrafficAnalysis.ProtocolLabel(row.AppProtocol), 10.5, palette.Text, ellipsis: true)),
+            new UiColumn<PacketRowDto>("方向", new GridLength(50), row => Ui.Text(DirectionLabel(row.Direction), 10, palette.Muted)),
+            new UiColumn<PacketRowDto>("长度", new GridLength(52), row => Ui.Text(row.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<PacketRowDto>("结论", new GridLength(58), row => Ui.ProtoTag(TrafficAnalysis.VerdictLabel(row.Verdict), TrafficAnalysis.VerdictTagKey(TrafficAnalysis.VerdictKey(row.Verdict)))),
+            new UiColumn<PacketRowDto>("流", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Flow ?? "—", 10.5, palette.Text, mono: true, ellipsis: true)),
+        ];
+    }
 
-        var sessions = new Table { ItemsSource = vm.Sessions, IsSelectable = true, Caption = "会话", EmptyMessage = "还没有会话：先导入抓包文件。" };
-        sessions.Columns.Add(new DataTableColumn { Header = "会话", Binding = new Binding(nameof(RowItem.Text)) });
-        sessions.SelectionChanged += (_, e) =>
+    private static string DirectionLabel(PacketDirection direction) => direction switch
+    {
+        PacketDirection.Outbound => "发送",
+        PacketDirection.Inbound => "接收",
+        _ => "—",
+    };
+
+    private static Border ProtoCell(PacketRowDto row)
+    {
+        var label = TrafficAnalysis.ProtoLabel(row);
+        return Ui.ProtoTag(label, TrafficAnalysis.ProtoKeyOf(label));
+    }
+
+    private StackPanel BuildLeftPanel()
+    {
+        var palette = Ui.P;
+        var panel = Ui.VStack(8);
+
+        panel.Children.Add(SectionTitle("导入"));
+        var importRow = Ui.HStack(6);
+        var importBox = Ui.Input(watermark: "pcap / pcapng / har 路径");
+        importBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.ImportPath)) { Source = _vm, Mode = BindingMode.TwoWay });
+        importBox.Width = 214;
+        importRow.Children.Add(importBox);
+        importRow.Children.Add(SmallButton("导入", () => _vm.ImportAsync(), primary: true));
+        panel.Children.Add(importRow);
+
+        panel.Children.Add(SectionTitle("导出"));
+        var formatRow = Ui.HStack(4);
+        foreach (var format in _vm.ExportFormats)
         {
-            if (e.SelectedItems.Count > 0 && e.SelectedItems[0] is RowItem item)
+            var label = Ui.Text(format, 10.5, palette.Muted, mono: true);
+            var chip = new Border
             {
-                _ = host.RunSafeAsync(() => vm.OpenSessionAsync(item.Id));
-            }
-        };
+                Height = 20,
+                Padding = new Thickness(8, 0, 8, 0),
+                CornerRadius = new CornerRadius(999),
+                BorderBrush = palette.Border,
+                BorderThickness = new Thickness(1),
+                Child = label,
+                Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var captured = format;
+            chip.PointerPressed += (_, e) =>
+            {
+                if (e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed)
+                {
+                    _vm.Format = captured;
+                    e.Handled = true;
+                }
+            };
+            _formatChips.Add((format, chip, label));
+            formatRow.Children.Add(chip);
+        }
+
+        panel.Children.Add(formatRow);
+        var exportRow = Ui.HStack(6);
+        var exportBox = Ui.Input(watermark: "输出路径（留空导出到临时目录）");
+        exportBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.ExportPath)) { Source = _vm, Mode = BindingMode.TwoWay });
+        exportBox.Width = 214;
+        exportRow.Children.Add(exportBox);
+        exportRow.Children.Add(SmallButton("导出", () => _vm.ExportAsync(), primary: false));
+        panel.Children.Add(exportRow);
+
+        var sessionHeader = Ui.HStack(6);
+        sessionHeader.Children.Add(SectionTitle("会话"));
+        var refresh = SmallButton("刷新", () => _vm.RefreshAsync(), primary: false);
+        refresh.Margin = new Thickness(0, 0, 0, 0);
+        sessionHeader.Children.Add(refresh);
+        panel.Children.Add(sessionHeader);
+        var sessions = Ui.TableList(
+            BuildSessionColumns(),
+            _vm.SessionItems,
+            item => _ = _host.RunSafeAsync(() => _vm.OpenSessionAsync(item.Id)),
+            "还没有会话",
+            "导入抓包文件后自动创建会话并选中。",
+            28);
+        sessions.Height = 190;
         panel.Children.Add(sessions);
 
-        var filterRow = new DockPanel();
-        var apply = CommandButton("应用", () => vm.ApplyFilterAsync(), host);
-        DockPanel.SetDock(apply, Dock.Right);
-        filterRow.Children.Add(apply);
-        var filterBox = new Input { Placeholder = "例如 tcp.port == 80", FontFamily = new FontFamily("Consolas") };
-        filterBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.FilterExpression)) { Mode = BindingMode.TwoWay });
+        panel.Children.Add(SectionTitle("显示过滤器"));
+        var filterRow = Ui.HStack(6);
+        var filterBox = Ui.Input(watermark: "例如 tcp.port == 80", mono: true);
+        filterBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.FilterExpression)) { Source = _vm, Mode = BindingMode.TwoWay });
+        filterBox.Width = 214;
         filterRow.Children.Add(filterBox);
-        AddLabeled(panel, "显示过滤器", filterRow);
+        filterRow.Children.Add(SmallButton("应用", () => _vm.ApplyFilterAsync(), primary: false));
+        panel.Children.Add(filterRow);
 
-        var searchRow = new DockPanel();
-        var search = CommandButton("搜索", () => vm.SearchAsync(), host);
-        DockPanel.SetDock(search, Dock.Right);
-        searchRow.Children.Add(search);
-        var searchBox = new Input { Placeholder = "载荷关键字", FontFamily = new FontFamily("Consolas") };
-        searchBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.SearchText)) { Mode = BindingMode.TwoWay });
+        panel.Children.Add(SectionTitle("搜索（载荷关键字）"));
+        var searchRow = Ui.HStack(6);
+        var searchBox = Ui.Input(watermark: "载荷关键字", mono: true);
+        searchBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.SearchText)) { Source = _vm, Mode = BindingMode.TwoWay });
+        searchBox.Width = 214;
         searchRow.Children.Add(searchBox);
-        AddLabeled(panel, "搜索（载荷关键字）", searchRow);
+        searchRow.Children.Add(SmallButton("搜索", () => _vm.SearchAsync(), primary: false));
+        panel.Children.Add(searchRow);
 
-        var hits = new Table { ItemsSource = vm.SearchHits, IsSelectable = true, Height = 160, EmptyMessage = "无搜索结果。" };
-        hits.Columns.Add(new DataTableColumn { Header = "命中", Binding = new Binding(nameof(RowItem.Text)) });
-        hits.SelectionChanged += (_, e) =>
-        {
-            if (e.SelectedItems.Count > 0 && e.SelectedItems[0] is RowItem item)
-            {
-                _ = host.RunSafeAsync(() => vm.InspectPacketAsync(item.Id));
-            }
-        };
+        var hits = Ui.TableList(
+            new List<UiColumn<RowItem>> { new("搜索结果", new GridLength(1, GridUnitType.Star), item => Ui.Text(item.Text, 10.5, palette.Text, ellipsis: true)) },
+            _vm.SearchHits,
+            item => _ = _host.RunSafeAsync(() => _vm.InspectPacketAsync(item.Id)),
+            "无搜索结果",
+            null,
+            26);
+        hits.Height = 130;
         panel.Children.Add(hits);
         return panel;
     }
 
-    private static Table BuildPacketTable(MainViewModel vm, MainWindow host)
+    private static TextBlock SectionTitle(string text)
     {
-        var table = new Table { ItemsSource = vm.Packets, IsSelectable = true, SelectsOnRowClick = true, IsStriped = true, EmptyMessage = "选择左侧会话后显示包列表。" };
-        table.Columns.Add(new DataTableColumn { Header = "包", Binding = new Binding(nameof(RowItem.Text)) });
-        table.SelectionChanged += (_, e) =>
+        var block = Ui.Text(text, 10.5, Ui.P.Muted, FontWeight.SemiBold);
+        block.Margin = new Thickness(0, 4, 0, 0);
+        return block;
+    }
+
+    private Border SmallButton(string text, Func<Task> action, bool primary)
+    {
+        var palette = Ui.P;
+        var content = Ui.Text(text, 10.5, primary ? palette.AccentFg : palette.Text, primary ? FontWeight.SemiBold : FontWeight.Normal);
+        return Ui.Clickable(
+            content,
+            () => _ = _host.RunSafeAsync(action),
+            bg: primary ? palette.Accent : palette.Surface,
+            hover: primary ? palette.Accent : palette.Hover,
+            border: primary ? null : palette.Border,
+            radius: 4,
+            padding: new Thickness(10, 4, 10, 4));
+    }
+
+    private void UpdateFormatChips()
+    {
+        var palette = Ui.P;
+        foreach (var (format, root, label) in _formatChips)
         {
-            if (e.SelectedItems.Count > 0 && e.SelectedItems[0] is RowItem item)
+            var on = string.Equals(format, _vm.Format, StringComparison.OrdinalIgnoreCase);
+            root.Background = on ? palette.AccentSoft : palette.Transparent;
+            root.BorderBrush = on ? palette.Transparent : palette.Border;
+            label.Foreground = on ? palette.AccentText : palette.Muted;
+            label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
+        }
+    }
+
+    private void UpdateSessionTitle()
+    {
+        var session = _vm.SelectedSession;
+        _sessionTitle.Text = session is null
+            ? "包列表"
+            : $"包列表 · 会话 #{session.Id.ToString(CultureInfo.InvariantCulture)}「{session.Name}」";
+    }
+
+    private void SelectPacket(PacketRowDto packet)
+    {
+        _dock.ShowPacket(packet);
+        _ = _host.RunSafeAsync(async () =>
+        {
+            await _vm.InspectPacketAsync(packet.Id).ConfigureAwait(true);
+            if (ReferenceEquals(_dock.Current, packet) && _vm.StatusText.StartsWith("失败", StringComparison.Ordinal))
             {
-                _ = host.RunSafeAsync(() => vm.InspectPacketAsync(item.Id));
+                _dock.SetDetail(_vm.StatusText);
             }
-        };
-        return table;
+        });
     }
 
-    private static void AddLabeled(StackPanel panel, string label, Control control)
+    private void OnPacketsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        panel.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 4, 0, 0) });
-        panel.Children.Add(control);
-    }
-
-    private static TKCode.Arc.Button CommandButton(string text, Func<Task> action, MainWindow host, Thickness? margin = null)
-    {
-        var button = new TKCode.Arc.Button
+        if (_vm.CurrentPacketId is null)
         {
-            Content = text,
-            Variant = ButtonVariant.Secondary,
-            Margin = margin ?? new Thickness(0, 0, 4, 0),
-        };
-        button.Click += (_, _) => _ = host.RunSafeAsync(action);
-        return button;
+            _dock.ShowEmpty();
+        }
+    }
+
+    private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.DetailText))
+        {
+            if (_dock.Current is { } current && _vm.CurrentPacketId == current.Id)
+            {
+                _dock.SetDetail(_vm.DetailText);
+            }
+
+            return;
+        }
+
+        if (e.PropertyName == nameof(MainViewModel.Format))
+        {
+            UpdateFormatChips();
+        }
+        else if (e.PropertyName is nameof(MainViewModel.SelectedSession) or nameof(MainViewModel.CurrentSessionId))
+        {
+            UpdateSessionTitle();
+        }
     }
 }

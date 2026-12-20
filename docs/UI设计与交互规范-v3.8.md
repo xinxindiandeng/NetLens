@@ -2071,9 +2071,11 @@ public static AppBuilder BuildAvaloniaApp() =>
 | 项 | 现状 | 说明 |
 |---|---|---|
 | 版本 | `TKCode.Arc` **1.1.0**（Avalonia 12.1.6） | 与 §31 目标 1.3.x 不同：本机缓存仅有 1.1.0，且 1.3.x 要求 Avalonia ≥12.2.1；偏差见 ADR-0002 |
-| 已用控件 | `Button`/`Input`/`Textarea`/`Combobox`/`Tabs`/`Table`+`DataTableColumn`/`Badge`/`EmptyState` | 1.1.0 无 `Card`/`Toast`，`SegmentedItem` 为 internal，模式选择改用 `Combobox` |
+| 已用控件 | v3.22 初版：`Button`/`Input`/`Textarea`/`Combobox`/`Tabs`/`Table`+`DataTableColumn`/`Badge`/`EmptyState`；v3.23 重写后：原生 Avalonia 控件 + `UseArc` 主题（见「控件现状」行） | 1.1.0 无 `Card`/`Toast`，`SegmentedItem` 为 internal，模式选择改用 `Combobox` |
 | 主题 | `UseArc(...WithTheme(Appearance=System))` + 保留 `FluentTheme` | 冒烟未发现双主题冲突；冲突时移除 Fluent 并回写 ADR-0002 |
-| 原型边界 | `docs/ui-prototype/` 仅作交互原型 | 正式实现是 `NetLens.UI` 的 `CapturePage`/`ToolboxPage`/`LibraryPage` + 对应 ViewModel，HTML 不再演进 |
+| 已落地页面（`v3.23`） | `ShellViewModel.ShellPage` 8 页 | 抓包工作台·网卡（`CapturePage` 四视图）/ 应用抓包、Web 抓包（`TxnWorkbenchPage` 四视图）/ 归属诊断（`DiagPage`）/ 微信与小程序（`WeChatPage` 占位）/ 会话管理（`LibraryPage`）/ 协议工具箱（`ToolboxPage`）/ 配置中心（`ConfigPage`）；外壳 `MainWindow` + `Ui`/`UiTheme` 控件工厂与令牌；分析层 `TrafficAnalysis` 纯函数（对齐 `nic-analysis.js`/`txn-analysis.js`） |
+| 控件现状（`v3.23`） | 原生 Avalonia 控件树 + Arc 主题初始化 | `Program.BuildAvaloniaApp` 调 `UseArc(...WithTheme(Appearance=System))`；视图全部用 C# 构建（`Ui.cs`），未使用 Arc 的 `Table`/`Tabs`/`Badge` 等控件；§31.4 需求→控件映射仍为规划 |
+| 原型边界 | `docs/ui-prototype/` 仅作交互原型 | 正式实现是 `NetLens.UI` 的 8 个页面 + 对应 ViewModel，HTML 不再演进；§26.4 的 18 面板与 §26.5 / §30.3 界面服务仍为规划 |
 
 **必须**：此后新增界面能力先补 ViewModel 与用例，再改 `NetLens.UI`；不得把 HTML 原型当作交付物。
 

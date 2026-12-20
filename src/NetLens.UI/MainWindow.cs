@@ -1,23 +1,63 @@
 namespace NetLens.UI;
 
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
-using TKCode.Arc;
-using ArcTabItem = TKCode.Arc.TabItem;
+using NetLens.Application.Dto;
+using NetLens.Kernel.Models;
 
 /// <summary>
-/// 主窗口（ADR-0001/ADR-0002：视图零业务逻辑）：Arc <c>Tabs</c> 分三页（实时抓包 / 会话与包 / 工具箱）+ 统一状态栏。
-/// 交互只做三件事：绑定命令、把选择事件转发给视图模型、用 500ms 定时器驱动抓包页的增量拉取。
+/// 主窗口（原型桌面外壳 §26.2 / §29.10）：左侧导航（抓包工作台 / 应用抓包 / Web 抓包 / 归属诊断 / 微信与小程序 +
+/// 会话管理 / 协议工具箱 / 配置中心）+ 抓包通道页的会话条 / 目标条 / 工具栏 / 菜单栏 / 筛选栏 + 工作台 + 状态栏。
+/// 视图零业务逻辑（ADR-0001/ADR-0002）：只做绑定命令、把选择事件转发给视图模型、用 500ms 定时器驱动增量拉取。
 /// </summary>
 public sealed class MainWindow : Window
 {
     private readonly ShellViewModel _shell;
     private readonly DispatcherTimer _pollTimer;
+    private readonly Dictionary<ShellPage, Control> _pageRoots = [];
+    private readonly Dictionary<ShellPage, NavEntry> _nav = [];
+    private readonly CapturePage _nicPage;
+    private readonly TxnWorkbenchPage _appPage;
+    private readonly TxnWorkbenchPage _webPage;
+    private readonly LibraryPage _libraryPage;
+    private readonly Border _sessBar;
+    private readonly Grid _targetHost;
+    private readonly Border _nicBar;
+    private readonly Border _appBar;
+    private readonly Border _webBar;
+    private readonly Grid _toolHost;
+    private readonly Border _captureToolbar;
+    private readonly Border _webToolbar;
+    private readonly Border _menuBar;
+    private readonly ContentControl _filterHost;
+    private readonly Border _startBtn;
+    private readonly Border _stopBtn;
+    private readonly Border _restartBtn;
+    private readonly Border _clearBtn;
+    private readonly TextBlock _captureCountText;
+    private readonly TextBlock _webCountText;
+    private readonly Border _sessDot;
+    private readonly TextBlock _sessName;
+    private readonly StackPanel _sessTags;
+    private readonly TextBlock _sessInfo;
+    private readonly Border _statusDot;
+    private readonly TextBlock _statusCapture;
+    private readonly TextBlock _statusCounts;
+    private readonly TextBlock _statusBlocked;
+    private readonly TextBlock _statusModified;
+    private readonly Border _navFootDot;
+    private readonly TextBlock _navFootText;
+    private bool _updating;
 
     /// <summary>构造主窗口并绑定外壳视图模型。</summary>
     /// <param name="shell">外壳视图模型（组合根解析）。</param>
@@ -29,9 +69,59 @@ public sealed class MainWindow : Window
         Title = "NetLens 网络包分析";
         Width = 1320;
         Height = 860;
-        MinWidth = 1024;
-        MinHeight = 640;
-        Content = BuildContent();
+        MinWidth = 1120;
+        MinHeight = 680;
+        Background = Ui.P.Bg;
+
+        _nicPage = new CapturePage(shell.Capture, this);
+        _appPage = new TxnWorkbenchPage("app", shell.Capture, shell.Library, this);
+        _webPage = new TxnWorkbenchPage("web", shell.Capture, shell.Library, this);
+        var diagPage = new DiagPage(shell.Capture, shell.Library);
+        var weChatPage = new WeChatPage();
+        _libraryPage = new LibraryPage(shell.Library, this);
+        var toolboxPage = new ToolboxPage(shell, this);
+        var configPage = new ConfigPage(shell.Capture, this);
+
+        _pageRoots[ShellPage.Nic] = _nicPage.Root;
+        _pageRoots[ShellPage.App] = _appPage.Root;
+        _pageRoots[ShellPage.Web] = _webPage.Root;
+        _pageRoots[ShellPage.Diag] = diagPage.Root;
+        _pageRoots[ShellPage.WeChat] = weChatPage.Root;
+        _pageRoots[ShellPage.Sessions] = _libraryPage.Root;
+        _pageRoots[ShellPage.Toolbox] = toolboxPage.Root;
+        _pageRoots[ShellPage.Config] = configPage.Root;
+
+        _sessBar = BuildSessBar(out _sessDot, out _sessName, out _sessTags, out _sessInfo);
+        _targetHost = new Grid();
+        _nicBar = BuildBarHost();
+        _appBar = BuildBarHost();
+        _webBar = BuildBarHost();
+        _targetHost.Children.Add(_nicBar);
+        _targetHost.Children.Add(_appBar);
+        _targetHost.Children.Add(_webBar);
+
+        _toolHost = new Grid();
+        _captureToolbar = BuildCaptureToolbar(out _startBtn, out _stopBtn, out _restartBtn, out _clearBtn, out _captureCountText);
+        _webToolbar = BuildWebToolbar(out _webCountText);
+        _toolHost.Children.Add(_captureToolbar);
+        _toolHost.Children.Add(_webToolbar);
+        _menuBar = new Border
+        {
+            Background = Ui.P.Surface,
+            BorderBrush = Ui.P.Divider,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Height = 30,
+        };
+        _filterHost = new ContentControl();
+
+        Content = BuildContent(out _statusDot, out _statusCapture, out _statusCounts, out _statusBlocked, out _statusModified, out _navFootDot, out _navFootText);
+
+        _shell.PropertyChanged += OnShellChanged;
+        _shell.Capture.PropertyChanged += OnCaptureChanged;
+        _shell.Library.PropertyChanged += OnLibraryChanged;
+        _shell.Library.SessionItems.CollectionChanged += OnSessionsChanged;
+        _shell.Capture.Interfaces.CollectionChanged += OnInterfacesChanged;
+        _shell.Capture.RunningApps.CollectionChanged += OnAppsChanged;
 
         // 抓包进行中每 500ms 拉一次新包：抓包线程只计数，表格更新永远在 UI 线程
         _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -40,35 +130,884 @@ public sealed class MainWindow : Window
         {
             _pollTimer.Start();
             await RunSafeAsync(() => _shell.LoadAsync());
+            ApplyPage();
         };
         Closed += (_, _) => _pollTimer.Stop();
     }
 
-    private Grid BuildContent()
+    /// <summary>外壳视图模型（供页面导航）。</summary>
+    internal ShellViewModel Shell => _shell;
+
+    private Grid BuildContent(
+        out Border statusDot,
+        out TextBlock statusCapture,
+        out TextBlock statusCounts,
+        out TextBlock statusBlocked,
+        out TextBlock statusModified,
+        out Border navFootDot,
+        out TextBlock navFootText)
     {
-        var root = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
+        var palette = Ui.P;
+        var root = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Background = palette.Bg };
 
-        var tabs = new Tabs { Margin = new Thickness(8, 8, 8, 0) };
-        tabs.Items.Add(new ArcTabItem { Header = "实时抓包", Content = CapturePage.Build(_shell.Capture, this) });
-        tabs.Items.Add(new ArcTabItem { Header = "会话与包", Content = LibraryPage.Build(_shell.Library, this) });
-        tabs.Items.Add(new ArcTabItem { Header = "工具箱", Content = ToolboxPage.Build(_shell, this) });
-        tabs.Bind(SelectingItemsControl.SelectedIndexProperty, new Binding(nameof(ShellViewModel.SelectedTabIndex)) { Mode = BindingMode.TwoWay });
-        Grid.SetRow(tabs, 0);
-        root.Children.Add(tabs);
+        var body = new Grid { ColumnDefinitions = new ColumnDefinitions("172,*") };
+        body.Children.Add(BuildSide(out navFootDot, out navFootText));
 
-        var status = new TextBlock
+        var main = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,*") };
+        main.Children.Add(_sessBar);
+        Grid.SetRow(_targetHost, 1);
+        main.Children.Add(_targetHost);
+        Grid.SetRow(_toolHost, 2);
+        main.Children.Add(_toolHost);
+        Grid.SetRow(_menuBar, 3);
+        main.Children.Add(_menuBar);
+        Grid.SetRow(_filterHost, 4);
+        main.Children.Add(_filterHost);
+
+        var pageHost = new Grid();
+        foreach (var page in _pageRoots.Values)
         {
-            Margin = new Thickness(12, 6, 12, 8),
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = Brushes.DimGray,
-        };
-        status.Bind(TextBlock.TextProperty, new Binding(nameof(ShellViewModel.StatusText)));
+            page.IsVisible = false;
+            pageHost.Children.Add(page);
+        }
+
+        Grid.SetRow(pageHost, 5);
+        main.Children.Add(pageHost);
+        Grid.SetColumn(main, 1);
+        body.Children.Add(main);
+        root.Children.Add(body);
+
+        var status = BuildStatusBar(out statusDot, out statusCapture, out statusCounts, out statusBlocked, out statusModified);
         Grid.SetRow(status, 1);
         root.Children.Add(status);
         return root;
     }
 
-    /// <summary>窗口级异常兜底：写回当前页签的状态栏，不弹未处理异常。</summary>
+    private Border BuildSide(out Border footDot, out TextBlock footText)
+    {
+        var palette = Ui.P;
+        var stack = Ui.VStack(2);
+        stack.Margin = new Thickness(8, 10, 8, 8);
+
+        var brand = Ui.HStack(8);
+        brand.Margin = new Thickness(6, 2, 6, 10);
+        brand.Children.Add(new Border
+        {
+            Width = 20,
+            Height = 20,
+            CornerRadius = new CornerRadius(6),
+            Background = palette.Accent,
+            Child = new TextBlock
+            {
+                Text = "N",
+                FontSize = 11,
+                FontWeight = FontWeight.ExtraBold,
+                Foreground = palette.AccentFg,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        });
+        brand.Children.Add(Ui.Text("NetLens", 13, palette.Text, FontWeight.Bold));
+        stack.Children.Add(brand);
+
+        stack.Children.Add(Cap("抓包"));
+        AddNav(stack, ShellPage.Nic, "抓包工作台", "pulse");
+        AddNav(stack, ShellPage.App, "应用抓包", "apps");
+        AddNav(stack, ShellPage.Web, "Web 抓包", "share");
+        stack.Children.Add(SideSeparator());
+        stack.Children.Add(Cap("诊断"));
+        AddNav(stack, ShellPage.Diag, "归属诊断", "diag");
+        stack.Children.Add(SideSeparator());
+        stack.Children.Add(Cap("专项"));
+        AddNav(stack, ShellPage.WeChat, "微信与小程序", "cube", "关");
+        AddNav(stack, ShellPage.Toolbox, "协议工具箱", "sliders");
+
+        var spacer = new Border { Height = 12 };
+        stack.Children.Add(spacer);
+        AddNav(stack, ShellPage.Sessions, "会话管理", "clock", "0");
+        AddNav(stack, ShellPage.Config, "配置中心", "gear");
+
+        footDot = new Border
+        {
+            Width = 7,
+            Height = 7,
+            CornerRadius = new CornerRadius(4),
+            Background = palette.TagSlateFg,
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 4, 0, 0),
+        };
+        footText = new TextBlock
+        {
+            Text = "已停止",
+            FontSize = 10.5,
+            Foreground = palette.Muted,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 15,
+        };
+        var foot = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 6, Margin = new Thickness(8, 8, 8, 2) };
+        Grid.SetColumn(footDot, 0);
+        Grid.SetColumn(footText, 1);
+        foot.Children.Add(footDot);
+        foot.Children.Add(footText);
+        stack.Children.Add(foot);
+
+        return new Border
+        {
+            Background = palette.SurfaceAlt,
+            BorderBrush = palette.Border,
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = new ScrollViewer
+            {
+                Content = stack,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            },
+        };
+    }
+
+    private static TextBlock Cap(string text)
+    {
+        var block = Ui.Text(text, 10.5, Ui.P.Muted);
+        block.Margin = new Thickness(8, 6, 8, 4);
+        return block;
+    }
+
+    private static Border SideSeparator() => new()
+    {
+        Height = 1,
+        Background = Ui.P.Divider,
+        Margin = new Thickness(6, 8, 6, 8),
+    };
+
+    private void AddNav(StackPanel host, ShellPage page, string label, string icon, string? badge = null)
+    {
+        var palette = Ui.P;
+        var indicator = new Border
+        {
+            Width = 3,
+            CornerRadius = new CornerRadius(2),
+            Background = palette.Accent,
+            Margin = new Thickness(0, 7, 0, 7),
+            IsVisible = false,
+        };
+        var iconControl = Ui.Icon(icon, 15, palette.Text);
+        iconControl.Opacity = 0.82;
+        iconControl.Margin = new Thickness(8, 0, 8, 0);
+        var labelBlock = Ui.Text(label, 12.5, palette.Text, ellipsis: true);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("3,Auto,*,Auto") };
+        Grid.SetColumn(indicator, 0);
+        Grid.SetColumn(iconControl, 1);
+        Grid.SetColumn(labelBlock, 2);
+        grid.Children.Add(indicator);
+        grid.Children.Add(iconControl);
+        grid.Children.Add(labelBlock);
+        TextBlock? badgeBlock = null;
+        if (badge is not null)
+        {
+            badgeBlock = new TextBlock
+            {
+                Text = badge,
+                FontSize = 9.5,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = palette.Muted,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(4, 0, 8, 0),
+            };
+            Grid.SetColumn(badgeBlock, 3);
+            grid.Children.Add(badgeBlock);
+        }
+
+        var root = new Border
+        {
+            Height = 32,
+            CornerRadius = new CornerRadius(4),
+            Background = palette.Transparent,
+            Cursor = new Cursor(StandardCursorType.Hand),
+            Child = grid,
+        };
+        root.PointerEntered += (_, _) =>
+        {
+            if (_shell.Page != page)
+            {
+                root.Background = palette.Hover;
+            }
+        };
+        root.PointerExited += (_, _) =>
+        {
+            if (_shell.Page != page)
+            {
+                root.Background = palette.Transparent;
+            }
+        };
+        root.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(root).Properties.IsLeftButtonPressed)
+            {
+                _shell.Navigate(page);
+                e.Handled = true;
+            }
+        };
+        host.Children.Add(root);
+        _nav[page] = new NavEntry(root, indicator, labelBlock, badgeBlock);
+    }
+
+    private Border BuildSessBar(out Border dot, out TextBlock name, out StackPanel tags, out TextBlock info)
+    {
+        var palette = Ui.P;
+        dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = palette.TagSlateFg };
+        name = Ui.Text("未开始会话", 12, palette.Text, FontWeight.SemiBold, ellipsis: true);
+        tags = Ui.HStack(6);
+        info = Ui.Text(string.Empty, 11, palette.Muted, ellipsis: true);
+        var actions = Ui.HStack(6);
+        actions.Children.Add(SmallAction("切换", () => _shell.Navigate(ShellPage.Sessions)));
+        actions.Children.Add(SmallAction("导出", () => _ = RunSafeAsync(ExportCurrentAsync)));
+
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto"),
+            ColumnSpacing = 7,
+            Margin = new Thickness(12, 0, 12, 0),
+        };
+        Grid.SetColumn(dot, 0);
+        Grid.SetColumn(name, 1);
+        Grid.SetColumn(tags, 2);
+        Grid.SetColumn(info, 3);
+        Grid.SetColumn(actions, 4);
+        grid.Children.Add(dot);
+        grid.Children.Add(name);
+        grid.Children.Add(tags);
+        grid.Children.Add(info);
+        grid.Children.Add(actions);
+        return new Border
+        {
+            Height = 32,
+            Background = palette.Surface,
+            BorderBrush = palette.Divider,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = grid,
+        };
+    }
+
+    private static Border BuildBarHost() => new()
+    {
+        Height = 46,
+        Background = Ui.P.Bg,
+        BorderBrush = Ui.P.Divider,
+        BorderThickness = new Thickness(0, 0, 0, 1),
+    };
+
+    private Border BuildCaptureToolbar(
+        out Border start,
+        out Border stop,
+        out Border restart,
+        out Border clear,
+        out TextBlock countText)
+    {
+        var palette = Ui.P;
+        var row = Ui.HStack(4);
+        row.Margin = new Thickness(9, 0, 9, 0);
+        start = ToolButton("启动", "play", () => _ = RunSafeAsync(() => _shell.Capture.StartAsync()), () => !_shell.Capture.IsCapturing, primary: true);
+        stop = ToolButton("停止", "stop", () => _ = RunSafeAsync(() => _shell.Capture.StopAsync()), () => _shell.Capture.IsCapturing);
+        restart = ToolButton("重新开始", "pulse", () => _ = RunSafeAsync(() => _shell.Capture.RestartAsync()), () => true);
+        clear = ToolButton("清空", "x", () => _shell.Capture.ClearPackets(), () => _shell.Capture.Packets.Count > 0);
+        row.Children.Add(start);
+        row.Children.Add(stop);
+        row.Children.Add(restart);
+        row.Children.Add(clear);
+        row.Children.Add(ToolSeparator());
+        row.Children.Add(ToolButton("配置", "gear", () => _shell.Navigate(ShellPage.Config), () => true));
+        row.Children.Add(ToolButton("断点", "sliders", () => _shell.Navigate(ShellPage.Config), () => false));
+
+        countText = Ui.Text(string.Empty, 11, palette.Muted);
+        countText.HorizontalAlignment = HorizontalAlignment.Right;
+        countText.Margin = new Thickness(0, 0, 12, 0);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        Grid.SetColumn(row, 0);
+        Grid.SetColumn(countText, 1);
+        grid.Children.Add(row);
+        grid.Children.Add(countText);
+        return new Border
+        {
+            Height = 40,
+            Background = palette.Surface,
+            BorderBrush = palette.Divider,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = grid,
+        };
+    }
+
+    private Border BuildWebToolbar(out TextBlock countText)
+    {
+        var palette = Ui.P;
+        var row = Ui.HStack(4);
+        row.Margin = new Thickness(9, 0, 9, 0);
+        row.Children.Add(ToolButton("会话管理", "clock", () => _shell.Navigate(ShellPage.Sessions), () => true));
+        row.Children.Add(ToolButton("刷新会话", "pulse", () => _ = RunSafeAsync(() => _shell.Library.RefreshAsync()), () => true));
+        row.Children.Add(ToolButton("导出", "share", () => _ = RunSafeAsync(() => _shell.Library.ExportAsync()), () => _shell.Library.SelectedSession is not null));
+        countText = Ui.Text(string.Empty, 11, palette.Muted);
+        countText.HorizontalAlignment = HorizontalAlignment.Right;
+        countText.Margin = new Thickness(0, 0, 12, 0);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        Grid.SetColumn(row, 0);
+        Grid.SetColumn(countText, 1);
+        grid.Children.Add(row);
+        grid.Children.Add(countText);
+        return new Border
+        {
+            Height = 40,
+            Background = palette.Surface,
+            BorderBrush = palette.Divider,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = grid,
+        };
+    }
+
+    private static Border BuildStatusBar(
+        out Border dot,
+        out TextBlock capture,
+        out TextBlock counts,
+        out TextBlock blocked,
+        out TextBlock modified)
+    {
+        var palette = Ui.P;
+        dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = palette.TagSlateFg };
+        capture = Ui.Text("已停止", 11, palette.Muted);
+        var statusText = Ui.Text(string.Empty, 11, palette.Muted, ellipsis: true);
+        statusText.Bind(TextBlock.TextProperty, new Binding(nameof(ShellViewModel.StatusText)));
+        counts = Ui.Text("0 已捕获", 11, palette.Muted);
+        blocked = Ui.Text("拦截 0", 11, palette.Muted);
+        modified = Ui.Text("修改 0", 11, palette.Muted);
+        var right = Ui.Text("NetLens 桌面 · 本地处理", 10.5, palette.Muted);
+
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto,Auto,Auto"),
+            ColumnSpacing = 10,
+            Margin = new Thickness(10, 0, 10, 0),
+        };
+        var children = new Control[] { dot, capture, statusText, counts, blocked, modified, right };
+        for (var i = 0; i < children.Length; i++)
+        {
+            Grid.SetColumn(children[i], i);
+            grid.Children.Add(children[i]);
+        }
+
+        return new Border
+        {
+            Height = 28,
+            Background = palette.SurfaceAlt,
+            BorderBrush = palette.Border,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Child = grid,
+        };
+    }
+
+    private static Border ToolButton(string label, string icon, Action onClick, Func<bool> isEnabled, bool primary = false)
+    {
+        var palette = Ui.P;
+        var content = Ui.HStack(5);
+        content.Children.Add(Ui.Icon(icon, 12, primary ? palette.AccentFg : palette.Text));
+        content.Children.Add(Ui.Text(label, 11.5, primary ? palette.AccentFg : palette.Text, primary ? FontWeight.SemiBold : FontWeight.Normal));
+        var button = new Border
+        {
+            Child = content,
+            Background = primary ? palette.Accent : palette.Transparent,
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(9, 5, 9, 5),
+            Cursor = new Cursor(StandardCursorType.Hand),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        button.PointerEntered += (_, _) =>
+        {
+            if (isEnabled())
+            {
+                button.Background = primary ? palette.Accent : palette.Hover;
+            }
+        };
+        button.PointerExited += (_, _) => button.Background = primary ? palette.Accent : palette.Transparent;
+        button.PointerPressed += (_, e) =>
+        {
+            if (isEnabled() && e.GetCurrentPoint(button).Properties.IsLeftButtonPressed)
+            {
+                onClick();
+                e.Handled = true;
+            }
+        };
+        return button;
+    }
+
+    private static Border ToolSeparator() => new()
+    {
+        Width = 1,
+        Height = 16,
+        Background = Ui.P.Divider,
+        Margin = new Thickness(4, 0, 4, 0),
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    private static Border SmallAction(string label, Action onClick)
+    {
+        var palette = Ui.P;
+        return Ui.Clickable(
+            Ui.Text(label, 10.5, palette.Text),
+            onClick,
+            bg: palette.Surface,
+            border: palette.Border,
+            radius: 4,
+            padding: new Thickness(7, 3, 7, 3));
+    }
+
+    private static Border MakeChip(Control content, bool selected, Action onClick, bool dashed = false)
+    {
+        var palette = Ui.P;
+        var chip = new Border
+        {
+            Height = 26,
+            Padding = new Thickness(9, 0, 9, 0),
+            CornerRadius = new CornerRadius(999),
+            Background = selected ? palette.AccentSoft : (dashed ? palette.Transparent : palette.Surface),
+            BorderBrush = selected ? palette.Transparent : palette.Border,
+            BorderThickness = new Thickness(1),
+            Cursor = new Cursor(StandardCursorType.Hand),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = content,
+        };
+        chip.PointerEntered += (_, _) =>
+        {
+            if (!selected)
+            {
+                chip.Background = palette.Hover;
+            }
+        };
+        chip.PointerExited += (_, _) => chip.Background = selected ? palette.AccentSoft : (dashed ? palette.Transparent : palette.Surface);
+        chip.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed)
+            {
+                onClick();
+                e.Handled = true;
+            }
+        };
+        return chip;
+    }
+
+    private void ApplyPage()
+    {
+        var page = _shell.Page;
+        if (!_shell.Capture.IsCapturing)
+        {
+            if (page == ShellPage.App)
+            {
+                _shell.Capture.SelectedMode = "应用";
+            }
+            else if (page == ShellPage.Nic)
+            {
+                _shell.Capture.SelectedMode = "网卡";
+            }
+        }
+
+        foreach (var (key, control) in _pageRoots)
+        {
+            control.IsVisible = key == page;
+        }
+
+        var channel = _shell.IsChannelPage;
+        _sessBar.IsVisible = channel;
+        _targetHost.IsVisible = channel;
+        _toolHost.IsVisible = channel;
+        _menuBar.IsVisible = channel;
+        _filterHost.IsVisible = channel;
+        if (channel)
+        {
+            _filterHost.Content = page switch
+            {
+                ShellPage.Nic => _nicPage.FilterRoot,
+                ShellPage.App => _appPage.FilterRoot,
+                _ => _webPage.FilterRoot,
+            };
+            _captureToolbar.IsVisible = page is ShellPage.Nic or ShellPage.App;
+            _webToolbar.IsVisible = page == ShellPage.Web;
+            UpdateMenuBar();
+            UpdateTargetBar();
+            UpdateToolbar();
+        }
+
+        ApplyNav();
+        UpdateChrome();
+        UpdateStatusBar();
+    }
+
+    private void ApplyNav()
+    {
+        var palette = Ui.P;
+        foreach (var (page, entry) in _nav)
+        {
+            var on = page == _shell.Page;
+            entry.Root.Background = on ? palette.Selected : palette.Transparent;
+            entry.Label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
+            entry.Indicator.IsVisible = on;
+        }
+    }
+
+    private void UpdateTargetBar()
+    {
+        var page = _shell.Page;
+        _nicBar.IsVisible = page == ShellPage.Nic;
+        _appBar.IsVisible = page == ShellPage.App;
+        _webBar.IsVisible = page == ShellPage.Web;
+        switch (page)
+        {
+            case ShellPage.Nic:
+                _nicBar.Child = BuildNicBar();
+                break;
+            case ShellPage.App:
+                _appBar.Child = BuildAppBar();
+                break;
+            case ShellPage.Web:
+                _webBar.Child = BuildWebBar();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private Grid BuildNicBar()
+    {
+        var palette = Ui.P;
+        var chips = Ui.HStack(6);
+        foreach (var iface in _shell.Capture.Interfaces)
+        {
+            var on = _shell.Capture.SelectedInterface?.Id == iface.Id;
+            var content = Ui.HStack(5);
+            content.Children.Add(Ui.Icon(iface.IsUp ? "pulse" : "stop", 11, on ? palette.AccentText : palette.Muted));
+            content.Children.Add(Ui.Text(iface.Name, 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
+            var captured = iface;
+            chips.Children.Add(MakeChip(content, on, () => _shell.Capture.SelectedInterface = captured));
+        }
+
+        if (_shell.Capture.Interfaces.Count == 0)
+        {
+            chips.Children.Add(Ui.Text("未发现可抓包接口", 11, palette.Muted));
+        }
+
+        var selected = _shell.Capture.SelectedInterface;
+        var addressText = selected is null
+            ? "—"
+            : (selected.Addresses.Count == 0 ? selected.Id : string.Join(" · ", selected.Addresses.Take(2)));
+        var bpf = Ui.Input(text: _shell.Capture.BpfFilter, watermark: "BPF 过滤（如 tcp port 80）", mono: true, height: 24);
+        bpf.Width = 180;
+        bpf.Bind(TextBox.TextProperty, new Binding(nameof(CaptureViewModel.BpfFilter)) { Source = _shell.Capture, Mode = BindingMode.TwoWay });
+        var driverOk = !_shell.Capture.DriverText.StartsWith("抓包驱动不可用", StringComparison.Ordinal);
+        var driverTag = Ui.Tag(driverOk ? "驱动可用" : "驱动不可用", driverOk ? palette.OkBg : palette.BadBg, driverOk ? palette.OkFg : palette.BadFg, 9.5, 17, 3);
+
+        var right = Ui.HStack(8);
+        right.Children.Add(Ui.Text(addressText, 11, palette.Muted, mono: true, ellipsis: true));
+        right.Children.Add(bpf);
+        right.Children.Add(driverTag);
+
+        var label = Ui.Text("网卡", 11.5, palette.Muted);
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnSpacing = 8,
+            Margin = new Thickness(12, 0, 12, 0),
+        };
+        var chipScroll = new ScrollViewer
+        {
+            Content = chips,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(label, 0);
+        Grid.SetColumn(chipScroll, 1);
+        Grid.SetColumn(right, 2);
+        grid.Children.Add(label);
+        grid.Children.Add(chipScroll);
+        grid.Children.Add(right);
+        return grid;
+    }
+
+    private Grid BuildAppBar()
+    {
+        var palette = Ui.P;
+        var chips = Ui.HStack(6);
+        foreach (var app in _shell.Capture.RunningApps)
+        {
+            var on = _shell.Capture.SelectedApp?.Pid == app.Pid;
+            var content = Ui.HStack(5);
+            content.Children.Add(Ui.Text(app.Name, 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
+            if (on)
+            {
+                content.Children.Add(Ui.Icon("x", 9, palette.AccentText));
+            }
+
+            var captured = app;
+            chips.Children.Add(MakeChip(content, on, () => _shell.Capture.SelectedApp = on ? null : captured));
+        }
+
+        if (_shell.Capture.RunningApps.Count == 0)
+        {
+            chips.Children.Add(Ui.Text("未发现运行中应用（可在「配置中心」刷新环境）", 11, palette.Muted));
+        }
+
+        var selected = _shell.Capture.SelectedApp;
+        var stat = selected is null
+            ? "未选择目标应用：点击应用后启动抓包"
+            : $"已选 {selected.Name}（PID {selected.Pid.ToString(CultureInfo.InvariantCulture)}）· 归属 推断（按目标应用）";
+        var right = Ui.HStack(8);
+        right.Children.Add(Ui.Text($"运行中应用 {_shell.Capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个", 11, palette.Muted));
+        right.Children.Add(Ui.Text(stat, 11, palette.Muted, ellipsis: true));
+        return BuildTargetRow("目标应用", chips, right);
+    }
+
+    private Grid BuildWebBar()
+    {
+        var palette = Ui.P;
+        var chips = Ui.HStack(6);
+        foreach (var session in _shell.Library.SessionItems)
+        {
+            var on = _shell.Library.SelectedSession?.Id == session.Id;
+            var content = Ui.HStack(5);
+            content.Children.Add(Ui.Text($"#{session.Id.ToString(CultureInfo.InvariantCulture)} {session.Name}", 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
+            var captured = session;
+            chips.Children.Add(MakeChip(content, on, () => _ = RunSafeAsync(() => _shell.Library.OpenSessionAsync(captured.Id))));
+        }
+
+        if (_shell.Library.SessionItems.Count == 0)
+        {
+            chips.Children.Add(Ui.Text("还没有会话：请到「会话管理」导入抓包文件", 11, palette.Muted));
+        }
+
+        var right = Ui.HStack(8);
+        right.Children.Add(Ui.Text($"会话 {_shell.Library.SessionItems.Count.ToString(CultureInfo.InvariantCulture)} 个", 11, palette.Muted));
+        return BuildTargetRow("数据源", chips, right);
+    }
+
+    private static Grid BuildTargetRow(string labelText, StackPanel chips, StackPanel right)
+    {
+        var label = Ui.Text(labelText, 11.5, Ui.P.Muted);
+        var chipScroll = new ScrollViewer
+        {
+            Content = chips,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnSpacing = 8,
+            Margin = new Thickness(12, 0, 12, 0),
+        };
+        Grid.SetColumn(label, 0);
+        Grid.SetColumn(chipScroll, 1);
+        Grid.SetColumn(right, 2);
+        grid.Children.Add(label);
+        grid.Children.Add(chipScroll);
+        grid.Children.Add(right);
+        return grid;
+    }
+
+    private void UpdateMenuBar()
+    {
+        var palette = Ui.P;
+        var page = _shell.Page;
+        var caption = page switch
+        {
+            ShellPage.Nic => "网卡工具 · 参考 Wireshark / easytshark",
+            ShellPage.App => "应用工具 · 参考 FatbeansCreater",
+            _ => "Web 工具 · 参考 Reqable + Fatbeans",
+        };
+        var left = Ui.HStack(4);
+        left.Children.Add(Ui.Text(caption, 10, palette.Muted));
+        left.Children.Add(ToolSeparator());
+        left.Children.Add(MenuLink("会话管理", () => _shell.Navigate(ShellPage.Sessions)));
+        left.Children.Add(MenuLink("协议工具箱", () => _shell.Navigate(ShellPage.Toolbox)));
+        left.Children.Add(MenuLink("配置中心", () => _shell.Navigate(ShellPage.Config)));
+
+        var right = Ui.HStack(4);
+        if (page is ShellPage.Nic or ShellPage.App)
+        {
+            right.Children.Add(Ui.Text("捕获数量：", 10.5, palette.Muted));
+            foreach (var option in new[] { ("不限", string.Empty), ("500", "500"), ("1000", "1000"), ("10000", "10000") })
+            {
+                var on = string.Equals(_shell.Capture.MaxPacketsText, option.Item2, StringComparison.Ordinal);
+                var label = Ui.Text(option.Item1, 10.5, on ? palette.AccentText : palette.Muted, on ? FontWeight.SemiBold : FontWeight.Normal);
+                right.Children.Add(Ui.Clickable(
+                    label,
+                    () =>
+                    {
+                        _shell.Capture.MaxPacketsText = option.Item2;
+                        UpdateMenuBar();
+                    },
+                    bg: on ? palette.AccentSoft : palette.Transparent,
+                    radius: 999,
+                    padding: new Thickness(7, 2, 7, 2)));
+            }
+        }
+        else
+        {
+            right.Children.Add(Ui.Text("Web 事务来自导入会话（pcap / pcapng / har）", 10.5, palette.Muted));
+        }
+
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Margin = new Thickness(9, 0, 9, 0),
+        };
+        Grid.SetColumn(left, 0);
+        Grid.SetColumn(right, 1);
+        grid.Children.Add(left);
+        grid.Children.Add(right);
+        _menuBar.Child = grid;
+    }
+
+    private static Border MenuLink(string text, Action onClick)
+    {
+        var palette = Ui.P;
+        return Ui.Clickable(
+            Ui.Text(text, 10.5, palette.Text),
+            onClick,
+            radius: 4,
+            padding: new Thickness(7, 3, 7, 3));
+    }
+
+    private void UpdateToolbar()
+    {
+        var palette = Ui.P;
+        var capturing = _shell.Capture.IsCapturing;
+        SetEnabled(_startBtn, !capturing);
+        SetEnabled(_stopBtn, capturing);
+        SetEnabled(_restartBtn, true);
+        SetEnabled(_clearBtn, _shell.Capture.Packets.Count > 0);
+        var page = _shell.Page;
+        var total = page == ShellPage.Web ? _shell.Library.PacketRows.Count : _shell.Capture.Packets.Count;
+        var displayed = page switch
+        {
+            ShellPage.Nic => _nicPage.DisplayedCount,
+            ShellPage.App => _appPage.DisplayedCount,
+            _ => _webPage.DisplayedCount,
+        };
+        _captureCountText.Text = $"已捕获 {total.ToString(CultureInfo.InvariantCulture)} · 已显示 {displayed.ToString(CultureInfo.InvariantCulture)}";
+        _webCountText.Text = $"已捕获 {total.ToString(CultureInfo.InvariantCulture)} · 已显示 {displayed.ToString(CultureInfo.InvariantCulture)}";
+    }
+
+    private static void SetEnabled(Border button, bool enabled)
+    {
+        button.Opacity = enabled ? 1 : 0.45;
+        button.Cursor = enabled ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
+    }
+
+    private void UpdateChrome()
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        _updating = true;
+        try
+        {
+            var palette = Ui.P;
+            var page = _shell.Page;
+            var capturing = _shell.Capture.IsCapturing;
+            var channel = page switch
+            {
+                ShellPage.App => "应用通道",
+                ShellPage.Web => "Web 通道",
+                _ => "网卡通道",
+            };
+
+            // 会话条
+            _sessTags.Children.Clear();
+            if (page == ShellPage.Web)
+            {
+                var session = _shell.Library.SelectedSession;
+                _sessDot.Background = session is null ? palette.TagSlateFg : palette.OkFg;
+                _sessName.Text = session?.Name ?? "未选择会话";
+                _sessTags.Children.Add(Ui.Tag("Web 通道", palette.TagSlateBg, palette.TagSlateFg, 9.5, 18, 3));
+                _sessTags.Children.Add(Ui.Tag(session is null ? "未选择" : "只读", session is null ? palette.UnkBg : palette.InfBg, session is null ? palette.UnkFg : palette.InfFg, 9.5, 18, 3));
+                _sessInfo.Text = session is null
+                    ? "在「会话管理」导入并选择会话后查看 Web 事务"
+                    : $"开始 {session.StartedAt.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)} · {session.PacketCount.ToString(CultureInfo.InvariantCulture)} 包 · {session.ByteCount.ToString(CultureInfo.InvariantCulture)} 字节";
+            }
+            else
+            {
+                _sessDot.Background = capturing ? palette.OkFg : palette.TagSlateFg;
+                _sessName.Text = _shell.Capture.SessionId is { } id ? $"抓包会话 #{id.ToString(CultureInfo.InvariantCulture)}" : "未开始会话";
+                _sessTags.Children.Add(Ui.Tag(channel, palette.TagSlateBg, palette.TagSlateFg, 9.5, 18, 3));
+                _sessTags.Children.Add(Ui.Tag(capturing ? "抓包中" : "已停止", capturing ? palette.OkBg : palette.UnkBg, capturing ? palette.OkFg : palette.UnkFg, 9.5, 18, 3));
+                _sessInfo.Text = $"已采集 {_shell.Capture.SeenCount.ToString(CultureInfo.InvariantCulture)} 包 · 表内 {_shell.Capture.Packets.Count.ToString(CultureInfo.InvariantCulture)} 行 · {(capturing ? "采集中" : "已停止")}";
+            }
+
+            // 侧栏页脚与徽标
+            _navFootDot.Background = capturing ? palette.OkFg : palette.TagSlateFg;
+            var sessionShort = page == ShellPage.Web
+                ? (_shell.Library.SelectedSession?.Name ?? "未选择会话")
+                : (_shell.Capture.SessionId is { } sid ? $"会话 #{sid.ToString(CultureInfo.InvariantCulture)}" : "未开始会话");
+            _navFootText.Text = $"{(capturing ? "抓包中" : "已停止")} · {channel} · {sessionShort}";
+            if (_nav.TryGetValue(ShellPage.Sessions, out var sessionsNav) && sessionsNav.Badge is not null)
+            {
+                sessionsNav.Badge.Text = _shell.Library.SessionItems.Count.ToString(CultureInfo.InvariantCulture);
+            }
+
+            // 状态栏
+            _statusDot.Background = capturing ? palette.OkFg : palette.TagSlateFg;
+            _statusCapture.Text = $"{(capturing ? "抓包中" : "已停止")} · {channel}";
+            var packets = page == ShellPage.Web ? _shell.Library.PacketRows : _shell.Capture.Packets;
+            var blocked = 0;
+            var modified = 0;
+            foreach (var packet in packets)
+            {
+                if (packet.Verdict == PacketVerdict.Blocked)
+                {
+                    blocked++;
+                }
+                else if (packet.Verdict == PacketVerdict.Modified)
+                {
+                    modified++;
+                }
+            }
+
+            _statusCounts.Text = $"{packets.Count.ToString(CultureInfo.InvariantCulture)} 已捕获";
+            _statusBlocked.Text = $"拦截 {blocked.ToString(CultureInfo.InvariantCulture)}";
+            _statusModified.Text = $"修改 {modified.ToString(CultureInfo.InvariantCulture)}";
+
+            if (_shell.IsChannelPage)
+            {
+                UpdateToolbar();
+            }
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    private void UpdateStatusBar() => UpdateChrome();
+
+    private async Task ExportCurrentAsync()
+    {
+        if (_shell.Page is ShellPage.Nic or ShellPage.App && _shell.Capture.SessionId is { } id)
+        {
+            if (_shell.Library.CurrentSessionId != id)
+            {
+                await _shell.Library.RefreshAsync().ConfigureAwait(true);
+                await _shell.Library.OpenSessionAsync(id).ConfigureAwait(true);
+            }
+        }
+
+        if (_shell.Library.CurrentSessionId is null)
+        {
+            _shell.Navigate(ShellPage.Sessions);
+            return;
+        }
+
+        await _shell.Library.ExportAsync().ConfigureAwait(true);
+    }
+
+    /// <summary>窗口级异常兜底：写回当前页的状态文本，不弹未处理异常。</summary>
     internal async Task RunSafeAsync(Func<Task> action)
     {
         try
@@ -77,24 +1016,92 @@ public sealed class MainWindow : Window
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            switch (_shell.SelectedTabIndex)
+            switch (_shell.Page)
             {
-                case 0:
+                case ShellPage.Nic or ShellPage.App or ShellPage.Config:
                     _shell.Capture.ReportUnexpected(ex);
                     break;
-                case 2:
+                case ShellPage.Toolbox:
                     _shell.Toolbox.ReportUnexpected(ex);
                     break;
-                default:
+                case ShellPage.Web or ShellPage.Diag or ShellPage.Sessions:
                     _shell.Library.ReportUnexpected(ex);
+                    break;
+                default:
                     break;
             }
         }
     }
 
-    /// <summary>复制文本到剪贴板（工具箱输出用）。</summary>
+    /// <summary>复制文本到剪贴板（工具箱与详情坞用）。</summary>
     internal async Task CopyAsync(string text) =>
         await (GetTopLevel(this)?.Clipboard?.SetTextAsync(text) ?? Task.CompletedTask).ConfigureAwait(true);
+
+    private void OnShellChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ShellViewModel.Page))
+        {
+            ApplyPage();
+        }
+    }
+
+    private void OnCaptureChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(CaptureViewModel.IsCapturing) or nameof(CaptureViewModel.SessionId) or nameof(CaptureViewModel.StatisticsText))
+        {
+            UpdateChrome();
+            return;
+        }
+
+        if (e.PropertyName is nameof(CaptureViewModel.SelectedInterface) or nameof(CaptureViewModel.SelectedApp) or nameof(CaptureViewModel.SelectedMode) or nameof(CaptureViewModel.DriverText))
+        {
+            if (_shell.IsChannelPage)
+            {
+                UpdateTargetBar();
+            }
+
+            UpdateChrome();
+        }
+    }
+
+    private void OnLibraryChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainViewModel.SelectedSession) or nameof(MainViewModel.CurrentSessionId) or nameof(MainViewModel.StatusText))
+        {
+            if (_shell.IsChannelPage)
+            {
+                UpdateTargetBar();
+            }
+
+            UpdateChrome();
+        }
+    }
+
+    private void OnSessionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_shell.IsChannelPage)
+        {
+            UpdateTargetBar();
+        }
+
+        UpdateChrome();
+    }
+
+    private void OnInterfacesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_shell.Page == ShellPage.Nic)
+        {
+            UpdateTargetBar();
+        }
+    }
+
+    private void OnAppsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_shell.Page == ShellPage.App)
+        {
+            UpdateTargetBar();
+        }
+    }
 
     private async Task RunPollAsync()
     {
@@ -103,4 +1110,6 @@ public sealed class MainWindow : Window
             await RunSafeAsync(() => _shell.Capture.PollAsync());
         }
     }
+
+    private sealed record NavEntry(Border Root, Border Indicator, TextBlock Label, TextBlock? Badge);
 }

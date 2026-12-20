@@ -81,6 +81,47 @@ public sealed class CaptureViewModelTests
         }
     }
 
+    [Fact]
+    public async Task Capture_ClearPackets_ResetsDisplayWithoutTouchingSessionState()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var temp = CreateTempDirectory();
+        try
+        {
+            using var graph = AppComposition.Build(Path.Combine(temp, "netlens.db"));
+            var vm = graph.Get<CaptureViewModel>();
+            await vm.LoadAsync(ct);
+
+            var packet = new PacketRowDto(
+                1,
+                1,
+                DateTimeOffset.UnixEpoch,
+                NetLens.Kernel.Models.ProtocolId.Ethernet,
+                NetLens.Kernel.Models.ProtocolId.Http1,
+                "tcp 10.0.2.15:12345 -> 10.0.2.2:80",
+                100,
+                100,
+                NetLens.Kernel.Models.PacketDirection.Outbound,
+                NetLens.Kernel.Models.PacketVerdict.Pass,
+                0);
+            vm.Packets.Add(packet);
+            vm.SelectedPacket = packet;
+            Assert.Contains("表内 1 行", vm.StatisticsText, StringComparison.Ordinal);
+
+            vm.ClearPackets();
+
+            Assert.Empty(vm.Packets);
+            Assert.Null(vm.SelectedPacket);
+            Assert.Contains("已清空", vm.StatusText, StringComparison.Ordinal);
+            Assert.Contains("表内 0 行", vm.StatisticsText, StringComparison.Ordinal);
+            Assert.False(vm.IsCapturing);
+        }
+        finally
+        {
+            DeleteTempDirectory(temp);
+        }
+    }
+
     private static string CreateTempDirectory()
     {
         var path = Path.Combine(Path.GetTempPath(), $"netlens-ui-test-{Guid.NewGuid():N}");

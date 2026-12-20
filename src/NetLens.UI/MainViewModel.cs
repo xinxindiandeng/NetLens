@@ -31,6 +31,7 @@ public sealed class MainViewModel : ObservableObject
     private string _statusText = "就绪";
     private long? _currentSessionId;
     private long? _currentPacketId;
+    private SessionDto? _selectedSession;
 
     /// <summary>构造主视图模型（依赖由组合根注入）。</summary>
     public MainViewModel(
@@ -58,8 +59,14 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>会话列表（文本行，Id 为会话 ID）。</summary>
     public ObservableCollection<RowItem> Sessions { get; } = [];
 
+    /// <summary>会话列表（结构化 DTO，供工作台会话选择与会话表使用）。</summary>
+    public ObservableCollection<SessionDto> SessionItems { get; } = [];
+
     /// <summary>当前会话包列表（文本行，Id 为包 ID）。</summary>
     public ObservableCollection<RowItem> Packets { get; } = [];
+
+    /// <summary>当前会话包列表（结构化 DTO，供 Web / 归属诊断工作台做纯函数分析）。</summary>
+    public ObservableCollection<PacketRowDto> PacketRows { get; } = [];
 
     /// <summary>搜索结果列表（文本行，Id 为包 ID）。</summary>
     public ObservableCollection<RowItem> SearchHits { get; } = [];
@@ -120,7 +127,29 @@ public sealed class MainViewModel : ObservableObject
     public long? CurrentSessionId
     {
         get => _currentSessionId;
-        private set => SetProperty(ref _currentSessionId, value);
+        private set
+        {
+            if (SetProperty(ref _currentSessionId, value))
+            {
+                OnPropertyChanged(nameof(SelectedSession));
+            }
+        }
+    }
+
+    /// <summary>当前选中的会话（DTO；未选中或列表已刷新掉时为 <c>null</c>）。</summary>
+    public SessionDto? SelectedSession
+    {
+        get
+        {
+            if (CurrentSessionId is not { } id)
+            {
+                return null;
+            }
+
+            return _selectedSession is { } cached && cached.Id == id
+                ? cached
+                : SessionItems.FirstOrDefault(item => item.Id == id);
+        }
     }
 
     /// <summary>当前选中的包 ID（无选中为 <c>null</c>）。</summary>
@@ -144,18 +173,24 @@ public sealed class MainViewModel : ObservableObject
 
             var sessions = result.Value ?? [];
             Sessions.Clear();
+            SessionItems.Clear();
             foreach (var session in sessions)
             {
                 Sessions.Add(new RowItem(session.Id, FormatSession(session)));
+                SessionItems.Add(session);
             }
 
+            _selectedSession = CurrentSessionId is { } selectedId ? sessions.FirstOrDefault(item => item.Id == selectedId) : null;
             if (CurrentSessionId is { } current && Sessions.All(item => item.Id != current))
             {
                 CurrentSessionId = null;
                 Packets.Clear();
+                PacketRows.Clear();
                 SearchHits.Clear();
                 DetailText = "选择左侧会话并点击包列表中的一行查看协议树。";
             }
+
+            OnPropertyChanged(nameof(SelectedSession));
 
             StatusText = $"共 {Sessions.Count} 个会话";
         }
@@ -169,6 +204,8 @@ public sealed class MainViewModel : ObservableObject
     public async Task OpenSessionAsync(long sessionId, CancellationToken ct = default)
     {
         CurrentSessionId = sessionId;
+        _selectedSession = SessionItems.FirstOrDefault(item => item.Id == sessionId);
+        OnPropertyChanged(nameof(SelectedSession));
         CurrentPacketId = null;
         SearchHits.Clear();
         await LoadPacketsAsync(sessionId, FilterExpression, ct).ConfigureAwait(true);
@@ -339,9 +376,11 @@ public sealed class MainViewModel : ObservableObject
 
             var page = result.Value;
             Packets.Clear();
+            PacketRows.Clear();
             foreach (var row in page.Items)
             {
                 Packets.Add(new RowItem(row.Id, FormatPacket(row)));
+                PacketRows.Add(row);
             }
 
             DetailText = "选择包列表中的一行查看协议树。";

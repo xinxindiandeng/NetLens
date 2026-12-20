@@ -12,10 +12,10 @@ NetLens 是一个面向 Windows 的抓包与流量分析工具，提供**命令�
 |---|---|
 | 实时抓包 | 网卡列表与选择、BPF 过滤、包数上限/时长上限、实时包表与增量刷新、按应用（PID/进程名/路径）定向抓包 |
 | 归属判定 | 用户态连接表 + 进程快照归属，连接表缺失时用 ETW（NT Kernel Logger TcpIp）兜底，短连接尾部包走归属历史缓存 |
-| 解析 | 内置 Ethernet / VLAN / IPv4 / IPv6 / TCP / UDP / TLS / HTTP1·2·3 / QUIC / DNS / WebSocket / gRPC 等解析器；未知载荷可经本机 `tshark` 兜底（可选、懒加载） |
+| 解析 | 内置 Ethernet / VLAN / Linux SLL / Null Loopback / IPv4 / IPv6 / TCP / UDP / ICMP / ARP / DNS / HTTP/1.1 解析器；未知载荷可经本机 `tshark` 兜底（可选、懒加载）；TLS / HTTP/2 / HTTP/3 / QUIC / WebSocket / gRPC 等解析器为规划项 |
 | 存储与查询 | SQLite（WAL）会话库、FTS5 全文检索、过滤表达式、流/HTTP 事务视图、协议树详情 |
 | 导入导出 | 导入 `pcap` / `pcapng` / `har`（HAR 会重放为可解析流量）；导出 `pcapng` / `har` / `json` / `csv` |
-| 桌面 UI | 三个页签：实时抓包、会话与包、工具箱；滚动增量拉取，抓包线程不碰 UI |
+| 桌面 UI | 三通道四视图工作台（抓包工作台·网卡 / 应用抓包 / Web 抓包）、归属诊断、会话管理、协议工具箱、配置中心与微信占位页（手写 MVVM，Avalonia + TKCode.Arc 主题）；滚动增量拉取，抓包线程不碰 UI |
 | 协议工具箱 | 37 项工具中 10 项已实现（Hex/文本、Base64、URL、JSON 格式化、TCP/UDP 校验和、端口服务、TLS 套件/QUIC 版本、DNS 名编码、IPv4 头解析、ARP 解析），其余在界面标注「规划中」且不可执行 |
 
 ## 环境要求
@@ -80,7 +80,7 @@ src/
   NetLens.Application/          用例与 DTO（唯一对外能力面）
   NetLens.Cli/                  命令行宿主
   NetLens.UI/                   桌面宿主（Avalonia 12.1.6 + TKCode.Arc 1.1.0）
-tests/                          11 个测试工程（单元 + 端到端 + 架构守护）
+tests/                          10 个测试工程（单元 + 端到端 + 架构守护）
 docs/                           架构、UI、依赖选型、事件码等设计文档
 docs/adr/                       架构决策记录
 ```
