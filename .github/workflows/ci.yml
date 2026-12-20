@@ -29,4 +29,5 @@ jobs:
         run: dotnet build NetLens.sln -c Release --no-restore
 
       - name: 测试
-        run: dotnet test NetLens.sln -c Release --no-build --logger "console;verbosity=normal"
+        # global.json 指定 Microsoft.Testing.Platform，不支持 VSTest 的 --logger 参数
+        run: dotnet test NetLens.sln -c Release --no-build
