@@ -5,10 +5,10 @@
     <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <!-- 桌面宿主（ADR-0001）：仅 NetLens.UI 引用，版本按本机 NuGet 可用稳定版锁定。 -->
-    <PackageVersion Include="Avalonia" Version="12.1.6" />
-    <PackageVersion Include="Avalonia.Desktop" Version="12.1.6" />
-    <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <PackageVersion Include="Avalonia" Version="12.2.2" />
+    <PackageVersion Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.2.2" />
     <!-- Arc UI 控件库（ADR-0002）：仅 NetLens.UI 引用，按本机 NuGet 缓存可用版本锁定；要求 Avalonia ≥ 12.1.5。 -->
-    <PackageVersion Include="TKCode.Arc" Version="1.1.0" />
+    <PackageVersion Include="TKCode.Arc" Version="1.3.4" />
   </ItemGroup>
 </Project>
