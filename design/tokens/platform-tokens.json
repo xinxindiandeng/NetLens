@@ -1,0 +1,536 @@
+{
+  "version": "2.9",
+  "description": "NetLens 跨平台设计令牌与平台形态唯一来源（§23.6）。原型 docs/ui-prototype/netlens-ui-platforms.html 中的 CSS 变量仅为本文件的展示副本；正式 UI 由生成器产出 Avalonia ResourceDictionary、SwiftUI Color/Font、ArkTS $r() 资源；v2.9 增补协议分区色令牌 region*（§24.2，亮/暗各一套，六端共用并写入各平台 tokens.light/dark）。",
+  "source": "docs/架构设计-v2-内核模块服务应用UI.md §23.6",
+  "prototype": "docs/ui-prototype/netlens-ui-platforms.html",
+  "regionSemantic": {
+    "light": {
+      "regionLink": "#FBE3E3",
+      "regionNetwork": "#E1EEFF",
+      "regionTransport": "#E2F5E9",
+      "regionTls": "#FFEFD6",
+      "regionApp": "#EFE8FD",
+      "regionPadding": "#ECEDEF"
+    },
+    "dark": {
+      "regionLink": "#3A2323",
+      "regionNetwork": "#1D2C44",
+      "regionTransport": "#183126",
+      "regionTls": "#382C18",
+      "regionApp": "#2A2240",
+      "regionPadding": "#26292E"
+    }
+  },
+  "statusSemantic": {
+    "light": {
+      "okBg": "#E3F4E8",
+      "okFg": "#1A7F37",
+      "hiBg": "#E7EEFF",
+      "hiFg": "#1D4ED8",
+      "infBg": "#FFF1D6",
+      "infFg": "#92400E",
+      "unkBg": "#ECEFF3",
+      "unkFg": "#5B6573",
+      "badBg": "#FDE8E6",
+      "badFg": "#B42318",
+      "lateBg": "#FFF4D6",
+      "lateFg": "#8A5A00"
+    },
+    "dark": {
+      "okBg": "#1C3326",
+      "okFg": "#5FD68A",
+      "hiBg": "#1B2A45",
+      "hiFg": "#8AB4FF",
+      "infBg": "#3A2E16",
+      "infFg": "#F2C15C",
+      "unkBg": "#2A2E35",
+      "unkFg": "#A9B3C0",
+      "badBg": "#3B1F1D",
+      "badFg": "#FF8A80",
+      "lateBg": "#3A2F16",
+      "lateFg": "#F5C95C"
+    }
+  },
+  "platforms": {
+    "windows": {
+      "name": "Windows",
+      "style": "Fluent",
+      "form": "桌面全功能（主战场）· Windows 10 22H2+ / 11（x64、Arm64）",
+      "desktop": true,
+      "typography": {
+        "ui": "\"Segoe UI Variable Text\",\"Segoe UI\",\"Microsoft YaHei UI\",\"Microsoft YaHei\",system-ui,sans-serif",
+        "label": "Segoe UI Variable",
+        "mono": "\"Cascadia Mono\",\"Consolas\",\"Microsoft YaHei\",monospace"
+      },
+      "radii": {
+        "card": "8px",
+        "control": "4px",
+        "pill": "6px",
+        "button": "4px",
+        "check": "4px"
+      },
+      "density": "Compact（行高 28–32）",
+      "minTarget": "32 dp（指针）",
+      "navigation": "左侧 NavigationView + 顶部命令栏",
+      "windowChrome": "右上角最小化/最大化/关闭（Mica 可选）",
+      "motion": "150–250 ms · 缓出",
+      "checkShape": "方",
+      "layout": {
+        "breakpoint": "Expanded（> 960 dp，超 960 用多列表格 + 右侧详情面板）",
+        "rowHeight": "30px"
+      },
+      "capture": "WinDivert NETWORK 层",
+      "pageNotes": {
+        "workspace": "侧栏 + 目标应用条 + 多列表格（7 列）+ 右侧详情面板 + 底部状态栏。行高 30 dp、指针目标 ≥ 32 dp，快捷键 Ctrl+K 搜索。",
+        "apps": "模态对话框（566 dp）：搜索 + 分组复选（方框）+ 实例说明 + 底部已选统计与主按钮；遮罩下仍可见工作台。",
+        "diag": "指标卡 6 项（3 列 × 2 行）+ 归属分布条 + 组件状态列表 + 迟到/未归属/缺口明细表。"
+      },
+      "tokens": {
+        "light": {
+          "bg": "#F3F3F3",
+          "surface": "#FFFFFF",
+          "surfaceAlt": "#F9F9F9",
+          "card": "#FFFFFF",
+          "text": "#1B1B1B",
+          "muted": "#5D5D5D",
+          "border": "#E0E0E0",
+          "divider": "#EDEDED",
+          "accent": "#0067C0",
+          "accentFg": "#FFFFFF",
+          "accentSoft": "#E6F1FB",
+          "accentText": "#005A9E",
+          "selected": "#CFE6F8",
+          "header": "#F3F3F3",
+          "regionLink": "#FBE3E3",
+          "regionNetwork": "#E1EEFF",
+          "regionTransport": "#E2F5E9",
+          "regionTls": "#FFEFD6",
+          "regionApp": "#EFE8FD",
+          "regionPadding": "#ECEDEF"
+        },
+        "dark": {
+          "bg": "#202020",
+          "surface": "#2B2B2B",
+          "surfaceAlt": "#272727",
+          "card": "#2D2D2D",
+          "text": "#FFFFFF",
+          "muted": "#C7C7C7",
+          "border": "#3D3D3D",
+          "divider": "#363636",
+          "accent": "#4CC2FF",
+          "accentFg": "#00263D",
+          "accentSoft": "#1F3342",
+          "accentText": "#7FD3FF",
+          "selected": "#263D4F",
+          "header": "#202020",
+          "regionLink": "#3A2323",
+          "regionNetwork": "#1D2C44",
+          "regionTransport": "#183126",
+          "regionTls": "#382C18",
+          "regionApp": "#2A2240",
+          "regionPadding": "#26292E"
+        }
+      }
+    },
+    "linux": {
+      "name": "Linux",
+      "style": "Adwaita",
+      "form": "桌面全功能 · Ubuntu 22.04+ / Debian 12+ / Fedora 38+（无 WinDivert 路径）",
+      "desktop": true,
+      "typography": {
+        "ui": "\"Cantarell\",\"Noto Sans CJK SC\",\"Noto Sans SC\",\"Microsoft YaHei\",sans-serif",
+        "label": "Cantarell / Noto Sans",
+        "mono": "\"Cascadia Mono\",\"DejaVu Sans Mono\",\"Consolas\",monospace"
+      },
+      "radii": {
+        "card": "10px",
+        "control": "6px",
+        "pill": "8px",
+        "button": "8px",
+        "check": "4px"
+      },
+      "density": "Standard（行高 32–36）",
+      "minTarget": "32 dp（指针）",
+      "navigation": "左侧 Sidebar + HeaderBar",
+      "windowChrome": "HeaderBar（客户端装饰 · 右侧圆形关闭）",
+      "motion": "200 ms · 标准曲线",
+      "checkShape": "方",
+      "layout": {
+        "breakpoint": "Expanded（> 960 dp，多列表格 + 右侧详情面板）",
+        "rowHeight": "34px"
+      },
+      "capture": "AF_PACKET · CAP_NET_RAW",
+      "pageNotes": {
+        "workspace": "HeaderBar + 左侧 Sidebar + 目标应用条 + 多列表格 + 详情面板 + 状态栏。行高 34 dp，分隔线 1 px，焦点环明显（键盘可达）。",
+        "apps": "模态对话框：搜索 + 分组复选（方框）+ 底部统计与主按钮；HeaderBar 保持系统风格。",
+        "diag": "指标卡 6 项 + 归属分布条 + 归属组件列表（AF_PACKET / proc / eBPF 可选）+ 异常明细。"
+      },
+      "tokens": {
+        "light": {
+          "bg": "#F6F5F4",
+          "surface": "#FFFFFF",
+          "surfaceAlt": "#EBEBEB",
+          "card": "#FFFFFF",
+          "text": "#2E3436",
+          "muted": "#6A737D",
+          "border": "#D8D6D3",
+          "divider": "#EBEBEB",
+          "accent": "#3584E4",
+          "accentFg": "#FFFFFF",
+          "accentSoft": "#E3EFFC",
+          "accentText": "#1B6AC9",
+          "selected": "#D3E5FA",
+          "header": "#EBEBEB",
+          "regionLink": "#FBE3E3",
+          "regionNetwork": "#E1EEFF",
+          "regionTransport": "#E2F5E9",
+          "regionTls": "#FFEFD6",
+          "regionApp": "#EFE8FD",
+          "regionPadding": "#ECEDEF"
+        },
+        "dark": {
+          "bg": "#242424",
+          "surface": "#303030",
+          "surfaceAlt": "#2A2A2A",
+          "card": "#2F2F2F",
+          "text": "#FFFFFF",
+          "muted": "#B5B5B5",
+          "border": "#474747",
+          "divider": "#3D3D3D",
+          "accent": "#3584E4",
+          "accentFg": "#FFFFFF",
+          "accentSoft": "#1F2E40",
+          "accentText": "#8AB8F0",
+          "selected": "#26405C",
+          "header": "#303030",
+          "regionLink": "#3A2323",
+          "regionNetwork": "#1D2C44",
+          "regionTransport": "#183126",
+          "regionTls": "#382C18",
+          "regionApp": "#2A2240",
+          "regionPadding": "#26292E"
+        }
+      }
+    },
+    "macos": {
+      "name": "macOS",
+      "style": "macOS",
+      "form": "桌面全功能 · macOS 13+（Apple Silicon / Intel，直装版优先）",
+      "desktop": true,
+      "typography": {
+        "ui": "-apple-system,\"SF Pro Text\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif",
+        "label": "SF Pro / 苹方",
+        "mono": "\"SF Mono\",\"Cascadia Mono\",\"Consolas\",monospace"
+      },
+      "radii": {
+        "card": "10px",
+        "control": "6px",
+        "pill": "999px",
+        "button": "6px",
+        "check": "5px"
+      },
+      "density": "Standard（行高 28–32）",
+      "minTarget": "32 dp（指针）",
+      "navigation": "左侧半透明 Sidebar + 统一工具栏",
+      "windowChrome": "左上角红黄绿交通灯",
+      "motion": "200–300 ms · 弹簧",
+      "checkShape": "方",
+      "layout": {
+        "breakpoint": "Expanded（> 960 dp，半透明侧栏 + 表格 + 详情面板）",
+        "rowHeight": "30px"
+      },
+      "capture": "BPF · libproc",
+      "pageNotes": {
+        "workspace": "交通灯标题栏 + 半透明侧栏（backdrop blur）+ 目标应用条 + 多列表格 + 详情面板 + 状态栏；侧栏选中项圆角 6 dp。",
+        "apps": "模态面板（背景模糊，圆角 12 dp）：搜索 + 分组复选 + 底部统计与主按钮；按钮圆角 6 dp。",
+        "diag": "指标卡 6 项 + 归属分布条 + 归属组件（BPF / libproc / pktap 可选）+ 异常明细。"
+      },
+      "tokens": {
+        "light": {
+          "bg": "#ECECEE",
+          "surface": "rgba(255,255,255,0.8)",
+          "surfaceAlt": "rgba(245,245,247,0.84)",
+          "card": "#FFFFFF",
+          "text": "#1D1D1F",
+          "muted": "#6E6E73",
+          "border": "rgba(0,0,0,0.12)",
+          "divider": "rgba(60,60,67,0.14)",
+          "accent": "#0A84FF",
+          "accentFg": "#FFFFFF",
+          "accentSoft": "rgba(10,132,255,0.12)",
+          "accentText": "#0060DF",
+          "selected": "rgba(10,132,255,0.18)",
+          "header": "rgba(233,233,235,0.88)",
+          "regionLink": "#FBE3E3",
+          "regionNetwork": "#E1EEFF",
+          "regionTransport": "#E2F5E9",
+          "regionTls": "#FFEFD6",
+          "regionApp": "#EFE8FD",
+          "regionPadding": "#ECEDEF"
+        },
+        "dark": {
+          "bg": "#1E1E1E",
+          "surface": "rgba(42,42,44,0.88)",
+          "surfaceAlt": "rgba(35,35,37,0.88)",
+          "card": "#2C2C2E",
+          "text": "#F5F5F7",
+          "muted": "#A1A1A6",
+          "border": "rgba(255,255,255,0.14)",
+          "divider": "rgba(255,255,255,0.1)",
+          "accent": "#0A84FF",
+          "accentFg": "#FFFFFF",
+          "accentSoft": "rgba(10,132,255,0.22)",
+          "accentText": "#6CB4FF",
+          "selected": "rgba(10,132,255,0.28)",
+          "header": "rgba(44,44,46,0.88)",
+          "regionLink": "#3A2323",
+          "regionNetwork": "#1D2C44",
+          "regionTransport": "#183126",
+          "regionTls": "#382C18",
+          "regionApp": "#2A2240",
+          "regionPadding": "#26292E"
+        }
+      }
+    },
+    "android": {
+      "name": "Android",
+      "style": "Material 3",
+      "form": "移动端（手机/平板）· Android 10+（API 29+）· VPN 模式精简抓包",
+      "desktop": false,
+      "typography": {
+        "ui": "\"Roboto\",\"Noto Sans SC\",\"Microsoft YaHei\",sans-serif",
+        "label": "Roboto / 系统中文",
+        "mono": "\"Roboto Mono\",\"Cascadia Mono\",\"Consolas\",monospace"
+      },
+      "radii": {
+        "card": "16px",
+        "control": "12px",
+        "pill": "999px",
+        "button": "999px",
+        "check": "2px"
+      },
+      "density": "Comfortable（行高 ≥ 48）",
+      "minTarget": "48 dp",
+      "navigation": "底部 NavigationBar + TopAppBar",
+      "windowChrome": "无窗口（全屏 + 安全区）",
+      "motion": "300 ms · 强调曲线",
+      "checkShape": "方",
+      "layout": {
+        "breakpoint": "Compact（< 600 dp，单列 + 底部 3 项 NavigationBar）",
+        "rowHeight": "64px"
+      },
+      "capture": "VpnService TUN",
+      "pageNotes": {
+        "workspace": "TopAppBar + 抓包状态卡（surface container，圆角 16 dp）+ 应用 Chips 横向滚动 + 包卡片（两行，触控 ≥ 64 dp）+ 右下 58 dp FAB。",
+        "apps": "全屏 Bottom Sheet（顶部 24 dp 圆角 + 拖拽条）：胶囊搜索框（28 dp 圆角）+ 分组复选列表 + 底部胶囊主按钮。",
+        "diag": "2 列指标卡 + 归属分布卡 + 组件状态卡 + 异常明细卡；触控目标 ≥ 48 dp。"
+      },
+      "tokens": {
+        "light": {
+          "bg": "#FEF7FF",
+          "surface": "#FEF7FF",
+          "surfaceAlt": "#F3EDF7",
+          "card": "#FFFFFF",
+          "text": "#1D1B20",
+          "muted": "#49454F",
+          "border": "#CAC4D0",
+          "divider": "#E7E0EC",
+          "accent": "#6750A4",
+          "accentFg": "#FFFFFF",
+          "accentSoft": "#EADDFF",
+          "accentText": "#4F378B",
+          "selected": "#E8DEF8",
+          "header": "#FEF7FF",
+          "regionLink": "#FBE3E3",
+          "regionNetwork": "#E1EEFF",
+          "regionTransport": "#E2F5E9",
+          "regionTls": "#FFEFD6",
+          "regionApp": "#EFE8FD",
+          "regionPadding": "#ECEDEF"
+        },
+        "dark": {
+          "bg": "#141218",
+          "surface": "#141218",
+          "surfaceAlt": "#1D1B20",
+          "card": "#211F26",
+          "text": "#E6E0E9",
+          "muted": "#CAC4D0",
+          "border": "#49454F",
+          "divider": "#2E2C33",
+          "accent": "#D0BCFF",
+          "accentFg": "#381E72",
+          "accentSoft": "#4A4458",
+          "accentText": "#D0BCFF",
+          "selected": "#4A4458",
+          "header": "#141218",
+          "regionLink": "#3A2323",
+          "regionNetwork": "#1D2C44",
+          "regionTransport": "#183126",
+          "regionTls": "#382C18",
+          "regionApp": "#2A2240",
+          "regionPadding": "#26292E"
+        }
+      }
+    },
+    "ios": {
+      "name": "iOS",
+      "style": "iOS",
+      "form": "移动端伴侣 · iOS 16+ · 远程 CoreHost 查看 + 本机代理/隧道（需 entitlement）",
+      "desktop": false,
+      "typography": {
+        "ui": "-apple-system,\"SF Pro Text\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif",
+        "label": "SF Pro / 苹方",
+        "mono": "\"SF Mono\",\"Cascadia Mono\",\"Consolas\",monospace"
+      },
+      "radii": {
+        "card": "12px",
+        "control": "10px",
+        "pill": "999px",
+        "button": "12px",
+        "check": "50%"
+      },
+      "density": "Comfortable（行高 ≥ 44）",
+      "minTarget": "44 pt",
+      "navigation": "底部 TabView + 大标题",
+      "windowChrome": "无窗口（安全区 + 灵动岛 + Home 指示条）",
+      "motion": "300 ms · 弹簧 / 淡入",
+      "checkShape": "圆",
+      "layout": {
+        "breakpoint": "Compact（< 600 dp，大标题 + 分组列表 + 5 项 TabView）",
+        "rowHeight": "56px"
+      },
+      "capture": "远程 CoreHost",
+      "pageNotes": {
+        "workspace": "大标题（30 pt）+ 分段控件（全部 / 已归属 / 未归属）+ 抓包状态卡 + 应用 Chips + 分组列表式包卡片（圆角 12 dp、内部分隔线）+ 底部 5 项 TabView。",
+        "apps": "全屏 Sheet（圆角 14 dp + 拖拽条）：圆角 10 dp 搜索框 + 分组圆角列表 + 圆形勾选（仅勾选态高亮，不铺行背景）+ 底部通栏按钮。",
+        "diag": "大标题「诊断」+ 2 列指标卡 + 分组卡片 + 组件状态 + 异常明细；小组件风格圆角 12 dp。"
+      },
+      "tokens": {
+        "light": {
+          "bg": "#F2F2F7",
+          "surface": "#FFFFFF",
+          "surfaceAlt": "#F2F2F7",
+          "card": "#FFFFFF",
+          "text": "#000000",
+          "muted": "#8E8E93",
+          "border": "rgba(60,60,67,0.18)",
+          "divider": "rgba(60,60,67,0.22)",
+          "accent": "#007AFF",
+          "accentFg": "#FFFFFF",
+          "accentSoft": "rgba(0,122,255,0.12)",
+          "accentText": "#007AFF",
+          "selected": "rgba(0,122,255,0.16)",
+          "header": "#F2F2F7",
+          "regionLink": "#FBE3E3",
+          "regionNetwork": "#E1EEFF",
+          "regionTransport": "#E2F5E9",
+          "regionTls": "#FFEFD6",
+          "regionApp": "#EFE8FD",
+          "regionPadding": "#ECEDEF"
+        },
+        "dark": {
+          "bg": "#000000",
+          "surface": "#1C1C1E",
+          "surfaceAlt": "#1C1C1E",
+          "card": "#1C1C1E",
+          "text": "#FFFFFF",
+          "muted": "#8E8E93",
+          "border": "rgba(84,84,88,0.5)",
+          "divider": "rgba(84,84,88,0.4)",
+          "accent": "#0A84FF",
+          "accentFg": "#FFFFFF",
+          "accentSoft": "rgba(10,132,255,0.22)",
+          "accentText": "#4DA3FF",
+          "selected": "rgba(10,132,255,0.26)",
+          "header": "#000000",
+          "regionLink": "#3A2323",
+          "regionNetwork": "#1D2C44",
+          "regionTransport": "#183126",
+          "regionTls": "#382C18",
+          "regionApp": "#2A2240",
+          "regionPadding": "#26292E"
+        }
+      }
+    },
+    "harmonyos": {
+      "name": "HarmonyOS（鸿蒙）",
+      "style": "HarmonyOS Design",
+      "form": "移动/平板/PC 伴侣客户端 · HarmonyOS NEXT（API 12+）· ArkTS/ArkUI",
+      "desktop": false,
+      "typography": {
+        "ui": "\"HarmonyOS Sans SC\",\"HarmonyOS Sans\",\"Noto Sans SC\",\"Microsoft YaHei\",sans-serif",
+        "label": "HarmonyOS Sans",
+        "mono": "\"HarmonyOS Sans\",\"Cascadia Mono\",\"Consolas\",monospace"
+      },
+      "radii": {
+        "card": "16px",
+        "control": "12px",
+        "pill": "999px",
+        "button": "999px",
+        "check": "50%"
+      },
+      "density": "Comfortable（行高 ≥ 48）",
+      "minTarget": "48 vp",
+      "navigation": "底部 Tabs + 顶部标题栏",
+      "windowChrome": "无窗口（全屏 + 安全区 + 挖孔）",
+      "motion": "250 ms · 曲线",
+      "checkShape": "圆",
+      "layout": {
+        "breakpoint": "Compact（< 600 dp，单列卡片 + 底部 4 项 Tabs）",
+        "rowHeight": "62px"
+      },
+      "capture": "远程 CoreHost",
+      "pageNotes": {
+        "workspace": "顶部标题栏 + 抓包状态卡（圆角 16 dp + 胶囊按钮）+ 应用 Chips + 包卡片（圆角 16 dp、轻阴影）+ 右下胶囊 FAB；无本地解析引擎。",
+        "apps": "全屏半模态 Sheet（顶部 22 dp 圆角 + 拖拽条）：圆角 20 dp 搜索框 + 圆角 16 dp 分组卡片 + 圆形勾选 + 底部胶囊按钮。",
+        "diag": "2 列指标卡 + 分布卡 + 组件状态（含 RemoteCoreSession / VpnExtensionAbility 状态）+ 异常明细。"
+      },
+      "tokens": {
+        "light": {
+          "bg": "#F1F3F5",
+          "surface": "#FFFFFF",
+          "surfaceAlt": "#F7F8FA",
+          "card": "#FFFFFF",
+          "text": "#182431",
+          "muted": "#66707D",
+          "border": "#E2E5E9",
+          "divider": "#EDEFF2",
+          "accent": "#0A59F7",
+          "accentFg": "#FFFFFF",
+          "accentSoft": "#E6EEFF",
+          "accentText": "#0A59F7",
+          "selected": "#DCE8FF",
+          "header": "#F1F3F5",
+          "regionLink": "#FBE3E3",
+          "regionNetwork": "#E1EEFF",
+          "regionTransport": "#E2F5E9",
+          "regionTls": "#FFEFD6",
+          "regionApp": "#EFE8FD",
+          "regionPadding": "#ECEDEF"
+        },
+        "dark": {
+          "bg": "#000000",
+          "surface": "#121212",
+          "surfaceAlt": "#1A1A1A",
+          "card": "#1C1C1C",
+          "text": "#E8EAED",
+          "muted": "#9AA3AE",
+          "border": "#2C2C2E",
+          "divider": "#242426",
+          "accent": "#3D7DFF",
+          "accentFg": "#FFFFFF",
+          "accentSoft": "#1B2740",
+          "accentText": "#7FA8FF",
+          "selected": "#20304D",
+          "header": "#000000",
+          "regionLink": "#3A2323",
+          "regionNetwork": "#1D2C44",
+          "regionTransport": "#183126",
+          "regionTls": "#382C18",
+          "regionApp": "#2A2240",
+          "regionPadding": "#26292E"
+        }
+      }
+    }
+  }
+}

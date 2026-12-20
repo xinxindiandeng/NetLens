@@ -1,0 +1,88 @@
+/* 基础：重置、壳布局、右侧设计规范面板
+ * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
+<style>
+/* ============ 基础 ============ */
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:#0B0E14;color:#E6EAF2;min-height:100vh;
+  font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid #6EA8FF;outline-offset:2px}
+code{font-family:"Cascadia Mono","Consolas",monospace;font-size:11px;background:rgba(127,127,127,.18);padding:1px 4px;border-radius:4px}
+kbd{font-family:"Cascadia Mono","Consolas",monospace;font-size:9.5px;border:1px solid rgba(127,127,127,.35);border-radius:4px;padding:0 4px;margin-left:6px;color:inherit;opacity:.8}
+
+/* ============ 原型外壳（不随平台主题变化） ============ */
+.shell{min-height:100vh;display:flex;flex-direction:column}
+.shell-bar{
+  position:sticky;top:0;z-index:60;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;
+  padding:10px 20px;background:rgba(13,17,25,.92);backdrop-filter:blur(12px);
+  border-bottom:1px solid rgba(255,255,255,.08);
+}
+.brand{display:flex;flex-direction:column;line-height:1.25;margin-right:6px}
+.brand b{font-size:13.5px;letter-spacing:.2px}
+.brand span{font-size:10.5px;color:#8A94A6}
+.seg{display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:9px;background:#151B27;border:1px solid rgba(255,255,255,.07)}
+.seg button{border:0;background:transparent;color:#A9B3C6;font-size:12px;padding:6px 10px;border-radius:6px;white-space:nowrap;transition:background .15s,color .15s}
+.seg button:hover{color:#fff}
+.seg button.on{background:#2A3448;color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.seg .pdot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:1px}
+.bar-spacer{flex:1}
+.theme-btn{
+  border:1px solid rgba(255,255,255,.12);background:#151B27;color:#D6DCE8;font-size:12px;
+  padding:7px 12px;border-radius:8px;white-space:nowrap;
+}
+.theme-btn:hover{background:#1D2534}
+
+.shell-main{
+  flex:1;width:100%;max-width:1700px;margin:0 auto;padding:16px 20px 40px;
+  display:grid;grid-template-columns:minmax(0,1fr) 302px;gap:16px;align-items:start;
+}
+.stage-wrap{
+  min-width:0;overflow-x:auto;padding:18px;border-radius:18px;
+  border:1px solid rgba(255,255,255,.07);
+  background:
+    radial-gradient(1100px 480px at 18% 0%,rgba(56,96,170,.22),transparent 62%),
+    radial-gradient(900px 520px at 100% 100%,rgba(110,70,160,.16),transparent 60%),
+    #0E121B;
+}
+.stage{width:100%;display:flex;justify-content:center}
+
+/* 右侧设计规范面板 */
+.spec-panel{
+  position:sticky;top:74px;max-height:calc(100vh - 92px);overflow:auto;
+  background:#10151F;border:1px solid rgba(255,255,255,.08);border-radius:14px;
+  padding:14px 14px 12px;display:flex;flex-direction:column;gap:12px;font-size:12px;color:#DCE3EE;
+}
+.sp-head .sp-kicker{font-size:10.5px;letter-spacing:.4px;color:#8FA0BC;text-transform:uppercase}
+.sp-head h2{margin:4px 0 2px;font-size:17px;letter-spacing:.2px}
+.sp-head h2 small{display:block;font-size:11px;font-weight:500;color:#9FB0C8;margin-top:2px}
+.sp-head p{margin:0;font-size:11.5px;color:#98A6BC;line-height:1.5}
+.sp-group{border-top:1px solid rgba(255,255,255,.07);padding-top:10px}
+.sp-group h4{margin:0 0 7px;font-size:11px;font-weight:700;color:#AEBBD1;letter-spacing:.3px}
+.sp-group p{margin:0;font-size:11.5px;line-height:1.6;color:#B9C4D6}
+.swatches{display:grid;grid-template-columns:1fr 1fr;gap:6px 8px}
+.sw{display:flex;align-items:center;gap:6px;min-width:0}
+.sw i{width:16px;height:16px;border-radius:5px;flex:0 0 auto;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+.sw div{display:flex;flex-direction:column;min-width:0;line-height:1.25}
+.sw b{font-size:9.5px;font-weight:600;color:#C9D2E2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sw span{font-size:9px;color:#8C9AB0;font-family:"Cascadia Mono","Consolas",monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp-kv{margin:0;display:grid;grid-template-columns:58px 1fr;gap:5px 8px;font-size:11px}
+.sp-kv dt{color:#8C9AB0}
+.sp-kv dd{margin:0;color:#DCE3EE;line-height:1.45}
+.sp-foot{font-size:10.5px;line-height:1.55;color:#8190A7;border-top:1px dashed rgba(255,255,255,.1);padding-top:9px}
+
+.toast{
+  position:fixed;left:50%;bottom:26px;transform:translate(-50%,12px);z-index:200;
+  background:#F3F6FB;color:#0B0E14;padding:9px 16px;border-radius:999px;font-size:12.5px;font-weight:600;
+  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:82vw;text-align:center;
+  box-shadow:0 10px 30px rgba(0,0,0,.35);
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media (max-width:1320px){
+  .shell-main{grid-template-columns:minmax(0,1fr)}
+  .spec-panel{position:static;max-height:none}
+}

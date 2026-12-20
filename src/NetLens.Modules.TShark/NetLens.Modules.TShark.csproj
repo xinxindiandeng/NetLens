@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.TShark</RootNamespace>
+    <AssemblyName>NetLens.Modules.TShark</AssemblyName>
+    <Description>TShark 桥接模块：检测本机 tshark、受控子进程调用与 EK JSON 映射，为未知协议提供可选兜底解析（仅依赖 Kernel）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

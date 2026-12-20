@@ -1,0 +1,34 @@
+# 构建产物（统一输出 artifacts/，不入库）
+artifacts/
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.idea/
+
+# 临时目录与截图（编程规范 §1.3）
+.tmp/
+.screenshots/
+.trae-html-share-packages/
+
+# 工具与智能体本地状态（不入库）
+.trae/
+.workbuddy/
+.workbuddy-ai/
+
+# 测试与覆盖率产物
+TestResults/
+*.trx
+coverage.*
+*.coverage
+
+# 运行期日志 / 会话库
+*.log
+*.db
+*.db-wal
+*.db-shm
+
+# 操作系统
+Thumbs.db
+.DS_Store

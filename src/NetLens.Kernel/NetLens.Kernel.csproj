@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Kernel</RootNamespace>
+    <AssemblyName>NetLens.Kernel</AssemblyName>
+    <Description>NetLens 内核：原语、模型、契约、组合容器与日志基础设施（仅 BCL）。</Description>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Services</RootNamespace>
+    <AssemblyName>NetLens.Services</AssemblyName>
+    <Description>服务层：捕获、会话、处理管线、查询的薄编排（组合模块契约，不承载算法）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Capture\NetLens.Modules.Capture.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Classification\NetLens.Modules.Classification.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Dissection\NetLens.Modules.Dissection.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Filtering\NetLens.Modules.Filtering.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Flows\NetLens.Modules.Flows.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Storage\NetLens.Modules.Storage.csproj" />
+  </ItemGroup>
+</Project>

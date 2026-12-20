@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>NetLens.Classification.Tests</RootNamespace>
+    <AssemblyName>NetLens.Classification.Tests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\NetLens.Kernel\NetLens.Kernel.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Classification\NetLens.Modules.Classification.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Filtering\NetLens.Modules.Filtering.csproj" />
+  </ItemGroup>
+</Project>

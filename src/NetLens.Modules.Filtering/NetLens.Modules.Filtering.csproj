@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Filtering</RootNamespace>
+    <AssemblyName>NetLens.Modules.Filtering</AssemblyName>
+    <Description>过滤模块：显示过滤器 DSL 词法/语法分析、字段注册表与解释执行（仅依赖 Kernel）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

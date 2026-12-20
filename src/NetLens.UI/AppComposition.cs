@@ -1,0 +1,227 @@
+namespace NetLens.UI;
+
+using NetLens.Application.Common;
+using NetLens.Application.UseCases;
+using NetLens.Kernel.Capabilities;
+using NetLens.Kernel.Composition;
+using NetLens.Kernel.Contracts;
+using NetLens.Kernel.Errors;
+using NetLens.Kernel.Models;
+using NetLens.Modules.Capture;
+using NetLens.Modules.Classification;
+using NetLens.Modules.Dissection;
+using NetLens.Modules.Flows;
+using NetLens.Modules.Storage;
+using NetLens.Modules.Storage.Sqlite;
+using NetLens.Modules.TShark;
+using NetLens.Services.Applications;
+using NetLens.Services.Capture;
+using NetLens.Services.Classification;
+using NetLens.Services.Filtering;
+using NetLens.Services.Follow;
+using NetLens.Services.Query;
+using NetLens.Services.Search;
+using NetLens.Services.Session;
+
+/// <summary>
+/// 桌面宿主显式组合根（无反射；ADR-0001）：装配 SQLite 会话库、解析/存储/流模块服务与全部用例；
+/// 与 CLI 组合根相互独立（UI 不引用 Cli），只声明 <see cref="HostProfile.Desktop"/> 宿主形态。
+/// </summary>
+public static class AppComposition
+{
+    /// <summary>默认数据库路径：<c>%LOCALAPPDATA%/NetLens/netlens.db</c>（可用 <c>--db</c> 或环境变量 <c>NETLENS_DB</c> 覆盖）。</summary>
+    public static string DefaultDatabasePath()
+    {
+        var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrEmpty(root))
+        {
+            root = AppContext.BaseDirectory;
+        }
+
+        return Path.Combine(root, "NetLens", "netlens.db");
+    }
+
+    /// <summary>解析数据库路径（显式参数 → 环境变量 → 默认目录）。</summary>
+    public static string ResolveDatabasePath(string? databasePath = null)
+    {
+        if (!string.IsNullOrWhiteSpace(databasePath))
+        {
+            return Path.GetFullPath(databasePath);
+        }
+
+        var fromEnvironment = Environment.GetEnvironmentVariable("NETLENS_DB");
+        return string.IsNullOrWhiteSpace(fromEnvironment) ? DefaultDatabasePath() : Path.GetFullPath(fromEnvironment);
+    }
+
+    /// <summary>从命令行参数中解析 <c>--db &lt;path&gt;</c> / <c>--db=&lt;path&gt;</c>（其余参数忽略，由 Avalonia 宿主消费）。</summary>
+    public static string? ParseDatabaseArgument(IReadOnlyList<string> args)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+        for (var i = 0; i < args.Count; i++)
+        {
+            var arg = args[i];
+            if (string.Equals(arg, "--db", StringComparison.Ordinal) && i + 1 < args.Count)
+            {
+                return args[i + 1];
+            }
+
+            if (arg.StartsWith("--db=", StringComparison.Ordinal))
+            {
+                return arg["--db=".Length..];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>构建桌面宿主组件图。</summary>
+    /// <param name="databasePath">SQLite 会话库路径（空则按环境变量/默认目录解析）。</param>
+    /// <param name="log">可选日志接收器（缺省丢弃；测试可注入记录器）。</param>
+    /// <param name="tSharkFallback">可选的未知协议兜底解析器（缺省检测本机 tshark；未找到则纯内置解析）。</param>
+    public static ComponentGraph Build(string? databasePath = null, ILogSink? log = null, IFallbackDissector? tSharkFallback = null)
+    {
+        RuntimeCapabilities.Current = HostProfile.Desktop;
+        var dbPath = ResolveDatabasePath(databasePath);
+        var registry = new ComponentRegistry();
+
+        RegisterInfrastructure(registry, dbPath, log);
+        RegisterPipeline(registry, tSharkFallback);
+        RegisterServices(registry);
+        RegisterUseCases(registry);
+        RegisterViewModels(registry);
+        return registry.Build();
+    }
+
+    private static void RegisterInfrastructure(ComponentRegistry registry, string databasePath, ILogSink? log)
+    {
+        registry.AddSingleton<IClock>(SystemClock.Instance);
+        registry.AddSingleton<ILogSink>(_ => log ?? NullLogSink.Instance);
+        registry.AddSingleton<IEventBus>(ctx => new TypedEventBus(log: ctx.Get<ILogSink>()));
+        registry.AddSingleton<PacketBufferPool>(_ => new PacketBufferPool());
+        registry.AddSingleton<ISessionStore>(ctx => new SqliteSessionStore(databasePath, ctx.Get<PacketBufferPool>(), ctx.Get<IClock>()));
+        registry.AddSingleton<IExporter>(ctx => new PcapngWriter(ctx.Get<ISessionStore>()));
+        registry.AddSingleton<ISearchIndex>(_ => new Fts5SearchIndex(databasePath));
+    }
+
+    private static void RegisterPipeline(ComponentRegistry registry, IFallbackDissector? tSharkFallback)
+    {
+        registry.AddSingleton<DissectorPipeline>(ctx =>
+        {
+            var log = ctx.Get<ILogSink>();
+            // 与 CLI 相同策略：先检测 tshark，缺失时静默回退纯内置解析，不阻断桌面启动。
+            var fallback = tSharkFallback ?? new TSharkModule(log: log).Fallback;
+            return fallback is null
+                ? DissectorPipelineFactory.Create(log)
+                : DissectorPipelineFactory.Create(log, fallback);
+        });
+        registry.AddSingleton<FlowTable>(_ => new FlowTable());
+        registry.AddSingleton<CaptureSourceRegistry>(_ => new CaptureSourceRegistry(
+            [new FileCaptureSourceFactory(), new PcapCaptureSourceFactory()]));
+        registry.AddSingleton<INetworkInterfaceProvider>(_ => new PcapNetworkInterfaceProvider());
+        registry.AddSingleton<IApplicationCatalog>(_ => new WindowsProcessCatalog());
+        registry.AddSingleton<IConnectionOwnerProvider>(_ => new WindowsConnectionOwnerProvider());
+        registry.AddSingleton<IEtwNetworkOwnerSource>(_ => new WindowsEtwNetworkOwnerSource());
+    }
+
+    private static void RegisterServices(ComponentRegistry registry)
+    {
+        registry.AddSingleton<CaptureService>(ctx => new CaptureService(
+            ctx.Get<ISessionStore>(),
+            ctx.Get<CaptureSourceRegistry>(),
+            ctx.Get<PacketBufferPool>(),
+            ctx.Get<DissectorPipeline>(),
+            ctx.Get<FlowTable>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>(),
+            ctx.Get<IApplicationCatalog>(),
+            ctx.Get<IConnectionOwnerProvider>(),
+            ctx.Get<IEtwNetworkOwnerSource>()));
+        registry.AddSingleton<TrafficQueryService>(ctx => new TrafficQueryService(ctx.Get<ISessionStore>(), ctx.Get<DissectorPipeline>()));
+        registry.AddSingleton<SessionService>(ctx => new SessionService(
+            ctx.Get<ISessionStore>(),
+            ctx.Get<CaptureService>(),
+            ctx.Get<IExporter>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>(),
+            ctx.Get<TrafficQueryService>()));
+        registry.AddSingleton<PacketInspectionService>(ctx => new PacketInspectionService(ctx.Get<ISessionStore>(), ctx.Get<DissectorPipeline>()));
+        registry.AddSingleton<DisplayFilterService>(_ => new DisplayFilterService());
+        registry.AddSingleton<SearchService>(ctx => new SearchService(
+            ctx.Get<ISessionStore>(),
+            ctx.Get<DissectorPipeline>(),
+            ctx.Get<ISearchIndex>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>()));
+        registry.AddSingleton<FollowStreamService>(ctx => new FollowStreamService(ctx.Get<ISessionStore>(), ctx.Get<DissectorPipeline>()));
+        registry.AddSingleton<ClassificationPipeline>(ctx => new ClassificationPipeline(
+            ClassificationModule.CreateDefaultClassifiers(),
+            ctx.Get<ILogSink>(),
+            new ClassificationCache()));
+        registry.AddSingleton<ColorRuleEngine>(ctx =>
+        {
+            var filters = ctx.Get<DisplayFilterService>();
+            return new ColorRuleEngine(DefaultColorRules.Create(), expression =>
+            {
+                var compiled = filters.Compile(expression);
+                return compiled.IsSuccess ? compiled.Value : null;
+            }, ctx.Get<ILogSink>());
+        });
+        registry.AddSingleton<ClassificationService>(ctx => new ClassificationService(
+            ctx.Get<ISessionStore>(),
+            ctx.Get<DissectorPipeline>(),
+            ctx.Get<ClassificationPipeline>(),
+            ctx.Get<ColorRuleEngine>()));
+        registry.AddSingleton<NetworkInterfaceService>(ctx => new NetworkInterfaceService(ctx.Get<INetworkInterfaceProvider>()));
+        registry.AddSingleton<ApplicationCatalogService>(ctx => new ApplicationCatalogService(ctx.Get<IApplicationCatalog>()));
+    }
+
+    private static void RegisterUseCases(ComponentRegistry registry)
+    {
+        registry.AddSingleton<UseCaseRunner>(ctx => new UseCaseRunner(ctx.Get<ILogSink>(), ctx.Get<IClock>()));
+        registry.AddSingleton<ListSessionsUseCase>(ctx => new ListSessionsUseCase(ctx.Get<SessionService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ImportCaptureFileUseCase>(ctx => new ImportCaptureFileUseCase(ctx.Get<SessionService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<QueryPacketsUseCase>(ctx => new QueryPacketsUseCase(ctx.Get<TrafficQueryService>(), ctx.Get<UseCaseRunner>(), ctx.Get<DisplayFilterService>()));
+        registry.AddSingleton<GetPacketDetailUseCase>(ctx => new GetPacketDetailUseCase(ctx.Get<PacketInspectionService>(), ctx.Get<UseCaseRunner>(), ctx.Get<ClassificationService>()));
+        registry.AddSingleton<SearchTrafficUseCase>(ctx => new SearchTrafficUseCase(ctx.Get<SearchService>(), ctx.Get<UseCaseRunner>(), ctx.Get<DisplayFilterService>()));
+        registry.AddSingleton<ExportSessionUseCase>(ctx => new ExportSessionUseCase(ctx.Get<SessionService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ListFlowsUseCase>(ctx => new ListFlowsUseCase(ctx.Get<FollowStreamService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<FollowFlowUseCase>(ctx => new FollowFlowUseCase(ctx.Get<FollowStreamService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ListNetworkInterfacesUseCase>(ctx => new ListNetworkInterfacesUseCase(ctx.Get<NetworkInterfaceService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ListRunningAppsUseCase>(ctx => new ListRunningAppsUseCase(ctx.Get<ApplicationCatalogService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<StartCaptureUseCase>(ctx => new StartCaptureUseCase(
+            ctx.Get<CaptureService>(),
+            ctx.Get<SessionService>(),
+            ctx.Get<NetworkInterfaceService>(),
+            ctx.Get<UseCaseRunner>(),
+            ctx.Get<ApplicationCatalogService>()));
+        registry.AddSingleton<ListProtocolToolsUseCase>(ctx => new ListProtocolToolsUseCase(ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<RunProtocolToolUseCase>(ctx => new RunProtocolToolUseCase(ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<GetPacketHexUseCase>(ctx => new GetPacketHexUseCase(ctx.Get<PacketInspectionService>(), ctx.Get<UseCaseRunner>()));
+    }
+
+    private static void RegisterViewModels(ComponentRegistry registry)
+    {
+        registry.AddSingleton<MainViewModel>(ctx => new MainViewModel(
+            ctx.Get<ListSessionsUseCase>(),
+            ctx.Get<ImportCaptureFileUseCase>(),
+            ctx.Get<QueryPacketsUseCase>(),
+            ctx.Get<GetPacketDetailUseCase>(),
+            ctx.Get<SearchTrafficUseCase>(),
+            ctx.Get<ExportSessionUseCase>()));
+        registry.AddSingleton<CaptureViewModel>(ctx => new CaptureViewModel(
+            ctx.Get<ListNetworkInterfacesUseCase>(),
+            ctx.Get<ListRunningAppsUseCase>(),
+            ctx.Get<ListSessionsUseCase>(),
+            ctx.Get<StartCaptureUseCase>(),
+            ctx.Get<QueryPacketsUseCase>(),
+            ctx.Get<GetPacketDetailUseCase>()));
+        registry.AddSingleton<ToolboxViewModel>(ctx => new ToolboxViewModel(
+            ctx.Get<ListProtocolToolsUseCase>(),
+            ctx.Get<RunProtocolToolUseCase>(),
+            ctx.Get<GetPacketHexUseCase>()));
+        registry.AddSingleton<ShellViewModel>(ctx => new ShellViewModel(
+            ctx.Get<CaptureViewModel>(),
+            ctx.Get<MainViewModel>(),
+            ctx.Get<ToolboxViewModel>()));
+    }
+}

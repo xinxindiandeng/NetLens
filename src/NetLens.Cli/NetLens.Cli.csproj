@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>NetLens.Cli</RootNamespace>
+    <AssemblyName>netlens</AssemblyName>
+    <Description>NetLens 命令行宿主：组合根装配与离线导入/查询/导出命令。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+    <ProjectReference Include="..\NetLens.Application\NetLens.Application.csproj" />
+    <ProjectReference Include="..\NetLens.Services\NetLens.Services.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Capture\NetLens.Modules.Capture.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Dissection\NetLens.Modules.Dissection.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Filtering\NetLens.Modules.Filtering.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Flows\NetLens.Modules.Flows.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Storage\NetLens.Modules.Storage.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.TShark\NetLens.Modules.TShark.csproj" />
+  </ItemGroup>
+</Project>

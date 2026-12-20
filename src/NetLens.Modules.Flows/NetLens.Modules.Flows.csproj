@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Flows</RootNamespace>
+    <AssemblyName>NetLens.Modules.Flows</AssemblyName>
+    <Description>流/会话模块：FlowTable 与流快照（仅依赖 Kernel）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

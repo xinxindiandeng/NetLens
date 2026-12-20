@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Dissection</RootNamespace>
+    <AssemblyName>NetLens.Modules.Dissection</AssemblyName>
+    <Description>解析模块：Dissector 框架与内置协议解析器、专家规则（仅依赖 Kernel）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

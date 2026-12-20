@@ -1,0 +1,230 @@
+/* 移动端：六平台手机壳、状态卡、工具页、Tabbar、底部抽屉
+ * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
+/* ============ 移动端（手机壳） ============ */
+.deck-mobile{padding:4px 0 8px}
+.phone{
+  width:410px;padding:10px;border-radius:54px;flex:0 0 auto;
+  background:linear-gradient(160deg,#2B303A,#0D0F13 62%);
+  box-shadow:0 34px 90px rgba(0,0,0,.6),inset 0 0 0 1px rgba(255,255,255,.08);
+}
+.phone-screen{
+  position:relative;width:390px;height:844px;border-radius:44px;overflow:hidden;
+  display:flex;flex-direction:column;background:var(--tk-bg);color:var(--tk-text);
+  font-family:var(--font-ui);font-size:14px;
+}
+.phone-ios .phone-screen{border-radius:46px}
+.phone-android .phone-screen,.phone-harmonyos .phone-screen{border-radius:38px}
+.island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:116px;height:32px;border-radius:999px;background:#000;z-index:7}
+.punch{position:absolute;top:12px;left:50%;transform:translateX(-50%);width:12px;height:12px;border-radius:50%;background:#000;z-index:7}
+.home-bar{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:132px;height:5px;border-radius:999px;background:rgba(127,127,127,.45);z-index:8}
+.m-status{flex:0 0 auto;height:44px;display:flex;align-items:center;justify-content:space-between;padding:12px 22px 0;font-size:13px;font-weight:600;position:relative;z-index:6;color:var(--tk-text)}
+.m-status .ms-time{min-width:54px;text-align:left}
+.m-status .ms-icons{display:flex;align-items:center}
+.phone-ios .m-status{height:54px;padding:16px 24px 0 38px;font-size:14.5px;font-weight:700}
+.phone-android .m-status,.phone-harmonyos .m-status{padding-left:18px;padding-right:18px}
+.m-app{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.m-page{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.m-scroll{flex:1;min-height:0;overflow:auto;padding:4px 16px 88px;scrollbar-width:none}
+.m-scroll::-webkit-scrollbar{width:0;height:0}
+.phone-ios .m-scroll{padding:0 16px 26px}
+.phone-harmonyos .m-scroll{padding-bottom:92px}
+
+.m-topbar{flex:0 0 auto;height:52px;display:flex;align-items:center;gap:6px;padding:0 8px 0 16px}
+.m-topbar .m-title{flex:1;font-size:19px;font-weight:700;letter-spacing:.1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m-topbar .m-actions{display:flex;align-items:center;gap:2px}
+.m-iconbtn{width:40px;height:40px;border-radius:50%;border:0;background:transparent;color:var(--tk-text);display:grid;place-items:center;padding:0;flex:0 0 auto}
+.m-iconbtn:hover{background:rgba(127,127,127,.12)}
+.phone-harmonyos .m-title{font-size:21px;font-weight:700}
+.phone-android .m-topbar{height:56px}
+
+/* iOS 大标题与分段控件 */
+.ios-bigtitle{display:flex;align-items:center;justify-content:space-between;padding:2px 0 6px}
+.ios-bigtitle h1{margin:0;font-size:30px;font-weight:800;letter-spacing:-.4px;line-height:1.15}
+.ios-top-actions{display:flex;gap:8px}
+.ios-circle-btn{width:34px;height:34px;border-radius:50%;border:0;background:var(--tk-surface);color:var(--tk-accent);display:grid;place-items:center;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.ios-seg{display:grid;grid-template-columns:repeat(3,1fr);padding:2px;margin:0 0 10px;border-radius:9px;background:var(--tk-surface-alt)}
+.ios-seg button{border:0;background:transparent;border-radius:7px;height:28px;font-size:12px;font-weight:600;color:var(--tk-text)}
+.ios-seg button.on{background:var(--tk-card);box-shadow:0 1px 3px rgba(0,0,0,.16)}
+
+/* 抓包状态卡 */
+.m-statuscard{
+  border-radius:var(--card-radius);background:var(--tk-card);border:1px solid var(--tk-border);
+  padding:12px 14px;margin-top:4px;box-shadow:var(--card-shadow);
+}
+.phone-android .m-statuscard{background:var(--tk-surface-alt);border-color:transparent;box-shadow:none}
+.phone-ios .m-statuscard{border:0;border-radius:12px;background:var(--tk-card);box-shadow:none}
+.phone-harmonyos .m-statuscard{border:0;box-shadow:0 4px 14px rgba(20,40,90,.07)}
+.sc-top{display:flex;align-items:center;gap:8px}
+.sc-state{display:inline-flex;align-items:center;font-size:13px;font-weight:700}
+.sc-state .live{margin-right:6px}
+.sc-timer{margin-left:auto;font-family:var(--font-mono);font-size:13px;color:var(--tk-muted);font-variant-numeric:tabular-nums}
+.sc-stats{display:flex;gap:8px;margin-top:12px}
+.sc-stats>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding-left:10px;border-left:1px solid var(--tk-divider)}
+.sc-stats>div:first-child{padding-left:0;border-left:0}
+.sc-stats b{font-size:16px;font-weight:700;letter-spacing:-.1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sc-stats span{font-size:10.5px;color:var(--tk-muted);white-space:nowrap}
+.pill-btn{height:32px;padding:0 14px;border-radius:999px;border:1px solid var(--tk-border);background:var(--tk-surface);color:var(--tk-text);font-size:12.5px;font-weight:600;white-space:nowrap;flex:0 0 auto}
+.pill-btn.primary{background:var(--tk-accent);border-color:transparent;color:var(--tk-accent-fg)}
+.phone-android .pill-btn{height:36px;padding:0 18px}
+.phone-harmonyos .pill-btn{height:34px;padding:0 16px}
+
+/* 移动端应用 Chips 与包卡片 */
+.m-chips{display:flex;align-items:center;gap:7px;overflow-x:auto;padding:10px 0 2px;scrollbar-width:none}
+.m-chips::-webkit-scrollbar{display:none}
+.m-chips .chip{height:32px;font-size:12.5px;padding-left:7px}
+.m-chips .chip .app-ico.sm{width:20px;height:20px;font-size:10.5px;border-radius:6px}
+.m-chips .chip .chip-x{width:22px;height:22px}
+.phone-android .m-chips .chip,.phone-harmonyos .m-chips .chip{background:var(--tk-surface);border-color:transparent;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.m-cards{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.pkt-card{
+  display:flex;flex-direction:column;gap:6px;width:100%;text-align:left;
+  border:1px solid var(--tk-border);background:var(--tk-card);color:var(--tk-text);
+  border-radius:var(--card-radius);padding:10px 12px;box-shadow:var(--card-shadow);
+}
+.phone-android .pkt-card{border-color:transparent;box-shadow:0 1px 2px rgba(0,0,0,.07)}
+.phone-harmonyos .pkt-card{border:0;box-shadow:0 3px 12px rgba(20,40,90,.06)}
+.phone-ios .m-cards{gap:0;background:var(--tk-card);border-radius:12px;overflow:hidden;margin-top:8px}
+.phone-ios .pkt-card{border:0;border-radius:0;border-bottom:1px solid var(--tk-divider);box-shadow:none;padding:10px 14px;background:transparent}
+.phone-ios .pkt-card:last-child{border-bottom:0}
+.pkt-card.on{outline:2px solid var(--tk-accent);outline-offset:-1px}
+.pc-top{display:flex;align-items:center;gap:6px;min-width:0}
+.pc-seq{font-family:var(--font-mono);font-size:11px;color:var(--tk-muted);flex:0 0 auto}
+.pc-app{font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.pc-top .proto{margin-left:auto}
+.pc-top .owner{flex:0 0 auto}
+.pc-bottom{display:flex;align-items:center;gap:8px;min-width:0}
+.pc-flow{flex:1;min-width:0;font-family:var(--font-mono);font-size:10.5px;color:var(--tk-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pc-len{font-family:var(--font-mono);font-size:10.5px;color:var(--tk-muted);flex:0 0 auto;font-variant-numeric:tabular-nums}
+.m-footnote{padding:14px 4px 6px;font-size:10.5px;line-height:1.5;color:var(--tk-muted);text-align:center}
+
+/* v3.0 移动端：工具页与面板子集（只读面板明确标注） */
+.m-toolbar{display:flex;gap:7px;overflow-x:auto;padding:8px 0 2px;scrollbar-width:none}
+.m-toolbar::-webkit-scrollbar{display:none}
+.m-tools-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.mp-row{display:flex;align-items:center;gap:9px;min-height:56px;padding:9px 11px;border:1px solid var(--tk-border);border-radius:var(--card-radius);background:var(--tk-card);color:var(--tk-text);text-align:left;font:inherit;box-shadow:var(--card-shadow)}
+.phone-android .mp-row{border-color:transparent;box-shadow:0 1px 2px rgba(0,0,0,.07)}
+.phone-ios .mp-row{border:0;border-radius:12px}
+.phone-harmonyos .mp-row{border:0;box-shadow:0 3px 12px rgba(20,40,90,.06)}
+.mp-ico{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--tk-accent-soft);color:var(--tk-accent-text);flex:0 0 auto}
+.mp-meta{display:flex;flex-direction:column;gap:2px;min-width:0}
+.mp-name{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mp-sub{font-size:10.5px;color:var(--tk-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m-sheet.full{top:0;border-radius:0}
+.phone-ios .m-sheet.full{border-radius:0;top:0}
+.ms-body{flex:1;min-height:0;overflow:auto;padding:2px 14px 18px;display:flex;flex-direction:column;gap:9px}
+.ms-body .dp-title{font-size:16px}
+.ms-body .dp-sec{padding-top:10px;gap:8px}
+.ms-body .dp-sec h5{font-size:11px}
+.ms-body .dp-row>label{font-size:11.5px;min-width:66px}
+.ms-body .inp,.ms-body select.inp{height:34px;font-size:12.5px}
+.ms-body textarea.inp{height:76px;font-size:11px}
+.ms-body .btn{height:34px;font-size:12px}
+.ms-body .rule{font-size:11.5px;padding:8px 9px;gap:7px}
+.ms-body .icon-xs{width:26px;height:26px}
+.ms-body .tool-out,.ms-body .logbox{font-size:11px;min-height:88px}
+.ms-body .seg button{height:30px;font-size:11.5px}
+.ms-body .tool-tab{height:32px;font-size:11px}
+.ms-body .fchip{height:27px;font-size:11px;padding:0 10px}
+
+/* 移动端 FAB */
+.fab{position:absolute;right:18px;bottom:96px;z-index:10;border:0;display:grid;place-items:center;background:var(--tk-accent);color:var(--tk-accent-fg);box-shadow:0 8px 20px rgba(0,0,0,.24)}
+.fab-m3{width:58px;height:58px;border-radius:16px}
+.fab-hm{width:auto;height:46px;padding:0 20px;border-radius:999px;display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:600;right:16px;bottom:100px}
+
+/* 移动端底部导航 */
+.m-tabbar{flex:0 0 auto;display:flex;align-items:stretch;gap:4px;padding:8px 8px 14px;height:76px;background:var(--tk-surface);border-top:1px solid var(--tk-divider)}
+.mt-item{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:0;background:transparent;color:var(--tk-muted);font-size:11px;font-weight:600;padding:0}
+.mt-ind{width:56px;height:28px;border-radius:999px;display:grid;place-items:center}
+.phone-android .m-tabbar{height:78px;padding:10px 8px 16px;background:var(--tk-surface-alt);border-top:0}
+.phone-android .mt-item.on{color:var(--tk-text)}
+.phone-android .mt-item.on .mt-ind{background:var(--tk-accent-soft);color:var(--tk-accent-text)}
+.phone-ios .m-tabbar{height:84px;padding:7px 2px 24px;background:var(--tk-surface);gap:0}
+.phone-ios .mt-item{font-size:10px;font-weight:500;gap:3px}
+.phone-ios .mt-item.on{color:var(--tk-accent)}
+.phone-harmonyos .m-tabbar{height:80px;padding:8px 10px 16px;background:var(--tk-surface)}
+.phone-harmonyos .mt-item{font-size:11px;font-weight:500;gap:3px}
+.phone-harmonyos .mt-item.on{color:var(--tk-accent)}
+
+/* 移动端：应用选择器（全屏 / Bottom Sheet） */
+.m-sheet-mask{position:absolute;inset:0;z-index:19;background:rgba(0,0,0,.42)}
+.m-sheet{
+  position:absolute;left:0;right:0;top:10px;bottom:0;z-index:20;
+  display:flex;flex-direction:column;overflow:hidden;
+  background:var(--tk-bg);border-radius:24px 24px 0 0;box-shadow:0 -14px 44px rgba(0,0,0,.3);
+}
+.phone-ios .m-sheet{top:12px;border-radius:14px 14px 0 0}
+.phone-android .m-sheet{background:var(--tk-surface)}
+.phone-harmonyos .m-sheet{top:8px;border-radius:22px 22px 0 0}
+.grabber{width:36px;height:4px;border-radius:999px;background:rgba(127,127,127,.42);margin:8px auto 2px;flex:0 0 auto}
+.ms-head{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:4px 8px 4px 18px}
+.ms-head h3{margin:0;flex:1;font-size:18px;font-weight:700}
+.phone-ios .ms-head h3{font-size:17px;text-align:center;font-weight:600}
+.ms-search{flex:0 0 auto;padding:4px 16px 8px}
+.ms-search .search-field{height:44px;width:100%}
+.phone-ios .ms-search .search-field{height:36px;border-radius:10px}
+.phone-harmonyos .ms-search .search-field{height:44px;border-radius:20px}
+.phone-android .search-field{border:0;background:var(--tk-surface-alt)}
+.ms-list{flex:1;min-height:0;overflow:auto;padding:0 8px 10px;scrollbar-width:none}
+.ms-list::-webkit-scrollbar{width:0;height:0}
+.ms-list .pk-group{padding:10px 8px 5px;font-size:12px}
+.ms-list .app-row{padding:9px 8px;min-height:56px;gap:11px}
+.ms-list .app-name{font-size:14.5px}
+.ms-list .app-sub{font-size:12px}
+.ms-list .app-check{width:22px;height:22px}
+.phone-ios .ms-list{padding:0 16px 12px}
+.phone-ios .ms-list .pk-group{padding:12px 4px 6px;font-size:12.5px;font-weight:600;color:var(--tk-muted)}
+.phone-ios .pk-group-body{background:var(--tk-card);border-radius:12px;overflow:hidden}
+.phone-ios .pk-group-body .app-row{border-radius:0;border-bottom:1px solid var(--tk-divider);padding:10px 12px;gap:12px}
+.phone-ios .pk-group-body .app-row:last-child{border-bottom:0}
+.phone-ios .pk-group-body .app-row.sel{background:transparent}
+.phone-ios .ms-list .app-check{width:22px;height:22px;border-radius:50%;border:1.5px solid rgba(127,127,127,.5)}
+.phone-ios .ms-list .app-check.on{background:var(--tk-accent);border-color:var(--tk-accent);color:#fff}
+.phone-android .ms-list .pk-group-body{background:var(--tk-surface);border-radius:16px;overflow:hidden;padding:2px 4px}
+.phone-android .ms-list .app-row{border-radius:12px;padding:9px 10px}
+.phone-harmonyos .ms-list{padding:0 16px 10px}
+.phone-harmonyos .ms-list .pk-group-body{background:var(--tk-card);border-radius:16px;overflow:hidden;padding:2px 4px;box-shadow:0 2px 10px rgba(20,40,90,.05)}
+.phone-harmonyos .ms-list .app-row{border-radius:14px;padding:10px}
+.ms-foot{flex:0 0 auto;padding:10px 16px 26px;border-top:1px solid var(--tk-divider);background:var(--tk-surface)}
+.phone-android .ms-foot,.phone-harmonyos .ms-foot{padding-bottom:30px}
+.ms-foot .btn{width:100%;height:48px;font-size:14.5px;font-weight:600;border-radius:var(--btn-radius)}
+.phone-ios .ms-foot .btn{border-radius:12px;height:48px;border:0}
+
+/* 移动端：归属诊断 */
+.m-diag{display:flex;flex-direction:column;gap:10px;padding-top:4px}
+.phone-ios .m-diag{padding-top:2px}
+.m-metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.m-metric{background:var(--tk-card);border:1px solid var(--tk-border);border-radius:var(--card-radius);padding:10px 12px;box-shadow:var(--card-shadow)}
+.phone-android .m-metric,.phone-android .m-panel{border-color:transparent;box-shadow:0 1px 2px rgba(0,0,0,.07)}
+.phone-ios .m-metric,.phone-ios .m-panel{border:0;border-radius:12px}
+.phone-harmonyos .m-metric,.phone-harmonyos .m-panel{border:0;box-shadow:0 3px 12px rgba(20,40,90,.06)}
+.m-metric .m-v{font-size:21px}
+.m-panel h4{font-size:13px;margin-bottom:9px}
+.m-panel .comp-row{font-size:12.5px;min-height:34px}
+.m-panel .comp-name{white-space:normal;line-height:1.35}
+.m-panel .comp-v{font-size:11px;white-space:normal;flex:0 0 auto;max-width:48%;line-height:1.35}
+.m-panel .dist-legend{font-size:11px;gap:6px 12px}
+.d-row{padding:9px 0;border-bottom:1px solid var(--tk-divider)}
+.d-row:last-child{border-bottom:0;padding-bottom:0}
+.d-row:first-child{padding-top:2px}
+.d-top{display:flex;align-items:center;gap:6px;font-size:12px}
+.d-top b{font-family:var(--font-mono);font-size:11.5px}
+.d-flow{font-family:var(--font-mono);font-size:10.5px;color:var(--tk-muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.d-note{font-size:11px;line-height:1.5;color:var(--tk-muted);margin-top:3px}
+
+/* 移动端：包详情底部抽屉 */
+.m-drawer-wrap{position:absolute;inset:0;z-index:30}
+.m-drawer-mask{position:absolute;inset:0;background:rgba(0,0,0,.42)}
+.m-drawer{
+  position:absolute;left:0;right:0;bottom:0;max-height:76%;display:flex;flex-direction:column;overflow:hidden;
+  background:var(--tk-surface);border-radius:22px 22px 0 0;box-shadow:0 -18px 50px rgba(0,0,0,.32);
+}
+.phone-ios .m-drawer{background:var(--tk-bg);border-radius:14px 14px 0 0;max-height:80%}
+.phone-harmonyos .m-drawer{border-radius:24px 24px 0 0}
+.dr-head{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:2px 10px 4px 18px}
+.dr-head h3{margin:0;flex:1;font-size:17px;font-weight:700}
+.dr-body{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:2px 18px 26px}
+.dr-body .kv{font-size:13px;gap:7px 10px}
+.dr-body .kv .mono{font-size:12px}
+.dr-body .detail-note{font-size:12px;padding:10px 12px}
+.dr-body .detail-actions{gap:8px}
+.dr-body .btn{height:38px;flex:1;font-size:13px}

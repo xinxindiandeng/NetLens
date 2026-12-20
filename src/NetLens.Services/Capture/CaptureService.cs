@@ -1,0 +1,362 @@
+namespace NetLens.Services.Capture;
+
+using System.Diagnostics;
+using NetLens.Kernel.Contracts;
+using NetLens.Kernel.Errors;
+using NetLens.Kernel.Models;
+using NetLens.Kernel.Primitives;
+using NetLens.Modules.Capture;
+using NetLens.Modules.Dissection;
+using NetLens.Modules.Flows;
+using NetLens.Services.Processing;
+
+/// <summary>抓包服务：源打开 → 会话创建 → 批量读取 → 有序处理 → 会话关闭；失败时保证释放并记录事件码。</summary>
+public sealed class CaptureService
+{
+    private readonly ISessionStore _store;
+    private readonly CaptureSourceRegistry _registry;
+    private readonly PacketBufferPool _pool;
+    private readonly DissectorPipeline _pipeline;
+    private readonly FlowTable _flows;
+    private readonly ILogSink _log;
+    private readonly IClock _clock;
+    private readonly IApplicationCatalog? _applications;
+    private readonly IConnectionOwnerProvider? _connectionOwners;
+    private readonly IEtwNetworkOwnerSource? _etwOwners;
+
+    /// <summary>构造抓包服务。</summary>
+    /// <param name="store">会话存储。</param>
+    /// <param name="registry">抓包源工厂注册表。</param>
+    /// <param name="pool">包缓冲池。</param>
+    /// <param name="pipeline">解析管线。</param>
+    /// <param name="flows">流表。</param>
+    /// <param name="log">日志接收器（可空）。</param>
+    /// <param name="clock">时钟（可空）。</param>
+    /// <param name="applications">运行中进程目录（按应用抓包时必填；可空表示宿主未提供）。</param>
+    /// <param name="connectionOwners">系统连接表读取器（按应用抓包时必填；可空表示宿主未提供）。</param>
+    /// <param name="etwOwners">可选的 ETW 归属事件源（按应用抓包时作为短连接兜底；不可用/启动失败自动降级并记 ATR-2001）。</param>
+    public CaptureService(
+        ISessionStore store,
+        CaptureSourceRegistry registry,
+        PacketBufferPool pool,
+        DissectorPipeline pipeline,
+        FlowTable flows,
+        ILogSink? log = null,
+        IClock? clock = null,
+        IApplicationCatalog? applications = null,
+        IConnectionOwnerProvider? connectionOwners = null,
+        IEtwNetworkOwnerSource? etwOwners = null)
+    {
+        _store = store;
+        _registry = registry;
+        _pool = pool;
+        _pipeline = pipeline;
+        _flows = flows;
+        _log = log ?? NullLogSink.Instance;
+        _clock = clock ?? SystemClock.Instance;
+        _applications = applications;
+        _connectionOwners = connectionOwners;
+        _etwOwners = etwOwners;
+    }
+
+    /// <summary>启动一次捕获并执行到源结束（离线源读到文件尾 / 实时源达到取消、时长或包数上限）。</summary>
+    /// <param name="plan">捕获计划（模式、源类型、打开参数、会话名与批刷新策略）。</param>
+    /// <param name="ct">取消令牌：触发后停止读取，已读取的批次仍会落库并正常完成会话（实时抓包 Ctrl+C 收尾路径）。</param>
+    /// <param name="onPacket">可选的逐包观察者（宿主实时显示用）：在批次写入存储成功后回调，回调异常不影响抓包主链路。</param>
+    public Task<CaptureSessionHandle> StartAsync(CaptureSessionPlan plan, CancellationToken ct, Action<PacketRecord>? onPacket = null)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        var factory = _registry.Resolve(plan.SourceKind);
+        if (!factory.IsAvailable(out var reason))
+        {
+            throw new NetLensException(new ErrorInfo(ErrorKind.Unsupported, "capture.source.unavailable", $"抓包源不可用：{reason ?? plan.SourceKind.ToString()}"));
+        }
+
+        var batchMax = Math.Clamp(plan.BatchMax, 1, 4096);
+        AppScopeFilter? appFilter = null;
+        ICaptureSource source;
+        if (plan.AppScope is { IsEmpty: false } appScope)
+        {
+            appFilter = CreateAppFilter(appScope);
+            source = new AppScopeCaptureSource(factory.Create(), appFilter);
+        }
+        else
+        {
+            source = factory.Create();
+        }
+
+        return StartCoreAsync(plan, source, appFilter, onPacket, ct);
+    }
+
+    /// <summary>使用调用方提供的抓包源启动一次捕获（如 HAR 回放源）：不经过源工厂注册表，源由本方法负责关闭与释放。</summary>
+    /// <param name="plan">捕获计划（模式、源类型、会话名与批刷新策略；应用范围字段不生效）。</param>
+    /// <param name="source">由调用方构造的已打开/待打开抓包源。</param>
+    /// <param name="ct">取消令牌（语义同 <see cref="StartAsync"/>）。</param>
+    /// <param name="onPacket">可选的逐包观察者（语义同 <see cref="StartAsync"/>）。</param>
+    public Task<CaptureSessionHandle> StartWithSourceAsync(CaptureSessionPlan plan, ICaptureSource source, CancellationToken ct, Action<PacketRecord>? onPacket = null)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(source);
+        return StartCoreAsync(plan, source, appFilter: null, onPacket, ct);
+    }
+
+    private async Task<CaptureSessionHandle> StartCoreAsync(
+        CaptureSessionPlan plan,
+        ICaptureSource source,
+        AppScopeFilter? appFilter,
+        Action<PacketRecord>? onPacket,
+        CancellationToken ct)
+    {
+        var batchMax = Math.Clamp(plan.BatchMax, 1, 4096);
+        long sessionId = 0;
+        var completed = false;
+        var etwStarted = false;
+        try
+        {
+            await source.OpenAsync(plan.Options, ct).ConfigureAwait(false);
+            sessionId = await _store.CreateSessionAsync(plan.SessionName, plan.Mode, plan.SourceKind, plan.SourceFile, ct).ConfigureAwait(false);
+            _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Info, "NetLens.Services.Capture.CaptureService", LogEvents.CaptureSourceOpened, $"抓包源打开成功：{plan.SourceKind}，会话 {sessionId}。", SessionId: sessionId));
+            _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Info, "NetLens.Services.Capture.CaptureService", LogEvents.SessionLifecycle, $"会话创建：{sessionId}", SessionId: sessionId));
+            if (appFilter is not null && plan.AppScope is { } scope)
+            {
+                _log.Write(new LogEntry(
+                    _clock.UtcNow,
+                    LogLevel.Info,
+                    "NetLens.Services.Capture.CaptureService",
+                    LogEvents.CaptureSourceOpened,
+                    $"应用范围已启用：目标 {scope.Targets.Count} 个（含子进程：{scope.IncludeChildren}），归属来源：系统连接表（Npcap 用户态后置过滤）。",
+                    SessionId: sessionId));
+            }
+
+            if (appFilter is not null && _etwOwners is not null)
+            {
+                etwStarted = TryStartEtw(out var etwReason);
+                _log.Write(new LogEntry(
+                    _clock.UtcNow,
+                    etwStarted ? LogLevel.Info : LogLevel.Warn,
+                    "NetLens.Services.Capture.CaptureService",
+                    etwStarted ? LogEvents.CaptureSourceOpened : LogEvents.AttributionDegraded,
+                    etwStarted
+                        ? "ETW 归属兜底已启用（NT Kernel Logger TcpIp 事件，500ms 时间窗，连接表未命中时兜底短连接归属）。"
+                        : $"ETW 归属兜底不可用，降级为仅系统连接表归属：{etwReason ?? "未知原因"}",
+                    SessionId: sessionId));
+            }
+
+            var processing = new TrafficProcessingService(sessionId, _store, _pool, _pipeline, _flows, new CaptureSequencer(), _log);
+            await ReadAllAsync(source, processing, batchMax, plan.FlushInterval, onPacket, ct).ConfigureAwait(false);
+            if (appFilter is not null)
+            {
+                _log.Write(new LogEntry(
+                    _clock.UtcNow,
+                    LogLevel.Info,
+                    "NetLens.Services.Capture.CaptureService",
+                    LogEvents.SessionLifecycle,
+                    $"应用过滤统计：保留 {appFilter.KeptCount}，范围外丢弃 {appFilter.DroppedScopeCount}，未解析丢弃 {appFilter.UnresolvedCount}，ETW 兜底 {appFilter.EtwFallbackCount}。",
+                    SessionId: sessionId));
+            }
+
+            var metrics = processing.Metrics;
+            // 读取循环正常结束后用 None 收尾：实时抓包 Ctrl+C 触发取消时，ct 已取消但仍须完成会话并写入统计。
+            await _store.CompleteSessionAsync(sessionId, metrics.PacketsIngested, metrics.BytesIngested, CancellationToken.None).ConfigureAwait(false);
+            completed = true;
+            _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Info, "NetLens.Services.Capture.CaptureService", LogEvents.SessionLifecycle, $"会话关闭：{sessionId}，包 {metrics.PacketsIngested}，字节 {metrics.BytesIngested}", SessionId: sessionId));
+            return new CaptureSessionHandle(sessionId, plan.SessionName, plan.Mode, plan.SourceKind);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not NetLensException)
+        {
+            _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Error, "NetLens.Services.Capture.CaptureService", LogEvents.CaptureSourceOpenFailed, $"抓包执行失败：{ex.Message}", ex, SessionId: sessionId > 0 ? sessionId : null));
+            throw new NetLensException(ErrorClassifier.Classify(ex, "capture", "start", false), ex);
+        }
+        finally
+        {
+            if (etwStarted)
+            {
+                try
+                {
+                    _etwOwners?.Stop();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Warn, "NetLens.Services.Capture.CaptureService", LogEvents.AttributionDegraded, $"停止 ETW 归属采集异常：{ex.Message}", SessionId: sessionId > 0 ? sessionId : null));
+                }
+            }
+
+            await source.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+            await source.DisposeAsync().ConfigureAwait(false);
+            if (!completed && sessionId > 0)
+            {
+                await TryCloseSessionAsync(sessionId).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private AppScopeFilter CreateAppFilter(AppCaptureScope scope)
+    {
+        if (_applications is null || _connectionOwners is null)
+        {
+            throw new NetLensException(new ErrorInfo(
+                ErrorKind.Unsupported,
+                "capture.app.unavailable",
+                "当前宿主未配置应用选择所需的进程目录或连接表读取器。",
+                Hint: "请使用完整 CLI 组合根启动，或改用网卡过滤（--iface）。"));
+        }
+
+        if (!_applications.IsAvailable(out var catalogReason))
+        {
+            throw new NetLensException(new ErrorInfo(
+                ErrorKind.Unsupported,
+                "capture.app.catalog_unavailable",
+                $"应用选择不可用：{catalogReason ?? "当前平台不支持"}",
+                Hint: "当前版本应用定向抓包仅支持 Windows；其他系统请改用 --iface 网卡抓包或离线导入。"));
+        }
+
+        if (!_connectionOwners.IsAvailable(out var ownerReason))
+        {
+            throw new NetLensException(new ErrorInfo(
+                ErrorKind.Unsupported,
+                "capture.app.owner_table_unavailable",
+                $"应用归属不可用：{ownerReason ?? "当前平台不支持"}",
+                Hint: "应用过滤依赖系统 TCP/UDP 连接表（用户态后置归属）；请确认系统 API 可用。"));
+        }
+
+        return new AppScopeFilter(scope, _applications, _connectionOwners, etwOwners: _etwOwners);
+    }
+
+    private bool TryStartEtw(out string? reason)
+    {
+        try
+        {
+            if (_etwOwners is null)
+            {
+                reason = "未配置 ETW 归属事件源";
+                return false;
+            }
+
+            if (!_etwOwners.IsAvailable(out reason))
+            {
+                return false;
+            }
+
+            return _etwOwners.Start(out reason);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            reason = $"ETW 采集启动异常：{ex.Message}";
+            return false;
+        }
+    }
+
+    private async Task TryCloseSessionAsync(long sessionId)
+    {
+        try
+        {
+            var count = await _store.CountPacketsAsync(sessionId, CancellationToken.None).ConfigureAwait(false);
+            await _store.CompleteSessionAsync(sessionId, count, 0, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Warn, "NetLens.Services.Capture.CaptureService", LogEvents.StorageWriteFailed, $"失败路径关闭会话异常：{ex.Message}", ex, SessionId: sessionId));
+        }
+    }
+
+    /// <summary>
+    /// 读取循环：按“批满 / 达到时间间隔 / 源结束”三个条件刷新批次。
+    /// 定时刷新在等待下一个包的间隙里进行（等待 <c>MoveNextAsync</c> 与间隔计时赛跑），
+    /// 因此稀疏流量下单个包也能在 <c>FlushInterval</c> 内落库并实时显示，而不是等到下一个包到来。
+    /// 取消令牌触发时停止读取并正常返回（不抛异常），让已捕获的数据仍以成功路径完成会话；
+    /// 源自身抛出的取消异常（如离线文件源）则在 <c>finally</c> 收尾当前批次后继续向上传播。
+    /// </summary>
+    private static async Task ReadAllAsync(
+        ICaptureSource source,
+        TrafficProcessingService processing,
+        int batchMax,
+        TimeSpan? flushInterval,
+        Action<PacketRecord>? onPacket,
+        CancellationToken ct)
+    {
+        var batch = new List<RawPacket>(batchMax);
+        var intervalMs = flushInterval is { } interval && interval > TimeSpan.Zero ? interval.TotalMilliseconds : double.PositiveInfinity;
+        var clock = Stopwatch.StartNew();
+        var enumerator = source.ReadAsync(ct).GetAsyncEnumerator(ct);
+        Task<bool>? moveNext = null;
+        try
+        {
+            while (true)
+            {
+                moveNext ??= enumerator.MoveNextAsync().AsTask();
+
+                // 等待下一个包的同时按间隔刷新已有批次：保证稀疏流量下的实时性。
+                if (!moveNext.IsCompleted && batch.Count > 0 && !double.IsPositiveInfinity(intervalMs))
+                {
+                    var remainingMs = intervalMs - clock.Elapsed.TotalMilliseconds;
+                    if (remainingMs <= 0)
+                    {
+                        await FlushAsync(processing, batch, onPacket).ConfigureAwait(false);
+                        clock.Restart();
+                        continue;
+                    }
+
+                    var delay = Task.Delay(TimeSpan.FromMilliseconds(remainingMs), CancellationToken.None);
+                    var completed = await Task.WhenAny(moveNext, delay).ConfigureAwait(false);
+                    if (completed != moveNext)
+                    {
+                        await FlushAsync(processing, batch, onPacket).ConfigureAwait(false);
+                        clock.Restart();
+                        continue;
+                    }
+                }
+
+                var hasNext = await moveNext.ConfigureAwait(false);
+                moveNext = null;
+                if (!hasNext)
+                {
+                    break;
+                }
+
+                batch.Add(enumerator.Current);
+                if (batch.Count >= batchMax || clock.Elapsed.TotalMilliseconds >= intervalMs)
+                {
+                    await FlushAsync(processing, batch, onPacket).ConfigureAwait(false);
+                    clock.Restart();
+                }
+
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            // 收尾：先让尚未完成的 MoveNext 落地（实时源会在读取超时后自行结束），再释放枚举器并落库剩余批次。
+            // 收尾批次始终使用 None：即使已请求取消，也不丢弃已读取的包（落库很快，不阻塞退出）。
+            if (moveNext is not null)
+            {
+                try
+                {
+                    await moveNext.ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // 取消后源可能以异常结束未完成的 MoveNext：剩余批次仍按成功路径收尾。
+                }
+            }
+
+            await enumerator.DisposeAsync().ConfigureAwait(false);
+            if (batch.Count > 0)
+            {
+                await FlushAsync(processing, batch, onPacket).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static async ValueTask FlushAsync(TrafficProcessingService processing, List<RawPacket> batch, Action<PacketRecord>? onPacket)
+    {
+        await processing.IngestAsync(batch, CancellationToken.None, onPacket).ConfigureAwait(false);
+        batch.Clear();
+    }
+}

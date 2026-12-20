@@ -1,0 +1,419 @@
+namespace NetLens.UI;
+
+using System.Collections.ObjectModel;
+using System.Globalization;
+using NetLens.Application.Dto;
+using NetLens.Application.UseCases;
+
+/// <summary>
+/// 实时抓包视图模型：网卡/应用两种来源 → 开始/停止 → 增量拉取包表 → 选中包看协议树。
+/// 抓包本身在后台任务里跑（用例阻塞到结束或被取消）；界面只按 <see cref="PollAsync"/> 的节拍做游标分页查询。
+/// </summary>
+public sealed class CaptureViewModel : ObservableObject
+{
+    private const int LivePageSize = 200;
+
+    private readonly ListNetworkInterfacesUseCase _interfaces;
+    private readonly ListRunningAppsUseCase _apps;
+    private readonly ListSessionsUseCase _listSessions;
+    private readonly StartCaptureUseCase _capture;
+    private readonly QueryPacketsUseCase _query;
+    private readonly GetPacketDetailUseCase _detail;
+
+    private Action? _cancel;
+    private NetworkInterfaceDto? _selectedInterface;
+    private RunningAppDto? _selectedApp;
+    private string _selectedMode = "网卡";
+    private string _bpfFilter = string.Empty;
+    private string _maxPacketsText = string.Empty;
+    private string _statusText = "选择接口后点击「开始抓包」";
+    private string _detailText = "选择包表中的一行查看协议树。";
+    private PacketRowDto? _selectedPacket;
+    private long? _sessionId;
+    private long _lastSequence;
+    private long _seen;
+    private bool _isCapturing;
+    private bool _interfacesAvailable;
+
+    /// <summary>构造抓包视图模型。</summary>
+    public CaptureViewModel(
+        ListNetworkInterfacesUseCase interfaces,
+        ListRunningAppsUseCase apps,
+        ListSessionsUseCase listSessions,
+        StartCaptureUseCase capture,
+        QueryPacketsUseCase query,
+        GetPacketDetailUseCase detail)
+    {
+        ArgumentNullException.ThrowIfNull(interfaces);
+        ArgumentNullException.ThrowIfNull(apps);
+        ArgumentNullException.ThrowIfNull(listSessions);
+        ArgumentNullException.ThrowIfNull(capture);
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(detail);
+        _interfaces = interfaces;
+        _apps = apps;
+        _listSessions = listSessions;
+        _capture = capture;
+        _query = query;
+        _detail = detail;
+        StartCommand = new AsyncCommand(() => StartAsync(), () => !IsCapturing && _interfacesAvailable);
+        StopCommand = new AsyncCommand(() => StopAsync());
+    }
+
+    /// <summary>可用网卡。</summary>
+    public ObservableCollection<NetworkInterfaceDto> Interfaces { get; } = [];
+
+    /// <summary>运行中的应用（按应用抓包用）。</summary>
+    public ObservableCollection<RunningAppDto> RunningApps { get; } = [];
+
+    /// <summary>实时包表（增量追加，直接绑定 <see cref="PacketRowDto"/>）。</summary>
+    public ObservableCollection<PacketRowDto> Packets { get; } = [];
+
+    /// <summary>抓包来源模式：网卡 / 应用。</summary>
+    public IReadOnlyList<string> Modes { get; } = ["网卡", "应用"];
+
+    /// <summary>开始抓包。</summary>
+    public AsyncCommand StartCommand { get; }
+
+    /// <summary>停止抓包。</summary>
+    public AsyncCommand StopCommand { get; }
+
+    /// <summary>当前模式。</summary>
+    public string SelectedMode
+    {
+        get => _selectedMode;
+        set
+        {
+            if (SetProperty(ref _selectedMode, value ?? "网卡"))
+            {
+                OnPropertyChanged(nameof(IsAppMode));
+            }
+        }
+    }
+
+    /// <summary>是否按应用抓包。</summary>
+    public bool IsAppMode => string.Equals(_selectedMode, "应用", StringComparison.Ordinal);
+
+    /// <summary>选中网卡。</summary>
+    public NetworkInterfaceDto? SelectedInterface
+    {
+        get => _selectedInterface;
+        set => SetProperty(ref _selectedInterface, value);
+    }
+
+    /// <summary>选中应用。</summary>
+    public RunningAppDto? SelectedApp
+    {
+        get => _selectedApp;
+        set => SetProperty(ref _selectedApp, value);
+    }
+
+    /// <summary>BPF 过滤表达式（空表示不过滤）。</summary>
+    public string BpfFilter
+    {
+        get => _bpfFilter;
+        set => SetProperty(ref _bpfFilter, value ?? string.Empty);
+    }
+
+    /// <summary>包数上限（空表示不限）。</summary>
+    public string MaxPacketsText
+    {
+        get => _maxPacketsText;
+        set => SetProperty(ref _maxPacketsText, value ?? string.Empty);
+    }
+
+    /// <summary>底部状态文本。</summary>
+    public string StatusText
+    {
+        get => _statusText;
+        private set => SetProperty(ref _statusText, value);
+    }
+
+    /// <summary>协议树详情文本。</summary>
+    public string DetailText
+    {
+        get => _detailText;
+        private set => SetProperty(ref _detailText, value);
+    }
+
+    /// <summary>包表当前选中行。</summary>
+    public PacketRowDto? SelectedPacket
+    {
+        get => _selectedPacket;
+        set => SetProperty(ref _selectedPacket, value);
+    }
+
+    /// <summary>是否正在抓包。</summary>
+    public bool IsCapturing
+    {
+        get => _isCapturing;
+        private set
+        {
+            if (SetProperty(ref _isCapturing, value))
+            {
+                StartCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    /// <summary>当前会话 ID（抓包开始后由会话列表探测得到）。</summary>
+    public long? SessionId
+    {
+        get => _sessionId;
+        private set => SetProperty(ref _sessionId, value);
+    }
+
+    /// <summary>抓包线程已回调的包数（只读计数，用于状态栏）。</summary>
+    public long SeenCount => Interlocked.Read(ref _seen);
+
+    /// <summary>统计文本：已入库包数 / 表格行数。</summary>
+    public string StatisticsText => $"已采集 {SeenCount} 包 · 表内 {Packets.Count} 行";
+
+    /// <summary>抓包驱动状态说明（不可用时给出原因，而不是静默禁用）。</summary>
+    public string DriverText => _interfacesAvailable
+        ? $"抓包驱动可用 · {Interfaces.Count} 个接口"
+        : "抓包驱动不可用（需要 Npcap + 管理员权限）";
+
+    /// <summary>加载网卡与应用列表；驱动不可用时给出原因而不是抛异常。</summary>
+    public async Task LoadAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var interfaces = await _interfaces.ExecuteAsync(ct).ConfigureAwait(true);
+            Interfaces.Clear();
+            _interfacesAvailable = interfaces.IsSuccess && interfaces.Value is { Available: true };
+            if (interfaces.IsSuccess && interfaces.Value is { } list)
+            {
+                foreach (var item in list.Items)
+                {
+                    Interfaces.Add(item);
+                }
+
+                SelectedInterface = Interfaces.FirstOrDefault(item => item.IsUp) ?? Interfaces.FirstOrDefault();
+                StatusText = _interfacesAvailable
+                    ? $"发现 {Interfaces.Count} 个可抓包接口"
+                    : $"抓包不可用：{list.UnavailableReason ?? "未检测到抓包驱动"}";
+            }
+            else
+            {
+                StatusText = $"失败：列出网卡：{interfaces.Error?.Message ?? "未知错误"}";
+            }
+
+            var apps = await _apps.ExecuteAsync(ct).ConfigureAwait(true);
+            RunningApps.Clear();
+            if (apps.IsSuccess && apps.Value is { } appList)
+            {
+                foreach (var item in appList.Items)
+                {
+                    RunningApps.Add(item);
+                }
+            }
+
+            StartCommand.RaiseCanExecuteChanged();
+            OnPropertyChanged(nameof(DriverText));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：加载抓包环境异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>开始抓包；抓包一直到停止或达到上限才返回（<see cref="StartCommand"/> 因此保持禁用）。</summary>
+    public async Task StartAsync(CancellationToken ct = default)
+    {
+        if (IsCapturing)
+        {
+            return;
+        }
+
+        if (!_interfacesAvailable)
+        {
+            StatusText = "失败：抓包驱动不可用（需要安装 Npcap 并以管理员身份运行）。";
+            return;
+        }
+
+        if (IsAppMode && SelectedApp is null)
+        {
+            StatusText = "失败：按应用抓包需要先选择一个应用。";
+            return;
+        }
+
+        if (!TryParseMaxPackets(out var maxPackets))
+        {
+            StatusText = $"失败：包数上限必须是正整数：{MaxPacketsText}";
+            return;
+        }
+
+        var request = new StartCaptureRequestDto(
+            Interface: IsAppMode ? null : SelectedInterface?.Id,
+            BpfFilter: string.IsNullOrWhiteSpace(BpfFilter) ? null : BpfFilter.Trim(),
+            MaxPackets: maxPackets,
+            Apps: IsAppMode && SelectedApp is { } app ? [app.Pid.ToString(CultureInfo.InvariantCulture)] : null);
+
+        _lastSequence = 0;
+        _seen = 0;
+        SessionId = null;
+        Packets.Clear();
+        DetailText = "抓包进行中，选择包表中的一行查看协议树。";
+        IsCapturing = true;
+        StatusText = "抓包中…点击「停止」结束";
+
+        // 只保存取消动作，不长期持有 CTS（避免 CA1001 与泄漏）
+        using var cts = new CancellationTokenSource();
+        _cancel = cts.Cancel;
+        var token = cts.Token;
+        try
+        {
+            var result = await _capture.ExecuteAsync(request, OnPacket, token).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = $"失败：启动抓包：{result.Error?.Message ?? "未知错误"}";
+                return;
+            }
+
+            SessionId = result.Value.SessionId;
+            StatusText = string.Create(
+                CultureInfo.InvariantCulture,
+                $"抓包结束：会话 {result.Value.SessionId}「{result.Value.Name}」{result.Value.PacketCount} 包 / {result.Value.ByteCount} 字节，用时 {result.Value.ElapsedSeconds:0.0}s");
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = string.Create(CultureInfo.InvariantCulture, $"已停止抓包：本次采集 {SeenCount} 包");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：抓包异常：{ex.Message}";
+        }
+        finally
+        {
+            IsCapturing = false;
+            _cancel = null;
+        }
+
+        // 收尾：把最后一批包拉进表格
+        await PollAsync(CancellationToken.None).ConfigureAwait(true);
+    }
+
+    /// <summary>停止抓包（取消后台任务，状态由 <see cref="StartAsync"/> 收尾）。</summary>
+    public async Task StopAsync(CancellationToken ct = default)
+    {
+        if (!IsCapturing)
+        {
+            return;
+        }
+
+        _cancel?.Invoke();
+        await Task.Yield();
+    }
+
+    /// <summary>增量拉取一轮新包（界面用 500ms 定时器驱动；停机后会再调用一次收尾）。</summary>
+    public async Task PollAsync(CancellationToken ct = default)
+    {
+        if (SessionId is null && !await TryLatchSessionAsync(ct).ConfigureAwait(true))
+        {
+            return;
+        }
+
+        if (SessionId is not { } sessionId)
+        {
+            return;
+        }
+
+        try
+        {
+            var result = await _query.ExecuteAsync(
+                sessionId,
+                _lastSequence == 0 ? null : _lastSequence,
+                LivePageSize,
+                filterExpression: null,
+                ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = $"失败：拉取实时包：{result.Error?.Message ?? "未知错误"}";
+                return;
+            }
+
+            foreach (var row in result.Value.Items)
+            {
+                Packets.Add(row);
+                if (row.Sequence > _lastSequence)
+                {
+                    _lastSequence = row.Sequence;
+                }
+            }
+
+            OnPropertyChanged(nameof(SeenCount));
+            OnPropertyChanged(nameof(StatisticsText));
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：拉取实时包异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>读取当前选中包的协议树。</summary>
+    public async Task InspectSelectedAsync(CancellationToken ct = default)
+    {
+        if (SelectedPacket is not { } packet)
+        {
+            StatusText = "失败：请先在包表中选择一行。";
+            return;
+        }
+
+        try
+        {
+            var result = await _detail.ExecuteAsync(packet.Id, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = $"失败：读取包详情：{result.Error?.Message ?? "未知错误"}";
+                return;
+            }
+
+            DetailText = PacketTextFormatter.FormatDetail(result.Value);
+            StatusText = $"包 #{result.Value.Sequence}：{result.Value.TopProtocol}/{result.Value.AppProtocol}，{result.Value.CapturedLength} 字节";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：读取包详情异常：{ex.Message}";
+        }
+    }
+
+    private void OnPacket(NetLens.Kernel.Models.PacketRecord record) => Interlocked.Increment(ref _seen);
+
+    /// <summary>视图层捕获到未预期异常时回写状态栏（内部使用）。</summary>
+    internal void ReportUnexpected(Exception ex) => StatusText = $"失败：未预期异常：{ex.Message}";
+
+    private async Task<bool> TryLatchSessionAsync(CancellationToken ct)
+    {
+        // 抓包一开始会话就已建好，但用例要到结束才返回会话 ID，所以从会话列表里取最新的一条
+        var sessions = await _listSessions.ExecuteAsync(ct).ConfigureAwait(true);
+        if (!sessions.IsSuccess || sessions.Value is not { Count: > 0 } list)
+        {
+            return false;
+        }
+
+        SessionId = list.Max(session => session.Id);
+        StatusText = $"抓包中…会话 {SessionId}，点击「停止」结束";
+        return true;
+    }
+
+    private bool TryParseMaxPackets(out long? maxPackets)
+    {
+        maxPackets = null;
+        if (string.IsNullOrWhiteSpace(MaxPacketsText))
+        {
+            return true;
+        }
+
+        if (long.TryParse(MaxPacketsText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) && value > 0)
+        {
+            maxPackets = value;
+            return true;
+        }
+
+        return false;
+    }
+}

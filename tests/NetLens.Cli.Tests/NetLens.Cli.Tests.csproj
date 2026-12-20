@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>NetLens.Cli.Tests</RootNamespace>
+    <AssemblyName>NetLens.Cli.Tests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\NetLens.Cli\NetLens.Cli.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Kernel\NetLens.Kernel.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Application\NetLens.Application.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Services\NetLens.Services.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Capture\NetLens.Modules.Capture.csproj" />
+  </ItemGroup>
+</Project>

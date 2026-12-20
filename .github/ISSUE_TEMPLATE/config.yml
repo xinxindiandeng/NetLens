@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞（私下报告）
+    url: https://github.com/xinxindiandeng/NetLens/security/advisories/new
+    about: 请不要用公开 issue 报告安全问题
+  - name: 设计与架构文档
+    url: https://github.com/xinxindiandeng/NetLens/tree/main/docs
+    about: 提交建议前先确认是否与现有规范冲突

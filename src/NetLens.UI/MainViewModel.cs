@@ -1,0 +1,385 @@
+namespace NetLens.UI;
+
+using System.Collections.ObjectModel;
+using NetLens.Application.Dto;
+using NetLens.Application.UseCases;
+using NetLens.Kernel.Models;
+using NetLens.Kernel.Primitives;
+
+/// <summary>
+/// 主窗口视图模型（MVP 闭环，ADR-0001）：会话列表 → 导入 HAR/pcap → 包列表（可过滤）→ 协议树详情 → 搜索 → 导出。
+/// 只编排应用层用例，不直接访问存储/解析模块；所有可预期失败都转成 <see cref="StatusText"/>，不向视图抛异常。
+/// </summary>
+public sealed class MainViewModel : ObservableObject
+{
+    private const int PacketPageSize = 200;
+    private const int SearchMaxResults = 200;
+
+    private readonly ListSessionsUseCase _listSessions;
+    private readonly ImportCaptureFileUseCase _import;
+    private readonly QueryPacketsUseCase _queryPackets;
+    private readonly GetPacketDetailUseCase _packetDetail;
+    private readonly SearchTrafficUseCase _search;
+    private readonly ExportSessionUseCase _export;
+
+    private string _importPath = string.Empty;
+    private string _searchText = string.Empty;
+    private string _filterExpression = string.Empty;
+    private string _exportPath = string.Empty;
+    private string _format = "pcapng";
+    private string _detailText = "选择左侧会话并点击包列表中的一行查看协议树。";
+    private string _statusText = "就绪";
+    private long? _currentSessionId;
+    private long? _currentPacketId;
+
+    /// <summary>构造主视图模型（依赖由组合根注入）。</summary>
+    public MainViewModel(
+        ListSessionsUseCase listSessions,
+        ImportCaptureFileUseCase import,
+        QueryPacketsUseCase queryPackets,
+        GetPacketDetailUseCase packetDetail,
+        SearchTrafficUseCase search,
+        ExportSessionUseCase export)
+    {
+        ArgumentNullException.ThrowIfNull(listSessions);
+        ArgumentNullException.ThrowIfNull(import);
+        ArgumentNullException.ThrowIfNull(queryPackets);
+        ArgumentNullException.ThrowIfNull(packetDetail);
+        ArgumentNullException.ThrowIfNull(search);
+        ArgumentNullException.ThrowIfNull(export);
+        _listSessions = listSessions;
+        _import = import;
+        _queryPackets = queryPackets;
+        _packetDetail = packetDetail;
+        _search = search;
+        _export = export;
+    }
+
+    /// <summary>会话列表（文本行，Id 为会话 ID）。</summary>
+    public ObservableCollection<RowItem> Sessions { get; } = [];
+
+    /// <summary>当前会话包列表（文本行，Id 为包 ID）。</summary>
+    public ObservableCollection<RowItem> Packets { get; } = [];
+
+    /// <summary>搜索结果列表（文本行，Id 为包 ID）。</summary>
+    public ObservableCollection<RowItem> SearchHits { get; } = [];
+
+    /// <summary>导出格式下拉选项。</summary>
+    public IReadOnlyList<string> ExportFormats { get; } = ["pcapng", "har", "json", "csv"];
+
+    /// <summary>导入文件路径（pcap/pcapng/har）。</summary>
+    public string ImportPath
+    {
+        get => _importPath;
+        set => SetProperty(ref _importPath, value ?? string.Empty);
+    }
+
+    /// <summary>搜索文本。</summary>
+    public string SearchText
+    {
+        get => _searchText;
+        set => SetProperty(ref _searchText, value ?? string.Empty);
+    }
+
+    /// <summary>显示过滤器表达式（空表示不过滤）。</summary>
+    public string FilterExpression
+    {
+        get => _filterExpression;
+        set => SetProperty(ref _filterExpression, value ?? string.Empty);
+    }
+
+    /// <summary>导出输出路径（空则导出到临时目录）。</summary>
+    public string ExportPath
+    {
+        get => _exportPath;
+        set => SetProperty(ref _exportPath, value ?? string.Empty);
+    }
+
+    /// <summary>当前导出格式：pcapng/har/json/csv。</summary>
+    public string Format
+    {
+        get => _format;
+        set => SetProperty(ref _format, string.IsNullOrWhiteSpace(value) ? "pcapng" : value.Trim().ToLowerInvariant());
+    }
+
+    /// <summary>协议树详情文本。</summary>
+    public string DetailText
+    {
+        get => _detailText;
+        private set => SetProperty(ref _detailText, value);
+    }
+
+    /// <summary>底部状态文本（操作结果/错误提示）。</summary>
+    public string StatusText
+    {
+        get => _statusText;
+        private set => SetProperty(ref _statusText, value);
+    }
+
+    /// <summary>当前选中的会话 ID（无选中为 <c>null</c>）。</summary>
+    public long? CurrentSessionId
+    {
+        get => _currentSessionId;
+        private set => SetProperty(ref _currentSessionId, value);
+    }
+
+    /// <summary>当前选中的包 ID（无选中为 <c>null</c>）。</summary>
+    public long? CurrentPacketId
+    {
+        get => _currentPacketId;
+        private set => SetProperty(ref _currentPacketId, value);
+    }
+
+    /// <summary>刷新会话列表（不清空当前会话选择；若会话已消失则重置当前会话）。</summary>
+    public async Task RefreshAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var result = await _listSessions.ExecuteAsync(ct).ConfigureAwait(true);
+            if (!result.IsSuccess)
+            {
+                StatusText = Failure("列出会话", result.Error);
+                return;
+            }
+
+            var sessions = result.Value ?? [];
+            Sessions.Clear();
+            foreach (var session in sessions)
+            {
+                Sessions.Add(new RowItem(session.Id, FormatSession(session)));
+            }
+
+            if (CurrentSessionId is { } current && Sessions.All(item => item.Id != current))
+            {
+                CurrentSessionId = null;
+                Packets.Clear();
+                SearchHits.Clear();
+                DetailText = "选择左侧会话并点击包列表中的一行查看协议树。";
+            }
+
+            StatusText = $"共 {Sessions.Count} 个会话";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：刷新会话列表异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>选中会话并加载第一页包（使用当前过滤表达式）。</summary>
+    public async Task OpenSessionAsync(long sessionId, CancellationToken ct = default)
+    {
+        CurrentSessionId = sessionId;
+        CurrentPacketId = null;
+        SearchHits.Clear();
+        await LoadPacketsAsync(sessionId, FilterExpression, ct).ConfigureAwait(true);
+    }
+
+    /// <summary>重新应用过滤表达式查询当前会话的包。</summary>
+    public async Task ApplyFilterAsync(CancellationToken ct = default)
+    {
+        if (CurrentSessionId is not { } sessionId)
+        {
+            StatusText = "失败：请先选择会话。";
+            return;
+        }
+
+        await LoadPacketsAsync(sessionId, FilterExpression, ct).ConfigureAwait(true);
+    }
+
+    /// <summary>导入 <see cref="ImportPath"/> 指向的抓包文件并自动选中新会话。</summary>
+    public async Task ImportAsync(CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(ImportPath))
+        {
+            StatusText = "失败：请输入要导入的文件路径。";
+            return;
+        }
+
+        try
+        {
+            var result = await _import.ExecuteAsync(ImportPath.Trim(), null, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = Failure("导入", result.Error);
+                return;
+            }
+
+            var imported = result.Value;
+            await RefreshAsync(ct).ConfigureAwait(true);
+            CurrentSessionId = imported.SessionId;
+            await OpenSessionAsync(imported.SessionId, ct).ConfigureAwait(true);
+            StatusText = $"导入成功：会话 {imported.SessionId}「{imported.Name}」{imported.PacketCount} 包 / {imported.ByteCount} 字节；{StatusText}";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：导入异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>在当前会话内搜索（附带当前过滤表达式作为预过滤）。</summary>
+    public async Task SearchAsync(CancellationToken ct = default)
+    {
+        if (CurrentSessionId is not { } sessionId)
+        {
+            StatusText = "失败：请先选择会话。";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(SearchText))
+        {
+            StatusText = "失败：请输入搜索关键字。";
+            return;
+        }
+
+        try
+        {
+            var command = new SearchTrafficCommand(
+                sessionId,
+                SearchText,
+                Filter: string.IsNullOrWhiteSpace(FilterExpression) ? null : FilterExpression,
+                MaxResults: SearchMaxResults);
+            var result = await _search.ExecuteAsync(command, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = Failure("搜索", result.Error);
+                return;
+            }
+
+            var search = result.Value;
+            SearchHits.Clear();
+            foreach (var hit in search.Hits)
+            {
+                SearchHits.Add(new RowItem(hit.PacketId, FormatHit(hit)));
+            }
+
+            var truncated = search.Truncated ? $"（结果超过上限，已截断为 {SearchMaxResults} 条）" : string.Empty;
+            StatusText = $"搜索“{SearchText}”命中 {search.Count} 条{truncated}；点击命中项查看包详情";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：搜索异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>获取指定包的协议树详情并更新 <see cref="DetailText"/>。</summary>
+    public async Task InspectPacketAsync(long packetId, CancellationToken ct = default)
+    {
+        try
+        {
+            var result = await _packetDetail.ExecuteAsync(packetId, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = Failure("读取包详情", result.Error);
+                return;
+            }
+
+            CurrentPacketId = packetId;
+            DetailText = PacketTextFormatter.FormatDetail(result.Value);
+            StatusText = $"包 #{result.Value.Sequence}：{result.Value.TopProtocol}/{result.Value.AppProtocol}，{result.Value.CapturedLength} 字节";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：读取包详情异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>导出当前会话（格式取 <see cref="Format"/>，路径取 <see cref="ExportPath"/>，空则落到临时目录）。</summary>
+    public async Task ExportAsync(CancellationToken ct = default)
+    {
+        if (CurrentSessionId is not { } sessionId)
+        {
+            StatusText = "失败：请先选择会话。";
+            return;
+        }
+
+        var format = ParseExportFormat(Format);
+        var extension = format switch
+        {
+            ExportFormat.Har => "har",
+            ExportFormat.Json => "json",
+            ExportFormat.Csv => "csv",
+            _ => "pcapng",
+        };
+        var outputPath = string.IsNullOrWhiteSpace(ExportPath)
+            ? Path.Combine(Path.GetTempPath(), $"netlens-session-{sessionId}.{extension}")
+            : ExportPath.Trim();
+
+        try
+        {
+            var result = await _export.ExecuteAsync(sessionId, outputPath, format, null, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = Failure("导出", result.Error);
+                return;
+            }
+
+            ExportPath = result.Value.OutputPath;
+            StatusText = $"已导出 {result.Value.Format}：{result.Value.OutputPath}（{result.Value.ByteCount} 字节）";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：导出异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>视图层捕获到未预期异常时回写状态栏（内部使用）。</summary>
+    internal void ReportUnexpected(Exception ex) => StatusText = $"失败：未预期异常：{ex.Message}";
+
+    private async Task LoadPacketsAsync(long sessionId, string? filter, CancellationToken ct)
+    {
+        try
+        {
+            var expression = string.IsNullOrWhiteSpace(filter) ? null : filter.Trim();
+            var result = await _queryPackets.ExecuteAsync(sessionId, null, PacketPageSize, expression, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = Failure("查询包列表", result.Error);
+                return;
+            }
+
+            var page = result.Value;
+            Packets.Clear();
+            foreach (var row in page.Items)
+            {
+                Packets.Add(new RowItem(row.Id, FormatPacket(row)));
+            }
+
+            DetailText = "选择包列表中的一行查看协议树。";
+            var more = page.HasMore ? $"（仅显示前 {PacketPageSize} 条，可用过滤表达式缩小范围）" : string.Empty;
+            var filtered = expression is null ? string.Empty : $"（过滤：{expression}）";
+            StatusText = $"会话 {sessionId}：{Packets.Count} 个包{more}{filtered}";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：查询包列表异常：{ex.Message}";
+        }
+    }
+
+    private static ExportFormat ParseExportFormat(string format) => format.ToLowerInvariant() switch
+    {
+        "har" => ExportFormat.Har,
+        "json" => ExportFormat.Json,
+        "csv" => ExportFormat.Csv,
+        _ => ExportFormat.PcapNg,
+    };
+
+    private static string Failure(string action, ErrorInfo? error) =>
+        $"失败：{action}：{error?.Message ?? "未知错误"}" + (string.IsNullOrWhiteSpace(error?.Hint) ? string.Empty : $"（{error!.Hint}）");
+
+    private static string FormatSession(SessionDto session) =>
+        $"#{session.Id} {session.Name}  [{session.Mode}/{session.State}]  {session.PacketCount} 包 / {session.ByteCount} 字节  {session.StartedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}";
+
+    private static string FormatPacket(PacketRowDto row) =>
+        $"#{row.Sequence,-6} {row.Timestamp.ToLocalTime():HH:mm:ss.fff}  {row.TopProtocol,-8} {row.AppProtocol,-8} {row.Direction,-6} len={row.CapturedLength,-5} {row.Verdict,-6} experts={row.ExpertCount}  {row.Flow ?? "-"}";
+
+    private static string FormatHit(SearchHitDto hit)
+    {
+        var snippet = hit.Snippet.Replace('\r', ' ').Replace('\n', ' ');
+        if (snippet.Length > 120)
+        {
+            snippet = snippet[..120] + "…";
+        }
+
+        return $"包 #{hit.Sequence}（ID {hit.PacketId}） {hit.Location} @{hit.Offset}+{hit.Length}：{snippet}";
+    }
+}

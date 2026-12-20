@@ -1,0 +1,215 @@
+namespace NetLens.Cli;
+
+using NetLens.Cli.Parsing;
+
+/// <summary>
+/// 命令目录（单一事实源）：声明全部子命令、位置参数、选项与全局选项，解析校验与帮助输出共用同一份规格。
+/// 选项名称统一用完整形式（如 <c>--limit</c>），短选项只作为别名。
+/// </summary>
+public static class CliCatalog
+{
+    /// <summary>全局选项：可出现在命令前后任意位置（带值选项会占用紧随其后的一个词）。</summary>
+    public static IReadOnlyList<CliOptionSpec> GlobalOptions { get; } =
+    [
+        new("--db", ValueName: "<path>", HelpKey: "Opt.Global.Db"),
+        new("--lang", ValueName: "<zh|en>", HelpKey: "Opt.Global.Lang"),
+        new("--encoding", ValueName: "<name>", HelpKey: "Opt.Global.Encoding"),
+        new("--help", Short: "-h", IsFlag: true, HelpKey: "Opt.Global.Help"),
+    ];
+
+    /// <summary>全部命令规格。</summary>
+    public static IReadOnlyList<CliCommandSpec> Commands { get; } =
+    [
+        new CliCommandSpec(
+            "import",
+            "Cmd.Import.Summary",
+            [new CliArgumentSpec("file", Required: true, HelpKey: "Arg.File")],
+            [
+                new("--name", ValueName: "<name>", HelpKey: "Opt.Import.Name"),
+                new("--show", IsFlag: true, HelpKey: "Opt.Import.Show"),
+                new("--limit", ValueName: "<N>", HelpKey: "Opt.Import.Limit"),
+                new("--filter", ValueName: "<expr>", HelpKey: "Opt.Import.Filter"),
+                new("--detail", ValueName: "<packetId>", HelpKey: "Opt.Import.Detail"),
+                new("--export", ValueName: "<out.pcapng>", HelpKey: "Opt.Import.Export"),
+            ],
+            [
+                "netlens import samples/demo.pcap",
+                "netlens import samples/demo.har --name web",
+                "netlens import samples/demo.pcap --name demo --show --limit 20 --filter \"http\"",
+                "netlens import samples/demo.pcap --export out.pcapng",
+            ]),
+        new CliCommandSpec(
+            "list",
+            "Cmd.List.Summary",
+            [],
+            [],
+            ["netlens list"],
+            Aliases: ["ls"]),
+        new CliCommandSpec(
+            "show",
+            "Cmd.Show.Summary",
+            [new CliArgumentSpec("sessionId", Required: true, HelpKey: "Arg.SessionId")],
+            [
+                new("--limit", ValueName: "<N>", HelpKey: "Opt.Show.Limit"),
+                new("--after", ValueName: "<seq>", HelpKey: "Opt.Show.After"),
+                new("--filter", ValueName: "<expr>", HelpKey: "Opt.Show.Filter"),
+            ],
+            [
+                "netlens show 1 --limit 50",
+                "netlens show 1 --after 20 --filter \"tcp\"",
+            ]),
+        new CliCommandSpec(
+            "search",
+            "Cmd.Search.Summary",
+            [
+                new CliArgumentSpec("sessionId", Required: true, HelpKey: "Arg.SessionId"),
+                new CliArgumentSpec("text", Required: true, HelpKey: "Arg.Text"),
+            ],
+            [
+                new("--mode", ValueName: "<substring|word|regex|hex|field>", HelpKey: "Opt.Search.Mode"),
+                new("--case", IsFlag: true, HelpKey: "Opt.Search.Case"),
+                new("--scope", ValueName: "<payload|packet|all>", HelpKey: "Opt.Search.Scope"),
+                new("--proto", ValueName: "<name>", HelpKey: "Opt.Search.Proto"),
+                new("--filter", ValueName: "<expr>", HelpKey: "Opt.Search.Filter"),
+                new("--field", ValueName: "<name>", HelpKey: "Opt.Search.Field"),
+                new("--max", ValueName: "<N>", HelpKey: "Opt.Search.Max"),
+                new("--after", ValueName: "<packetId>", HelpKey: "Opt.Search.After"),
+            ],
+            [
+                "netlens search 1 example.com",
+                "netlens search 1 \"Host:\" --case --proto http --filter \"http\"",
+                "netlens search 1 47 45 54 --mode hex",
+                "netlens search 1 \"^GET .*\" --mode regex",
+            ]),
+        new CliCommandSpec(
+            "packet",
+            "Cmd.Packet.Summary",
+            [new CliArgumentSpec("packetId", Required: true, HelpKey: "Arg.PacketId")],
+            [],
+            ["netlens packet 1"]),
+        new CliCommandSpec(
+            "export",
+            "Cmd.Export.Summary",
+            [
+                new CliArgumentSpec("sessionId", Required: true, HelpKey: "Arg.SessionId"),
+                new CliArgumentSpec("outputFile", Required: true, HelpKey: "Arg.OutputFile"),
+            ],
+            [
+                new("--format", ValueName: "<pcapng|har|json|csv>", HelpKey: "Opt.Export.Format"),
+                new("--no-bodies", IsFlag: true, HelpKey: "Opt.Export.NoBodies"),
+                new("--max-body", ValueName: "<N>", HelpKey: "Opt.Export.MaxBody"),
+            ],
+            [
+                "netlens export 1 out.pcapng",
+                "netlens export 1 out.har",
+                "netlens export 1 out.json --format json",
+                "netlens export 1 out.csv",
+            ]),
+        new CliCommandSpec(
+            "flows",
+            "Cmd.Flows.Summary",
+            [new CliArgumentSpec("sessionId", Required: true, HelpKey: "Arg.SessionId")],
+            [],
+            ["netlens flows 1"]),
+        new CliCommandSpec(
+            "follow",
+            "Cmd.Follow.Summary",
+            [
+                new CliArgumentSpec("sessionId", Required: true, HelpKey: "Arg.SessionId"),
+                new CliArgumentSpec("flowId", Required: true, HelpKey: "Arg.FlowId"),
+            ],
+            [
+                new("--hex", IsFlag: true, HelpKey: "Opt.Follow.Hex"),
+                new("--max", ValueName: "<N>", HelpKey: "Opt.Follow.Max"),
+                new("--dir", ValueName: "<forward|reverse>", HelpKey: "Opt.Follow.Dir"),
+            ],
+            [
+                "netlens follow 1 1 --max 65536",
+                "netlens follow 1 1 --dir reverse --hex",
+            ]),
+        new CliCommandSpec(
+            "exchanges",
+            "Cmd.Exchanges.Summary",
+            [new CliArgumentSpec("sessionId", Required: true, HelpKey: "Arg.SessionId")],
+            [
+                new("--method", ValueName: "<M>", HelpKey: "Opt.Exchanges.Method"),
+                new("--status", ValueName: "<N>", HelpKey: "Opt.Exchanges.Status"),
+                new("--host", ValueName: "<H>", HelpKey: "Opt.Exchanges.Host"),
+                new("--path", ValueName: "<P>", HelpKey: "Opt.Exchanges.Path"),
+                new("--flow", ValueName: "<N>", HelpKey: "Opt.Exchanges.Flow"),
+                new("--limit", ValueName: "<N>", HelpKey: "Opt.Exchanges.Limit"),
+            ],
+            [
+                "netlens exchanges 1 --method GET --status 200",
+                "netlens exchanges 1 --host example.com --limit 100",
+            ]),
+        new CliCommandSpec(
+            "exchange",
+            "Cmd.Exchange.Summary",
+            [
+                new CliArgumentSpec("sessionId", Required: true, HelpKey: "Arg.SessionId"),
+                new CliArgumentSpec("exchangeId", Required: true, HelpKey: "Arg.ExchangeId"),
+            ],
+            [],
+            ["netlens exchange 1 1"]),
+        new CliCommandSpec(
+            "apps",
+            "Cmd.Apps.Summary",
+            [],
+            [],
+            [
+                "netlens apps",
+                "netlens capture --app 3 --children",
+            ]),
+        new CliCommandSpec(
+            "capture",
+            "Cmd.Capture.Summary",
+            [],
+            [
+                new("--list", IsFlag: true, HelpKey: "Opt.Capture.List"),
+                new("--iface", ValueName: "<selector>", HelpKey: "Opt.Capture.Iface"),
+                new("--app", ValueName: "<selector>", Repeatable: true, HelpKey: "Opt.Capture.App"),
+                new("--children", IsFlag: true, HelpKey: "Opt.Capture.Children"),
+                new("--bpf", ValueName: "<expr>", HelpKey: "Opt.Capture.Bpf"),
+                new("--snaplen", ValueName: "<N>", HelpKey: "Opt.Capture.Snaplen"),
+                new("--promisc", IsFlag: true, HelpKey: "Opt.Capture.Promisc"),
+                new("--no-promisc", IsFlag: true, HelpKey: "Opt.Capture.NoPromisc"),
+                new("--duration", ValueName: "<sec>", HelpKey: "Opt.Capture.Duration"),
+                new("--max", ValueName: "<N>", HelpKey: "Opt.Capture.Max"),
+                new("--name", ValueName: "<name>", HelpKey: "Opt.Capture.Name"),
+                new("--output", ValueName: "<file.pcapng>", HelpKey: "Opt.Capture.Output"),
+                new("--quiet", IsFlag: true, HelpKey: "Opt.Capture.Quiet"),
+            ],
+            [
+                "netlens capture --list",
+                "netlens capture --iface 1 --duration 10 --bpf \"tcp port 443\" --output live.pcapng",
+                "netlens capture --iface \"Wi-Fi\" --max 100",
+                "netlens capture --app chrome --children --duration 30",
+            ],
+            Aliases: ["cap"]),
+        new CliCommandSpec(
+            "help",
+            "Cmd.Help.Summary",
+            [new CliArgumentSpec("command", Required: false, HelpKey: "Arg.Command")],
+            [],
+            [
+                "netlens --help",
+                "netlens help capture",
+            ],
+            Aliases: ["h", "?"]),
+    ];
+
+    /// <summary>总帮助中展示的常用示例（命令行本身与语言无关）。</summary>
+    public static IReadOnlyList<string> Examples { get; } =
+    [
+        "netlens import samples/demo.pcap --show --limit 20",
+        "netlens capture --list",
+        "netlens apps",
+        "netlens capture --iface 1 --duration 10 --bpf \"tcp port 443\" --output live.pcapng",
+        "netlens capture --iface 1 --app chrome --children --duration 30",
+        "netlens show 1 --limit 50 --filter \"tcp\"",
+        "netlens search 1 example.com --proto http",
+        "netlens export 1 out.har",
+        "netlens list --lang en --encoding utf-8",
+    ];
+}

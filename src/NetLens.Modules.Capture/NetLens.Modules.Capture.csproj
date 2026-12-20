@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Capture</RootNamespace>
+    <AssemblyName>NetLens.Modules.Capture</AssemblyName>
+    <Description>抓包模块：抓包源契约实现、离线文件读取、采集序号、应用归属与 ETW 兜底（仅依赖 Kernel）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 仅测试程序集可见内部实现（EtwOwnerWindow/EtwTcpIpEventDecoder/EtwNative 布局断言），不扩大公共契约面。 -->
+    <InternalsVisibleTo Include="NetLens.Services.Tests" />
+  </ItemGroup>
+</Project>

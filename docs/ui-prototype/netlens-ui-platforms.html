@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>NetLens 跨端 UI 参考原型 · v3.9</title>
+<!--
+  NetLens 跨端 UI 参考原型 v3.9（六端 × 工作台面板 + 一页一通道导航 + 三通道工具目录（Wireshark / Fatbeans / Reqable）+ 三通道工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）+ 会话绑定 + 协议自适应 + 微信与小程序工作台（§32，?page=wechat））
+  - 工程结构：HTML 薄壳 + css/*.css（8 个）+ js/{core,data,panels,components,pages}/*.js（28 个）
+  - 零依赖、零构建：普通 <link>/<script> 顺序加载，支持 file:// 直接打开；复用靠共享函数（ui-kit/helpers/dialogs）
+  - 令牌唯一来源：design/tokens/platform-tokens.json（js/data/tokens.js 仅展示副本）
+  - 对应架构文档 §23（跨端）、§24（查看器）、§26（工作台）、§27（会话/配置）、§28（抓包形态）、§30（三通道隔离）、§32（微信与小程序工作台）
+-->
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/components.css" />
+  <link rel="stylesheet" href="css/dialogs.css" />
+  <link rel="stylesheet" href="css/mobile.css" />
+  <link rel="stylesheet" href="css/viewer.css" />
+  <link rel="stylesheet" href="css/capture.css" />
+  <link rel="stylesheet" href="css/wechat.css" />
+</head>
+<body>
+<div class="shell">
+  <header class="shell-bar">
+    <div class="brand"><b>NetLens 跨端 UI 参考原型</b><span>v3.9 · 三通道工作台分类视图 · 六分组工具目录 · 协议自适应面板 · 微信与小程序工作台（?page=wechat）</span></div>
+    <div class="seg" id="seg-platform" role="tablist" aria-label="切换平台">
+      <button data-act="platform" data-value="windows"><i class="pdot" style="background:#0067C0"></i>Windows</button>
+      <button data-act="platform" data-value="linux"><i class="pdot" style="background:#3584E4"></i>Linux</button>
+      <button data-act="platform" data-value="macos"><i class="pdot" style="background:#0A84FF"></i>macOS</button>
+      <button data-act="platform" data-value="android"><i class="pdot" style="background:#6750A4"></i>Android</button>
+      <button data-act="platform" data-value="ios"><i class="pdot" style="background:#007AFF"></i>iOS</button>
+      <button data-act="platform" data-value="harmonyos"><i class="pdot" style="background:#0A59F7"></i>鸿蒙</button>
+    </div>
+    <div class="bar-spacer"></div>
+    <div class="seg" id="seg-page" role="tablist" aria-label="切换页面">
+      <button data-act="page" data-value="workspace">抓包工作台</button>
+      <button data-act="page" data-value="apps">应用抓包</button>
+      <button data-act="page" data-value="web">Web 抓包</button>
+      <button data-act="page" data-value="diag">归属诊断</button>
+      <button data-act="page" data-value="wechat">微信与小程序</button>
+    </div>
+    <button class="theme-btn" id="themeBtn" data-act="theme">主题：亮色</button>
+  </header>
+
+  <main class="shell-main">
+    <div class="stage-wrap"><div class="stage" id="stage"></div></div>
+    <aside class="spec-panel" id="spec" aria-label="设计规范"></aside>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="js/data/tokens.js"></script>
+  <script src="js/data/platforms.js"></script>
+  <script src="js/data/packets.js"></script>
+  <script src="js/data/capture.js"></script>
+  <script src="js/data/nic-analysis.js"></script>
+  <script src="js/data/txn-analysis.js"></script>
+  <script src="js/data/protocols.js"></script>
+  <script src="js/core/packet-bytes.js"></script>
+  <script src="js/core/context-menu.js"></script>
+  <script src="js/core/bin-viewer.js"></script>
+  <script src="js/core/state.js"></script>
+  <script src="js/core/ui-kit.js"></script>
+  <script src="js/data/panel-data.js"></script>
+  <script src="js/data/wechat.js"></script>
+  <script src="js/core/helpers.js"></script>
+  <script src="js/core/capture-engine.js"></script>
+  <script src="js/panels/protocol-panels.js"></script>
+  <script src="js/panels/panel-renderers.js"></script>
+  <script src="js/panels/spec-panels.js"></script>
+  <script src="js/components/workspace-chrome.js"></script>
+  <script src="js/core/actions.js"></script>
+  <script src="js/pages/desktop.js"></script>
+  <script src="js/components/dialogs.js"></script>
+  <script src="js/pages/mobile.js"></script>
+  <script src="js/pages/wechat.js"></script>
+  <script src="js/pages/spec.js"></script>
+  <script src="js/core/render.js"></script>
+  <script src="js/core/navigation.js"></script>
+  <script src="js/core/events.js"></script>
+</body>
+</html>

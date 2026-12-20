@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Application</RootNamespace>
+    <AssemblyName>NetLens.Application</AssemblyName>
+    <Description>应用层：用例编排、DTO 映射与统一错误呈现（只依赖服务层契约）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+    <ProjectReference Include="..\NetLens.Services\NetLens.Services.csproj" />
+  </ItemGroup>
+</Project>

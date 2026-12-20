@@ -1,0 +1,109 @@
+/* 全局 state、上下文菜单形态、字节备注、令牌变量映射
+ * 拆分自 netlens-ui-platforms.html（v3.2 工程化）；按加载顺序共享全局作用域 */
+/* 各端上下文菜单/字节查看器形态（供右侧“设计规范”面板展示，与 §24.3 对齐） */
+const CTX = {
+  windows: { trigger:'右键 · Menu 键 · Shift+F10 · 平板长按', menu:'Fluent MenuFlyout · 圆角 8 · 项高 30 · 快捷键右对齐', bin:'模态对话框 720×540 · 三栏（偏移 / Hex / 文本）· 每字节 2 位+空格 · 16 字节/行 · Cascadia Mono 12' },
+  linux:   { trigger:'右键 · F10 · 触屏长按', menu:'Adwaita popover · 圆角 12 · 项高 32 · 1 px 描边 · 焦点环 2 px', bin:'对话框/侧栏面板 · 三栏（含文本表头）· 每字节 2 位+空格 · 16 字节/行 · DejaVu Sans Mono 12' },
+  macos:   { trigger:'右键 · Ctrl+Click · 双指轻点 · Ctrl+F2', menu:'vibrancy 材质菜单 · 圆角 6 · 项高 24 · 主项无图标 · ⌘⇧B 符号', bin:'独立面板/窗口 · 三栏（含文本表头）· 每字节 2 位+空格 · 16 字节/行 · SF Mono 12' },
+  android: { trigger:'长按 500 ms（底部动作表）· 外接鼠标右键 PopupMenu', menu:'Material 3 ModalBottomSheet · 顶部圆角 28 · 项高 56 · 危险项 error 色', bin:'全屏 Sheet · 8 字节/行 · 每字节 2 位+空格 · 保留文本表头 · 底部选区动作条 · Roboto Mono 11' },
+  ios:     { trigger:'长按 500 ms（预览 + 菜单）· ⋯ 按钮', menu:'SwiftUI contextMenu · 圆角 12 模糊 · 项高 44 pt · destructive 红', bin:'全屏 Sheet · 大标题 + 胶囊来源 · 8 字节/行 · 每字节 2 位+空格 · 文本副行带“文本”表头 · SF Mono 11' },
+  harmonyos:{ trigger:'长按 500 ms（响应式菜单/半模态）· ⋯ 按钮', menu:'bindContextMenu · 圆角 16 · 项高 48 vp', bin:'全屏/半模态 · 胶囊来源 · 8 字节/行 · 每字节 2 位+空格 · 保留文本表头 · HarmonyOS Sans 等宽 11' }
+};
+
+/* =========================================================================
+ * 4. 状态
+ * ========================================================================= */
+const state = {
+  platform:'windows',
+  page:'workspace',
+  theme:'light',
+  selectedApps:['chrome','wechat'],
+  detailId:1042,
+  detailOpen:true,      // 桌面：详情面板是否打开；移动：包详情底部抽屉是否打开
+  appQuery:'',          // 应用选择器搜索词
+  capturing:true,
+  /* v2.9：上下文菜单（右键/长按） */
+  menu:{ open:false, pktId:null, kind:'packet', x:0, y:0, trigger:'SecondaryClick', items:[], hl:-1 },
+  /* v2.9：包二进制/文本查看器（Hex + 文本双栏）；v2.9.1：行号/字节标尺、查找、选区备注 */
+  binv:{ open:false, pktId:null, source:'raw', bytesPerRow:16, upper:false, spaced:true, offsetBase:16, encoding:'auto', showRegions:true, selStart:null, selEnd:null, anchor:null,
+    find:{ open:false, query:'', mode:'auto', hits:[], idx:-1, error:'', pattern:'' },
+    notes:[], noteDraft:null },
+  revealDecrypted:false, // 解密明文默认关闭（B5：显式开启 + 水印）
+  /* v3.0：工作台（面板 / 筛选 / 列表页签 / 本地服务 / 对话框） */
+  dockPanel:'detail',
+  pktTab:'bytes',
+  listTab:'packets',
+  filter:{ dir:'all', proto:'all', method:'all', status:'all' },
+  breakpoint:'off',          // off | http | all
+  captureLimit:0,            // 0 = 无限制（仅 UI 显示上限）
+  batchSel:[],
+  services:{ proxy:true, api:false, webhook:false, mcp:false, forwarder:false },
+  dialog:null,               // capture | proxy | upstream | about | sessions | config | nic
+  /* v3.1：会话与配置中心 */
+  sessionId:1,
+  cfgTab:'capture',
+  cfgDirty:false,
+  /* v3.3：三通道抓包（nic 网卡 / app 应用 / web 代理）+ 协议自适应
+   * 这三项是「当前通道」的镜像，切换时由 saveChannel()/loadChannel() 存取（panel-data.js） */
+  captureMode:'nic',
+  /* v3.5：导航即通道——工作台 = 网卡、应用 = 应用、Web = Web；工具改由工具栏二级菜单选面板 */
+  menuGroup:null,            // 当前展开的工具菜单分组（inspect/analyze/modify/...）
+  appPicker:false,           // 应用页是否叠开应用选择器（选择器并入应用抓包页）
+  nicId:'wlan',
+  /* v3.7：网卡工作台四视图（对齐 easytshark）——数据包 / 通信会话 / 统计分析 / 进程分析 */
+  nicView:'packet',
+  nicTab:'all',              // 当前视图的子标签（包类别 / 会话协议 / 统计维度）
+  nicFlowFocus:null,         // 从数据包「查看会话」跳转时高亮的会话 key
+  /* v3.8：应用 / Web 工作台视图（FatbeansCreater / Reqable 方向），按通道各存一份 */
+  wsView:{ app:'req', web:'req' },
+  wsTab:{ app:'all', web:'all' },
+  wsFocus:null,              // 会话 / 域名行的选中高亮
+  protoFocus:'auto',        // auto = 跟随选中包推断；否则手动锁定协议族
+  toolGroup:'general',      // 工具箱：general 通用 或协议族 id
+  protoTool:'',             // 当前协议工具 id
+  protoToolOut:'',          // 工具输出文本
+  endpointKind:'all',
+  expertLevel:'all',
+  statsPeriod:'1s', statsMode:'total', statsDim:'app', statsOn:true,
+  logLevel:'all', logQuery:'', logPaused:false,
+  mobilePanel:null,          // 移动端：当前打开的工具面板 id
+  /* v3.9：微信与小程序工作台（§32）——独立页面四页签，不是第四条抓包通道 */
+  wxTab:'flow',              // flow | packages | source | links
+  wxConsent:false,           // 合规门控：未同意只显示授权页（§32.1）
+  wxModuleEnabled:true,      // M23 模块门控：禁用时显示占位说明
+  wxCapturePreset:'miniprogram',
+  wxPkgId:'p1',
+  wxFile:'app.js',
+  wxSourceMode:'decoded',    // decoded | raw
+  wxFlowId:3102,
+  wxFlowKind:'all',
+  wxDecodeView:'text',       // text | protobuf | xml | hex
+  wxCompareOpen:false,
+  wxCompareWith:'p2',
+  wxIncludeUnchanged:false,
+  wxStorageOpen:false,
+  wxConfirmDelete:null,
+  wxProfileOpen:false,
+  wxProfileErrors:[],
+  wxProfileOk:false,
+  wxAppidErr:false
+};
+/* 选区备注存储（原型内存：键 = pktId:source；正式实现经 ManagePacketNotesUseCase → INoteStore） */
+const BIN_NOTES = new Map();
+
+/* =========================================================================
+ * 5. 工具
+ * ========================================================================= */
+const TOKEN_VAR = {
+  bg:'--tk-bg', surface:'--tk-surface', surfaceAlt:'--tk-surface-alt', card:'--tk-card', text:'--tk-text',
+  muted:'--tk-muted', border:'--tk-border', divider:'--tk-divider', accent:'--tk-accent', accentFg:'--tk-accent-fg',
+  accentSoft:'--tk-accent-soft', accentText:'--tk-accent-text', selected:'--tk-selected', header:'--tk-header',
+  regionLink:'--tk-region-link', regionNetwork:'--tk-region-network', regionTransport:'--tk-region-transport',
+  regionTls:'--tk-region-tls', regionApp:'--tk-region-app', regionPadding:'--tk-region-padding'
+};
+const STATUS_VAR = {
+  okBg:'--st-ok-bg', okFg:'--st-ok-fg', hiBg:'--st-hi-bg', hiFg:'--st-hi-fg', infBg:'--st-inf-bg', infFg:'--st-inf-fg',
+  unkBg:'--st-unk-bg', unkFg:'--st-unk-fg', badBg:'--st-bad-bg', badFg:'--st-bad-fg', lateBg:'--st-late-bg', lateFg:'--st-late-fg'
+};
+
+

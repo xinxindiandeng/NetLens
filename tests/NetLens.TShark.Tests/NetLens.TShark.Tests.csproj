@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>NetLens.TShark.Tests</RootNamespace>
+    <AssemblyName>NetLens.TShark.Tests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\NetLens.Kernel\NetLens.Kernel.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Dissection\NetLens.Modules.Dissection.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.TShark\NetLens.Modules.TShark.csproj" />
+  </ItemGroup>
+</Project>

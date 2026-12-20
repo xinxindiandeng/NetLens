@@ -1,0 +1,82 @@
+/* 对话框：捕获 / 代理 / 二级代理 / 关于 / 应用选择器 / 归属诊断
+ * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
+/* 对话框（捕获配置 / 代理 / 二级代理 / 关于） */
+.dlg{position:absolute;z-index:22;top:50%;left:50%;transform:translate(-50%,-50%);width:430px;max-width:calc(100% - 60px);max-height:calc(100% - 76px);display:flex;flex-direction:column;overflow:hidden;background:var(--tk-surface);color:var(--tk-text);border:1px solid var(--tk-border);border-radius:var(--dlg-radius);box-shadow:0 26px 70px rgba(0,0,0,.42)}
+.dlg-head{display:flex;align-items:center;gap:8px;padding:12px 14px 7px;font-size:13px;font-weight:600;flex:0 0 auto}
+.dlg-head .icon-btn{margin-left:auto}
+.dlg-body{flex:1;min-height:0;overflow:auto;padding:2px 14px 8px;display:flex;flex-direction:column;gap:8px;font-size:11.5px}
+.dlg-body .dp-row>label{min-width:76px}
+.dlg-foot{flex:0 0 auto;display:flex;gap:8px;justify-content:flex-end;padding:10px 14px 12px;border-top:1px solid var(--tk-divider)}
+.dlg-note{font-size:10.5px;color:var(--tk-muted);line-height:1.5}
+.chk{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--tk-text)}
+.chk input{width:13px;height:13px;accent-color:var(--tk-accent)}
+
+/* 桌面：应用选择器（模态对话框） */
+.modal-mask{position:absolute;inset:0;z-index:20;background:rgba(0,0,0,.38);backdrop-filter:blur(1.5px)}
+.picker-dialog{
+  position:absolute;z-index:21;top:50%;left:50%;transform:translate(-50%,-50%);
+  width:566px;max-width:calc(100% - 56px);max-height:calc(100% - 64px);
+  display:flex;flex-direction:column;overflow:hidden;
+  background:var(--tk-surface);color:var(--tk-text);border:1px solid var(--tk-border);border-radius:var(--dlg-radius);
+  box-shadow:0 26px 70px rgba(0,0,0,.4);
+}
+.win-macos .picker-dialog{background:var(--tk-bg)}
+.pk-head{display:flex;align-items:center;gap:8px;padding:14px 16px 8px;flex:0 0 auto}
+.pk-head h3{margin:0;font-size:14px;flex:1}
+.pk-hint{font-size:10.5px;color:var(--tk-muted);white-space:nowrap}
+.pk-search{flex:0 0 auto;padding:0 16px 8px}
+.pk-search .search-field{height:34px;width:100%}
+.pk-list{flex:1;min-height:0;overflow:auto;padding:2px 8px 8px}
+.pk-group{font-size:11px;color:var(--tk-muted);padding:9px 8px 4px;font-weight:600;letter-spacing:.2px}
+.pk-group-body{display:flex;flex-direction:column}
+.pk-empty{padding:26px 12px;text-align:center;color:var(--tk-muted);font-size:12px}
+.pk-foot{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:10px 16px 13px;border-top:1px solid var(--tk-divider)}
+.pk-count{font-size:11.5px;color:var(--tk-muted);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pk-count b{color:var(--tk-text)}
+.pk-foot .btn{height:32px}
+.app-row{
+  display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;color:var(--tk-text);
+  padding:8px;border-radius:var(--ctrl-radius);text-align:left;
+}
+.app-row:hover{background:rgba(127,127,127,.1)}
+.app-row.sel{background:var(--tk-selected)}
+.app-meta{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.app-name{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.app-sub{font-size:11px;color:var(--tk-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.app-tag{font-size:9.5px;font-weight:600;padding:1px 6px;border-radius:999px;background:rgba(127,127,127,.16);color:var(--tk-muted);white-space:nowrap}
+.app-check{
+  width:18px;height:18px;flex:0 0 auto;border-radius:var(--check-radius);
+  border:1.5px solid rgba(127,127,127,.55);display:grid;place-items:center;color:transparent;background:transparent;
+}
+.app-check.on{background:var(--tk-accent);border-color:var(--tk-accent);color:var(--tk-accent-fg)}
+.app-check svg{width:12px;height:12px}
+
+/* 桌面：归属诊断 */
+.diag{height:100%;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+.diag-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.metric{background:var(--tk-surface);border:1px solid var(--tk-border);border-radius:var(--card-radius);padding:10px 12px}
+.metric .m-k,.m-metric .m-k{font-size:10.5px;color:var(--tk-muted)}
+.metric .m-v,.m-metric .m-v{font-size:20px;font-weight:700;letter-spacing:-.2px;margin-top:2px;line-height:1.15}
+.m-v.good{color:var(--st-ok-fg)}
+.metric .m-s,.m-metric .m-s{font-size:10.5px;color:var(--tk-muted);margin-top:2px;line-height:1.35}
+.diag-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:10px}
+.panel-card,.m-panel{background:var(--tk-surface);border:1px solid var(--tk-border);border-radius:var(--card-radius);padding:12px;min-width:0}
+.panel-card h4,.m-panel h4,.detail-note h4{margin:0 0 8px;font-size:12px}
+.dist-bar{display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--tk-surface-alt)}
+.dist-bar span{display:block;height:100%}
+.seg-exact{background:#2DA44E}.seg-high{background:#3B82F6}.seg-inf{background:#D97706}.seg-unk{background:#9CA3AF}
+.dist-legend{display:flex;flex-wrap:wrap;gap:5px 14px;margin-top:8px;font-size:11px;color:var(--tk-muted)}
+.dist-legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
+.dist-legend b{color:var(--tk-text);font-weight:600;margin-left:3px}
+.comp-list{display:flex;flex-direction:column}
+.comp-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--tk-divider);font-size:11.5px;min-height:30px}
+.comp-row:last-child{border-bottom:0;padding-bottom:0}
+.st-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
+.st-ok{background:#2DA44E}.st-warn{background:#D97706}.st-off{background:#9CA3AF}
+.comp-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.comp-v{margin-left:auto;color:var(--tk-muted);font-size:10.5px;text-align:right;white-space:nowrap}
+.mini-table{width:100%;border-collapse:collapse;font-size:11px;table-layout:fixed}
+.mini-table th{text-align:left;color:var(--tk-muted);font-weight:600;font-size:10.5px;padding:4px 6px;border-bottom:1px solid var(--tk-border);white-space:nowrap}
+.mini-table td{padding:6px;border-bottom:1px solid var(--tk-divider);vertical-align:middle;line-height:1.4}
+.mini-table tr:last-child td{border-bottom:0}
+.mini-table .mono{font-family:var(--font-mono);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

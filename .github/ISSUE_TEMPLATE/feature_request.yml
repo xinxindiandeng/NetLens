@@ -1,0 +1,34 @@
+name: 功能建议
+description: 提出新能力或改进建议
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景
+      description: 你在做什么分析任务时遇到了什么问题？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的方案
+      description: 描述你希望的行为；如果知道应该落在哪一层（内核/模块/服务/用例/UI），也请说明。
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 其他可选方案
+    validations:
+      required: false
+
+  - type: input
+    id: docs
+    attributes:
+      label: 相关文档章节
+      description: 例如 `docs/UI设计与交互规范-v3.8.md` §26；如果与该文档冲突，请说明
+    validations:
+      required: false

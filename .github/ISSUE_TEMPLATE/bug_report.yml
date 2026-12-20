@@ -1,0 +1,68 @@
+name: Bug 报告
+description: 报告可复现的缺陷（不要用于安全漏洞）
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        安全漏洞请走 [私密漏洞报告](../security/advisories/new)，不要开公开 issue。
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 现象
+      description: 实际发生了什么？如果有报错，请贴完整文字（含事件码，如 `ATR-2001`）。
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 运行 `netlens capture --iface auto --duration 10`
+        2. ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: host
+    attributes:
+      label: 宿主
+      options:
+        - 桌面 UI（NetLens.UI）
+        - 命令行（NetLens.Cli）
+        - 两者都有
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 提交
+      description: 发布版本号或 `git rev-parse --short HEAD` 的结果
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      description: Windows 版本、网卡类型、是否安装 Npcap（版本）、是否有本机 tshark
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 相关日志、脱敏后的截图、最小复现用的 pcap（请勿上传含真实凭据的流量）
+    validations:
+      required: false
