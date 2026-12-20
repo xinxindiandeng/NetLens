@@ -187,6 +187,43 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
+    public async Task ViewModel_LoadPacketHex_ReturnsDumpableBytesAndHandlesMissingPacket()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var temp = CreateTempDirectory();
+        try
+        {
+            var pcapPath = Path.Combine(temp, "hex.pcap");
+            File.WriteAllBytes(pcapPath, BuildPcap(HttpGetFrame()));
+            using var graph = AppComposition.Build(Path.Combine(temp, "netlens.db"));
+            var vm = graph.Get<MainViewModel>();
+            vm.ImportPath = pcapPath;
+            await vm.ImportAsync(ct);
+
+            var packetId = vm.Packets[0].Id;
+            var hex = await vm.LoadPacketHexAsync(packetId, 4096, ct);
+            Assert.NotNull(hex);
+            Assert.Equal(packetId, hex!.PacketId);
+            Assert.Equal(1, hex.Sequence);
+            Assert.True(hex.TotalBytes > 0);
+            Assert.False(hex.Truncated);
+            Assert.Contains("45 00", hex.Hex, StringComparison.Ordinal);
+
+            var small = await vm.LoadPacketHexAsync(packetId, 4, ct);
+            Assert.NotNull(small);
+            Assert.True(small!.Truncated);
+
+            var missing = await vm.LoadPacketHexAsync(999_999, 4096, ct);
+            Assert.Null(missing);
+            Assert.Contains("失败：读取包字节", vm.StatusText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            DeleteTempDirectory(temp);
+        }
+    }
+
+    [Fact]
     public async Task AsyncCommand_DisablesWhileRunning_AndPreventsDoubleExecution()
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

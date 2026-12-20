@@ -29,7 +29,8 @@ public sealed class UdpDissector : IDissector
 
         var effectiveLength = datagramLength == 0 ? context.Length : Math.Min(datagramLength, context.Length);
         var payloadLength = Math.Max(effectiveLength - HeaderLength, 0);
-        var next = TransportFormat.IsDnsPort(srcPort) || TransportFormat.IsDnsPort(dstPort) ? ProtocolId.Dns : ProtocolId.Unknown;
+        var payload = context.Slice.Slice(HeaderLength, Math.Min(payloadLength, context.Slice.Length - HeaderLength));
+        var next = ResolveApplication(payload, srcPort, dstPort);
         var flowKey = BuildFlowKey(context, srcPort, dstPort);
 
         var fields = new List<FieldNode>(4)
@@ -51,6 +52,21 @@ public sealed class UdpDissector : IDissector
             SrcPort: srcPort,
             DstPort: dstPort,
             FlowKey: flowKey);
+    }
+
+    private static ProtocolId ResolveApplication(ReadOnlySpan<byte> payload, int srcPort, int dstPort)
+    {
+        if (TransportFormat.IsDnsPort(srcPort) || TransportFormat.IsDnsPort(dstPort))
+        {
+            return ProtocolId.Dns;
+        }
+
+        if (TransportFormat.LooksLikeQuic(payload, srcPort, dstPort))
+        {
+            return ProtocolId.Quic;
+        }
+
+        return ProtocolId.Unknown;
     }
 
     private static FlowKey? BuildFlowKey(in DissectionContext context, int srcPort, int dstPort)

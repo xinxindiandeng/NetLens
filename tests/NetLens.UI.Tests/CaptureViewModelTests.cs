@@ -1,5 +1,7 @@
 namespace NetLens.UI.Tests;
 
+using System.Buffers.Binary;
+using System.Text;
 using NetLens.Application.Dto;
 using NetLens.UI;
 using Xunit;
@@ -122,6 +124,62 @@ public sealed class CaptureViewModelTests
         }
     }
 
+    [Fact]
+    public async Task Capture_DisplayFilter_AppliesClearsAndKeepsPreviousOnInvalid()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var temp = CreateTempDirectory();
+        try
+        {
+            var pcapPath = Path.Combine(temp, "filter.pcap");
+            File.WriteAllBytes(pcapPath, BuildPcap(HttpGetFrame(), UdpFrame()));
+            using var graph = AppComposition.Build(Path.Combine(temp, "netlens.db"));
+            var library = graph.Get<MainViewModel>();
+            library.ImportPath = pcapPath;
+            await library.ImportAsync(ct);
+            var sessionId = library.CurrentSessionId!.Value;
+
+            var vm = graph.Get<CaptureViewModel>();
+
+            // 尚未抓包（无会话）：给出可操作提示且不抛异常
+            vm.DisplayFilter = "tcp.port == 80";
+            await vm.ApplyDisplayFilterAsync(ct);
+            Assert.StartsWith("失败：", vm.StatusText, StringComparison.Ordinal);
+            Assert.Contains("显示过滤器", vm.StatusText, StringComparison.Ordinal);
+            Assert.Empty(vm.Packets);
+
+            vm.SessionId = sessionId;
+            vm.DisplayFilter = string.Empty;
+            await vm.ApplyDisplayFilterAsync(ct);
+            Assert.Equal(2, vm.Packets.Count);
+            Assert.Contains("已清除显示过滤器", vm.StatusText, StringComparison.Ordinal);
+
+            vm.DisplayFilter = "tcp.port == 80";
+            await vm.ApplyDisplayFilterAsync(ct);
+            var matched = Assert.Single(vm.Packets);
+            Assert.Contains(":80", matched.Flow, StringComparison.Ordinal);
+            Assert.Contains("显示过滤器", vm.StatusText, StringComparison.Ordinal);
+            Assert.Contains("1 行", vm.StatusText, StringComparison.Ordinal);
+
+            // 非法表达式：失败状态 + 保留上一次生效的包表
+            vm.DisplayFilter = "((((";
+            await vm.ApplyDisplayFilterAsync(ct);
+            Assert.StartsWith("失败：", vm.StatusText, StringComparison.Ordinal);
+            Assert.Contains("显示过滤器", vm.StatusText, StringComparison.Ordinal);
+            Assert.Single(vm.Packets);
+
+            // 空白表达式等价清除过滤
+            vm.DisplayFilter = "   ";
+            await vm.ApplyDisplayFilterAsync(ct);
+            Assert.Equal(2, vm.Packets.Count);
+            Assert.Contains("已清除显示过滤器", vm.StatusText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            DeleteTempDirectory(temp);
+        }
+    }
+
     private static string CreateTempDirectory()
     {
         var path = Path.Combine(Path.GetTempPath(), $"netlens-ui-test-{Guid.NewGuid():N}");
@@ -142,5 +200,74 @@ public sealed class CaptureViewModelTests
         {
             // 临时目录清理失败不影响测试结论（SQLite 连接可能延迟释放）。
         }
+    }
+
+    private static byte[] BuildPcap(params byte[][] frames)
+    {
+        var total = 24 + frames.Sum(frame => 16 + frame.Length);
+        var bytes = new byte[total];
+        var span = bytes.AsSpan();
+        BinaryPrimitives.WriteUInt32LittleEndian(span, 0xA1B2C3D4u);
+        BinaryPrimitives.WriteUInt16LittleEndian(span[4..], 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(span[6..], 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[16..], 262144);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[20..], 1);
+        var offset = 24;
+        var seconds = 1_700_000_000u;
+        foreach (var frame in frames)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(span[offset..], seconds++);
+            BinaryPrimitives.WriteUInt32LittleEndian(span[(offset + 4)..], 0);
+            BinaryPrimitives.WriteUInt32LittleEndian(span[(offset + 8)..], (uint)frame.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(span[(offset + 12)..], (uint)frame.Length);
+            frame.CopyTo(span[(offset + 16)..]);
+            offset += 16 + frame.Length;
+        }
+
+        return bytes;
+    }
+
+    private static byte[] HttpGetFrame()
+    {
+        var http = Encoding.ASCII.GetBytes("GET /index.html HTTP/1.1\r\nHost: example.com\r\n\r\n");
+        var tcp = new byte[20 + http.Length];
+        BinaryPrimitives.WriteUInt16BigEndian(tcp, 12345);
+        BinaryPrimitives.WriteUInt16BigEndian(tcp.AsSpan(2), 80);
+        BinaryPrimitives.WriteUInt32BigEndian(tcp.AsSpan(4), 1000);
+        tcp[12] = 0x50;
+        tcp[13] = 0x18;
+        BinaryPrimitives.WriteUInt16BigEndian(tcp.AsSpan(14), 65535);
+        http.CopyTo(tcp, 20);
+        return WrapIpv4(tcp, 6);
+    }
+
+    private static byte[] UdpFrame()
+    {
+        var payload = Encoding.ASCII.GetBytes("hello");
+        var udp = new byte[8 + payload.Length];
+        BinaryPrimitives.WriteUInt16BigEndian(udp, 5353);
+        BinaryPrimitives.WriteUInt16BigEndian(udp.AsSpan(2), 9999);
+        BinaryPrimitives.WriteUInt16BigEndian(udp.AsSpan(4), (ushort)udp.Length);
+        payload.CopyTo(udp, 8);
+        return WrapIpv4(udp, 17);
+    }
+
+    private static byte[] WrapIpv4(byte[] transport, byte protocol)
+    {
+        var ip = new byte[20 + transport.Length];
+        ip[0] = 0x45;
+        BinaryPrimitives.WriteUInt16BigEndian(ip.AsSpan(2), (ushort)ip.Length);
+        ip[8] = 64;
+        ip[9] = protocol;
+        new byte[] { 10, 0, 0, 1 }.CopyTo(ip, 12);
+        new byte[] { 10, 0, 0, 2 }.CopyTo(ip, 16);
+        transport.CopyTo(ip, 20);
+
+        var frame = new byte[14 + ip.Length];
+        new byte[] { 0x02, 0, 0, 0, 0, 2 }.CopyTo(frame, 0);
+        new byte[] { 0x02, 0, 0, 0, 0, 1 }.CopyTo(frame, 6);
+        BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(12), 0x0800);
+        ip.CopyTo(frame, 14);
+        return frame;
     }
 }

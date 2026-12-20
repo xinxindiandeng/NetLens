@@ -52,6 +52,37 @@ public sealed class ImportPipelineTests : IDisposable
     }
 
     [Fact]
+    public async Task Import_TlsAndQuicFrames_ResolveApplicationProtocols()
+    {
+        byte[] tlsRecord = [0x17, 0x03, 0x03, 0x00, 0x06, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
+        byte[] quicPayload =
+        [
+            0xC3, 0x00, 0x00, 0x00, 0x01, 0x08, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+            0x04, 0xAA, 0xBB, 0xCC, 0xDD, 0x00, 0x14, 0x00, 0x01,
+        ];
+        var start = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var path = Path.Combine(_workspace, "application.pcap");
+        File.WriteAllBytes(path, PcapFixture.BuildPcap(
+        [
+            (start, PcapFixture.TcpFrame([10, 0, 0, 1], [10, 0, 0, 2], 54321, 443, 1000, 0, 0x18, tlsRecord)),
+            (start.AddMilliseconds(5), PcapFixture.UdpFrame([10, 0, 0, 1], [10, 0, 0, 2], 54321, 443, quicPayload)),
+        ]));
+
+        using var host = new TestHost();
+        var handle = await host.Sessions.ImportAsync(path, "app", CancellationToken.None);
+        var records = new List<PacketRecord>();
+        await foreach (var record in host.Query.QueryPacketsAsync(new PacketQuery(handle.SessionId), CancellationToken.None))
+        {
+            records.Add(record);
+        }
+
+        Assert.Equal(2, records.Count);
+        Assert.Equal(ProtocolId.Tls, records[0].AppProtocol);
+        Assert.Equal(ProtocolId.Quic, records[1].AppProtocol);
+        Assert.Equal(ProtocolId.Udp, records[1].FlowKey!.Value.Transport);
+    }
+
+    [Fact]
     public async Task Inspect_ReplaysDissectionTree_ForStoredPacket()
     {
         var file = WritePcap();

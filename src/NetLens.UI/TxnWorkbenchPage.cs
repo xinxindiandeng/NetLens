@@ -108,7 +108,7 @@ internal sealed class TxnWorkbenchPage
         _host = host;
         var app = mode == "app";
 
-        _dock = new DetailDock(host);
+        _dock = new DetailDock(host, packetId => app ? _capture.LoadPacketHexAsync(packetId) : _library.LoadPacketHexAsync(packetId));
         _dock.SetChannel(app ? "应用通道" : "Web 通道");
         _viewBar = new ViewBar(
             [
@@ -187,6 +187,7 @@ internal sealed class TxnWorkbenchPage
         }
 
         _filterBar.Changed += RefreshAll;
+        _filterBar.ExpressionApplied += () => _ = _host.RunSafeAsync(ApplyExpressionAsync);
         SetView("req", "all");
     }
 
@@ -348,6 +349,20 @@ internal sealed class TxnWorkbenchPage
         _blockTable.IsVisible = view == "block";
         _subBar.Root.IsVisible = view != "block";
         RefreshAll();
+    }
+
+    private async Task ApplyExpressionAsync()
+    {
+        if (IsApp)
+        {
+            _capture.DisplayFilter = _filterBar.DisplayExpression;
+            await _capture.ApplyDisplayFilterAsync().ConfigureAwait(true);
+        }
+        else
+        {
+            _library.FilterExpression = _filterBar.DisplayExpression;
+            await _library.ApplyFilterAsync().ConfigureAwait(true);
+        }
     }
 
     private void RefreshAll()

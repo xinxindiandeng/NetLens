@@ -85,7 +85,7 @@ internal sealed class CapturePage
         ArgumentNullException.ThrowIfNull(host);
         _vm = vm;
         _host = host;
-        _dock = new DetailDock(host);
+        _dock = new DetailDock(host, packetId => _vm.LoadPacketHexAsync(packetId));
         _dock.SetChannel("网卡通道");
         _viewBar = new ViewBar(Views, _view, OnViewSelected);
         _subBar = new SubBar(OnTabSelected);
@@ -151,6 +151,7 @@ internal sealed class CapturePage
         _vm.Packets.CollectionChanged += OnPacketsChanged;
         _vm.PropertyChanged += OnVmChanged;
         _filterBar.Changed += RefreshAll;
+        _filterBar.ExpressionApplied += () => _ = _host.RunSafeAsync(ApplyExpressionAsync);
         SetView("packet", "all");
     }
 
@@ -299,6 +300,12 @@ internal sealed class CapturePage
         _processTable.IsVisible = view == "process";
         _subBar.Root.IsVisible = view != "process";
         RefreshAll();
+    }
+
+    private async Task ApplyExpressionAsync()
+    {
+        _vm.DisplayFilter = _filterBar.DisplayExpression;
+        await _vm.ApplyDisplayFilterAsync().ConfigureAwait(true);
     }
 
     private void RefreshAll()

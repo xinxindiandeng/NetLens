@@ -24,6 +24,56 @@ internal static class FrameFixture
         return Ethernet(0x0800, Ipv4(17, [10, 0, 0, 1], [8, 8, 8, 8], Udp(53000, 53, dns)));
     }
 
+    public static byte[] TlsClientHelloFrame()
+    {
+        var body = new List<byte> { 0x03, 0x03 };
+        for (var i = 0; i < 32; i++)
+        {
+            body.Add((byte)i);
+        }
+
+        body.Add(0x00);
+        body.AddRange([0x00, 0x04, 0x13, 0x01, 0xC0, 0x2F]);
+        body.AddRange([0x01, 0x00]);
+        var extensions = new List<byte>();
+        AddExtension(extensions, 0x0000, [0x00, 0x0E, 0x00, 0x00, 0x0B, .. "example.com"u8.ToArray()]);
+        AddExtension(extensions, 0x0010, [0x00, 0x0C, 0x02, (byte)'h', (byte)'2', 0x08, .. "http/1.1"u8.ToArray()]);
+        AddExtension(extensions, 0x002B, [0x04, 0x03, 0x04, 0x03, 0x03]);
+        body.Add((byte)(extensions.Count >> 8));
+        body.Add((byte)extensions.Count);
+        body.AddRange(extensions);
+
+        var handshake = new List<byte> { 0x01, (byte)(body.Count >> 16), (byte)(body.Count >> 8), (byte)body.Count };
+        handshake.AddRange(body);
+        var record = new byte[5 + handshake.Count];
+        record[0] = 0x16;
+        record[1] = 0x03;
+        record[2] = 0x01;
+        BinaryPrimitives.WriteUInt16BigEndian(record.AsSpan(3), (ushort)handshake.Count);
+        handshake.CopyTo(record, 5);
+        return Ethernet(0x0800, Ipv4(6, [10, 0, 0, 1], [10, 0, 0, 2], Tcp(54321, 443, record)));
+    }
+
+    public static byte[] Http2PrefaceFrame()
+    {
+        var payload = new List<byte>();
+        payload.AddRange("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"u8.ToArray());
+        payload.AddRange([0x00, 0x00, 0x06, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        payload.AddRange([0x00, 0x03, 0x00, 0x00, 0x00, 0x64]);
+        payload.AddRange([0x00, 0x00, 0x0F, 0x01, 0x05, 0x00, 0x00, 0x00, 0x01]);
+        payload.AddRange([0x82, 0x84, 0x01, 0x0B, .. "example.com"u8.ToArray()]);
+        return Ethernet(0x0800, Ipv4(6, [10, 0, 0, 1], [10, 0, 0, 2], Tcp(54321, 8080, payload.ToArray())));
+    }
+
+    private static void AddExtension(List<byte> extensions, ushort type, byte[] data)
+    {
+        extensions.Add((byte)(type >> 8));
+        extensions.Add((byte)type);
+        extensions.Add((byte)(data.Length >> 8));
+        extensions.Add((byte)data.Length);
+        extensions.AddRange(data);
+    }
+
     private static byte[] Ethernet(ushort etherType, byte[] payload)
     {
         var frame = new byte[14 + payload.Length];

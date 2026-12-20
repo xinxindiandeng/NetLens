@@ -168,7 +168,7 @@ public sealed class TrafficProcessingService
     {
         foreach (var node in dissected.Walk())
         {
-            if (node.Id is ProtocolId.Http1 or ProtocolId.Dns)
+            if (node.Id is ProtocolId.Http1 or ProtocolId.Http2 or ProtocolId.Tls or ProtocolId.Dns or ProtocolId.Quic)
             {
                 return node.Id;
             }

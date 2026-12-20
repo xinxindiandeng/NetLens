@@ -35,9 +35,20 @@ public static class BuiltInFilterFields
         ("dns.id", FieldType.UInt16),
         ("dns.flags.response", FieldType.Boolean),
         ("dns.qry.type", FieldType.UInt16),
+        ("tls.record.content_type", FieldType.UInt8),
+        ("tls.record.version", FieldType.UInt16),
+        ("tls.handshake.type", FieldType.UInt8),
+        ("tls.handshake.extensions_server_name", FieldType.String),
+        ("tls.handshake.extensions_alpn_str", FieldType.String),
+        ("http2.type", FieldType.UInt8),
+        ("http2.streamid", FieldType.UInt32),
+        ("http2.header.name", FieldType.String),
+        ("http2.header.value", FieldType.String),
+        ("quic.version", FieldType.UInt32),
+        ("quic.long_packet_type", FieldType.UInt8),
     ];
 
-    private static readonly string[] ProtocolFields = ["eth", "ip", "ipv6", "tcp", "udp", "http", "dns", "arp", "icmp"];
+    private static readonly string[] ProtocolFields = ["eth", "ip", "ipv6", "tcp", "udp", "http", "http2", "http3", "tls", "quic", "dns", "arp", "icmp"];
 
     /// <summary>向注册表登记全部内置字段。</summary>
     public static void RegisterAll(FilterFieldRegistry registry)
@@ -275,6 +286,8 @@ internal static class ProtocolNames
         ProtocolId.Http1 => "http",
         ProtocolId.Http2 => "http2",
         ProtocolId.Http3 => "http3",
+        ProtocolId.Tls => "tls",
+        ProtocolId.Quic => "quic",
         ProtocolId.Unknown => "unknown",
         _ => id.ToString().ToLowerInvariant(),
     };

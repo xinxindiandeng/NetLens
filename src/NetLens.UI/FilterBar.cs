@@ -29,13 +29,49 @@ internal sealed class FilterBar
     private readonly TextBlock _statusBlocked;
     private readonly TextBlock _statusModified;
     private readonly TextBlock _statusDropped;
+    private readonly TextBox _exprBox;
 
     /// <summary>构造筛选栏。</summary>
     public FilterBar()
     {
         var palette = Ui.P;
+        _exprBox = Ui.Input(watermark: "显示过滤，如 tcp.port == 443 && tls", mono: true, height: 20);
+        _exprBox.Width = 220;
+        _exprBox.VerticalAlignment = VerticalAlignment.Center;
+        _exprBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                ExpressionApplied?.Invoke();
+            }
+        };
         var row = Ui.HStack(2);
         row.Margin = new Thickness(9, 0, 9, 0);
+        row.Children.Add(Caption("显示过滤"));
+        row.Children.Add(_exprBox);
+        var apply = Ui.Clickable(
+            Ui.Text("应用", 10.5, palette.AccentText, FontWeight.SemiBold),
+            () => ExpressionApplied?.Invoke(),
+            radius: 999,
+            padding: new Thickness(8, 3, 8, 3));
+        row.Children.Add(apply);
+        var clearExpr = Ui.Clickable(
+            Ui.Text("清除", 10.5, palette.Muted),
+            () =>
+            {
+                if (string.IsNullOrWhiteSpace(_exprBox.Text))
+                {
+                    return;
+                }
+
+                _exprBox.Text = string.Empty;
+                ExpressionApplied?.Invoke();
+            },
+            radius: 999,
+            padding: new Thickness(8, 3, 8, 3));
+        row.Children.Add(clearExpr);
+        row.Children.Add(Separator());
 
         row.Children.Add(Caption("方向"));
         AddChip(row, "全部", () => _filter.Direction == "all", () => _filter.Direction = "all", out _dirAll);
@@ -60,8 +96,14 @@ internal sealed class FilterBar
             () =>
             {
                 _filter.Reset();
+                var hadExpression = !string.IsNullOrWhiteSpace(_exprBox.Text);
+                _exprBox.Text = string.Empty;
                 RefreshChips();
                 Changed?.Invoke();
+                if (hadExpression)
+                {
+                    ExpressionApplied?.Invoke();
+                }
             },
             radius: 999,
             padding: new Thickness(8, 3, 8, 3));
@@ -85,6 +127,16 @@ internal sealed class FilterBar
 
     /// <summary>筛选条件变化（由页面订阅后重新计算视图数据）。</summary>
     public event Action? Changed;
+
+    /// <summary>显示过滤表达式已提交（点击「应用」、回车、清除或清空筛选）；由页面订阅后调用查询层重算包表。</summary>
+    public event Action? ExpressionApplied;
+
+    /// <summary>显示过滤表达式输入文本（空表示不过滤）。</summary>
+    public string DisplayExpression
+    {
+        get => _exprBox.Text ?? string.Empty;
+        set => _exprBox.Text = value ?? string.Empty;
+    }
 
     /// <summary>筛选栏根控件。</summary>
     public Border Root { get; }

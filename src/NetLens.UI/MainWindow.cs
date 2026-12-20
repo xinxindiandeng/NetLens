@@ -417,6 +417,7 @@ public sealed class MainWindow : Window
         row.Children.Add(ToolSeparator());
         row.Children.Add(ToolButton("配置", "gear", () => _shell.Navigate(ShellPage.Config), () => true));
         row.Children.Add(ToolButton("断点", "sliders", () => _shell.Navigate(ShellPage.Config), () => false));
+        row.Children.Add(ToolButton("追踪流", "send", OpenFollowFromCurrent, () => FollowSessionId() is not null));
 
         countText = Ui.Text(string.Empty, 11, palette.Muted);
         countText.HorizontalAlignment = HorizontalAlignment.Right;
@@ -825,6 +826,7 @@ public sealed class MainWindow : Window
         left.Children.Add(MenuLink("会话管理", () => _shell.Navigate(ShellPage.Sessions)));
         left.Children.Add(MenuLink("协议工具箱", () => _shell.Navigate(ShellPage.Toolbox)));
         left.Children.Add(MenuLink("配置中心", () => _shell.Navigate(ShellPage.Config)));
+        left.Children.Add(MenuLink("追踪流", OpenFollowFromCurrent));
 
         var right = Ui.HStack(4);
         if (page is ShellPage.Nic or ShellPage.App)
@@ -1005,6 +1007,22 @@ public sealed class MainWindow : Window
         }
 
         await _shell.Library.ExportAsync().ConfigureAwait(true);
+    }
+
+    /// <summary>当前通道可追踪的会话：实时/应用通道取抓包会话，Web 通道取库会话。</summary>
+    private long? FollowSessionId() => _shell.Page switch
+    {
+        ShellPage.Nic or ShellPage.App => _shell.Capture.SessionId,
+        ShellPage.Web => _shell.Library.CurrentSessionId,
+        _ => null,
+    };
+
+    private void OpenFollowFromCurrent()
+    {
+        if (FollowSessionId() is { } sessionId)
+        {
+            new FollowStreamWindow(_shell.Follow, sessionId).Show();
+        }
     }
 
     /// <summary>窗口级异常兜底：写回当前页的状态文本，不弹未处理异常。</summary>

@@ -207,21 +207,27 @@ public static class AppComposition
             ctx.Get<QueryPacketsUseCase>(),
             ctx.Get<GetPacketDetailUseCase>(),
             ctx.Get<SearchTrafficUseCase>(),
-            ctx.Get<ExportSessionUseCase>()));
+            ctx.Get<ExportSessionUseCase>(),
+            ctx.Get<GetPacketHexUseCase>()));
         registry.AddSingleton<CaptureViewModel>(ctx => new CaptureViewModel(
             ctx.Get<ListNetworkInterfacesUseCase>(),
             ctx.Get<ListRunningAppsUseCase>(),
             ctx.Get<ListSessionsUseCase>(),
             ctx.Get<StartCaptureUseCase>(),
             ctx.Get<QueryPacketsUseCase>(),
-            ctx.Get<GetPacketDetailUseCase>()));
+            ctx.Get<GetPacketDetailUseCase>(),
+            ctx.Get<GetPacketHexUseCase>()));
         registry.AddSingleton<ToolboxViewModel>(ctx => new ToolboxViewModel(
             ctx.Get<ListProtocolToolsUseCase>(),
             ctx.Get<RunProtocolToolUseCase>(),
             ctx.Get<GetPacketHexUseCase>()));
+        registry.AddSingleton<FollowStreamViewModel>(ctx => new FollowStreamViewModel(
+            ctx.Get<ListFlowsUseCase>(),
+            ctx.Get<FollowFlowUseCase>()));
         registry.AddSingleton<ShellViewModel>(ctx => new ShellViewModel(
             ctx.Get<CaptureViewModel>(),
             ctx.Get<MainViewModel>(),
-            ctx.Get<ToolboxViewModel>()));
+            ctx.Get<ToolboxViewModel>(),
+            ctx.Get<FollowStreamViewModel>()));
     }
 }

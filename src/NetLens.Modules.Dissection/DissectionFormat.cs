@@ -44,7 +44,11 @@ internal static class DissectionFormat
         ProtocolId.Udp => "UDP",
         ProtocolId.Vlan => "802.1Q",
         ProtocolId.Http1 => "HTTP",
+        ProtocolId.Http2 => "HTTP/2",
+        ProtocolId.Http3 => "HTTP/3",
+        ProtocolId.Tls => "TLS",
         ProtocolId.Dns => "DNS",
+        ProtocolId.Quic => "QUIC",
         _ => protocol.ToString(),
     };
 

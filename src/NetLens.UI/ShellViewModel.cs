@@ -37,14 +37,16 @@ public sealed class ShellViewModel : ObservableObject
     private ShellPage _page = ShellPage.Nic;
 
     /// <summary>构造外壳视图模型。</summary>
-    public ShellViewModel(CaptureViewModel capture, MainViewModel library, ToolboxViewModel toolbox)
+    public ShellViewModel(CaptureViewModel capture, MainViewModel library, ToolboxViewModel toolbox, FollowStreamViewModel follow)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(library);
         ArgumentNullException.ThrowIfNull(toolbox);
+        ArgumentNullException.ThrowIfNull(follow);
         Capture = capture;
         Library = library;
         Toolbox = toolbox;
+        Follow = follow;
         Capture.PropertyChanged += OnChildChanged;
         Library.PropertyChanged += OnChildChanged;
         Toolbox.PropertyChanged += OnChildChanged;
@@ -58,6 +60,9 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>协议工具箱页。</summary>
     public ToolboxViewModel Toolbox { get; }
+
+    /// <summary>追踪流窗口视图模型（按会话列出流并重组内容）。</summary>
+    public FollowStreamViewModel Follow { get; }
 
     /// <summary>当前导航页面。</summary>
     public ShellPage Page

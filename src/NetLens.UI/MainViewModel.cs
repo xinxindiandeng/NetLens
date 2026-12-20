@@ -21,6 +21,7 @@ public sealed class MainViewModel : ObservableObject
     private readonly GetPacketDetailUseCase _packetDetail;
     private readonly SearchTrafficUseCase _search;
     private readonly ExportSessionUseCase _export;
+    private readonly GetPacketHexUseCase _packetHex;
 
     private string _importPath = string.Empty;
     private string _searchText = string.Empty;
@@ -40,7 +41,8 @@ public sealed class MainViewModel : ObservableObject
         QueryPacketsUseCase queryPackets,
         GetPacketDetailUseCase packetDetail,
         SearchTrafficUseCase search,
-        ExportSessionUseCase export)
+        ExportSessionUseCase export,
+        GetPacketHexUseCase packetHex)
     {
         ArgumentNullException.ThrowIfNull(listSessions);
         ArgumentNullException.ThrowIfNull(import);
@@ -48,12 +50,14 @@ public sealed class MainViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(packetDetail);
         ArgumentNullException.ThrowIfNull(search);
         ArgumentNullException.ThrowIfNull(export);
+        ArgumentNullException.ThrowIfNull(packetHex);
         _listSessions = listSessions;
         _import = import;
         _queryPackets = queryPackets;
         _packetDetail = packetDetail;
         _search = search;
         _export = export;
+        _packetHex = packetHex;
     }
 
     /// <summary>会话列表（文本行，Id 为会话 ID）。</summary>
@@ -356,6 +360,30 @@ public sealed class MainViewModel : ObservableObject
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             StatusText = $"失败：导出异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>读取指定包的原始字节 Hex（详情坞字节查看器用）；失败时回写状态文本并返回 <c>null</c>。</summary>
+    /// <param name="packetId">包 ID。</param>
+    /// <param name="maxBytes">最多返回的字节数（缺省 <see cref="HexDumpFormatter.MaxBytes"/>）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<PacketHexDto?> LoadPacketHexAsync(long packetId, int maxBytes = HexDumpFormatter.MaxBytes, CancellationToken ct = default)
+    {
+        try
+        {
+            var result = await _packetHex.ExecuteAsync(packetId, maxBytes, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = Failure("读取包字节", result.Error);
+                return null;
+            }
+
+            return result.Value;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：读取包字节异常：{ex.Message}";
+            return null;
         }
     }
 

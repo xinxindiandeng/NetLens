@@ -85,6 +85,28 @@ public sealed class EvaluationTests
     }
 
     [Fact]
+    public void TlsAndHttp2Filters_ResolveApplicationFields()
+    {
+        var tls = BuildContext(FrameFixture.TlsClientHelloFrame(), ProtocolId.Tls);
+        Assert.True(Matches("tls && tcp", tls));
+        Assert.True(Matches("tcp.port == 443", tls));
+        Assert.True(Matches("tls.handshake.extensions_server_name == \"example.com\"", tls));
+        Assert.True(Matches("tls.handshake.extensions_server_name contains \"example\"", tls));
+        Assert.True(Matches("tls.record.content_type == 22", tls));
+        Assert.True(Matches("pkt.app == tls", tls));
+        Assert.False(Matches("http", tls));
+        Assert.False(Matches("tls.handshake.extensions_server_name == \"other.com\"", tls));
+
+        var http2 = BuildContext(FrameFixture.Http2PrefaceFrame(), ProtocolId.Http2);
+        Assert.True(Matches("http2 && tcp", http2));
+        Assert.True(Matches("http2.type == 4", http2));
+        Assert.True(Matches("http2.header.name == \":method\"", http2));
+        Assert.True(Matches("http2.header.value == \"GET\"", http2));
+        Assert.True(Matches("pkt.app == http2", http2));
+        Assert.False(Matches("http", http2));
+    }
+
+    [Fact]
     public void PacketLevelFilters_NumericAndEnums()
     {
         var http = BuildContext(FrameFixture.HttpGetFrame(), ProtocolId.Http1);

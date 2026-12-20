@@ -2066,7 +2066,7 @@ public static AppBuilder BuildAvaloniaApp() =>
 5. 体积实测回填 §31.7 与主文档 §1.1，超支项已写明替代方案。
 6. 按需包未打开时不加载（进程模块列表验证 `TKCode.Arc.Dock` 未载入）。
 
-### 31.10 落地现状与原型映射（`v3.23` 补记）
+### 31.10 落地现状与原型映射（`v3.23` 补记，`v3.24` 续记）
 
 | 项 | 现状 | 说明 |
 |---|---|---|
@@ -2075,6 +2075,9 @@ public static AppBuilder BuildAvaloniaApp() =>
 | 主题 | `UseArc(...WithTheme(Appearance=System))` + 保留 `FluentTheme` | 冒烟未发现双主题冲突；冲突时移除 Fluent 并回写 ADR-0002 |
 | 已落地页面（`v3.23`） | `ShellViewModel.ShellPage` 8 页 | 抓包工作台·网卡（`CapturePage` 四视图）/ 应用抓包、Web 抓包（`TxnWorkbenchPage` 四视图）/ 归属诊断（`DiagPage`）/ 微信与小程序（`WeChatPage` 占位）/ 会话管理（`LibraryPage`）/ 协议工具箱（`ToolboxPage`）/ 配置中心（`ConfigPage`）；外壳 `MainWindow` + `Ui`/`UiTheme` 控件工厂与令牌；分析层 `TrafficAnalysis` 纯函数（对齐 `nic-analysis.js`/`txn-analysis.js`） |
 | 控件现状（`v3.23`） | 原生 Avalonia 控件树 + Arc 主题初始化 | `Program.BuildAvaloniaApp` 调 `UseArc(...WithTheme(Appearance=System))`；视图全部用 C# 构建（`Ui.cs`），未使用 Arc 的 `Table`/`Tabs`/`Badge` 等控件；§31.4 需求→控件映射仍为规划 |
+| 字节查看器（`v3.24`） | 详情坞「协议树 / 字节」双页签 | `DetailDock` 重写：切到「字节」按需经 `GetPacketHexUseCase` 读取当前包（`HexDumpFormatter` 16 字节/行，偏移 + Hex + ASCII，单次上限 4096 B，截断时显示「显示前 N B / 共 M B」）；复制按钮按页签复制详情或字节；非 §24.2 完整 `HexView`（选区 / 查找 / 分区色带 / 备注仍为规划） |
+| 追踪流窗口（`v3.24`） | `FollowStreamWindow` + `FollowStreamViewModel` | 通道工具栏 / 菜单栏「追踪流」按当前会话打开（网卡 / 应用取抓包会话，Web 取库会话）；左侧流摘要列表（`ListFlowsUseCase`），右侧 `FollowFlowUseCase` 重组文本或「Hex 转储」切换、复制、刷新 |
+| 显示过滤输入（`v3.24`） | `FilterBar` 表达式输入 + 应用 / 清除 | 位于筛选栏最左（chips 之前），回车或「应用」提交；网卡 / 应用通道走 `CaptureViewModel.ApplyDisplayFilterAsync`（查询层过滤并重查包表，`PollAsync` 沿用已生效表达式），Web 通道走 `MainViewModel.FilterExpression` / `ApplyFilterAsync`；表达式非法时保留上次生效结果并回写「失败：」状态 |
 | 原型边界 | `docs/ui-prototype/` 仅作交互原型 | 正式实现是 `NetLens.UI` 的 8 个页面 + 对应 ViewModel，HTML 不再演进；§26.4 的 18 面板与 §26.5 / §30.3 界面服务仍为规划 |
 
 **必须**：此后新增界面能力先补 ViewModel 与用例，再改 `NetLens.UI`；不得把 HTML 原型当作交付物。

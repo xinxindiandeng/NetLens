@@ -1,11 +1,15 @@
 namespace NetLens.Modules.Dissection;
 
+using System.Buffers.Binary;
 using System.Net;
 using NetLens.Kernel.Models;
 
-/// <summary>传输层解析器共用辅助：从父 IP 节点取地址、端口名等。</summary>
+/// <summary>传输层解析器共用辅助：从父 IP 节点取地址、端口/魔数启发式等。</summary>
 internal static class TransportFormat
 {
+    /// <summary>HTTP/2 明文连接前言（24 字节）。</summary>
+    public const int Http2PrefaceLength = 24;
+
     /// <summary>从父节点字段取源/目的 IP 地址；失败返回 <c>false</c>。</summary>
     public static bool TryGetAddresses(ProtocolNode? parent, out IPAddress src, out IPAddress dst)
     {
@@ -26,6 +30,76 @@ internal static class TransportFormat
 
     /// <summary>端口是否 DNS。</summary>
     public static bool IsDnsPort(int port) => port == 53;
+
+    /// <summary>端口是否常见 TLS 端口。</summary>
+    public static bool IsTlsPort(int port) => port is 443 or 8443 or 9443;
+
+    /// <summary>端口是否常见 QUIC（HTTP/3）端口。</summary>
+    public static bool IsQuicPort(int port) => port is 443 or 4433 or 8443;
+
+    /// <summary>载荷是否以 HTTP/2 明文连接前言开头。</summary>
+    public static bool StartsWithHttp2Preface(ReadOnlySpan<byte> payload) =>
+        payload.Length >= Http2PrefaceLength && payload[..Http2PrefaceLength].SequenceEqual("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"u8);
+
+    /// <summary>TLS 记录层魔数启发：内容类型 20–23、主版本 3、次版本 ≤ 4、记录长度合理。</summary>
+    public static bool LooksLikeTls(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 5)
+        {
+            return false;
+        }
+
+        var contentType = payload[0];
+        if (contentType is not (20 or 21 or 22 or 23))
+        {
+            return false;
+        }
+
+        if (payload[1] != 3 || payload[2] > 4)
+        {
+            return false;
+        }
+
+        var recordLength = (payload[3] << 8) | payload[4];
+        return recordLength is > 0 and <= 18432;
+    }
+
+    /// <summary>QUIC 版本是否 v1 / v2 / 草案版本。</summary>
+    public static bool IsKnownQuicVersion(uint version) =>
+        version is 0x00000001 or 0x6b3343cf || (version & 0xFFFFFF00) == 0xFF000000;
+
+    /// <summary>QUIC 版本显示名。</summary>
+    public static string QuicVersionName(uint version) => version switch
+    {
+        0x00000001 => "QUIC v1",
+        0x6b3343cf => "QUIC v2",
+        0 => "Version Negotiation",
+        _ when (version & 0xFFFFFF00) == 0xFF000000 => $"QUIC draft-{version & 0xFF}",
+        _ => $"Unknown (0x{version:x8})",
+    };
+
+    /// <summary>QUIC 头部启发：固定位为 1；长头部要求已知版本/版本协商，短头部仅在常见 QUIC 端口接受。</summary>
+    public static bool LooksLikeQuic(ReadOnlySpan<byte> payload, int srcPort, int dstPort)
+    {
+        if (payload.Length < 7)
+        {
+            return false;
+        }
+
+        var first = payload[0];
+        if ((first & 0x40) == 0)
+        {
+            return false;
+        }
+
+        if ((first & 0x80) != 0)
+        {
+            var version = BinaryPrimitives.ReadUInt32BigEndian(payload.Slice(1, 4));
+            return version == 0 || IsKnownQuicVersion(version);
+        }
+
+        return IsQuicPort(srcPort) || IsQuicPort(dstPort);
+    }
 
     /// <summary>TCP 标志位文本。</summary>
     public static string FlagsText(byte flags)

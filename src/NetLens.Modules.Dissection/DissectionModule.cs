@@ -39,7 +39,10 @@ public sealed class DissectionModule : IModule
         registry.Register(new TcpDissector());
         registry.Register(new UdpDissector());
         registry.Register(new Http1Dissector());
+        registry.Register(new TlsDissector());
+        registry.Register(new Http2Dissector());
         registry.Register(new DnsDissector());
+        registry.Register(new QuicDissector());
         return registry;
     }
 }

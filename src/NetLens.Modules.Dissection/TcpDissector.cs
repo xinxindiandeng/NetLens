@@ -71,9 +71,29 @@ public sealed class TcpDissector : IDissector
             return ProtocolId.Unknown;
         }
 
-        if (TransportFormat.IsHttpPort(srcPort) || TransportFormat.IsHttpPort(dstPort) || LooksLikeHttp(payload))
+        if (TransportFormat.StartsWithHttp2Preface(payload))
+        {
+            return ProtocolId.Http2;
+        }
+
+        if (LooksLikeHttp(payload))
         {
             return ProtocolId.Http1;
+        }
+
+        if (TransportFormat.LooksLikeTls(payload))
+        {
+            return ProtocolId.Tls;
+        }
+
+        if (TransportFormat.IsHttpPort(srcPort) || TransportFormat.IsHttpPort(dstPort))
+        {
+            return ProtocolId.Http1;
+        }
+
+        if (TransportFormat.IsTlsPort(srcPort) || TransportFormat.IsTlsPort(dstPort))
+        {
+            return ProtocolId.Tls;
         }
 
         return ProtocolId.Unknown;

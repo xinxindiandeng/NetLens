@@ -19,12 +19,15 @@ public sealed class CaptureViewModel : ObservableObject
     private readonly StartCaptureUseCase _capture;
     private readonly QueryPacketsUseCase _query;
     private readonly GetPacketDetailUseCase _detail;
+    private readonly GetPacketHexUseCase _packetHex;
 
     private Action? _cancel;
     private NetworkInterfaceDto? _selectedInterface;
     private RunningAppDto? _selectedApp;
     private string _selectedMode = "网卡";
     private string _bpfFilter = string.Empty;
+    private string _displayFilter = string.Empty;
+    private string _appliedFilter = string.Empty;
     private string _maxPacketsText = string.Empty;
     private string _statusText = "选择接口后点击「开始抓包」";
     private string _detailText = "选择包表中的一行查看协议树。";
@@ -42,7 +45,8 @@ public sealed class CaptureViewModel : ObservableObject
         ListSessionsUseCase listSessions,
         StartCaptureUseCase capture,
         QueryPacketsUseCase query,
-        GetPacketDetailUseCase detail)
+        GetPacketDetailUseCase detail,
+        GetPacketHexUseCase packetHex)
     {
         ArgumentNullException.ThrowIfNull(interfaces);
         ArgumentNullException.ThrowIfNull(apps);
@@ -50,12 +54,14 @@ public sealed class CaptureViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(detail);
+        ArgumentNullException.ThrowIfNull(packetHex);
         _interfaces = interfaces;
         _apps = apps;
         _listSessions = listSessions;
         _capture = capture;
         _query = query;
         _detail = detail;
+        _packetHex = packetHex;
         StartCommand = new AsyncCommand(() => StartAsync(), () => !IsCapturing && _interfacesAvailable);
         StopCommand = new AsyncCommand(() => StopAsync());
     }
@@ -115,6 +121,13 @@ public sealed class CaptureViewModel : ObservableObject
         set => SetProperty(ref _bpfFilter, value ?? string.Empty);
     }
 
+    /// <summary>显示过滤表达式输入（协议/字段语法，空表示不过滤）；经 <see cref="ApplyDisplayFilterAsync"/> 生效。</summary>
+    public string DisplayFilter
+    {
+        get => _displayFilter;
+        set => SetProperty(ref _displayFilter, value ?? string.Empty);
+    }
+
     /// <summary>包数上限（空表示不限）。</summary>
     public string MaxPacketsText
     {
@@ -160,7 +173,7 @@ public sealed class CaptureViewModel : ObservableObject
     public long? SessionId
     {
         get => _sessionId;
-        private set => SetProperty(ref _sessionId, value);
+        internal set => SetProperty(ref _sessionId, value);
     }
 
     /// <summary>抓包线程已回调的包数（只读计数，用于状态栏）。</summary>
@@ -355,7 +368,7 @@ public sealed class CaptureViewModel : ObservableObject
                 sessionId,
                 _lastSequence == 0 ? null : _lastSequence,
                 LivePageSize,
-                filterExpression: null,
+                filterExpression: NormalizeFilter(_appliedFilter),
                 ct).ConfigureAwait(true);
             if (!result.IsSuccess || result.Value is null)
             {
@@ -384,6 +397,60 @@ public sealed class CaptureViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 应用 <see cref="DisplayFilter"/> 到当前会话：重查包表并替换显示行；空表达式恢复全量。
+    /// 失败时保留上一次生效的表达式与包表，只回写状态文本。
+    /// </summary>
+    /// <param name="ct">取消令牌。</param>
+    public async Task ApplyDisplayFilterAsync(CancellationToken ct = default)
+    {
+        if (SessionId is not { } sessionId)
+        {
+            StatusText = "失败：尚未开始抓包，无法应用显示过滤器。";
+            return;
+        }
+
+        var expression = NormalizeFilter(DisplayFilter);
+        try
+        {
+            var result = await _query.ExecuteAsync(sessionId, null, LivePageSize, expression, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = $"失败：应用显示过滤器：{result.Error?.Message ?? "未知错误"}";
+                return;
+            }
+
+            _appliedFilter = expression ?? string.Empty;
+            Packets.Clear();
+            _lastSequence = 0;
+            foreach (var row in result.Value.Items)
+            {
+                Packets.Add(row);
+                if (row.Sequence > _lastSequence)
+                {
+                    _lastSequence = row.Sequence;
+                }
+            }
+
+            SelectedPacket = null;
+            OnPropertyChanged(nameof(SeenCount));
+            OnPropertyChanged(nameof(StatisticsText));
+            StatusText = expression is null
+                ? $"已清除显示过滤器：表内 {Packets.Count} 行"
+                : $"显示过滤器“{expression}”生效：表内 {Packets.Count} 行";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：应用显示过滤器异常：{ex.Message}";
+        }
+    }
+
+    private static string? NormalizeFilter(string? expression)
+    {
+        var trimmed = expression?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
+    }
+
     /// <summary>读取当前选中包的协议树。</summary>
     public async Task InspectSelectedAsync(CancellationToken ct = default)
     {
@@ -408,6 +475,30 @@ public sealed class CaptureViewModel : ObservableObject
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             StatusText = $"失败：读取包详情异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>读取指定包的原始字节 Hex（详情坞字节查看器用）；失败时回写状态文本并返回 <c>null</c>。</summary>
+    /// <param name="packetId">包 ID。</param>
+    /// <param name="maxBytes">最多返回的字节数（缺省 <see cref="HexDumpFormatter.MaxBytes"/>）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<PacketHexDto?> LoadPacketHexAsync(long packetId, int maxBytes = HexDumpFormatter.MaxBytes, CancellationToken ct = default)
+    {
+        try
+        {
+            var result = await _packetHex.ExecuteAsync(packetId, maxBytes, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = $"失败：读取包字节：{result.Error?.Message ?? "未知错误"}";
+                return null;
+            }
+
+            return result.Value;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：读取包字节异常：{ex.Message}";
+            return null;
         }
     }
 

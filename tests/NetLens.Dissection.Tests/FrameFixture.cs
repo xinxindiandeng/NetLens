@@ -26,6 +26,106 @@ internal static class FrameFixture
 
     public static byte[] UnknownEtherTypeFrame() => Ethernet(0x88B5, [1, 2, 3, 4]);
 
+    /// <summary>TLS 1.2 记录层 ClientHello：SNI=example.com，ALPN=h2,http/1.1，supported_versions=TLS 1.3/TLS 1.2。</summary>
+    public static byte[] TlsClientHelloFrame()
+    {
+        var body = new List<byte> { 0x03, 0x03 };
+        for (var i = 0; i < 32; i++)
+        {
+            body.Add((byte)i);
+        }
+
+        body.Add(0x00); // session id 长度
+        body.AddRange([0x00, 0x04, 0x13, 0x01, 0xC0, 0x2F]); // 两个密码套件
+        body.AddRange([0x01, 0x00]); // 压缩方法
+
+        var extensions = new List<byte>();
+        AddExtension(extensions, 0x0000, [0x00, 0x0E, 0x00, 0x00, 0x0B, .. "example.com"u8.ToArray()]);
+        AddExtension(extensions, 0x0010, [0x00, 0x0C, 0x02, (byte)'h', (byte)'2', 0x08, .. "http/1.1"u8.ToArray()]);
+        AddExtension(extensions, 0x002B, [0x04, 0x03, 0x04, 0x03, 0x03]);
+        body.Add((byte)(extensions.Count >> 8));
+        body.Add((byte)extensions.Count);
+        body.AddRange(extensions);
+
+        var handshake = new List<byte> { 0x01, (byte)(body.Count >> 16), (byte)(body.Count >> 8), (byte)body.Count };
+        handshake.AddRange(body);
+
+        var record = new byte[5 + handshake.Count];
+        record[0] = 0x16;
+        record[1] = 0x03;
+        record[2] = 0x01;
+        BinaryPrimitives.WriteUInt16BigEndian(record.AsSpan(3), (ushort)handshake.Count);
+        handshake.CopyTo(record, 5);
+        return Ethernet(0x0800, Ipv4(6, [10, 0, 0, 1], [93, 184, 216, 34], Tcp(54321, 443, record)));
+    }
+
+    /// <summary>TLS Application Data 记录（6 字节载荷）。</summary>
+    public static byte[] TlsApplicationDataFrame()
+    {
+        byte[] record = [0x17, 0x03, 0x03, 0x00, 0x06, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
+        return Ethernet(0x0800, Ipv4(6, [10, 0, 0, 1], [93, 184, 216, 34], Tcp(54321, 443, record)));
+    }
+
+    /// <summary>声明长度 256 字节但只带 10 字节载荷的截断 TLS 记录。</summary>
+    public static byte[] TlsTruncatedRecordFrame()
+    {
+        byte[] record = [0x17, 0x03, 0x03, 0x01, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A];
+        return Ethernet(0x0800, Ipv4(6, [10, 0, 0, 1], [93, 184, 216, 34], Tcp(54321, 443, record)));
+    }
+
+    /// <summary>明文 h2c：连接前言 + SETTINGS（MAX_CONCURRENT_STREAMS=100）+ HEADERS（:method GET、:path /、:authority example.com）。</summary>
+    public static byte[] Http2PrefaceFrame()
+    {
+        var payload = new List<byte>();
+        payload.AddRange("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"u8.ToArray());
+        payload.AddRange([0x00, 0x00, 0x06, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00]);
+        payload.AddRange([0x00, 0x03, 0x00, 0x00, 0x00, 0x64]);
+        payload.AddRange([0x00, 0x00, 0x0F, 0x01, 0x05, 0x00, 0x00, 0x00, 0x01]);
+        payload.AddRange([0x82, 0x84, 0x01, 0x0B, .. "example.com"u8.ToArray()]);
+        return Ethernet(0x0800, Ipv4(6, [10, 0, 0, 1], [10, 0, 0, 2], Tcp(54321, 8080, payload.ToArray())));
+    }
+
+    /// <summary>QUIC v1 Initial 长头部：DCID=0102030405060708，SCID=AABBCCDD，载荷长度 20。</summary>
+    public static byte[] QuicInitialFrame()
+    {
+        var payload = new List<byte>
+        {
+            0xC3, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+            0x04, 0xAA, 0xBB, 0xCC, 0xDD,
+            0x00, 0x14,
+        };
+        for (var i = 0; i < 20; i++)
+        {
+            payload.Add((byte)i);
+        }
+
+        return Ethernet(0x0800, Ipv4(17, [10, 0, 0, 1], [10, 0, 0, 2], Udp(54321, 443, payload.ToArray())));
+    }
+
+    /// <summary>QUIC 短头部包（常见 QUIC 端口 443）：固定位 1、包号长度 3。</summary>
+    public static byte[] QuicShortHeaderFrame()
+    {
+        byte[] payload = [0x43, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F];
+        return Ethernet(0x0800, Ipv4(17, [10, 0, 0, 1], [10, 0, 0, 2], Udp(54321, 443, payload)));
+    }
+
+    /// <summary>截断的 QUIC v1 长头部：声明 DCID 8 字节但只有 2 字节。</summary>
+    public static byte[] QuicTruncatedFrame()
+    {
+        byte[] payload = [0xC3, 0x00, 0x00, 0x00, 0x01, 0x08, 0x01, 0x02];
+        return Ethernet(0x0800, Ipv4(17, [10, 0, 0, 1], [10, 0, 0, 2], Udp(54321, 443, payload)));
+    }
+
+    private static void AddExtension(List<byte> extensions, ushort type, byte[] data)
+    {
+        extensions.Add((byte)(type >> 8));
+        extensions.Add((byte)type);
+        extensions.Add((byte)(data.Length >> 8));
+        extensions.Add((byte)data.Length);
+        extensions.AddRange(data);
+    }
+
     private static byte[] Ethernet(ushort etherType, byte[] payload)
     {
         var frame = new byte[14 + payload.Length];

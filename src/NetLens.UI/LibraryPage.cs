@@ -34,7 +34,7 @@ internal sealed class LibraryPage
         _vm = vm;
         _host = host;
         var palette = Ui.P;
-        _dock = new DetailDock(host);
+        _dock = new DetailDock(host, packetId => _vm.LoadPacketHexAsync(packetId));
         _dock.SetChannel("会话库");
 
         var left = BuildLeftPanel();
