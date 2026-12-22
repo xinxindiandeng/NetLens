@@ -11,6 +11,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
+using NetLens.UI.Services;
 using IcoPath = Avalonia.Controls.Shapes.Path;
 
 /// <summary>表格列定义：表头、列宽（像素或星号）、单元格工厂与对齐方式。</summary>
@@ -596,7 +597,8 @@ internal static class Ui
     public static ColumnDefinitions BuildColumns(string widths) => new(widths);
 
     /// <summary>详情坞与主区之间的列分隔条：命中区 10 px、中间 4 px 竖线，拖动或 ←/→ 调坞宽（三个页面共用）。</summary>
-    public static Control DockSplitter() => new DockSplitterBar();
+    /// <param name="panels">面板服务（坞宽写回 Kernel 布局状态；缺省只调列宽不落盘）。</param>
+    public static Control DockSplitter(IPanelService? panels = null) => new DockSplitterBar(panels);
 
     private static ColumnDefinitions BuildColumns<T>(IReadOnlyList<UiColumn<T>> columns)
     {
@@ -687,6 +689,8 @@ internal static class Ui
 /// </summary>
 internal sealed class DockSplitterBar : Border
 {
+    private readonly IPanelService? _panels;
+
     /// <summary>坞最小宽度（px）。</summary>
     public const double MinDockWidth = 200;
 
@@ -703,8 +707,11 @@ internal sealed class DockSplitterBar : Border
     private double _startWidth;
     private double _appliedWidth;
 
-    public DockSplitterBar()
+    /// <summary>构造分隔条。</summary>
+    /// <param name="panels">面板服务（拖动 / 键盘调宽结束时写回布局状态；可空）。</param>
+    public DockSplitterBar(IPanelService? panels = null)
     {
+        _panels = panels;
         Width = HitWidth;
         Background = Brushes.Transparent;
         Focusable = true;
@@ -752,9 +759,9 @@ internal sealed class DockSplitterBar : Border
             _dragging = false;
             e.Pointer.Capture(null);
             // 拖动结束才落盘：拖动过程中每帧都写文件没必要。
-            if (!_appliedWidth.Equals(_startWidth))
+            if (!_appliedWidth.Equals(_startWidth) && _panels is not null)
             {
-                UiLayout.DockWidth = _appliedWidth;
+                _panels.DockWidth = _appliedWidth;
             }
         };
         KeyDown += (_, e) =>
@@ -766,7 +773,11 @@ internal sealed class DockSplitterBar : Border
 
             var width = ResizeWidth(target.ActualWidth, e.Key == Key.Left ? -Step : Step, _grid!.Bounds.Width);
             Apply(target, width);
-            UiLayout.DockWidth = width;
+            if (_panels is not null)
+            {
+                _panels.DockWidth = width;
+            }
+
             e.Handled = true;
         };
     }
@@ -793,117 +804,4 @@ internal sealed class DockSplitterBar : Border
     }
 
     private static void Apply(ColumnDefinition target, double width) => target.Width = new GridLength(width);
-}
-
-/// <summary>
-/// 界面布局记忆（三个工作台与配置中心共用）：落盘到会话库同目录的 <c>ui-layout.json</c>，
-/// 内容是 <c>dockWidth=356</c> / <c>panel.workbench.app.req=0</c> 这样的键值行。
-/// 文件缺失 / 读失败 / 脏值一律按默认处理，不影响启动。
-/// </summary>
-internal static class UiLayout
-{
-    /// <summary>默认坞宽（px，原型取值）。</summary>
-    public const double DefaultDockWidth = 274;
-
-    /// <summary>记忆宽度上限（px）：再宽主区就没法看了，不必等窗口夹取。</summary>
-    public const double MaxDockWidth = 720;
-
-    private const string DockWidthKey = "dockWidth";
-    private const string PanelPrefix = "panel.";
-
-    private static Dictionary<string, string>? _cache;
-
-    /// <summary>落盘路径：与会话库同目录。</summary>
-    public static string DefaultPath
-    {
-        get
-        {
-            var root = Path.GetDirectoryName(AppComposition.DefaultDatabasePath());
-            return Path.Combine(string.IsNullOrEmpty(root) ? AppContext.BaseDirectory : root, "ui-layout.json");
-        }
-    }
-
-    /// <summary>当前坞宽：首次访问读盘，拖动结束 / 键盘调宽时写盘。</summary>
-    public static double DockWidth
-    {
-        get => ParseDockWidth(Values().GetValueOrDefault(DockWidthKey));
-        set => Update(DockWidthKey, Math.Round(value).ToString(CultureInfo.InvariantCulture));
-    }
-
-    /// <summary>面板是否可见（从未记录过按可见）。</summary>
-    /// <param name="id">面板 Id（<c>UiPanelDescriptor.Id</c>）。</param>
-    public static bool IsPanelVisible(string id) => Values().GetValueOrDefault(PanelPrefix + id) != "0";
-
-    /// <summary>记住面板显隐（配置中心开关时写盘，重启后按此恢复）。</summary>
-    /// <param name="id">面板 Id。</param>
-    /// <param name="visible">是否可见。</param>
-    public static void SetPanelVisible(string id, bool visible) => Update(PanelPrefix + id, visible ? "1" : "0");
-
-    /// <summary>解析坞宽：空 / 非数字回默认，越界夹到 <see cref="DockSplitterBar.MinDockWidth"/>–<see cref="MaxDockWidth"/>。</summary>
-    /// <param name="raw">文件里的原始值。</param>
-    public static double ParseDockWidth(string? raw) =>
-        double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var width)
-            ? Math.Round(Math.Clamp(width, DockSplitterBar.MinDockWidth, MaxDockWidth))
-            : DefaultDockWidth;
-
-    /// <summary>读取布局文件为键值表（缺失 / 读失败返回空表）。</summary>
-    /// <param name="path">布局文件路径。</param>
-    public static Dictionary<string, string> Read(string path)
-    {
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
-        try
-        {
-            if (File.Exists(path))
-            {
-                foreach (var line in File.ReadAllLines(path))
-                {
-                    var index = line.IndexOf('=');
-                    if (index > 0)
-                    {
-                        values[line[..index]] = line[(index + 1)..];
-                    }
-                }
-            }
-        }
-        catch (IOException)
-        {
-            // 布局记忆只影响观感，读不到就当没存过。
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-
-        return values;
-    }
-
-    /// <summary>整体写回布局文件；写失败静默，下次操作再试。</summary>
-    /// <param name="path">布局文件路径。</param>
-    /// <param name="values">全部键值（文件很小，整体重写最省事）。</param>
-    public static void Write(string path, IReadOnlyDictionary<string, string> values)
-    {
-        try
-        {
-            var directory = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
-
-            File.WriteAllLines(path, values.Select(item => item.Key + "=" + item.Value));
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
-
-    private static Dictionary<string, string> Values() => _cache ??= Read(DefaultPath);
-
-    private static void Update(string key, string value)
-    {
-        Values()[key] = value;
-        Write(DefaultPath, _cache!);
-    }
 }

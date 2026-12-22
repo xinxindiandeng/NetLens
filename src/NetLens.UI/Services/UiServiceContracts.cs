@@ -1,6 +1,7 @@
 namespace NetLens.UI.Services;
 
 using NetLens.Kernel.Primitives;
+using NetLens.Kernel.Workspaces;
 
 // UI 服务契约（UI 规范 §30.3，手写实现 ADR-0001）：本文件不引用 Avalonia，
 // 视图模型（含移动端复用）只依赖这里的接口；具体实现见 UiServices.cs。
@@ -50,8 +51,33 @@ public enum UiNotificationLevel
 /// <summary>一条通知（码 + 文案 + 时间；面向用户只显示码与本地化文案）。</summary>
 public sealed record UiNotification(UiNotificationLevel Level, string Code, string Message, DateTimeOffset At);
 
-/// <summary>面板描述（§26.3 工作台面板注册）。</summary>
-public sealed record UiPanelDescriptor(string Id, string Title, string Region, bool Visible = true);
+/// <summary>
+/// 面板描述（§26.3 工作台面板注册）：在 UI 层分区（<see cref="Region"/>）与显隐之上携带 Kernel
+/// <see cref="WorkspacePanelDescriptor"/> 的分组 / 顺序 / 模块 / 能力门控字段。
+/// </summary>
+public sealed record UiPanelDescriptor(
+    string Id,
+    string Title,
+    string Region,
+    bool Visible = true,
+    WorkspacePanelGroup Group = WorkspacePanelGroup.Inspect,
+    int Order = 0,
+    string IconKey = "",
+    string? ModuleId = null,
+    string? RequiredCapability = null,
+    WorkspacePanelPlacement Placement = WorkspacePanelPlacement.Dock,
+    bool MobileAvailable = true,
+    bool Closeable = true,
+    int DefaultWidth = 320,
+    bool NeedsSelection = false)
+{
+    /// <summary>转为 Kernel 面板描述符（布局状态与能力门控使用）。</summary>
+    public WorkspacePanelDescriptor ToKernel() =>
+        new(Id, Title, IconKey, Order, Group, ModuleId, RequiredCapability, Placement, MobileAvailable, Closeable, DefaultWidth)
+        {
+            NeedsSelection = NeedsSelection,
+        };
+}
 
 /// <summary>快捷键绑定（手势 + 命令 + 作用域）。</summary>
 public sealed record UiShortcutBinding(string Gesture, string Command, string Scope = "全局");
@@ -155,20 +181,26 @@ public interface IThemeService
     Task ApplyAsync(UiAppearance appearance, UiMotionLevel motion);
 }
 
-/// <summary>面板注册与显隐（布局持久化由后续设置存储接入）。</summary>
+/// <summary>面板注册与显隐（显隐与坞宽由 Kernel <see cref="WorkspaceLayoutService"/> 持久化，§26.3）。</summary>
 public interface IPanelService
 {
     /// <summary>已注册面板。</summary>
     IReadOnlyList<UiPanelDescriptor> Panels { get; }
 
-    /// <summary>面板集合或显隐变化。</summary>
+    /// <summary>面板集合、显隐或布局变化。</summary>
     event EventHandler? Changed;
 
-    /// <summary>注册（同 Id 覆盖）。</summary>
+    /// <summary>注册（同 Id 覆盖；显隐按布局记忆恢复）。</summary>
     void Register(UiPanelDescriptor panel);
 
-    /// <summary>设置显隐；未注册返回 <c>false</c>。</summary>
+    /// <summary>设置显隐；未注册或状态未变返回 <c>false</c>。</summary>
     bool SetVisible(string id, bool visible);
+
+    /// <summary>详情坞宽度（px）：读写 Kernel 布局状态（夹取 200–720）。</summary>
+    double DockWidth { get; set; }
+
+    /// <summary>Kernel 布局服务（显隐 / 坞宽 / 激活面板 / 折叠分组，单一事实源）。</summary>
+    WorkspaceLayoutService Layout { get; }
 }
 
 /// <summary>剪贴板（复制失败不静默：返回 <c>false</c> 由调用方提示）。</summary>

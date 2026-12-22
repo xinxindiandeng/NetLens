@@ -88,11 +88,12 @@ internal sealed class ConfigPage
         foreach (var region in _ui.Panels.Panels.Select(item => item.Region).Distinct())
         {
             panelCard.Children.Add(Ui.Text(region, 10.5, palette.Text, FontWeight.SemiBold));
-            var regionRow = Ui.HStack(4);
+            var regionRow = new WrapPanel { Orientation = Orientation.Horizontal };
             foreach (var panel in _ui.Panels.Panels.Where(item => item.Region == region))
             {
                 var text = Ui.Text(panel.Title, 10.5, palette.Muted);
                 var chip = Chip(text);
+                chip.Margin = new Thickness(0, 0, 4, 4);
                 var id = panel.Id;
                 chip.PointerPressed += (_, e) =>
                 {

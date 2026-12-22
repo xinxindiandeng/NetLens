@@ -1,4 +1,4 @@
-# NetLens UI 设计与交互规范 v3.42（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.43（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
@@ -45,6 +45,7 @@
 > - **v3.40**：**详情坞宽度记忆（落盘 + 启动恢复）**：`Ui.cs` 新增 `DockLayout`（默认 274 px、上限 720 px），把坞宽落盘到会话库同目录的 `%LOCALAPPDATA%/NetLens/ui-layout.json`（一行 `dockWidth=356`）；文件缺失 / 读失败 / 越界 / 脏值一律回落默认宽度，写盘失败静默，均不阻断启动。`DockSplitterBar` 只在拖动结束（`PointerReleased`，且宽度真的变了）与 `←/→` 调宽后写盘，拖动过程中不落盘。三个工作台与会话管理页的坞列初始宽由硬编码 `274` 改为 `DockLayout.Width`，`TxnWorkbenchPage.ApplyPanelLayout` 面板显隐时也按记忆宽度恢复（此前每次显隐都会把列宽重置回 274）。新增 1 条 UI 测试守住「缺失回默认 / 写后读回取整 / 越界夹回上限 / 脏值回默认」。实机（系统级鼠标模拟）：会话管理页分隔条由 client-x 1271 拖到 1168（坞 274→356），`ui-layout.json` 同步为 `dockWidth=356`；关进程重启后分隔条落在 1169，宽度保持。
 > - **v3.41**：**工作台面板显隐记忆（落盘 + 启动恢复）**：`DockLayout` 扩成 `UiLayout`（包内改名，默认坞宽 274 / 上限 720 不变），同一份 `ui-layout.json` 增加 `panel.<面板Id>=0|1` 键；`PanelService` 注册时按记忆覆盖注册方给的默认可见（关掉过的面板重启后仍关着），`SetVisible` 成功后写盘。为免单测写进真实用户目录，`PanelService` 的记忆读写改为构造期注入的 `Func<string,bool>` / `Action<string,bool>`，`AppComposition` 接 `UiLayout.IsPanelVisible` / `SetPanelVisible`，测试缺省只走内存。`UiLayout.ParseDockWidth` 顺带把读回的坞宽取整（px 无小数意义）。新增 1 条 UI 测试守住「坞宽读写 / 越界夹取 / 脏值回默认」与「注册按记忆恢复、切换写回」。实机（系统级鼠标模拟）：配置中心关掉应用工作台的「统计分析」→ `ui-layout.json` 出现 `panel.workbench.app.stats=0` → 重启后应用抓包页签只剩「请求列表 / 应用会话 / 拦截改写」，该面板的页签与内容保持收起。
 > - **v3.42**：**协议工具箱补全（37 项中 30 项可执行）与文档对齐**：`ProtocolToolCatalog` 新增 20 项 `Implemented=true` 工具（VLAN、EtherType、MAC OUI、子网、ICMP、分片、RTT、DNS 记录类型/标志位、证书、SNI、密钥日志、QUIC 版本、JWT、Cookie、curl、HTTP/2 帧、WS 帧/掩码、JSON-RPC），工具箱页按清单动态展示 30 项「可执行」/ 7 项「规划中」（灰显不可执行）；文档地图对齐架构主文档 v3.26。
+> - **v3.43**：**工作台面板内核化 · 字节查看器真虚拟化 · 独立应用事件总线 · 面板工作台内容**（代码：`NetLens.Kernel` / `NetLens.UI`）。① **Kernel 面板契约与布局持久化**：新增 `NetLens.Kernel.Workspaces`（`WorkspacePanelGroup` / `WorkspacePanelPlacement` / `WorkspacePanelAvailability` / `WorkspacePanelDescriptor`（含 `NeedsSelection`）/ `WorkspaceLayoutState` / `WorkspaceLayoutDefaults` / `WorkspaceCapabilitySnapshot` / `IWorkspacePanelRegistry` + `WorkspacePanelRegistry`（`All` 按分组 → 顺序 → Id 排序，`Resolve` 顺序 选中 → 模块 → 能力）/ `IWorkspacePanelStateStore` + `JsonWorkspacePanelStateStore`（`config/workspace.json`，去抖 500ms、原子写、坏文件备份 `.bad` 并记 `WKS-2001`）/ `InMemoryWorkspacePanelStateStore` / `WorkspaceLayoutService`（`DockWidth` / `ActivePanelId` / `FilterPresetId` / `Track` / 显隐 / 分组折叠 / `FlushAsync` / `Changed`）），布局记忆从 UI 层上收到内核；`LogEvents` 登记 `WKS-1001`（面板切换 Debug）/ `WKS-2001`（布局回退 Warn）/ `WKS-2002`（面板不可用 Warn）。② **独立应用事件总线**：新增 `IAppEventBus` / `TypedAppEventBus` 与 `NetLens.Kernel.Events`（`NoteChanged` / `PacketsAppended` / `CaptureStateChanged`），备注增删经总线广播，`DetailDock.RefreshNotes` 订阅增量刷新。③ **字节查看器真虚拟化**：新增 `HexTextView`（`Control` + `ICustomHitTest` + `EffectiveViewportChanged`，只绘制视口内可见行）与纯函数 `HexViewLayout`（`VisibleLines` / `LineText` / `ByteAt` / `CharIndexAt` / `BuildRuns` 等，10 条单测），`DetailDock` 字节页签由整段 `SelectableTextBlock` + `Inlines` 改为该控件，保留色带 / 备注下划线 / 选区 / 拖选 / 双击选字节 / `Ctrl+C` / `Ctrl+A` / 悬停命中 / 右键菜单 / 滚到行 / 跨窗备注行为。④ **面板工作台（20 面板）**：新增 `ShellPage.Panels` 与 `PanelWorkbenchPage`（左栏 7 组折叠与显隐记忆，右栏 loading / empty / error 三态），`PanelWorkbenchViewModel`（`Panels` / `Resolve` / `SnapshotLogs` / `WKS-1001` / `WKS-2002`）、`WorkspacePanelCatalog`（20 个描述符经 `ToUiPanel` 注册进 `IPanelService`，配置中心「工作区面板」分区统一开关）、`PacketDiff`（行 LCS 差异 + 统一 diff 文本）、`TrafficStatsSummary`（方向 / 结论 / 协议 / 流聚合）、`ComparePanel`、`LogPanel`；`detail` / `packet`（复用 `DetailDock` + 封包选择器）、`home`、`stats`、`compare`、`log`、`toolbox` 落地真实内容，其余 13 个面板按能力 / 模块门控显示原因与下一步动作（`decoder` 已登记但能力键未接线，走「能力未启用」）。新增 `HexViewLayoutTests`（10）、`PacketDiffTests`（5）、`TrafficStatsSummaryTests`（3）、`PanelWorkbenchViewModelTests`（7），`NetLens.UI.Tests` 88 项；文档地图对齐架构主文档 v3.27。
 
 ---
 
@@ -52,8 +53,8 @@
 
 | 文档 | 内容 | 版本 |
 |---|---|---|
-| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.42（文件名保留 v3.8） |
-| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.26 |
+| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.43（文件名保留 v3.8） |
+| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.27 |
 | 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F334 归属 / 事件码前缀与码段 | v3.15（内容冻结于 v3.12） |
 | 《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》 | 微信/小程序：事实基础 · 格式 · 解密画像 · 工作流 · 解码矩阵 · 安全 · 测试 · 来源 | v1.3 |
 | 《[编程与架构规范.md](./编程与架构规范.md)》 | 编码 · 契约 · 日志 · 测试 · CI 门禁 · 文档关系 | v1.6 |
@@ -497,7 +498,8 @@ flowchart TD
 > **选区备注（`v3.29`）**：Kernel 新增 `NoteAnchor(PacketId, Source, ByteRange)` / `PacketNote` 与 `INoteStore` 契约，`SqlitePacketNoteStore` 落会话库 `packet_notes` 表（`user_version` 1→2，随包级联删除）。详情坞字节页签底部为「`＋ 选区备注` + chips」行：有选区（拖选或查找定位）才打开单行编辑条，标题显示 `选区 0x起始–0x结束（N B）`，`Enter` 保存、`Esc` 取消，空文本不保存，写入失败（`STO-2005`）保留草稿并回显原因；chip 为 `0x起始–0x结束 · 文本摘要`（摘要单行化并截到 24 字符），点击即选中该 `ByteRange` 并滚到所在行。备注按 `pktId + source` 拉取（换来源、换包即重取，不串），日志只记位置元数据。`Esc` 改为逐层关闭：备注编辑条 → 查找条，都没有打开时让位。
 > **跨窗备注跳转（`v3.39`）**：备注锚点、chip 区间与选区信息条统一为「来源 0 起」的绝对偏移；点 chip 时目标不在当前窗口内，先按 `WindowStartFor(offset)` 取包含它的那一窗起点并重读该窗，再换算成窗口内偏移选中，本窗内仍直接选中、不重读。
 > **选区右键菜单（`v3.38`）**：字节视图的转储文本上挂 `ContextMenu`——`复制选中字节（Hex）` / `导出选中字节 .bin` / `＋ 选区备注`，三项都直接复用工具条已有的动作方法（选区映射、文件选择、备注编辑条不另写一套）；无选区时在 `Opening` 里取消，不弹空菜单。
-> **未做**：把文本转储替换为 Kernel `HexTextView` 控件（真虚拟化：只按可见行生成 Run）、独立的 `IAppEventBus`（当前复用 Kernel `IEventBus` + `PacketNoteChanged`）。
+> **真虚拟化控件与独立事件总线（`v3.43`）**：字节页签由整段 `SelectableTextBlock` + `Inlines` 改为自绘 `HexTextView`（`Control` + `ICustomHitTest` + `EffectiveViewportChanged`，只绘制视口内可见行，行高与字符宽构造期实测缓存），布局与命中抽成纯函数 `HexViewLayout`（可见行计算 / 行文本 / `ByteAt` / `CharIndexAt` / 色带·备注·选区切分，10 条单测）；色带、行内备注下划线、选区高亮、拖选、双击选字节、`Ctrl+C` / `Ctrl+A`、悬停命中、右键菜单、滚到行与跨窗备注行为保持不变。控件落在 `NetLens.UI`（Kernel 保持零 UI 依赖，未新增 Kernel 侧 `HexTextView`）；备注增删由独立 `IAppEventBus.NoteChanged` 广播（`TypedAppEventBus` + `NetLens.Kernel.Events`）。
+> **未做**：移动端触控长按选字节与移动端子集渲染（当前 `HexTextView` 仅桌面）。
 
 **（1）目标与硬性不变量**
 
@@ -821,18 +823,21 @@ public interface IWorkspacePanelStateStore
 | W7 | 激活面板切换 P95 ≤ 50 ms（已加载模块） | 懒加载首次 ≤ 400 ms，先显示骨架 |
 | W8 | 布局持久化失败不阻塞启动 | 回退默认布局，`WKS-2001` Warn |
 
-**落地现状（`v3.18`，最小面板框架）**：先只落 UI 层编排，不开 Kernel `NetLens.Kernel.Workspaces`（避免与 §26.4 的 18 面板内容一起做）。
+**落地现状（`v3.43`，Kernel 契约 + 面板工作台）**：面板注册、能力门控与布局持久化已上收到 `NetLens.Kernel.Workspaces`，界面层只做渲染与门控展示。
 
 | 层 | 现状 | 说明 |
 |---|---|---|
-| 注册 | `IPanelService`（§30.3）+ `UiPanelDescriptor(Id, Title, Region, Visible)`；各工作台页在构造期**显式注册** | 应用 / Web 工作台各 5 个：请求列表 · 会话 · 统计分析 · 改写 · 详情坞，Id 形如 `workbench.app.req` / `workbench.web.dock`，Region 为「应用工作台 / Web 工作台」 |
+| 内核契约 | `NetLens.Kernel.Workspaces`：`IWorkspacePanelRegistry` + `WorkspacePanelRegistry`（显式注册 20 面板，按分组 → 顺序 → Id 排序）、`WorkspaceLayoutState` / `WorkspaceLayoutDefaults`、`WorkspaceCapabilitySnapshot`、`IWorkspacePanelStateStore` + `JsonWorkspacePanelStateStore`（`config/workspace.json`，去抖 500ms、原子写、坏文件备份 `.bad` + `WKS-2001`）+ `InMemoryWorkspacePanelStateStore`、`WorkspaceLayoutService`（`DockWidth` / `ActivePanelId` / `FilterPresetId` / `Track` / 显隐 / 分组折叠 / `FlushAsync` / `Changed`） | 门控顺序：`NeedsSelection` → `ModuleId` → `RequiredCapability`；`Resolve` 仅用于展示，执行时用例仍重新校验（W2） |
+| 注册 | `WorkspacePanelCatalog`（7 组 20 个描述符：检查 2 / 改写 4 / 发送 2 / 分析 3 / 工具 2 / 服务 4 / 系统 3）经 `ToUiPanel` + `IPanelService`（§30.3）显式注册；各工作台页仍在构造期**显式注册** | 应用 / Web 工作台各 5 个：请求列表 · 会话 · 统计分析 · 改写 · 详情坞，Id 形如 `workbench.app.req` / `workbench.web.dock`，Region 为「应用工作台 / Web 工作台」；`UiPanelDescriptor` 已扩 `Group` / `Order` / `ModuleId` / `RequiredCapability` / `Placement` / `MobileAvailable` / `Closeable` / `DefaultWidth` / `NeedsSelection` |
 | 编排 | `TxnWorkbenchPage.ApplyPanelLayout`（订阅 `Changed`）：页签显隐、详情坞 `IsVisible` + 列宽 274→0（`v3.33` 起坞前插 `Ui.DockSplitter()`，显隐随之同步；`v3.37` 起该分隔条为自绘 `DockSplitterBar`，10 px 命中区、拖动或 `←/→` 调右邻坞列宽；`v3.40` 起列宽取自 `UiLayout.DockWidth`（落盘记忆），显隐不再重置回默认 274；`v3.41` 起面板显隐本身也落盘（`ui-layout.json` 的 `panel.<id>`，注册时按记忆恢复））、隐藏当前视图时切到第一个可见视图 | 隐藏全部视图时兜底回「请求列表」，页签至少可点 |
-| 操作入口 | 配置中心「工作台面板」分区（按 Region 分组芯片，芯片即开关） | 关掉某 Region 最后一个可见面板时拒绝并提示 `UI-2001`（每个工作台至少一个面板） |
-| 未做 | Kernel `IWorkspacePanelRegistry` / `WorkspaceLayoutState` / `IWorkspacePanelStateStore`、18 面板内容、能力门控、Kernel 侧布局持久化（`config/workspace.json`；坞宽与面板显隐已由 `v3.40` / `v3.41` 的 `UiLayout` 落到 `ui-layout.json`） | 落地面板内容时按本表逐项补，`UiPanelDescriptor` 再扩 `Group`/`Order`/`ModuleId`/`RequiredCapability` |
+| 面板工作台 | `PanelWorkbenchPage` + `PanelWorkbenchViewModel`（`ShellPage.Panels`，侧栏「面板工作台」）：左栏 7 组折叠（`CollapsedGroups`）与显隐记忆，右栏三态（loading / empty / error），激活面板与分组折叠写 `config/workspace.json` | 面板切换写 `WKS-1001`（Debug），不可用写 `WKS-2002`（Warn）；`detail` / `packet` 复用 `DetailDock` + 封包选择器；`home` / `stats` / `compare` / `log` / `toolbox` 为真实内容；其余面板按 `Resolve` 显示原因与下一步动作 |
+| 操作入口 | 配置中心「工作台面板」分区（按 Region 分组芯片开关，芯片容器 `WrapPanel` 换行）+ 面板工作台左栏点击激活 | 关掉某 Region 最后一个可见面板时拒绝并提示 `UI-2001`（每个工作台至少一个面板）；工作台面板可全部隐藏并在右栏提示到配置中心重新勾选 |
+| 未做 | 拦截器 / 修改器 / 回复器 / 重定向 / 发送器 / HTTP 发送器 / 取值器 / 解码器 / API / WebHook / 转发器 / MCP / 更新 面板的**真实内容**（依赖 M21 `Automation` / M22 `Toolbox` / `NetLens.Api` / 更新服务，当前按门控显示原因与下一步动作）；移动端面板布局与 `MobileAvailable` 子集渲染；布局跨设备同步 | 能力键未接线时 `Resolve` 返回 `RequiresCapability`（如 `decoder` 已登记描述符但 `Features` 未含该键）；`WorkspaceLayoutService` 的布局落盘为 `config/workspace.json`，`UiLayout` 的 `ui-layout.json` 仅保留页签面板开关兼容 |
 
-### 26.4 逐面板功能与按钮清单（工作台 18 面板）
+### 26.4 逐面板功能与按钮清单（工作台 20 面板）
 
 > 说明：每行 = 一个可点击控件/按钮的**明确行为**。所有写操作都走应用用例；表格中的“失败”列是 UI 必须可见的反馈（不是静默）。
+> **落地现状（`v3.43`）**：20 个面板全部在 `WorkspacePanelCatalog` 登记并经 `IPanelService` 暴露（见 §26.3）；`PanelWorkbenchPage` 已落地真实内容的面板 7 个：`detail`（详情树 + 字节，复用 `DetailDock`）、`packet`（封包字节，含封包选择器与 `HexTextView`）、`home`（欢迎 / 近期会话 / 快捷键）、`stats`（`TrafficStatsSummary` 指标卡 + 按协议 / 流排行）、`compare`（`ComparePanel` + `PacketDiff` 行差异与统一 diff）、`log`（`LogPanel` 级别 / 来源 / 搜索筛选、暂停、清空视图、复制、导出 `.log`）、`toolbox`（复用 `ToolboxPage`）。其余 13 个面板（拦截器 / 修改器 / 发送器 / HTTP 发送器 / 回复器 / 取值器 / 重定向 / 解码器 / API / WebHook / 转发器 / MCP / 更新）按 `Resolve` 门控显示「不可用 + 原因 + 下一步动作」（`WKS-2002`），不显示禁用按钮堆（W6）。
 
 #### 26.4.1 详情（Inspect · `detail`）
 
@@ -1053,7 +1058,7 @@ public interface IWorkspacePanelStateStore
 
 | 层 | 新增项 | 职责 |
 |---|---|---|
-| 服务 | `WorkspaceLayoutService` | 面板注册解析、布局加载/保存（去抖 + 原子写）、能力门控 |
+| 服务 | `WorkspaceLayoutService`（v3.43 落 `NetLens.Kernel.Workspaces`） | 面板注册解析、布局加载/保存（去抖 + 原子写）、能力门控 |
 | 服务 | `ComposerService` | 方案执行（循环/间隔/停止）、发送进度、失败聚合 |
 | 服务 | `AutomationService` | WebHook/转发器启停、接管域、预算与计数快照 |
 | 服务 | `TrafficStatsService` | 周期聚合、按进程/端点分组、环形历史 |
@@ -1067,6 +1072,7 @@ public interface IWorkspacePanelStateStore
 | 应用 | `ComparePacketsUseCase` / `RunToolUseCase` / `GetTrafficStatsUseCase` | 比对/工具执行/统计查询 |
 | 应用 | `ControlLocalServiceUseCase` | 代理/API/WebHook/MCP 启停、端口与 token 配置 |
 | UI | `WorkspaceShellViewModel` | 工具栏/筛选/状态栏/服务开关 |
+| UI | `PanelWorkbenchViewModel`（v3.43） | 面板工作台：20 面板清单、能力门控解析、布局记忆（`WorkspaceLayoutService`）、日志快照与 `WKS-1001` / `WKS-2002` |
 | UI | `PanelDockViewModel` | 面板页签、显隐、宽度、三态 |
 | UI | `ComposerViewModel` / `HttpComposerViewModel` | 发送器与 HTTP 发送器 |
 | UI | `InterceptRulesViewModel` / `ModifierRulesViewModel` / `ResponderRulesViewModel` / `RedirectRulesViewModel` | 规则面板 |
@@ -1122,7 +1128,7 @@ public interface IWorkspacePanelStateStore
 
 | 状态 | 单一事实源 | 持久化 | 说明 |
 |---|---|---|---|
-| 面板布局/显隐/宽度/激活 | `WorkspaceLayoutState`（UI 外壳） | `config/workspace.json` | 去抖 500ms；坏文件回退默认 |
+| 面板布局/显隐/宽度/激活 | `WorkspaceLayoutState`（`NetLens.Kernel.Workspaces` · `WorkspaceLayoutService`） | `config/workspace.json`（`JsonWorkspacePanelStateStore`） | 去抖 500ms、原子写；坏文件备份 `.bad` 并回退默认（`WKS-2001`） |
 | 发送方案（TCP/UDP/WS/HTTP） | `SenderSchemeStore`（Rules） | 会话库或用户配置 | 方案与包引用分离；分包不可跨会话复用 |
 | 拦截/修改/回复/重定向/转发/WebHook 规则 | `IRuleStore`（`kind` 列区分） | SQLite `rules` 表 | 启用态在规则行；**服务启停**在 `RuntimeServiceState` |
 | 取值定义与最后一次结果 | `ValueLibrary` | 用户配置 | 结果只是展示缓存，不作为事实 |
@@ -1169,7 +1175,7 @@ public interface IWorkspacePanelStateStore
 
 **落地步骤**
 
-1. Kernel：`NetLens.Kernel.Workspaces` 模型/契约 + `WorkspaceLayoutService`（显式注册 18 面板，`MobileAvailable` 子集）。
+1. Kernel：`NetLens.Kernel.Workspaces` 模型/契约 + `WorkspaceLayoutService`（v3.43 已落地：显式注册 20 面板，`MobileAvailable` 子集）。
 2. 规则面板：`IRuleStore` 增 `kind`，迁移/新增拦截、修改、回复、重定向规则存储；`InterceptRuleEngine`/`ResponderEngine`/`RedirectStage` 接入管线。
 3. 发送：`SenderSchemeStore` + `ComposerService` + `PacketComposer`/`HttpRequestComposer`；`SendPacketsUseCase` 串联 §13 发送通道。
 4. 工具与本地服务：M22 Toolbox、M21 Automation、`NetLens.Api`；`ControlLocalServiceUseCase` 与状态栏开关。
@@ -1181,7 +1187,7 @@ public interface IWorkspacePanelStateStore
 1. 主工具栏 8 个按钮均有明确行为；捕获中「启动」禁用、「停止」可用；「重新开始」二次确认并清空会话（序号重新从 1 开始）。
 2. 顶部筛选栏任一 chip 点击后列表即时更新，计数与状态栏一致；筛选不改变包序号、不丢包；“清空筛选”恢复全量。
 3. 列表页签「批量解码」只对勾选包执行，失败行内标注，不影响其他行。
-4. 18 个面板全部可打开；未安装模块/缺能力时显示原因而非空白；面板切换不丢当前包选中与滚动位置。
+4. 20 个面板全部可打开；未安装模块/缺能力时显示原因而非空白；面板切换不丢当前包选中与滚动位置。
 5. 拦截/修改/回复/重定向四个规则面板的 添加/删除/启用/停用/全选/导入/导出 均生效；规则写入失败时列表回滚原状态。
 6. 发送器与 HTTP 发送器可保存方案、按循环模式/次数/间隔发送；F8/F9 对应开始/停止；发送后的包出现在列表尾部且序号递增。
 7. 取值器支持简单值/从封包取值/表达式/合并；循环引用被拒绝并标注；表达式无 IO/反射能力。
@@ -1340,7 +1346,7 @@ public interface ISettingsValidator        // 保存前校验：端口范围、�
 
 | # | UI 功能组（原型位置） | 归属层 | 契约 / 服务 / VM | 编号 | 结论 |
 |---|---|---|---|---|---|
-| 1 | 左侧分组面板导航（19 面板 7 组） | 内核 + UI | `IWorkspacePanelRegistry`（`Order/Group`）+ `PanelDockViewModel` | F245 | 覆盖（v3.1 仅换呈现，L1） |
+| 1 | 左侧分组面板导航（20 面板 7 组） | 内核 + UI | `IWorkspacePanelRegistry`（`Order/Group`）+ `PanelDockViewModel` | F245 | 覆盖（v3.1 仅换呈现，L1） |
 | 2 | 功能坞标题/页脚（面板名 + 分组 + 序号） | UI | `PanelDockViewModel` | F245 | 覆盖（descriptor 字段足够） |
 | 3 | 会话条（名称/状态/开始/包数/体积 + 4 动作） | 服务 + UI | `SessionBarViewModel` / `ManageSessionsUseCase` | **F277** | 补齐（§27.2） |
 | 4 | 会话管理对话框（切换/改名/删除） | 应用 + UI | `SessionManagerViewModel` / `ISessionAdminGateway` | **F278** | 补齐 |
@@ -1357,7 +1363,7 @@ public interface ISettingsValidator        // 保存前校验：端口范围、�
 | 15 | 筛选栏四组 chips + 清空 | 模块 Filtering + UI | `QuickFilterComposer` / `PacketListFilterViewModel` | F248 | 覆盖 |
 | 16 | 列表页签（封包列表 / 批量解码） | 服务 + UI | `PacketListViewModel` / `BatchDecodeService` | F247 / F249 | 覆盖 |
 | 17 | 包表格 8 列 + 状态列 | 服务 + UI | `PacketListProjectionService` | F247 | 覆盖 |
-| 18 | 19 面板内容与规则/发送/工具 | 见 §26.4 | 各面板 VM 与服务 | F250–F274 | 覆盖（v3.0） |
+| 18 | 20 面板内容与规则/发送/工具 | 见 §26.4 | 各面板 VM 与服务 | F250–F274 | 覆盖（v3.0；v3.43 落地 7 个真实内容面板，其余按门控） |
 | 19 | 状态栏计数 + 4 个服务开关 | UI + 服务 | `WorkspaceShellViewModel` / `LocalServiceViewModel` | F271 | 覆盖 |
 | 20 | 捕获/代理/二级代理/关于对话框 | 模块 + UI | `CaptureConfigViewModel` / `ProxyConfigViewModel` | F275 / F276 | 覆盖 |
 | 21 | 上下文菜单与字节/文本查看器 | 服务 + 应用 + UI | §24 全套 | F221–F244 | 覆盖 |
@@ -1913,7 +1919,7 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 | 4 | `INotificationService` | 通知中心，按码+文案去重、保留 100 条 | `void Show(UiNotificationLevel, string code, string message)`, `void Dismiss(string code)`, `History`, `event Notified` | `UI-2001` |
 | 5 | `IShellBusyService` | 全局忙碌与进度（可嵌套计数） | `IDisposable Begin(string title)`, `void Report(int percent)`, `bool IsBusy`, `event Changed` | — |
 | 6 | `IThemeService` | 外观（系统/亮/暗）、动效等级 | `UiAppearance Appearance`, `UiMotionLevel Motion`, `Task ApplyAsync(UiAppearance, UiMotionLevel)` | `CFG-2001` |
-| 7 | `IPanelService` | 面板注册/显隐（§26.3） | `void Register(UiPanelDescriptor)`, `bool SetVisible(string id, bool visible)`, `Panels`, `event Changed` | `WKS-2001` |
+| 7 | `IPanelService` | 面板注册/显隐（§26.3） | `void Register(UiPanelDescriptor)`, `bool SetVisible(string id, bool visible)`, `Panels`, `double DockWidth { get; set; }`, `WorkspaceLayoutService Layout`, `event Changed` | `WKS-2001` |
 | 8 | `IClipboardService` | 文本复制（失败返回 `false` 由调用方提示） | `Task<bool> SetTextAsync(string)` | `UI-3002` |
 | 9 | `IFilePickerService` | 打开/保存，返回本地路径 | `Task<IReadOnlyList<string>> PickOpenAsync(UiFilePickerOptions)`, `Task<string?> PickSaveAsync(UiFilePickerOptions)` | `UI-3002` |
 | 10 | `IShortcutService` | 快捷键注册、冲突检测 | `void Register(UiShortcutBinding)`, `IReadOnlyList<UiShortcutConflict> Validate()` | `UI-2001` |
@@ -1922,7 +1928,7 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 | 13 | `IUiErrorPresenter` | 统一错误呈现：码 + 文案 | `void Present(ErrorInfo)`, `void PresentFatal(Exception)`（`UI-3001`） | `UI-3001` |
 
 **必须**：13 个契约与实现分别在 `src/NetLens.UI/Services/UiServiceContracts.cs` 与 `UiServices.cs`；组合根把 13 个单例再聚合成 `UiServices` 快照（唯一注入点，替代容器定位）。
-**必须**：服务实现不缓存业务数据；`IPanelService` 的布局持久化待设置存储接入（当前为内存态）。
+**必须**：服务实现不缓存业务数据；`IPanelService` 的显隐 / 坞宽读写 Kernel `WorkspaceLayoutService`（布局状态落 `config/workspace.json`，见 §26.3 / §26.7），`UiLayout` 的 `ui-layout.json` 仅保留页签面板开关兼容。
 **必须**：`IThemeService` 只经主题 API 改外观（§31.3），禁止局部硬编码颜色。
 **禁止**：新增「窗口服务/屏幕服务/控件工厂」这类把 View 泄漏给 VM 的契约。
 
@@ -2112,13 +2118,13 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 | 版本 | `TKCode.Arc` **1.1.0**（Avalonia 12.1.6） | 与 §31 目标 1.3.x 不同：本机缓存仅有 1.1.0，且 1.3.x 要求 Avalonia ≥12.2.1；偏差见 ADR-0002 |
 | 已用控件 | v3.22 初版：`Button`/`Input`/`Textarea`/`Combobox`/`Tabs`/`Table`+`DataTableColumn`/`Badge`/`EmptyState`；v3.23 重写后：原生 Avalonia 控件 + `UseArc` 主题（见「控件现状」行） | 1.1.0 无 `Card`/`Toast`，`SegmentedItem` 为 internal，模式选择改用 `Combobox` |
 | 主题 | `UseArc(...WithTheme(Appearance=System))` + 保留 `FluentTheme` | 冒烟未发现双主题冲突；冲突时移除 Fluent 并回写 ADR-0002 |
-| 已落地页面（`v3.23`） | `ShellViewModel.ShellPage` 8 页 | 抓包工作台·网卡（`CapturePage` 四视图）/ 应用抓包、Web 抓包（`TxnWorkbenchPage` 四视图）/ 归属诊断（`DiagPage`）/ 微信与小程序（`WeChatPage` 占位）/ 会话管理（`LibraryPage`）/ 协议工具箱（`ToolboxPage`）/ 配置中心（`ConfigPage`）；外壳 `MainWindow` + `Ui`/`UiTheme` 控件工厂与令牌；分析层 `TrafficAnalysis` 纯函数（对齐 `nic-analysis.js`/`txn-analysis.js`） |
+| 已落地页面（`v3.23`，`v3.43` 续记） | `ShellViewModel.ShellPage` 9 页 | 抓包工作台·网卡（`CapturePage` 四视图）/ 应用抓包、Web 抓包（`TxnWorkbenchPage` 四视图）/ 归属诊断（`DiagPage`）/ 微信与小程序（`WeChatPage` 占位）/ 会话管理（`LibraryPage`）/ 协议工具箱（`ToolboxPage`）/ 面板工作台（`PanelWorkbenchPage`，v3.43）/ 配置中心（`ConfigPage`）；外壳 `MainWindow` + `Ui`/`UiTheme` 控件工厂与令牌；分析层 `TrafficAnalysis` 纯函数（对齐 `nic-analysis.js`/`txn-analysis.js`） |
 | 控件现状（`v3.23`） | 原生 Avalonia 控件树 + Arc 主题初始化 | `Program.BuildAvaloniaApp` 调 `UseArc(...WithTheme(Appearance=System))`；视图全部用 C# 构建（`Ui.cs`），未使用 Arc 的 `Table`/`Tabs`/`Badge` 等控件；§31.4 需求→控件映射仍为规划 |
-| 字节查看器（`v3.27`，`v3.36` 续记） | 详情坞「协议树 / 字节」双页签 | `DetailDock` 重写：切到「字节」按需经 `GetPacketHexUseCase` 读取当前包（`HexDumpFormatter` 16 字节/行，偏移 + Hex + ASCII）；复制按钮按页签复制详情或字节；`v3.29` 起选区备注（`INoteStore` / `ManagePacketNotesUseCase` + 底部 chips 与编辑条），`v3.30` 起协议分区色带同时作用于 Hex 列与文本列，`v3.31` 起逐字节悬停提示（`TryByteAt` + `ToolTip`），`v3.32` 起填充区色带（按网络层声明长度切 `Padding`），`v3.34` 起行内备注下划线（`HexDumpFormatter.Marks` + `Run.TextDecorations`），`v3.35` 起备注删除（chip `×`，`BIN-1005`）与 `PacketNoteChanged` 增量刷新，`v3.36` 起按窗口分页（`offset` + 「◀ 窗 / 窗 ▶」，单窗仍 4096 B），`v3.39` 起跨窗备注跳转（锚点为绝对偏移，点 chip 自动翻到目标窗）；非 §24.2 完整 `HexView`（选区右键入口 / 真虚拟化控件 `HexTextView` 仍为规划） |
+| 字节查看器（`v3.27`，`v3.36` 续记） | 详情坞「协议树 / 字节」双页签 | `DetailDock` 重写：切到「字节」按需经 `GetPacketHexUseCase` 读取当前包（`HexDumpFormatter` 16 字节/行，偏移 + Hex + ASCII）；复制按钮按页签复制详情或字节；`v3.29` 起选区备注（`INoteStore` / `ManagePacketNotesUseCase` + 底部 chips 与编辑条），`v3.30` 起协议分区色带同时作用于 Hex 列与文本列，`v3.31` 起逐字节悬停提示（`TryByteAt` + `ToolTip`），`v3.32` 起填充区色带（按网络层声明长度切 `Padding`），`v3.34` 起行内备注下划线（`HexDumpFormatter.Marks` + 下划线画笔），`v3.35` 起备注删除（chip `×`，`BIN-1005`）与 `PacketNoteChanged` 增量刷新，`v3.36` 起按窗口分页（`offset` + 「◀ 窗 / 窗 ▶」，单窗仍 4096 B），`v3.39` 起跨窗备注跳转（锚点为绝对偏移，点 chip 自动翻到目标窗），`v3.43` 起自绘 `HexTextView` 按可见行真虚拟化渲染（`HexViewLayout` 纯函数负责可见行 / 命中 / 色带·备注·选区切分） |
 | 追踪流窗口（`v3.24`） | `FollowStreamWindow` + `FollowStreamViewModel` | 通道工具栏 / 菜单栏「追踪流」按当前会话打开（网卡 / 应用取抓包会话，Web 取库会话）；左侧流摘要列表（`ListFlowsUseCase`），右侧 `FollowFlowUseCase` 重组文本或「Hex 转储」切换、复制、刷新 |
 | 显示过滤输入（`v3.24`） | `FilterBar` 表达式输入 + 应用 / 清除 | 位于筛选栏最左（chips 之前），回车或「应用」提交；网卡 / 应用通道走 `CaptureViewModel.ApplyDisplayFilterAsync`（查询层过滤并重查包表，`PollAsync` 沿用已生效表达式），Web 通道走 `MainViewModel.FilterExpression` / `ApplyFilterAsync`；表达式非法时保留上次生效结果并回写「失败：」状态 |
-| 界面服务（`v3.25` 落地 / `v3.26` 起接线） | §30.3 的 13 个契约与实现已落地，12 个已接线 | `src/NetLens.UI/Services/UiServiceContracts.cs`（无 Avalonia）+ `UiServices.cs`（Avalonia 实现 + `UiServices` 聚合）；`AppComposition.RegisterUiServices` 显式注册。已接线：`IUiDispatcher`（三处工作台 `_posted` 去抖）、`IClipboardService`（主窗口 / 追踪流复制）、`INavigationService`（左侧导航）、`IFilePickerService`（会话管理导入 / 导出「浏览」）、`IShortcutService`（4 个手势 + 启动冲突告警）、`IDialogService`（抓包中清空确认）、`INotificationService` + `IUiErrorPresenter`（状态栏右侧通知位）、`IShellBusyService`（导入 / 导出）、`IThemeService`（配置中心外观三档）、`ILocalizationService`（壳级标题 / 确认文案）、`IPanelService`（工作台面板注册 / 显隐 + 配置中心开关）；未接线：`IOverlayService`（右键菜单 / 抽屉尚无宿主） |
-| 原型边界 | `docs/ui-prototype/` 仅作交互原型 | 正式实现是 `NetLens.UI` 的 8 个页面 + 对应 ViewModel，HTML 不再演进；§26.4 的 18 面板仍为规划 |
+| 界面服务（`v3.25` 落地 / `v3.26` 起接线） | §30.3 的 13 个契约与实现已落地，12 个已接线 | `src/NetLens.UI/Services/UiServiceContracts.cs`（无 Avalonia）+ `UiServices.cs`（Avalonia 实现 + `UiServices` 聚合）；`AppComposition.RegisterUiServices` 显式注册。已接线：`IUiDispatcher`（三处工作台 `_posted` 去抖）、`IClipboardService`（主窗口 / 追踪流复制）、`INavigationService`（左侧导航）、`IFilePickerService`（会话管理导入 / 导出「浏览」）、`IShortcutService`（4 个手势 + 启动冲突告警）、`IDialogService`（抓包中清空确认）、`INotificationService` + `IUiErrorPresenter`（状态栏右侧通知位）、`IShellBusyService`（导入 / 导出）、`IThemeService`（配置中心外观三档）、`ILocalizationService`（壳级标题 / 确认文案）、`IPanelService`（工作台面板注册 / 显隐 + 配置中心开关，v3.43 起 `DockWidth` / `Layout` 直读 Kernel `WorkspaceLayoutService`）；未接线：`IOverlayService`（右键菜单 / 抽屉尚无宿主） |
+| 原型边界 | `docs/ui-prototype/` 仅作交互原型 | 正式实现是 `NetLens.UI` 的 9 个页面 + 对应 ViewModel，HTML 不再演进；§26.4 的 20 面板中 7 个已有真实内容、其余按门控显示原因 |
 
 **必须**：此后新增界面能力先补 ViewModel 与用例，再改 `NetLens.UI`；不得把 HTML 原型当作交付物。
 

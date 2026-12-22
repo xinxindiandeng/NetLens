@@ -5,6 +5,7 @@ using NetLens.Application.Common;
 using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
+using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 using NetLens.Modules.Storage;
@@ -259,9 +260,9 @@ public sealed class SqliteStorageTests : IDisposable
         }
 
         using var store = new SqlitePacketNoteStore(dbPath);
-        var bus = new TypedEventBus();
-        var changes = new List<PacketNoteChanged>();
-        bus.Subscribe<PacketNoteChanged>((change, _) =>
+        var bus = new TypedAppEventBus();
+        var changes = new List<NoteChanged>();
+        bus.Subscribe<NoteChanged>((change, _) =>
         {
             changes.Add(change);
             return ValueTask.CompletedTask;
@@ -270,11 +271,12 @@ public sealed class SqliteStorageTests : IDisposable
         var notes = new ManagePacketNotesUseCase(store, new UseCaseRunner(), events: bus);
         var added = await notes.AddAsync(new NoteAnchor(packetId, ByteViewSource.RawFrame, new ByteRange(0, 2)), "x", CancellationToken.None);
         Assert.True(added.IsSuccess);
-        Assert.Equal(new PacketNoteChanged(packetId, ByteViewSource.RawFrame), Assert.Single(changes));
+        Assert.Equal(new NoteChanged(0, added.Value!.Id, packetId, Deleted: false, ByteViewSource.RawFrame), Assert.Single(changes));
 
         var removed = await notes.RemoveAsync(added.Value!, CancellationToken.None);
         Assert.True(removed.IsSuccess);
         Assert.Equal(2, changes.Count);
+        Assert.Equal(new NoteChanged(0, added.Value!.Id, packetId, Deleted: true, ByteViewSource.RawFrame), changes[1]);
         Assert.Empty((await notes.ListAsync(packetId, ByteViewSource.RawFrame, CancellationToken.None)).Value!);
 
         var again = await notes.RemoveAsync(added.Value!, CancellationToken.None);

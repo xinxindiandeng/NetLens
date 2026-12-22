@@ -8,6 +8,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using NetLens.Application.Dto;
+using NetLens.Kernel.Workspaces;
 using NetLens.UI.Services;
 
 /// <summary>
@@ -60,6 +61,7 @@ internal sealed class CapturePage
     private readonly CaptureViewModel _vm;
     private readonly MainWindow _host;
     private readonly IUiDispatcher _dispatcher;
+    private readonly IPanelService? _panels;
     private readonly DetailDock _dock;
     private readonly FilterBar _filterBar = new();
     private readonly ViewBar _viewBar;
@@ -81,7 +83,8 @@ internal sealed class CapturePage
     /// <param name="vm">抓包视图模型。</param>
     /// <param name="host">宿主窗口。</param>
     /// <param name="dispatcher">UI 线程调度（服务契约，§30.3）。</param>
-    public CapturePage(CaptureViewModel vm, MainWindow host, IUiDispatcher dispatcher)
+    /// <param name="panels">面板服务（详情坞宽度读写 Kernel 布局状态）。</param>
+    public CapturePage(CaptureViewModel vm, MainWindow host, IUiDispatcher dispatcher, IPanelService? panels = null)
     {
         ArgumentNullException.ThrowIfNull(vm);
         ArgumentNullException.ThrowIfNull(host);
@@ -89,6 +92,7 @@ internal sealed class CapturePage
         _vm = vm;
         _host = host;
         _dispatcher = dispatcher;
+        _panels = panels;
         _dock = new DetailDock(
             host,
             (packetId, source, offset) => _vm.LoadPacketHexAsync(packetId, HexDumpFormatter.MaxBytes, source, offset),
@@ -148,10 +152,11 @@ internal sealed class CapturePage
         left.Children.Add(tableHost);
         tableHost.Margin = new Thickness(0, 8, 0, 0);
 
-        var splitter = Ui.DockSplitter();
+        var splitter = Ui.DockSplitter(panels);
+        var dockWidth = panels?.DockWidth ?? WorkspaceLayoutDefaults.DefaultDockWidth;
         var root = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions($"*,Auto,{UiLayout.DockWidth:0}"),
+            ColumnDefinitions = new ColumnDefinitions($"*,Auto,{dockWidth:0}"),
             Margin = new Thickness(12, 10, 12, 10),
         };
         root.Children.Add(left);

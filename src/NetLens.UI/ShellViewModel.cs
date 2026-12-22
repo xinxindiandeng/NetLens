@@ -28,6 +28,9 @@ public enum ShellPage
 
     /// <summary>配置中心（抓包环境 / 接口 / 运行中应用）。</summary>
     Config,
+
+    /// <summary>面板工作台（§26.4：7 组面板、能力门控与布局记忆）。</summary>
+    Panels,
 }
 
 /// <summary>外壳视图模型：左侧导航页面（一页一条通道）+ 统一状态栏文本。</summary>
@@ -37,16 +40,23 @@ public sealed class ShellViewModel : ObservableObject
     private ShellPage _page = ShellPage.Nic;
 
     /// <summary>构造外壳视图模型。</summary>
-    public ShellViewModel(CaptureViewModel capture, MainViewModel library, ToolboxViewModel toolbox, FollowStreamViewModel follow)
+    public ShellViewModel(
+        CaptureViewModel capture,
+        MainViewModel library,
+        ToolboxViewModel toolbox,
+        FollowStreamViewModel follow,
+        PanelWorkbenchViewModel panels)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(library);
         ArgumentNullException.ThrowIfNull(toolbox);
         ArgumentNullException.ThrowIfNull(follow);
+        ArgumentNullException.ThrowIfNull(panels);
         Capture = capture;
         Library = library;
         Toolbox = toolbox;
         Follow = follow;
+        Panels = panels;
         Capture.PropertyChanged += OnChildChanged;
         Library.PropertyChanged += OnChildChanged;
         Toolbox.PropertyChanged += OnChildChanged;
@@ -63,6 +73,9 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>追踪流窗口视图模型（按会话列出流并重组内容）。</summary>
     public FollowStreamViewModel Follow { get; }
+
+    /// <summary>面板工作台视图模型（§26.3：清单 / 门控 / 布局 / 日志）。</summary>
+    public PanelWorkbenchViewModel Panels { get; }
 
     /// <summary>当前导航页面。</summary>
     public ShellPage Page
@@ -101,6 +114,7 @@ public sealed class ShellViewModel : ObservableObject
         ShellPage.Web or ShellPage.Diag or ShellPage.Sessions => Library.StatusText,
         ShellPage.Toolbox => Toolbox.StatusText,
         ShellPage.Config => "配置中心：抓包环境与运行中应用",
+        ShellPage.Panels => Panels.StatusText,
         _ => "微信与小程序模块未启用（M23 未加载）",
     };
 

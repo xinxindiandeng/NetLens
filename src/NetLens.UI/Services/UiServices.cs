@@ -11,6 +11,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using NetLens.Kernel.Primitives;
+using NetLens.Kernel.Workspaces;
 
 // UI 服务实现（UI 规范 §30.3）：只有本文件允许出现 Avalonia 类型；视图模型只经接口使用。
 // 宿主统一经 UiHost 取当前主窗口，缺失时降级（返回 false / 空结果）而不是抛异常（§30.7）。
@@ -271,19 +272,24 @@ internal sealed class ThemeService : IThemeService
     }
 }
 
-/// <summary>面板注册与显隐：显隐可挂落盘记忆（组合根接 <see cref="UiLayout"/>，测试缺省只走内存）。</summary>
+/// <summary>
+/// 面板注册与显隐：显隐与坞宽委托 Kernel <see cref="WorkspaceLayoutService"/>（组合根接 JSON 存储，
+/// 测试缺省内存存储），本类只维护 UI 层分区（Region）与注册快照。
+/// </summary>
 internal sealed class PanelService : IPanelService
 {
     private readonly Dictionary<string, UiPanelDescriptor> _panels = [];
-    private readonly Func<string, bool> _remember;
-    private readonly Action<string, bool> _persist;
+    private readonly WorkspaceLayoutService _layout;
 
-    /// <param name="remember">读取记忆的显隐（缺省一律可见）。</param>
-    /// <param name="persist">记住显隐（缺省丢弃）。</param>
-    public PanelService(Func<string, bool>? remember = null, Action<string, bool>? persist = null)
+    /// <param name="layout">Kernel 布局服务（缺省内存存储，不落盘）。</param>
+    /// <param name="registry">Kernel 面板注册表（用于把已注册面板 Id 纳入布局可见集合）。</param>
+    public PanelService(WorkspaceLayoutService? layout = null, IWorkspacePanelRegistry? registry = null)
     {
-        _remember = remember ?? (_ => true);
-        _persist = persist ?? ((_, _) => { });
+        _layout = layout ?? new WorkspaceLayoutService(new InMemoryWorkspacePanelStateStore());
+        if (registry is not null)
+        {
+            _layout.Track(registry.All.Select(static panel => panel.Id));
+        }
     }
 
     /// <inheritdoc />
@@ -293,10 +299,31 @@ internal sealed class PanelService : IPanelService
     public event EventHandler? Changed;
 
     /// <inheritdoc />
+    public WorkspaceLayoutService Layout => _layout;
+
+    /// <inheritdoc />
+    public double DockWidth
+    {
+        get => _layout.DockWidth;
+        set
+        {
+            if (_layout.DockWidth.Equals(Math.Round(Math.Clamp(value, WorkspaceLayoutDefaults.MinDockWidth, WorkspaceLayoutDefaults.MaxDockWidth))))
+            {
+                return;
+            }
+
+            _layout.DockWidth = value;
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <inheritdoc />
     public void Register(UiPanelDescriptor panel)
     {
-        // 注册方给的是默认值（可见），真正状态按落盘记忆：关掉过的面板重启后仍关着。
-        _panels[panel.Id] = panel with { Visible = _remember(panel.Id) };
+        ArgumentNullException.ThrowIfNull(panel);
+        // 注册方给的是默认值（可见），真正状态按布局记忆：关掉过的面板重启后仍关着。
+        _layout.Track(panel.Id);
+        _panels[panel.Id] = panel with { Visible = _layout.IsPanelVisible(panel.Id) };
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -309,7 +336,7 @@ internal sealed class PanelService : IPanelService
         }
 
         _panels[id] = panel with { Visible = visible };
-        _persist(id, visible);
+        _layout.SetPanelVisible(id, visible);
         Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }

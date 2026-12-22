@@ -5,6 +5,7 @@ using System.Globalization;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
+using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
 
 /// <summary>
@@ -23,7 +24,7 @@ public sealed class CaptureViewModel : ObservableObject
     private readonly GetPacketDetailUseCase _detail;
     private readonly GetPacketHexUseCase _packetHex;
     private readonly ManagePacketNotesUseCase? _notes;
-    private readonly IEventBus? _events;
+    private readonly IAppEventBus? _events;
 
     private Action? _cancel;
     private NetworkInterfaceDto? _selectedInterface;
@@ -52,7 +53,7 @@ public sealed class CaptureViewModel : ObservableObject
         GetPacketDetailUseCase detail,
         GetPacketHexUseCase packetHex,
         ManagePacketNotesUseCase? notes = null,
-        IEventBus? events = null)
+        IAppEventBus? events = null)
     {
         ArgumentNullException.ThrowIfNull(interfaces);
         ArgumentNullException.ThrowIfNull(apps);
@@ -72,7 +73,7 @@ public sealed class CaptureViewModel : ObservableObject
         _events = events;
 
         // §24.2（11）：备注在别处增删（含另一个页面的字节视图）时增量刷新，不重载整页
-        _events?.Subscribe<PacketNoteChanged>((change, _) =>
+        _events?.Subscribe<NoteChanged>((change, _) =>
         {
             NotesChanged?.Invoke(this, change);
             return ValueTask.CompletedTask;
@@ -580,7 +581,7 @@ public sealed class CaptureViewModel : ObservableObject
     }
 
     /// <summary>备注变更（添加 / 删除）：详情坞据此按「包 + 来源」增量刷新。</summary>
-    public event EventHandler<PacketNoteChanged>? NotesChanged;
+    public event EventHandler<NoteChanged>? NotesChanged;
 
     /// <summary>删除选区备注；成功返回 <c>null</c>，失败返回原因（由用例给出）。</summary>
     /// <param name="note">要删除的备注。</param>

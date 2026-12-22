@@ -42,6 +42,9 @@ public static class LogEventIdRegistry
         new(LogEvents.UseCaseValidationFailed, "APP", LogLevel.Info, "用例校验失败：{UseCase} {Reason}", false, "Application"),
         new(LogEvents.UseCaseFailed, "APP", LogLevel.Error, "用例未预期异常：{UseCase}", false, "Application"),
         new(LogEvents.SchedulerComponentFailed, "SCH", LogLevel.Warn, "组件连续失败：{Component}", false, "Kernel"),
+        new(LogEvents.WorkspacePanelSwitched, "WKS", LogLevel.Debug, "工作台面板切换：{PanelId} 耗时 {ElapsedMs}ms", true, "Kernel.Workspaces"),
+        new(LogEvents.WorkspaceLayoutFallback, "WKS", LogLevel.Warn, "布局恢复/保存失败，回退默认布局：{Reason}", false, "Kernel.Workspaces"),
+        new(LogEvents.WorkspacePanelUnavailable, "WKS", LogLevel.Warn, "面板不可用：{PanelId} 原因 {Reason}", false, "Kernel.Workspaces"),
     ];
 
     /// <summary>全部已登记事件码。</summary>

@@ -87,6 +87,7 @@ public static class CliComposition
             new RingBufferLogSink(4096, LogLevel.Info),
         ]));
         registry.AddSingleton<IEventBus>(ctx => new TypedEventBus(log: ctx.Get<ILogSink>()));
+        registry.AddSingleton<IAppEventBus>(ctx => new TypedAppEventBus(log: ctx.Get<ILogSink>()));
         registry.AddSingleton<PacketBufferPool>(_ => new PacketBufferPool());
         registry.AddSingleton<ISessionStore>(ctx => new SqliteSessionStore(databasePath, ctx.Get<PacketBufferPool>(), ctx.Get<IClock>()));
         registry.AddSingleton<IExporter>(ctx => new PcapngWriter(ctx.Get<ISessionStore>()));

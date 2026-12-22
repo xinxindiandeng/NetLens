@@ -1,5 +1,7 @@
 namespace NetLens.UI.Tests;
 
+using NetLens.Kernel.Errors;
+using NetLens.Kernel.Workspaces;
 using NetLens.UI;
 using NetLens.UI.Services;
 using Xunit;
@@ -192,38 +194,90 @@ public sealed class UiServiceTests
     }
 
     [Fact]
-    public void UiLayout_RoundTripsDockWidthAndPanelVisibility()
+    public void PanelService_UsesKernelLayoutMemory_ForVisibilityAndDockWidth()
     {
-        // 布局记忆：缺失回默认、写后读回取整值、越界/脏值夹回，面板显隐默认可见。
-        var path = Path.Combine(Path.GetTempPath(), $"netlens-layout-{Guid.NewGuid():N}.json");
+        // 面板显隐与坞宽上收 Kernel：注册时按布局记忆恢复、切换时写回，坞宽取整并夹到 200–720。
+        var store = new InMemoryWorkspacePanelStateStore();
+        var layout = new WorkspaceLayoutService(store);
+        var panels = new PanelService(layout);
+        Assert.Equal(WorkspaceLayoutDefaults.DefaultDockWidth, panels.DockWidth);
+
+        panels.Register(new UiPanelDescriptor("workbench.app.req", "请求列表", "应用工作台"));
+        panels.Register(new UiPanelDescriptor("workbench.app.dock", "详情坞", "应用工作台"));
+        Assert.True(panels.Panels.All(item => item.Visible));
+
+        Assert.True(panels.SetVisible("workbench.app.req", false));
+        Assert.False(layout.IsPanelVisible("workbench.app.req"));
+        Assert.True(layout.IsPanelVisible("workbench.app.dock"));
+
+        // 模拟重启：同一布局存储新建 PanelService，注册时按记忆恢复
+        var reopened = new PanelService(new WorkspaceLayoutService(store));
+        reopened.Register(new UiPanelDescriptor("workbench.app.req", "请求列表", "应用工作台"));
+        reopened.Register(new UiPanelDescriptor("workbench.app.dock", "详情坞", "应用工作台"));
+        Assert.False(reopened.Panels.Single(item => item.Id == "workbench.app.req").Visible);
+        Assert.True(reopened.Panels.Single(item => item.Id == "workbench.app.dock").Visible);
+
+        panels.DockWidth = 318.4;
+        Assert.Equal(318, layout.DockWidth);
+        Assert.Equal(318, store.Current.PanelWidths[WorkspaceLayoutDefaults.DockWidthKey]);
+        panels.DockWidth = 9999;
+        Assert.Equal(WorkspaceLayoutDefaults.MaxDockWidth, layout.DockWidth);
+        panels.DockWidth = 10;
+        Assert.Equal(WorkspaceLayoutDefaults.MinDockWidth, layout.DockWidth);
+
+        // 激活面板 / 分组折叠 / 筛选预设同样落在布局状态
+        layout.ActivePanelId = "detail";
+        Assert.True(layout.SetGroupCollapsed(WorkspacePanelGroup.Modify, true));
+        Assert.False(layout.SetGroupCollapsed(WorkspacePanelGroup.Modify, true));
+        layout.FilterPresetId = "web";
+        Assert.Equal("detail", store.Current.ActivePanelId);
+        Assert.True(store.Current.CollapsedGroups["Modify"]);
+        Assert.Equal("web", store.Current.FilterPresetId);
+    }
+
+    [Fact]
+    public async Task WorkspaceLayout_JsonStore_RoundTripsAndRecoversFromCorruption()
+    {
+        // 布局落盘：去抖 500ms（测试传 0 立即写）、原子写、缺失回默认、坏文件备份 .bad 并记 WKS-2001。
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Path.Combine(Path.GetTempPath(), $"netlens-layout-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
         try
         {
-            Assert.Equal(UiLayout.DefaultDockWidth, UiLayout.ParseDockWidth(UiLayout.Read(path).GetValueOrDefault("dockWidth")));
-
-            // 面板显隐：注册时按记忆恢复、切换时写回（组合根把这两个委托接到 UiLayout）。
-            var memory = new Dictionary<string, bool>(StringComparer.Ordinal) { ["workbench.app.req"] = false };
-            var panels = new PanelService(
-                id => memory.GetValueOrDefault(id, true),
-                (id, visible) => memory[id] = visible);
-            panels.Register(new UiPanelDescriptor("workbench.app.req", "请求列表", "应用工作台"));
-            Assert.False(panels.Panels.Single(item => item.Id == "workbench.app.req").Visible);
-            Assert.True(panels.SetVisible("workbench.app.req", true));
-            Assert.True(memory["workbench.app.req"]);
-
-            UiLayout.Write(path, new Dictionary<string, string>(StringComparer.Ordinal)
+            var path = Path.Combine(dir, "config", "workspace.json");
+            var log = new RecordingLogSink();
+            using (var store = new JsonWorkspacePanelStateStore(path, log, debounce: TimeSpan.Zero))
             {
-                ["dockWidth"] = "318.4",
-                ["panel.workbench.app.req"] = "0",
-            });
-            var read = UiLayout.Read(path);
-            Assert.Equal(318, UiLayout.ParseDockWidth(read["dockWidth"]));
-            Assert.Equal("0", read["panel.workbench.app.req"]);
-            Assert.Equal(UiLayout.MaxDockWidth, UiLayout.ParseDockWidth("9999"));
-            Assert.Equal(UiLayout.DefaultDockWidth, UiLayout.ParseDockWidth("abc"));
+                Assert.Equal(WorkspaceLayoutState.Default, await store.LoadAsync(ct));
+                var service = new WorkspaceLayoutService(store);
+                service.Track("detail");
+                service.Track("packet");
+                service.SetPanelVisible("packet", false);
+                service.DockWidth = 356.7;
+                service.ActivePanelId = "detail";
+                service.SetGroupCollapsed(WorkspacePanelGroup.Service, true);
+                await service.FlushAsync(ct);
+            }
+
+            Assert.True(File.Exists(path));
+            var reloaded = new WorkspaceLayoutService(new JsonWorkspacePanelStateStore(path, log, debounce: TimeSpan.Zero));
+            Assert.Equal(357, reloaded.DockWidth);
+            Assert.Equal("detail", reloaded.ActivePanelId);
+            Assert.False(reloaded.IsPanelVisible("packet"));
+            Assert.True(reloaded.IsPanelVisible("detail"));
+            Assert.True(reloaded.IsGroupCollapsed(WorkspacePanelGroup.Service));
+            Assert.Empty(log.Entries);
+
+            // 坏文件：回退默认、原文件备份为 .bad、记 WKS-2001 Warn
+            File.WriteAllText(path, "{ not-json");
+            var fallback = new WorkspaceLayoutService(new JsonWorkspacePanelStateStore(path, log, debounce: TimeSpan.Zero));
+            Assert.Equal(WorkspaceLayoutState.Default, fallback.State);
+            Assert.True(File.Exists(path + ".bad"));
+            Assert.Contains(log.Entries, entry => entry.EventId == "WKS-2001" && entry.Level == NetLens.Kernel.Errors.LogLevel.Warn);
         }
         finally
         {
-            File.Delete(path);
+            Directory.Delete(dir, recursive: true);
         }
     }
 
@@ -236,6 +290,20 @@ public sealed class UiServiceTests
         Assert.Equal(4096, DetailDock.WindowStartFor(4096));
         Assert.Equal(4096, DetailDock.WindowStartFor(5000));
         Assert.Equal(8192, DetailDock.WindowStartFor(8192));
+    }
+
+    /// <summary>记录日志的假接收器（断言 WKS-2001 等事件码）。</summary>
+    private sealed class RecordingLogSink : NetLens.Kernel.Contracts.ILogSink
+    {
+        public List<LogEntry> Entries { get; } = [];
+
+        public LogLevel MinLevel => LogLevel.Debug;
+
+        public void Write(in LogEntry entry) => Entries.Add(entry);
+
+        public void Flush()
+        {
+        }
     }
 
     /// <summary>同步执行的调度器假实现（测试不需要真实 Avalonia 消息循环）。</summary>

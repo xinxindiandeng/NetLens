@@ -75,10 +75,10 @@ internal sealed class LibraryPage
         Grid.SetRow(packetTable, 1);
         middle.Children.Add(packetTable);
 
-        var splitter = Ui.DockSplitter();
+        var splitter = Ui.DockSplitter(ui.Panels);
         var root = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions($"Auto,*,Auto,{UiLayout.DockWidth:0}"),
+            ColumnDefinitions = new ColumnDefinitions($"Auto,*,Auto,{ui.Panels.DockWidth:0}"),
             ColumnSpacing = 10,
             Margin = new Thickness(12, 10, 12, 10),
         };

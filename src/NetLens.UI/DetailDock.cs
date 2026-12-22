@@ -2,7 +2,6 @@ namespace NetLens.UI;
 
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -10,6 +9,7 @@ using Avalonia.Media;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
 using NetLens.Kernel.Binary;
+using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 
@@ -34,7 +34,7 @@ internal sealed class DetailDock
     private readonly TextBlock _verdict;
     private readonly TextBlock _experts;
     private readonly SelectableTextBlock _detail;
-    private readonly SelectableTextBlock _hex;
+    private readonly HexTextView _hex;
     private readonly ScrollViewer _detailScroll;
     private readonly ScrollViewer _hexScroll;
     private readonly TextBlock _tabTreeLabel;
@@ -152,14 +152,8 @@ internal sealed class DetailDock
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
 
-        _hex = new SelectableTextBlock
-        {
-            Text = string.Empty,
-            FontFamily = Ui.MonoFont,
-            FontSize = 10.5,
-            Foreground = palette.Text,
-            TextWrapping = TextWrapping.NoWrap,
-        };
+        // §24.2 真虚拟化：只绘制视口内的可见行，外层 ScrollViewer 负责滚动
+        _hex = new HexTextView();
         _hexScroll = new ScrollViewer
         {
             Content = _hex,
@@ -171,8 +165,8 @@ internal sealed class DetailDock
         _hexStatus = Ui.Text(string.Empty, 9.5, palette.Muted, mono: true, ellipsis: true);
         _hexStatus.IsVisible = false;
         _hexStatus.Margin = new Thickness(0, 4, 0, 0);
-        _hex.PointerReleased += (_, _) => UpdateHexStatus();
-        _hex.KeyUp += (_, _) => UpdateHexStatus();
+        _hex.SelectionChanged += (_, _) => UpdateHexStatus();
+        _hex.CopyRequested += (_, _) => _ = _host.RunSafeAsync(CopyAsync);
         _hex.PointerMoved += OnHexPointerMoved;
         _hex.PointerExited += (_, _) => ToolTip.SetTip(_hex, null);
         _hex.ContextMenu = BuildHexMenu();
@@ -497,7 +491,7 @@ internal sealed class DetailDock
         _hexLoadedId = null;
         _windowOffset = 0;
         _dump = null;
-        _hex.Text = string.Empty;
+        _hex.Clear();
         _hexInfo.Text = string.Empty;
         _hexStatus.IsVisible = false;
         _hexStatus.Text = string.Empty;
@@ -517,7 +511,7 @@ internal sealed class DetailDock
         _hexLoadedId = null;
         _windowOffset = 0;
         _dump = null;
-        _hex.Text = string.Empty;
+        _hex.Clear();
         _hexInfo.Text = string.Empty;
         _hexStatus.Text = string.Empty;
         ResetFind();
@@ -565,6 +559,12 @@ internal sealed class DetailDock
         _detailText = string.IsNullOrWhiteSpace(text) ? "（无协议树）" : text;
         _detail.Text = _detailText;
     }
+
+    /// <summary>切到协议树视图（面板工作台「详情」面板用）。</summary>
+    public void ShowTree() => SetHexMode(false);
+
+    /// <summary>切到字节视图（面板工作台「封包」面板用）。</summary>
+    public void ShowHex() => SetHexMode(true);
 
     private void SetHexMode(bool hex)
     {
@@ -614,7 +614,7 @@ internal sealed class DetailDock
             _regions = [];
             _windowPrev.IsVisible = false;
             _windowNext.IsVisible = false;
-            _hex.Text = "（读取字节失败）";
+            _hex.SetMessage("（读取字节失败）");
             _hexInfo.Text = "读取失败";
             _hexStatus.Text = string.Empty;
             UpdateLegend();
@@ -622,8 +622,7 @@ internal sealed class DetailDock
         }
 
         _hexLoadedId = packet.Id;
-        _hex.SelectionStart = 0;
-        _hex.SelectionEnd = 0;
+        _hex.ClearSelection();
         _hexScroll.Offset = new Vector(0, 0);
         _regions = dto.Regions ?? [];
         if (dto.Unavailable)
@@ -631,7 +630,7 @@ internal sealed class DetailDock
             // B4：来源不可用时只给原因，不显示伪数据
             _dump = null;
             _regions = [];
-            _hex.Text = $"（{SourceLabel(_source)} 不可用）\n{dto.SourceNote ?? "该来源暂不可用。"}";
+            _hex.SetMessage($"（{SourceLabel(_source)} 不可用）\n{dto.SourceNote ?? "该来源暂不可用。"}");
             _hexInfo.Text = "不可用";
             _windowPrev.IsVisible = false;
             _windowNext.IsVisible = false;
@@ -667,8 +666,7 @@ internal sealed class DetailDock
         }
 
         _windowOffset = Math.Max(0, _windowOffset + (direction * HexDumpFormatter.MaxBytes));
-        _hex.SelectionStart = 0;
-        _hex.SelectionEnd = 0;
+        _hex.ClearSelection();
         ResetFind();
         await LoadHexAsync(packet).ConfigureAwait(true);
     }
@@ -687,8 +685,7 @@ internal sealed class DetailDock
         StyleSourceChips();
         _dump = null;
         _regions = [];
-        _hex.SelectionStart = 0;
-        _hex.SelectionEnd = 0;
+        _hex.ClearSelection();
         ResetFind();
         ResetNotes();
         UpdateLegend();
@@ -784,8 +781,8 @@ internal sealed class DetailDock
     }
 
     /// <summary>
-    /// 渲染字节区：色带 tint 与备注下划线都按字符区间切 Run（切断点是两者区间的并集，单次双指针扫描定样式）。
-    /// 无任何样式时退回纯文本（选区 / 查找映射不变）。
+    /// 更新字节区：把协议分区色带与备注下划线按字符区间算好交给虚拟化控件（两列合并排序），
+    /// 控件只按可见行切片绘制；选区与查找映射仍按转储文本字符索引。
     /// </summary>
     private void ApplyHexText()
     {
@@ -805,65 +802,7 @@ internal sealed class DetailDock
                 .Concat(HexDumpFormatter.Marks(dump, _notes.Select(static note => note.Anchor.Range), textColumn: true))
                 .OrderBy(mark => mark.Start)]
             : [];
-        _hex.Text = string.Empty;
-        var inlines = _hex.Inlines;
-        if (inlines is null || (bands.Count == 0 && marks.Count == 0))
-        {
-            _hex.Text = dump.Text;
-            return;
-        }
-
-        var breaks = new SortedSet<int> { 0, dump.Text.Length };
-        foreach (var band in bands)
-        {
-            breaks.Add(band.Start);
-            breaks.Add(band.Start + band.Length);
-        }
-
-        foreach (var mark in marks)
-        {
-            breaks.Add(mark.Start);
-            breaks.Add(mark.Start + mark.Length);
-        }
-
-        var positions = breaks.ToArray();
-        var bandIndex = 0;
-        var markIndex = 0;
-        inlines.Clear();
-        for (var i = 0; i + 1 < positions.Length; i++)
-        {
-            var start = positions[i];
-            var end = positions[i + 1];
-            if (end <= start)
-            {
-                continue;
-            }
-
-            while (bandIndex < bands.Count && bands[bandIndex].Start + bands[bandIndex].Length <= start)
-            {
-                bandIndex++;
-            }
-
-            while (markIndex < marks.Count && marks[markIndex].Start + marks[markIndex].Length <= start)
-            {
-                markIndex++;
-            }
-
-            var kind = bandIndex < bands.Count && bands[bandIndex].Start <= start ? bands[bandIndex].Kind : (ByteRegionKind?)null;
-            var noted = markIndex < marks.Count && marks[markIndex].Start <= start;
-            var text = dump.Text.Substring(start, end - start);
-            if (kind is null && !noted)
-            {
-                inlines.Add(new Run(text));
-                continue;
-            }
-
-            inlines.Add(new Run(text)
-            {
-                Background = kind is null ? null : BandBrush(kind.Value),
-                TextDecorations = noted ? TextDecorations.Underline : null,
-            });
-        }
+        _hex.SetDump(dump, bands, marks);
     }
 
     /// <summary>底部图例（§24.2（4））：按实际分区列出色块与字节区间，点击即选中该段并滚动过去。</summary>
@@ -919,8 +858,7 @@ internal sealed class DetailDock
             }
 
             _windowOffset = WindowStartFor(note.Anchor.Offset);
-            _hex.SelectionStart = 0;
-            _hex.SelectionEnd = 0;
+            _hex.ClearSelection();
             ResetFind();
             await LoadHexAsync(packet).ConfigureAwait(true);
             relative = note.Anchor.Offset - _windowOffset;
@@ -932,12 +870,12 @@ internal sealed class DetailDock
     /// <summary>逐字节悬停提示（§24.2（4））：指针所在字节的偏移 / 十六进制 / 协议分区 / 字符；空白与表头上清空。</summary>
     private void OnHexPointerMoved(object? sender, PointerEventArgs e)
     {
-        if (_dump is not { } dump || _hex.TextLayout is not { } layout)
+        if (_dump is not { } dump)
         {
             return;
         }
 
-        var tip = HexDumpFormatter.TryByteAt(dump, layout.HitTestPoint(e.GetPosition(_hex)).TextPosition, out var index)
+        var tip = _hex.TryGetByteAt(e.GetPosition(_hex), out var index)
             ? HoverTip(dump, index)
             : null;
         if (!string.Equals(ToolTip.GetTip(_hex) as string, tip, StringComparison.Ordinal))
@@ -967,8 +905,7 @@ internal sealed class DetailDock
             return;
         }
 
-        _hex.SelectionStart = start;
-        _hex.SelectionEnd = end;
+        _hex.SetSelection(start, end);
         ScrollToRow(offset / _bytesPerRow);
         UpdateHexStatus();
     }
@@ -994,7 +931,9 @@ internal sealed class DetailDock
         _ => "填充",
     };
 
-    private static IBrush BandBrush(ByteRegionKind kind) => kind switch
+    /// <summary>协议分区色带画刷（字节视图渲染与图例共用）。</summary>
+    /// <param name="kind">分区类型。</param>
+    internal static IBrush BandBrush(ByteRegionKind kind) => kind switch
     {
         ByteRegionKind.Link => Ui.P.TagSlateBg,
         ByteRegionKind.Network => Ui.P.TagBlueBg,
@@ -1124,8 +1063,7 @@ internal sealed class DetailDock
 
         _findOpen = false;
         ApplyFindVisibility();
-        _hex.SelectionStart = 0;
-        _hex.SelectionEnd = 0;
+        _hex.ClearSelection();
         UpdateHexStatus();
         return true;
     }
@@ -1150,13 +1088,12 @@ internal sealed class DetailDock
             return;
         }
 
-        _hex.SelectionStart = start;
-        _hex.SelectionEnd = end;
+        _hex.SetSelection(start, end);
         UpdateHexStatus();
         ScrollToRow(offset / dump.BytesPerRow);
     }
 
-    /// <summary>把指定数据行滚到视口顶部（行高由文本块实际高度推算，避免按字体估算漂移）。</summary>
+    /// <summary>把指定数据行滚到视口顶部（按虚拟化控件的固定行高换算，避免按文本块高度估算漂移）。</summary>
     /// <param name="row">数据行序号（0 起）。</param>
     private void ScrollToRow(int row)
     {
@@ -1165,12 +1102,7 @@ internal sealed class DetailDock
             return;
         }
 
-        var lines = _dump.Text.Count(static c => c == '\n') + 1;
-        var lineHeight = _hex.Bounds.Height / lines;
-        if (lineHeight > 0)
-        {
-            _hexScroll.Offset = new Vector(_hexScroll.Offset.X, Math.Max(0, row * lineHeight));
-        }
+        _hexScroll.Offset = new Vector(_hexScroll.Offset.X, Math.Max(0, _hex.OffsetForRow(row)));
     }
 
     /// <summary>Esc：先关备注编辑条、再关查找条（§24.2（11）逐层关闭）；都没打开时让位给后续处理器。</summary>
@@ -1255,9 +1187,9 @@ internal sealed class DetailDock
         await LoadNotesAsync(packet).ConfigureAwait(true);
     }
 
-    /// <summary>别处改了备注（NoteChanged）：只有命中当前包与当前来源才重读，无关变更不打扰。</summary>
-    /// <param name="change">变更事件（包 + 来源）。</param>
-    public void RefreshNotes(PacketNoteChanged change)
+    /// <summary>别处改了备注（应用事件 NoteChanged）：只有命中当前包与当前来源才重读，无关变更不打扰。</summary>
+    /// <param name="change">变更事件（包 + 来源 + 新增/删除）。</param>
+    public void RefreshNotes(NoteChanged change)
     {
         ArgumentNullException.ThrowIfNull(change);
         if (Current is not { } packet || change.PacketId != packet.Id || change.Source != _source)
@@ -1423,8 +1355,8 @@ internal sealed class DetailDock
         }
     }
 
-    /// <summary>是否有文本选区（原生选区起点/终点不相等）。</summary>
-    private bool HasHexSelection => _hex.SelectionEnd > _hex.SelectionStart;
+    /// <summary>是否有选区（虚拟化控件起点小于终点）。</summary>
+    private bool HasHexSelection => _hex.HasSelection;
 
     private static SelectableTextBlock ValueText() => new()
     {

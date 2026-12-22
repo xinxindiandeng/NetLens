@@ -1,0 +1,181 @@
+namespace NetLens.UI;
+
+using NetLens.Kernel.Contracts;
+using NetLens.Kernel.Errors;
+using NetLens.Kernel.Primitives;
+using NetLens.Kernel.Workspaces;
+
+/// <summary>
+/// 面板工作台视图模型（UI 规范 §26.3 / §26.4）：面板清单、能力门控解析、布局记忆（激活 / 折叠 / 显隐）与日志快照。
+/// 只做无界面状态编排，界面层据此渲染左栏分组与右栏三态内容；面板切换与不可用事件写 <c>WKS-1001</c> / <c>WKS-2002</c>。
+/// </summary>
+public sealed class PanelWorkbenchViewModel
+{
+    private readonly IWorkspacePanelRegistry _registry;
+    private readonly WorkspaceLayoutService _layout;
+    private readonly RingBufferLogSink _logs;
+    private readonly ILogSink _logSink;
+    private readonly IClock _clock;
+    private readonly WorkspaceCapabilitySnapshot _capabilities;
+
+    /// <summary>构造面板工作台视图模型。</summary>
+    /// <param name="registry">面板注册表（显式注册，W1）。</param>
+    /// <param name="layout">布局服务（单一事实源）。</param>
+    /// <param name="logs">内存环形日志（日志面板读取）。</param>
+    /// <param name="logSink">日志落点（写面板切换 / 不可用事件）。</param>
+    /// <param name="clock">时钟。</param>
+    public PanelWorkbenchViewModel(
+        IWorkspacePanelRegistry registry,
+        WorkspaceLayoutService layout,
+        RingBufferLogSink logs,
+        ILogSink logSink,
+        IClock clock)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(layout);
+        ArgumentNullException.ThrowIfNull(logs);
+        ArgumentNullException.ThrowIfNull(logSink);
+        ArgumentNullException.ThrowIfNull(clock);
+        _registry = registry;
+        _layout = layout;
+        _logs = logs;
+        _logSink = logSink;
+        _clock = clock;
+        _capabilities = WorkspacePanelCatalog.CreateCapabilities();
+        _layout.Track(_registry.All.Select(static panel => panel.Id));
+    }
+
+    /// <summary>全部面板（按分组 → 顺序 → Id 排序）。</summary>
+    public IReadOnlyList<WorkspacePanelDescriptor> Panels => _registry.All;
+
+    /// <summary>布局服务（激活面板 / 分组折叠 / 显隐的读写入口）。</summary>
+    public WorkspaceLayoutService Layout => _layout;
+
+    /// <summary>当前能力快照。</summary>
+    public WorkspaceCapabilitySnapshot Capabilities => _capabilities;
+
+    /// <summary>状态栏文本。</summary>
+    public string StatusText => $"面板工作台 · {Panels.Count} 个面板 · 分组 / 能力门控 / 布局记忆";
+
+    /// <summary>当前激活面板 Id（空表示未记录）。</summary>
+    public string ActivePanelId
+    {
+        get => _layout.ActivePanelId;
+        set => _layout.ActivePanelId = value;
+    }
+
+    /// <summary>解析面板可用性（仅展示门控，不替代用例校验，W2）。</summary>
+    /// <param name="panelId">面板 Id。</param>
+    /// <param name="hasSelection">当前是否有选中的包 / 会话。</param>
+    public WorkspacePanelAvailability Resolve(string panelId, bool hasSelection) =>
+        _registry.Resolve(panelId, _capabilities, hasSelection);
+
+    /// <summary>按 Id 查找面板描述符。</summary>
+    /// <param name="panelId">面板 Id。</param>
+    public WorkspacePanelDescriptor? Find(string panelId) => _registry.Find(panelId);
+
+    /// <summary>面板是否可见（布局记忆）。</summary>
+    /// <param name="panelId">面板 Id。</param>
+    public bool IsPanelVisible(string panelId) => _layout.IsPanelVisible(panelId);
+
+    /// <summary>记住面板显隐。</summary>
+    /// <param name="panelId">面板 Id。</param>
+    /// <param name="visible">是否可见。</param>
+    public bool SetPanelVisible(string panelId, bool visible) => _layout.SetPanelVisible(panelId, visible);
+
+    /// <summary>分组是否折叠（布局记忆）。</summary>
+    /// <param name="group">分组。</param>
+    public bool IsGroupCollapsed(WorkspacePanelGroup group) => _layout.IsGroupCollapsed(group);
+
+    /// <summary>记住分组折叠状态。</summary>
+    /// <param name="group">分组。</param>
+    /// <param name="collapsed">是否折叠。</param>
+    public bool SetGroupCollapsed(WorkspacePanelGroup group, bool collapsed) =>
+        _layout.SetGroupCollapsed(group, collapsed);
+
+    /// <summary>当前环形日志缓存条数。</summary>
+    public int LogCount => _logs.Count;
+
+    /// <summary>
+    /// 取日志快照（时间升序，最多 <paramref name="max"/> 条）：
+    /// <paramref name="minLevel"/> 为最低等级；<paramref name="source"/> 匹配事件码前缀或分类子串；<paramref name="search"/> 匹配消息 / 事件码 / 分类。
+    /// </summary>
+    /// <param name="minLevel">最低等级（缺省 Trace，即不过滤）。</param>
+    /// <param name="source">来源筛选（事件码前缀如 <c>WKS</c>，或分类子串；空不过滤）。</param>
+    /// <param name="search">关键字（空不过滤）。</param>
+    /// <param name="max">最多条数。</param>
+    public IReadOnlyList<LogEntry> SnapshotLogs(
+        LogLevel minLevel = LogLevel.Trace,
+        string? source = null,
+        string? search = null,
+        int max = 500)
+    {
+        var prefix = string.IsNullOrWhiteSpace(source) ? null : source.Trim();
+        var keyword = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
+        return _logs.Snapshot(
+            entry => entry.Level >= minLevel
+                && (prefix is null
+                    || entry.EventId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    || entry.Category.Contains(prefix, StringComparison.OrdinalIgnoreCase))
+                && (keyword is null
+                    || entry.Message.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                    || entry.EventId.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                    || entry.Category.Contains(keyword, StringComparison.OrdinalIgnoreCase)),
+            max);
+    }
+
+    /// <summary>记录一次面板切换（<c>WKS-1001</c> Debug，仅面板 Id 与门控结果，不记内容）。</summary>
+    /// <param name="panel">面板描述符。</param>
+    /// <param name="availability">解析后的可用性。</param>
+    public void ReportPanelSwitched(WorkspacePanelDescriptor panel, WorkspacePanelAvailability availability)
+    {
+        ArgumentNullException.ThrowIfNull(panel);
+        _logSink.Write(new LogEntry(
+            _clock.UtcNow,
+            LogLevel.Debug,
+            "NetLens.UI.Panels",
+            LogEvents.WorkspacePanelSwitched,
+            $"面板切换：{panel.Id}（{AvailabilityLabel(availability)}）"));
+    }
+
+    /// <summary>记录一次面板不可用（<c>WKS-2002</c> Warn）。</summary>
+    /// <param name="panel">面板描述符。</param>
+    /// <param name="availability">解析后的可用性。</param>
+    public void ReportPanelUnavailable(WorkspacePanelDescriptor panel, WorkspacePanelAvailability availability)
+    {
+        ArgumentNullException.ThrowIfNull(panel);
+        _logSink.Write(new LogEntry(
+            _clock.UtcNow,
+            LogLevel.Warn,
+            "NetLens.UI.Panels",
+            LogEvents.WorkspacePanelUnavailable,
+            $"面板不可用：{panel.Id}（{AvailabilityLabel(availability)}）"));
+    }
+
+    /// <summary>可用性中文标签（左栏状态与不可用页共用）。</summary>
+    /// <param name="availability">可用性。</param>
+    public static string AvailabilityLabel(WorkspacePanelAvailability availability) => availability switch
+    {
+        WorkspacePanelAvailability.Available => "可用",
+        WorkspacePanelAvailability.RequiresSelection => "需选中",
+        WorkspacePanelAvailability.RequiresCapability => "能力未启用",
+        WorkspacePanelAvailability.RequiresModule => "模块未加载",
+        _ => "已隐藏",
+    };
+
+    /// <summary>不可用原因与下一步提示（三态里的 empty / error 文案，W3 / W6）。</summary>
+    /// <param name="panel">面板描述符。</param>
+    /// <param name="availability">解析后的可用性。</param>
+    public static string DescribeUnavailable(WorkspacePanelDescriptor panel, WorkspacePanelAvailability availability)
+    {
+        ArgumentNullException.ThrowIfNull(panel);
+        return availability switch
+        {
+            WorkspacePanelAvailability.RequiresSelection => $"「{panel.Title}」需要先选中一条封包或会话：从上方列表选择一条包即可查看。",
+            WorkspacePanelAvailability.RequiresModule => $"「{panel.Title}」需要模块 {panel.ModuleId}，当前宿主尚未加载该模块（未安装 / 可下载）。",
+            WorkspacePanelAvailability.RequiresCapability => $"「{panel.Title}」需要能力 {panel.RequiredCapability}，当前宿主未启用；可在协议工具箱或配置中心查看现有能力。",
+            WorkspacePanelAvailability.Hidden => $"「{panel.Title}」当前已隐藏；可在配置中心重新勾选显示。",
+            _ => string.Empty,
+        };
+    }
+}

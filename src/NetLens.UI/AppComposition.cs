@@ -7,6 +7,7 @@ using NetLens.Kernel.Composition;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
+using NetLens.Kernel.Workspaces;
 using NetLens.Modules.Capture;
 using NetLens.Modules.Classification;
 using NetLens.Modules.Dissection;
@@ -90,6 +91,7 @@ public static class AppComposition
         RegisterServices(registry);
         RegisterUseCases(registry);
         RegisterViewModels(registry);
+        RegisterWorkspace(registry, dbPath);
         RegisterUiServices(registry);
         return registry.Build();
     }
@@ -97,8 +99,13 @@ public static class AppComposition
     private static void RegisterInfrastructure(ComponentRegistry registry, string databasePath, ILogSink? log)
     {
         registry.AddSingleton<IClock>(SystemClock.Instance);
-        registry.AddSingleton<ILogSink>(_ => log ?? NullLogSink.Instance);
+        // 内存环形日志供「日志」面板读取（Debug 起收，WKS-1001 面板切换可见）；外部注入的 sink 仍经扇出接收全部日志。
+        registry.AddSingleton<RingBufferLogSink>(_ => new RingBufferLogSink(4096, LogLevel.Debug));
+        registry.AddSingleton<ILogSink>(ctx => log is null
+            ? ctx.Get<RingBufferLogSink>()
+            : new CompositeLogSink([ctx.Get<RingBufferLogSink>(), log]));
         registry.AddSingleton<IEventBus>(ctx => new TypedEventBus(log: ctx.Get<ILogSink>()));
+        registry.AddSingleton<IAppEventBus>(ctx => new TypedAppEventBus(log: ctx.Get<ILogSink>()));
         registry.AddSingleton<PacketBufferPool>(_ => new PacketBufferPool());
         registry.AddSingleton<ISessionStore>(ctx => new SqliteSessionStore(databasePath, ctx.Get<PacketBufferPool>(), ctx.Get<IClock>()));
         registry.AddSingleton<INoteStore>(ctx => new SqlitePacketNoteStore(databasePath, ctx.Get<IClock>()));
@@ -205,7 +212,7 @@ public static class AppComposition
             ctx.Get<UseCaseRunner>(),
             ctx.Get<ILogSink>(),
             ctx.Get<IClock>(),
-            ctx.Get<IEventBus>()));
+            ctx.Get<IAppEventBus>()));
     }
 
     private static void RegisterViewModels(ComponentRegistry registry)
@@ -219,7 +226,7 @@ public static class AppComposition
             ctx.Get<ExportSessionUseCase>(),
             ctx.Get<GetPacketHexUseCase>(),
             ctx.Get<ManagePacketNotesUseCase>(),
-            ctx.Get<IEventBus>()));
+            ctx.Get<IAppEventBus>()));
         registry.AddSingleton<CaptureViewModel>(ctx => new CaptureViewModel(
             ctx.Get<ListNetworkInterfacesUseCase>(),
             ctx.Get<ListRunningAppsUseCase>(),
@@ -229,7 +236,7 @@ public static class AppComposition
             ctx.Get<GetPacketDetailUseCase>(),
             ctx.Get<GetPacketHexUseCase>(),
             ctx.Get<ManagePacketNotesUseCase>(),
-            ctx.Get<IEventBus>()));
+            ctx.Get<IAppEventBus>()));
         registry.AddSingleton<ToolboxViewModel>(ctx => new ToolboxViewModel(
             ctx.Get<ListProtocolToolsUseCase>(),
             ctx.Get<RunProtocolToolUseCase>(),
@@ -237,11 +244,43 @@ public static class AppComposition
         registry.AddSingleton<FollowStreamViewModel>(ctx => new FollowStreamViewModel(
             ctx.Get<ListFlowsUseCase>(),
             ctx.Get<FollowFlowUseCase>()));
+        registry.AddSingleton<PanelWorkbenchViewModel>(ctx => new PanelWorkbenchViewModel(
+            ctx.Get<IWorkspacePanelRegistry>(),
+            ctx.Get<WorkspaceLayoutService>(),
+            ctx.Get<RingBufferLogSink>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>()));
         registry.AddSingleton<ShellViewModel>(ctx => new ShellViewModel(
             ctx.Get<CaptureViewModel>(),
             ctx.Get<MainViewModel>(),
             ctx.Get<ToolboxViewModel>(),
-            ctx.Get<FollowStreamViewModel>()));
+            ctx.Get<FollowStreamViewModel>(),
+            ctx.Get<PanelWorkbenchViewModel>()));
+    }
+
+    /// <summary>
+    /// 工作区面板注册表与布局状态（UI 规范 §26.3）：显式注册 19 个面板（W1），
+    /// 布局落盘到会话库同目录的 <c>config/workspace.json</c>（去抖 500 ms、原子写，坏文件回退默认并记 <c>WKS-2001</c>）。
+    /// </summary>
+    private static void RegisterWorkspace(ComponentRegistry registry, string databasePath)
+    {
+        registry.AddSingleton<IWorkspacePanelRegistry>(_ => WorkspacePanelCatalog.CreateRegistry());
+        registry.AddSingleton<IWorkspacePanelStateStore>(ctx => new JsonWorkspacePanelStateStore(
+            WorkspaceLayoutPath(databasePath),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>()));
+        registry.AddSingleton<WorkspaceLayoutService>(ctx => new WorkspaceLayoutService(
+            ctx.Get<IWorkspacePanelStateStore>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>()));
+    }
+
+    /// <summary>布局文件路径：会话库同目录下 <c>config/workspace.json</c>。</summary>
+    /// <param name="databasePath">SQLite 会话库路径。</param>
+    public static string WorkspaceLayoutPath(string databasePath)
+    {
+        var root = Path.GetDirectoryName(Path.GetFullPath(databasePath));
+        return Path.Combine(string.IsNullOrEmpty(root) ? AppContext.BaseDirectory : root, "config", "workspace.json");
     }
 
     /// <summary>13 个界面服务与聚合快照（UI 规范 §30.3/§30.4）：显式装配，无反射与容器定位。</summary>
@@ -253,7 +292,7 @@ public static class AppComposition
         registry.AddSingleton<INotificationService>(ctx => new NotificationService(ctx.Get<IUiDispatcher>()));
         registry.AddSingleton<IShellBusyService>(_ => new ShellBusyService());
         registry.AddSingleton<IThemeService>(_ => new ThemeService());
-        registry.AddSingleton<IPanelService>(_ => new PanelService(UiLayout.IsPanelVisible, UiLayout.SetPanelVisible));
+        registry.AddSingleton<IPanelService>(ctx => new PanelService(ctx.Get<WorkspaceLayoutService>(), ctx.Get<IWorkspacePanelRegistry>()));
         registry.AddSingleton<IClipboardService>(_ => new ClipboardService());
         registry.AddSingleton<IFilePickerService>(_ => new FilePickerService());
         registry.AddSingleton<IShortcutService>(_ => new ShortcutService());

@@ -33,6 +33,7 @@ public sealed class MainWindow : Window
     private readonly TxnWorkbenchPage _appPage;
     private readonly TxnWorkbenchPage _webPage;
     private readonly LibraryPage _libraryPage;
+    private readonly PanelWorkbenchPage _panelsPage;
     private readonly Border _sessBar;
     private readonly Grid _targetHost;
     private readonly Border _nicBar;
@@ -84,13 +85,15 @@ public sealed class MainWindow : Window
         MinHeight = 680;
         Background = Ui.P.Bg;
 
-        _nicPage = new CapturePage(shell.Capture, this, ui.Dispatcher);
+        _nicPage = new CapturePage(shell.Capture, this, ui.Dispatcher, ui.Panels);
         _appPage = new TxnWorkbenchPage("app", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
         _webPage = new TxnWorkbenchPage("web", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
         var diagPage = new DiagPage(shell.Capture, shell.Library, ui.Dispatcher);
         var weChatPage = new WeChatPage();
         _libraryPage = new LibraryPage(shell.Library, this, ui);
         var toolboxPage = new ToolboxPage(shell, this);
+        // 面板工作台先于配置中心构造：把工作区 20 面板登记进 ui.Panels，配置中心才能统一开关显隐
+        _panelsPage = new PanelWorkbenchPage(shell, this, ui, shell.Panels);
         var configPage = new ConfigPage(shell.Capture, this, ui);
 
         _pageRoots[ShellPage.Nic] = _nicPage.Root;
@@ -101,6 +104,7 @@ public sealed class MainWindow : Window
         _pageRoots[ShellPage.Sessions] = _libraryPage.Root;
         _pageRoots[ShellPage.Toolbox] = toolboxPage.Root;
         _pageRoots[ShellPage.Config] = configPage.Root;
+        _pageRoots[ShellPage.Panels] = _panelsPage.Root;
 
         _sessBar = BuildSessBar(out _sessDot, out _sessName, out _sessTags, out _sessInfo);
         _targetHost = new Grid();
@@ -250,6 +254,7 @@ public sealed class MainWindow : Window
         stack.Children.Add(Cap("专项"));
         AddNav(stack, ShellPage.WeChat, "微信与小程序", "cube", "关");
         AddNav(stack, ShellPage.Toolbox, "协议工具箱", "sliders");
+        AddNav(stack, ShellPage.Panels, "面板工作台", "apps");
 
         var spacer = new Border { Height = 12 };
         stack.Children.Add(spacer);
@@ -670,6 +675,10 @@ public sealed class MainWindow : Window
         ApplyNav();
         UpdateChrome();
         UpdateStatusBar();
+        if (page == ShellPage.Panels)
+        {
+            _panelsPage.OnShown();
+        }
     }
 
     private void ApplyNav()
@@ -1080,7 +1089,7 @@ public sealed class MainWindow : Window
                 case ShellPage.Toolbox:
                     _shell.Toolbox.ReportUnexpected(ex);
                     break;
-                case ShellPage.Web or ShellPage.Diag or ShellPage.Sessions:
+                case ShellPage.Web or ShellPage.Diag or ShellPage.Sessions or ShellPage.Panels:
                     _shell.Library.ReportUnexpected(ex);
                     break;
                 default:
@@ -1168,6 +1177,12 @@ public sealed class MainWindow : Window
 
     private async Task RefreshCurrentAsync()
     {
+        if (_shell.Page == ShellPage.Panels)
+        {
+            await _panelsPage.RefreshAsync().ConfigureAwait(true);
+            return;
+        }
+
         if (_shell.Page is ShellPage.Web or ShellPage.Sessions or ShellPage.Diag)
         {
             await _shell.Library.RefreshAsync().ConfigureAwait(true);

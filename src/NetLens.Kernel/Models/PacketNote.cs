@@ -23,8 +23,3 @@ public sealed record NoteAnchor(long PacketId, ByteViewSource Source, ByteRange 
 /// <param name="Anchor">锚点。</param>
 /// <param name="Text">备注文本（用户输入）。</param>
 public sealed record PacketNote(long Id, NoteAnchor Anchor, string Text);
-
-/// <summary>备注变更事件（添加 / 删除后由用例经 <see cref="NetLens.Kernel.Contracts.IEventBus"/> 发出）：界面按「包 + 来源」增量刷新，不必重载整页。</summary>
-/// <param name="PacketId">包 ID。</param>
-/// <param name="Source">字节来源。</param>
-public sealed record PacketNoteChanged(long PacketId, ByteViewSource Source);

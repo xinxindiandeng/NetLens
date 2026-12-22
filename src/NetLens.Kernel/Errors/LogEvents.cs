@@ -113,4 +113,13 @@ public static class LogEvents
 
     /// <summary>SCH-2002：模块/订阅者连续失败。</summary>
     public const string SchedulerComponentFailed = "SCH-2002";
+
+    /// <summary>WKS-1001：工作台面板切换 / 布局持久化采样（Debug，默认采样）。</summary>
+    public const string WorkspacePanelSwitched = "WKS-1001";
+
+    /// <summary>WKS-2001：布局文件损坏 / Schema 不兼容或保存失败，回退默认布局（Warn）。</summary>
+    public const string WorkspaceLayoutFallback = "WKS-2001";
+
+    /// <summary>WKS-2002：面板不可用（模块未安装 / 能力不可用 / 无选中）。</summary>
+    public const string WorkspacePanelUnavailable = "WKS-2002";
 }

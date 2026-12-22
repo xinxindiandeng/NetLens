@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
+using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 
@@ -24,7 +25,7 @@ public sealed class MainViewModel : ObservableObject
     private readonly ExportSessionUseCase _export;
     private readonly GetPacketHexUseCase _packetHex;
     private readonly ManagePacketNotesUseCase? _notes;
-    private readonly IEventBus? _events;
+    private readonly IAppEventBus? _events;
 
     private string _importPath = string.Empty;
     private string _searchText = string.Empty;
@@ -47,7 +48,7 @@ public sealed class MainViewModel : ObservableObject
         ExportSessionUseCase export,
         GetPacketHexUseCase packetHex,
         ManagePacketNotesUseCase? notes = null,
-        IEventBus? events = null)
+        IAppEventBus? events = null)
     {
         ArgumentNullException.ThrowIfNull(listSessions);
         ArgumentNullException.ThrowIfNull(import);
@@ -67,7 +68,7 @@ public sealed class MainViewModel : ObservableObject
         _events = events;
 
         // §24.2（11）：备注在别处增删时增量刷新（三个页面各有一个详情坞，只有可见的那个会重读）
-        _events?.Subscribe<PacketNoteChanged>((change, _) =>
+        _events?.Subscribe<NoteChanged>((change, _) =>
         {
             NotesChanged?.Invoke(this, change);
             return ValueTask.CompletedTask;
@@ -493,7 +494,7 @@ public sealed class MainViewModel : ObservableObject
     }
 
     /// <summary>备注变更（添加 / 删除）：详情坞据此按「包 + 来源」增量刷新。</summary>
-    public event EventHandler<PacketNoteChanged>? NotesChanged;
+    public event EventHandler<NoteChanged>? NotesChanged;
 
     private async Task LoadPacketsAsync(long sessionId, string? filter, CancellationToken ct)
     {

@@ -3,6 +3,7 @@ namespace NetLens.Application.UseCases;
 using NetLens.Application.Common;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
+using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 
@@ -18,15 +19,15 @@ public sealed class ManagePacketNotesUseCase
     private readonly UseCaseRunner _runner;
     private readonly ILogSink _log;
     private readonly IClock _clock;
-    private readonly IEventBus? _events;
+    private readonly IAppEventBus? _events;
 
     /// <summary>构造用例。</summary>
     /// <param name="store">备注存储。</param>
     /// <param name="runner">用例执行器。</param>
     /// <param name="log">日志接收器（<c>BIN-1004</c> / <c>STO-2005</c>）。</param>
     /// <param name="clock">时钟。</param>
-    /// <param name="events">事件总线（可选；变更后发 <see cref="PacketNoteChanged"/> 供界面增量刷新）。</param>
-    public ManagePacketNotesUseCase(INoteStore store, UseCaseRunner runner, ILogSink? log = null, IClock? clock = null, IEventBus? events = null)
+    /// <param name="events">应用事件总线（可选；变更后发 <see cref="NoteChanged"/> 供界面增量刷新）。</param>
+    public ManagePacketNotesUseCase(INoteStore store, UseCaseRunner runner, ILogSink? log = null, IClock? clock = null, IAppEventBus? events = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(runner);
@@ -104,7 +105,7 @@ public sealed class ManagePacketNotesUseCase
                     LogEvents.PacketNoteAdded,
                     $"选区备注已添加：packetId={anchor.PacketId} source={anchor.Source} offset={anchor.Offset} length={anchor.Length}",
                     UserAction: "add-packet-note"));
-                await PublishAsync(anchor.PacketId, anchor.Source, token).ConfigureAwait(false);
+                await PublishAsync(new NoteChanged(0, id, anchor.PacketId, Deleted: false, anchor.Source), token).ConfigureAwait(false);
                 return Result<PacketNote>.Success(new PacketNote(id, anchor, content));
             },
             ct);
@@ -132,7 +133,7 @@ public sealed class ManagePacketNotesUseCase
             },
             ct);
 
-    /// <summary>删除一条选区备注；不存在返回 NotFound，写入失败返回 <c>STO-2005</c>。成功后发 <see cref="PacketNoteChanged"/>。</summary>
+    /// <summary>删除一条选区备注；不存在返回 NotFound，写入失败返回 <c>STO-2005</c>。成功后发 <see cref="NoteChanged"/>。</summary>
     /// <param name="note">要删除的备注（用其 ID 与锚点定位）。</param>
     /// <param name="ct">取消令牌。</param>
     public Task<Result<bool>> RemoveAsync(PacketNote note, CancellationToken ct)
@@ -184,18 +185,18 @@ public sealed class ManagePacketNotesUseCase
                     LogEvents.PacketNoteRemoved,
                     $"选区备注已删除：noteId={note.Id} packetId={note.Anchor.PacketId} source={note.Anchor.Source}",
                     UserAction: "remove-packet-note"));
-                await PublishAsync(note.Anchor.PacketId, note.Anchor.Source, token).ConfigureAwait(false);
+                await PublishAsync(new NoteChanged(0, note.Id, note.Anchor.PacketId, Deleted: true, note.Anchor.Source), token).ConfigureAwait(false);
                 return Result<bool>.Success(true);
             },
             ct);
     }
 
-    /// <summary>发 NoteChanged（总线可选，无订阅者也安全）：各页面的字节视图据此按「包 + 来源」增量刷新备注。</summary>
-    private async ValueTask PublishAsync(long packetId, ByteViewSource source, CancellationToken ct)
+    /// <summary>发应用事件 NoteChanged（总线可选，无订阅者也安全）：各页面的字节视图据此按「包 + 来源」增量刷新备注。</summary>
+    private async ValueTask PublishAsync(NoteChanged change, CancellationToken ct)
     {
         if (_events is { } events)
         {
-            await events.PublishAsync(new PacketNoteChanged(packetId, source), ct).ConfigureAwait(false);
+            await events.PublishAsync(change, ct).ConfigureAwait(false);
         }
     }
 }

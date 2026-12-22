@@ -143,9 +143,15 @@ internal sealed class TxnWorkbenchPage
             note => app
                 ? _capture.RemovePacketNoteAsync(note)
                 : _library.RemovePacketNoteAsync(note));
-        // 备注在任一页面增删都发 NoteChanged：本页详情坞按「包 + 来源」增量刷新
-        _capture.NotesChanged += (_, change) => _dock.RefreshNotes(change);
-        _library.NotesChanged += (_, change) => _dock.RefreshNotes(change);
+        // 备注在任一页面增删都发应用事件 NoteChanged（两个视图模型均转发全部事件）：本页只订一个源，避免重复重读
+        if (app)
+        {
+            _capture.NotesChanged += (_, change) => _dock.RefreshNotes(change);
+        }
+        else
+        {
+            _library.NotesChanged += (_, change) => _dock.RefreshNotes(change);
+        }
         _dock.SetChannel(app ? "应用通道" : "Web 通道");
 
         // §26.3 W1：面板显式注册（禁止反射扫描）；注册后由配置中心控制显隐，切换逻辑只在 ApplyPanelLayout。
@@ -203,10 +209,10 @@ internal sealed class TxnWorkbenchPage
         left.Children.Add(tableHost);
         tableHost.Margin = new Thickness(0, 8, 0, 0);
 
-        _dockSplitter = Ui.DockSplitter();
+        _dockSplitter = Ui.DockSplitter(_panels);
         _body = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions($"*,Auto,{UiLayout.DockWidth:0}"),
+            ColumnDefinitions = new ColumnDefinitions($"*,Auto,{_panels.DockWidth:0}"),
             Margin = new Thickness(12, 10, 12, 10),
         };
         _body.Children.Add(left);
@@ -444,7 +450,7 @@ internal sealed class TxnWorkbenchPage
         _dock.Root.IsVisible = dockVisible;
         _dockSplitter.IsVisible = dockVisible;
         _dock.Root.Margin = dockVisible ? new Thickness(6, 0, 0, 0) : default;
-        _body.ColumnDefinitions[2].Width = dockVisible ? new GridLength(UiLayout.DockWidth) : new GridLength(0);
+        _body.ColumnDefinitions[2].Width = dockVisible ? new GridLength(_panels.DockWidth) : new GridLength(0);
 
         if (IsPanelVisible(_view))
         {
