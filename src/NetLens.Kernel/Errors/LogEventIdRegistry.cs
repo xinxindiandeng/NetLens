@@ -104,6 +104,20 @@ public static class LogEventIdRegistry
         new(LogEvents.UpdateHotSwapFailed, "UPD", LogLevel.Error, "热插拔失败：{ComponentId} {Reason}", false, "Services.Update"),
         new(LogEvents.UpdateRollbackFailed, "UPD", LogLevel.Error, "回滚失败：{Target} {Reason}", false, "Services.Update"),
         new(LogEvents.UpdateIncompatible, "UPD", LogLevel.Error, "版本/插件 API/降级不兼容：{Reason}", false, "Services.Update"),
+        new(LogEvents.ModificationPlanCreated, "MOD", LogLevel.Info, "改包计划生成：{PlanId} 通道 {Channel} 算子 {Ops} 项", false, "Services.Modification"),
+        new(LogEvents.ModificationPreviewCompleted, "MOD", LogLevel.Info, "改包预览/校验完成：{PlanId} 有效={IsValid} 长度 {Original}→{Modified}", false, "Services.Modification"),
+        new(LogEvents.ModificationExecuted, "MOD", LogLevel.Info, "改包执行提交成功：{PlanId} 通道 {Channel} 阶段 {Stage}", false, "Services.Modification"),
+        new(LogEvents.ModificationAborted, "MOD", LogLevel.Info, "改包中止：{LineageId} 原因 {Reason}", false, "Services.Modification"),
+        new(LogEvents.ModificationValidationFailed, "MOD", LogLevel.Warn, "改包校验失败：{PlanId} 问题 {Issues}", false, "Services.Modification"),
+        new(LogEvents.ModificationRepairFailed, "MOD", LogLevel.Error, "改包协议修复失败：{PlanId} {Code}", false, "Modules.Rules"),
+        new(LogEvents.ModificationExecutionFailed, "MOD", LogLevel.Error, "改包提交/发送失败：{PlanId} 通道 {Channel} {Reason}", false, "Services.Modification"),
+        new(LogEvents.LineageWatchArmed, "LIN", LogLevel.Info, "回抓期望登记：{LineageId} 目标 {Target} 策略 {Policy}", false, "Services.Recapture"),
+        new(LogEvents.RecaptureMatched, "LIN", LogLevel.Info, "回抓命中并关联轨迹：{LineageId} 置信度 {Confidence}", false, "Services.Recapture"),
+        new(LogEvents.RecaptureAmbiguous, "LIN", LogLevel.Warn, "回抓歧义/活跃期望超限：{Reason}", false, "Services.Recapture"),
+        new(LogEvents.RecaptureExpired, "LIN", LogLevel.Warn, "回抓期望过期未命中：{LineageId}", false, "Services.Recapture"),
+        new(LogEvents.LineagePersistFailed, "LIN", LogLevel.Warn, "轨迹/改包记录持久化失败：{Reason}", false, "Services.Lineage"),
+        new(LogEvents.RecaptureMatchSkipped, "LIN", LogLevel.Debug, "回抓匹配跳过：{Reason}", true, "Services.Recapture"),
+        new(LogEvents.RecaptureVerified, "LIN", LogLevel.Info, "回抓验证完成：{LineageId} 判定 {Verdict} 相似度 {Similarity}", false, "Services.Lineage"),
     ];
 
     /// <summary>全部已登记事件码。</summary>

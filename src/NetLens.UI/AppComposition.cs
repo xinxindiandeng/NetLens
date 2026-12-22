@@ -34,10 +34,13 @@ using NetLens.Services.Diagnostics;
 using NetLens.Services.Exporting;
 using NetLens.Services.Filtering;
 using NetLens.Services.Follow;
+using NetLens.Services.Lineage;
+using NetLens.Services.Modification;
 using NetLens.Services.Notes;
 using NetLens.Services.Proxy;
 using NetLens.Services.Query;
 using NetLens.Services.Realtime;
+using NetLens.Services.Recapture;
 using NetLens.Services.Replay;
 using NetLens.Services.Rules;
 using NetLens.Services.Scheduling;
@@ -326,6 +329,37 @@ public static class AppComposition
             ctx.Get<IComponentHostRegistry>(),
             ctx.Get<IModuleRegistry>(),
             ctx.Get<IUpdateStateStore>(),
+            ctx.Get<IClock>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IFaultReporter>()));
+        registry.AddSingleton<ILineageStore>(ctx => new InMemoryLineageStore(ctx.Get<IClock>()));
+        registry.AddSingleton<IRawInterceptController>(_ => new InMemoryRawInterceptController());
+        registry.AddSingleton<ILineageMatcher>(_ => new RecaptureMatcher());
+        registry.AddSingleton<IModificationEngine>(ctx => new ModificationEngine(
+            ctx.Get<IRawInterceptController>(),
+            ctx.Get<IPacketSender>(),
+            ctx.Get<IClock>()));
+        registry.AddSingleton<RecaptureCorrelationService>(ctx => new RecaptureCorrelationService(
+            ctx.Get<ILineageMatcher>(),
+            ctx.Get<ILineageStore>(),
+            ctx.Get<ISessionStore>(),
+            ctx.Get<IEventBus>(),
+            ctx.Get<IClock>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IFaultReporter>()));
+        registry.AddSingleton<ModificationService>(ctx => new ModificationService(
+            ctx.Get<IModificationEngine>(),
+            ctx.Get<IRawInterceptController>(),
+            ctx.Get<ILineageStore>(),
+            ctx.Get<RecaptureCorrelationService>(),
+            ctx.Get<ISessionStore>(),
+            ctx.Get<IEventBus>(),
+            ctx.Get<IClock>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IFaultReporter>()));
+        registry.AddSingleton<LineageService>(ctx => new LineageService(
+            ctx.Get<ILineageStore>(),
+            ctx.Get<IEventBus>(),
             ctx.Get<IClock>(),
             ctx.Get<ILogSink>(),
             ctx.Get<IFaultReporter>()));

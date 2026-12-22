@@ -299,4 +299,46 @@ public static class LogEvents
 
     /// <summary>UPD-3005：版本/插件 API/降级不兼容（Error）。</summary>
     public const string UpdateIncompatible = "UPD-3005";
+
+    /// <summary>MOD-1001：改包计划生成（Info）。</summary>
+    public const string ModificationPlanCreated = "MOD-1001";
+
+    /// <summary>MOD-1002：改包预览/校验完成（Info）。</summary>
+    public const string ModificationPreviewCompleted = "MOD-1002";
+
+    /// <summary>MOD-1003：改包执行提交成功（Info）。</summary>
+    public const string ModificationExecuted = "MOD-1003";
+
+    /// <summary>MOD-1004：改包中止（Info）。</summary>
+    public const string ModificationAborted = "MOD-1004";
+
+    /// <summary>MOD-2001：改包校验失败/计划阻塞（Warn）。</summary>
+    public const string ModificationValidationFailed = "MOD-2001";
+
+    /// <summary>MOD-2002：协议修复失败（Error）。</summary>
+    public const string ModificationRepairFailed = "MOD-2002";
+
+    /// <summary>MOD-2003：改包提交/发送失败（Error）。</summary>
+    public const string ModificationExecutionFailed = "MOD-2003";
+
+    /// <summary>LIN-1001：回抓期望登记（Info）。</summary>
+    public const string LineageWatchArmed = "LIN-1001";
+
+    /// <summary>LIN-1002：回抓命中并关联轨迹（Info）。</summary>
+    public const string RecaptureMatched = "LIN-1002";
+
+    /// <summary>LIN-2001：回抓歧义/活跃期望超限（Warn）。</summary>
+    public const string RecaptureAmbiguous = "LIN-2001";
+
+    /// <summary>LIN-2002：回抓期望过期未命中（Warn）。</summary>
+    public const string RecaptureExpired = "LIN-2002";
+
+    /// <summary>LIN-2003：轨迹/改包记录持久化失败（Warn）。</summary>
+    public const string LineagePersistFailed = "LIN-2003";
+
+    /// <summary>LIN-2004：回抓匹配超时/异常跳过（Debug，聚合采样）。</summary>
+    public const string RecaptureMatchSkipped = "LIN-2004";
+
+    /// <summary>LIN-2005：回抓验证结论完成（Info）。</summary>
+    public const string RecaptureVerified = "LIN-2005";
 }
