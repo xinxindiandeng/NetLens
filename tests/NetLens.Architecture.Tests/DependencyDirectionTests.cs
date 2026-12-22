@@ -1,4 +1,4 @@
-namespace NetLens.Architecture.Tests;
+﻿namespace NetLens.Architecture.Tests;
 
 using System.Reflection;
 using NetLens.Application.UseCases;
@@ -9,6 +9,8 @@ using NetLens.Modules.Classification;
 using NetLens.Modules.Dissection;
 using NetLens.Modules.Filtering;
 using NetLens.Modules.Flows;
+using NetLens.Modules.Proxy;
+using NetLens.Modules.Rules;
 using NetLens.Modules.Storage;
 using NetLens.Modules.TShark;
 using NetLens.Services.Session;
@@ -26,6 +28,8 @@ public sealed class DependencyDirectionTests
     private static readonly Assembly Flows = typeof(FlowTable).Assembly;
     private static readonly Assembly Storage = typeof(InMemorySessionStore).Assembly;
     private static readonly Assembly TShark = typeof(TSharkModule).Assembly;
+    private static readonly Assembly Proxy = typeof(ProxyModule).Assembly;
+    private static readonly Assembly Rules = typeof(RulesModule).Assembly;
     private static readonly Assembly Services = typeof(SessionService).Assembly;
     private static readonly Assembly Application = typeof(ImportCaptureFileUseCase).Assembly;
     private static readonly Assembly Cli = typeof(CliComposition).Assembly;
@@ -51,6 +55,8 @@ public sealed class DependencyDirectionTests
     [InlineData("Flows")]
     [InlineData("Storage")]
     [InlineData("TShark")]
+    [InlineData("Proxy")]
+    [InlineData("Rules")]
     public void Modules_DependOnlyOnKernel(string moduleName)
     {
         var assembly = moduleName switch
@@ -61,6 +67,8 @@ public sealed class DependencyDirectionTests
             "Filtering" => Filtering,
             "Flows" => Flows,
             "TShark" => TShark,
+            "Proxy" => Proxy,
+            "Rules" => Rules,
             _ => Storage,
         };
         var netLensRefs = ReferencedNames(assembly).Where(name => name.StartsWith("NetLens.", StringComparison.Ordinal)).ToArray();
@@ -91,7 +99,7 @@ public sealed class DependencyDirectionTests
     [Fact]
     public void OnlyHost_ReferencesApplicationAndCli()
     {
-        foreach (var assembly in new[] { Kernel, Capture, Classification, Dissection, Filtering, Flows, Storage, TShark, Services, Application, Ui })
+        foreach (var assembly in new[] { Kernel, Capture, Classification, Dissection, Filtering, Flows, Storage, TShark, Proxy, Rules, Services, Application, Ui })
         {
             Assert.DoesNotContain("NetLens.Cli", ReferencedNames(assembly));
         }

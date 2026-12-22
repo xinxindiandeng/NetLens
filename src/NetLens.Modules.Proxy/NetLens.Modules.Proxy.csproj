@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Proxy</RootNamespace>
+    <AssemblyName>NetLens.Modules.Proxy</AssemblyName>
+    <Description>代理模块（最小实现）：HTTP 转发代理与 CONNECT 透传、根 CA 与主机证书签发、系统代理占位实现（仅依赖 Kernel）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

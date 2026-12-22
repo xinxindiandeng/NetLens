@@ -12,6 +12,8 @@ using NetLens.Modules.Capture;
 using NetLens.Modules.Classification;
 using NetLens.Modules.Dissection;
 using NetLens.Modules.Flows;
+using NetLens.Modules.Proxy;
+using NetLens.Modules.Rules;
 using NetLens.Modules.Storage;
 using NetLens.Modules.Storage.Sqlite;
 using NetLens.Modules.TShark;
@@ -27,7 +29,10 @@ using NetLens.Services.Exporting;
 using NetLens.Services.Filtering;
 using NetLens.Services.Follow;
 using NetLens.Services.Notes;
+using NetLens.Services.Proxy;
 using NetLens.Services.Query;
+using NetLens.Services.Replay;
+using NetLens.Services.Rules;
 using NetLens.Services.Session;
 using NetLens.Services.Statistics;
 using NetLens.UI.Services;
@@ -95,6 +100,7 @@ public static class AppComposition
 
         RegisterInfrastructure(registry, dbPath, log);
         RegisterPipeline(registry, tSharkFallback);
+        RegisterProxyAndRules(registry);
         RegisterServices(registry);
         RegisterUseCases(registry);
         RegisterViewModels(registry);
@@ -138,6 +144,16 @@ public static class AppComposition
         registry.AddSingleton<IApplicationCatalog>(_ => new WindowsProcessCatalog());
         registry.AddSingleton<IConnectionOwnerProvider>(_ => new WindowsConnectionOwnerProvider());
         registry.AddSingleton<IEtwNetworkOwnerSource>(_ => new WindowsEtwNetworkOwnerSource());
+    }
+
+    private static void RegisterProxyAndRules(ComponentRegistry registry)
+    {
+        registry.AddSingleton<IProxyServer>(ctx => new HttpProxyServer(ctx.Get<ILogSink>(), ctx.Get<IClock>()));
+        registry.AddSingleton<ICertificateAuthority>(_ => new CertificateAuthority());
+        registry.AddSingleton<ISystemProxy>(_ => new UnsupportedSystemProxy());
+        registry.AddSingleton<IRuleStore>(_ => new InMemoryRuleStore());
+        registry.AddSingleton<IBreakpointController>(ctx => new BreakpointManager(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
+        registry.AddSingleton<IPacketSender>(ctx => new PacketSender(ctx.Get<IClock>()));
     }
 
     private static void RegisterServices(ComponentRegistry registry)
@@ -196,6 +212,20 @@ public static class AppComposition
         registry.AddSingleton<PacketDataService>(ctx => new PacketDataService(ctx.Get<ISessionStore>(), ctx.Get<TrafficQueryService>(), ctx.Get<IClock>()));
         registry.AddSingleton<TrafficCorrelationService>(_ => new TrafficCorrelationService());
         registry.AddSingleton<DiagnosticsService>(ctx => new DiagnosticsService(ctx.Get<RingBufferLogSink>(), clock: ctx.Get<IClock>()));
+        registry.AddSingleton<ProxyService>(ctx => new ProxyService(
+            ctx.Get<IProxyServer>(),
+            ctx.Get<ICertificateAuthority>(),
+            ctx.Get<ISystemProxy>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>()));
+        registry.AddSingleton<RuleService>(ctx => new RuleService(ctx.Get<IRuleStore>(), ctx.Get<IBreakpointController>()));
+        registry.AddSingleton<ReplayService>(ctx => new ReplayService(
+            ctx.Get<IPacketSender>(),
+            ctx.Get<ISessionStore>(),
+            ctx.Get<PacketInspectionService>(),
+            ctx.Get<TrafficQueryService>(),
+            ctx.Get<IProxyServer>(),
+            ctx.Get<IClock>()));
     }
 
     private static void RegisterUseCases(ComponentRegistry registry)

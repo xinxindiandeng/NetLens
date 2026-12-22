@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Rules</RootNamespace>
+    <AssemblyName>NetLens.Modules.Rules</AssemblyName>
+    <Description>规则模块（最小实现）：规则校验与内存存储、断点等待/放行/中止、UDP/TCP 发送器（仅依赖 Kernel）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

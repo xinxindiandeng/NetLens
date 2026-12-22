@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>NetLens.Services</RootNamespace>
     <AssemblyName>NetLens.Services</AssemblyName>
@@ -12,5 +12,7 @@
     <ProjectReference Include="..\NetLens.Modules.Filtering\NetLens.Modules.Filtering.csproj" />
     <ProjectReference Include="..\NetLens.Modules.Flows\NetLens.Modules.Flows.csproj" />
     <ProjectReference Include="..\NetLens.Modules.Storage\NetLens.Modules.Storage.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Proxy\NetLens.Modules.Proxy.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Rules\NetLens.Modules.Rules.csproj" />
   </ItemGroup>
 </Project>

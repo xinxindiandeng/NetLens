@@ -12,6 +12,8 @@ using NetLens.Modules.Capture;
 using NetLens.Modules.Classification;
 using NetLens.Modules.Dissection;
 using NetLens.Modules.Flows;
+using NetLens.Modules.Proxy;
+using NetLens.Modules.Rules;
 using NetLens.Modules.Storage;
 using NetLens.Modules.Storage.Sqlite;
 using NetLens.Modules.TShark;
@@ -21,7 +23,10 @@ using NetLens.Services.Classification;
 using NetLens.Services.Exporting;
 using NetLens.Services.Filtering;
 using NetLens.Services.Follow;
+using NetLens.Services.Proxy;
 using NetLens.Services.Query;
+using NetLens.Services.Replay;
+using NetLens.Services.Rules;
 using NetLens.Services.Session;
 
 /// <summary>CLI 组合根：显式工厂装配全部单例（无反射），并声明宿主形态。</summary>
@@ -62,6 +67,7 @@ public static class CliComposition
 
         RegisterInfrastructure(registry, dbPath);
         RegisterPipeline(registry, networkInterfaces, applicationCatalog, connectionOwners, captureSourceFactories, etwOwners, tSharkFallback);
+        RegisterProxyAndRules(registry);
         RegisterServices(registry);
         RegisterUseCases(registry);
         return registry.Build();
@@ -121,6 +127,16 @@ public static class CliComposition
         registry.AddSingleton<IEtwNetworkOwnerSource>(_ => etwOwners ?? new WindowsEtwNetworkOwnerSource());
     }
 
+    private static void RegisterProxyAndRules(ComponentRegistry registry)
+    {
+        registry.AddSingleton<IProxyServer>(ctx => new HttpProxyServer(ctx.Get<ILogSink>(), ctx.Get<IClock>()));
+        registry.AddSingleton<ICertificateAuthority>(_ => new CertificateAuthority());
+        registry.AddSingleton<ISystemProxy>(_ => new UnsupportedSystemProxy());
+        registry.AddSingleton<IRuleStore>(_ => new InMemoryRuleStore());
+        registry.AddSingleton<IBreakpointController>(ctx => new BreakpointManager(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
+        registry.AddSingleton<IPacketSender>(ctx => new PacketSender(ctx.Get<IClock>()));
+    }
+
     private static void RegisterServices(ComponentRegistry registry)
     {
         registry.AddSingleton<CaptureService>(ctx => new CaptureService(
@@ -171,6 +187,20 @@ public static class CliComposition
             ctx.Get<ColorRuleEngine>()));
         registry.AddSingleton<NetworkInterfaceService>(ctx => new NetworkInterfaceService(ctx.Get<INetworkInterfaceProvider>()));
         registry.AddSingleton<ApplicationCatalogService>(ctx => new ApplicationCatalogService(ctx.Get<IApplicationCatalog>()));
+        registry.AddSingleton<ProxyService>(ctx => new ProxyService(
+            ctx.Get<IProxyServer>(),
+            ctx.Get<ICertificateAuthority>(),
+            ctx.Get<ISystemProxy>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>()));
+        registry.AddSingleton<RuleService>(ctx => new RuleService(ctx.Get<IRuleStore>(), ctx.Get<IBreakpointController>()));
+        registry.AddSingleton<ReplayService>(ctx => new ReplayService(
+            ctx.Get<IPacketSender>(),
+            ctx.Get<ISessionStore>(),
+            ctx.Get<PacketInspectionService>(),
+            ctx.Get<TrafficQueryService>(),
+            ctx.Get<IProxyServer>(),
+            ctx.Get<IClock>()));
     }
 
     private static void RegisterUseCases(ComponentRegistry registry)

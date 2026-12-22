@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsTestProject>true</IsTestProject>
     <OutputType>Exe</OutputType>
@@ -16,6 +16,8 @@
     <ProjectReference Include="..\..\src\NetLens.Modules.Flows\NetLens.Modules.Flows.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Storage\NetLens.Modules.Storage.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.TShark\NetLens.Modules.TShark.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Proxy\NetLens.Modules.Proxy.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Rules\NetLens.Modules.Rules.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Services\NetLens.Services.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Application\NetLens.Application.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Cli\NetLens.Cli.csproj" />

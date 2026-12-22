@@ -52,6 +52,19 @@ public static class LogEventIdRegistry
         new(LogEvents.UiInteractionDegraded, "UI", LogLevel.Warn, "界面交互降级：{Reason}", false, "UI.Services"),
         new(LogEvents.UiUnhandledException, "UI", LogLevel.Error, "未处理异常：{Reason}", false, "UI.Services"),
         new(LogEvents.UiClipboardOrPickerFailed, "UI", LogLevel.Warn, "剪贴板/文件选择失败：{Reason}", false, "UI.Services"),
+        new(LogEvents.ProxyListenStateChanged, "PRX", LogLevel.Info, "代理监听{Action}：{Endpoint}", false, "Modules.Proxy"),
+        new(LogEvents.ProxyTlsHandshakeFailed, "PRX", LogLevel.Warn, "TLS 握手失败：{Host} {Reason}", false, "Modules.Proxy"),
+        new(LogEvents.ProxyUpstreamConnectFailed, "PRX", LogLevel.Warn, "上游连接失败：{Target} {Reason}", true, "Modules.Proxy"),
+        new(LogEvents.ProxyProtocolError, "PRX", LogLevel.Debug, "代理协议错误：{Reason}", true, "Modules.Proxy"),
+        new(LogEvents.ProxyConnectionAborted, "PRX", LogLevel.Warn, "代理连接异常断开：{Reason}", false, "Modules.Proxy"),
+        new(LogEvents.RuleHit, "RUL", LogLevel.Debug, "规则命中：{RuleId} {RuleName}", true, "Modules.Rules"),
+        new(LogEvents.RuleActionFailed, "RUL", LogLevel.Error, "重写动作异常：{RuleId} {Reason}", true, "Modules.Rules"),
+        new(LogEvents.RuleScriptFailed, "RUL", LogLevel.Warn, "脚本执行失败：{RuleId} {Reason}", true, "Modules.Rules"),
+        new(LogEvents.RuleBreakpointTimeout, "RUL", LogLevel.Warn, "断点等待超时自动放行：{PauseId}", false, "Modules.Rules"),
+        new(LogEvents.RuleModificationInvalid, "RUL", LogLevel.Error, "改包校验失败：{RuleId} {Reason}", false, "Modules.Rules"),
+        new(LogEvents.RuleInterceptBackendFailed, "RUL", LogLevel.Error, "拦截后端异常：{Reason}", false, "Modules.Rules"),
+        new(LogEvents.RuleWebHookFallback, "RUL", LogLevel.Warn, "WebHook 回退：{Reason}", true, "Modules.Rules"),
+        new(LogEvents.RuleSequenceOverflow, "RUL", LogLevel.Error, "序号补偿表溢出：{RuleId}", false, "Modules.Rules"),
     ];
 
     /// <summary>全部已登记事件码。</summary>

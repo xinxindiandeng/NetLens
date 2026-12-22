@@ -143,4 +143,43 @@ public static class LogEvents
 
     /// <summary>UI-3002：剪贴板 / 文件选择失败。</summary>
     public const string UiClipboardOrPickerFailed = "UI-3002";
+
+    /// <summary>PRX-1001：代理监听启动/停止（Info）。</summary>
+    public const string ProxyListenStateChanged = "PRX-1001";
+
+    /// <summary>PRX-2001：TLS 握手 / 证书宿主不匹配（Warn；含脱敏 host）。</summary>
+    public const string ProxyTlsHandshakeFailed = "PRX-2001";
+
+    /// <summary>PRX-2002：上游连接失败（Warn）。</summary>
+    public const string ProxyUpstreamConnectFailed = "PRX-2002";
+
+    /// <summary>PRX-2003：代理协议错误（Debug）。</summary>
+    public const string ProxyProtocolError = "PRX-2003";
+
+    /// <summary>PRX-4001：代理连接异常断开（Warn）。</summary>
+    public const string ProxyConnectionAborted = "PRX-4001";
+
+    /// <summary>RUL-1001：规则命中（Debug）。</summary>
+    public const string RuleHit = "RUL-1001";
+
+    /// <summary>RUL-2001：重写动作异常（Error，聚合）。</summary>
+    public const string RuleActionFailed = "RUL-2001";
+
+    /// <summary>RUL-2002：脚本编译 / 执行失败或超时（Warn）。</summary>
+    public const string RuleScriptFailed = "RUL-2002";
+
+    /// <summary>RUL-2003：断点等待超时自动放行（Warn）。</summary>
+    public const string RuleBreakpointTimeout = "RUL-2003";
+
+    /// <summary>RUL-2004：改包校验失败（Error）。</summary>
+    public const string RuleModificationInvalid = "RUL-2004";
+
+    /// <summary>RUL-2005：拦截后端异常（Error → 停止拦截会话）。</summary>
+    public const string RuleInterceptBackendFailed = "RUL-2005";
+
+    /// <summary>RUL-2006：WebHook 超时用回退策略（Warn）。</summary>
+    public const string RuleWebHookFallback = "RUL-2006";
+
+    /// <summary>RUL-2007：序号补偿表溢出（Error；拒绝该变长改包）。</summary>
+    public const string RuleSequenceOverflow = "RUL-2007";
 }
