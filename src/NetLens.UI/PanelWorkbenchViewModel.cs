@@ -4,6 +4,7 @@ using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Primitives;
 using NetLens.Kernel.Workspaces;
+using NetLens.Services.Diagnostics;
 
 /// <summary>
 /// 面板工作台视图模型（UI 规范 §26.3 / §26.4）：面板清单、能力门控解析、布局记忆（激活 / 折叠 / 显隐）与日志快照。
@@ -16,6 +17,7 @@ public sealed class PanelWorkbenchViewModel
     private readonly RingBufferLogSink _logs;
     private readonly ILogSink _logSink;
     private readonly IClock _clock;
+    private readonly DiagnosticsService? _diagnostics;
     private readonly WorkspaceCapabilitySnapshot _capabilities;
 
     /// <summary>构造面板工作台视图模型。</summary>
@@ -24,12 +26,14 @@ public sealed class PanelWorkbenchViewModel
     /// <param name="logs">内存环形日志（日志面板读取）。</param>
     /// <param name="logSink">日志落点（写面板切换 / 不可用事件）。</param>
     /// <param name="clock">时钟。</param>
+    /// <param name="diagnostics">诊断服务（可选；提供时日志快照经其查询，筛选语义一致）。</param>
     public PanelWorkbenchViewModel(
         IWorkspacePanelRegistry registry,
         WorkspaceLayoutService layout,
         RingBufferLogSink logs,
         ILogSink logSink,
-        IClock clock)
+        IClock clock,
+        DiagnosticsService? diagnostics = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(layout);
@@ -41,6 +45,7 @@ public sealed class PanelWorkbenchViewModel
         _logs = logs;
         _logSink = logSink;
         _clock = clock;
+        _diagnostics = diagnostics;
         _capabilities = WorkspacePanelCatalog.CreateCapabilities();
         _layout.Track(_registry.All.Select(static panel => panel.Id));
     }
@@ -110,6 +115,11 @@ public sealed class PanelWorkbenchViewModel
         string? search = null,
         int max = 500)
     {
+        if (_diagnostics is not null)
+        {
+            return _diagnostics.QueryLogs(new LogQuery(MinLevel: minLevel, Source: source, Text: search, Max: max));
+        }
+
         var prefix = string.IsNullOrWhiteSpace(source) ? null : source.Trim();
         var keyword = string.IsNullOrWhiteSpace(search) ? null : search.Trim();
         return _logs.Snapshot(

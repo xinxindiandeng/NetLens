@@ -6,11 +6,12 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using NetLens.Application.Dto;
+using NetLens.Services.Codec;
 using NetLens.UI.Services;
 
 /// <summary>
 /// 封包比对面板（UI 规范 §26.4.11）：左右两侧可粘贴 Hex / 文本或从当前选中包填入，
-/// 按行做差异（<see cref="PacketDiff"/>），支持隐藏无差异行、交换左右、复制统一 diff。
+/// 按行做差异（<see cref="LineDiff"/>），支持隐藏无差异行、交换左右、复制统一 diff。
 /// </summary>
 internal sealed class ComparePanel
 {
@@ -24,7 +25,7 @@ internal sealed class ComparePanel
     private readonly TextBlock _status;
     private readonly TextBlock _hideLabel;
     private readonly Border _hideChip;
-    private PacketDiff.DiffResult? _last;
+    private LineDiff.DiffResult? _last;
     private bool _hideEqual;
 
     /// <summary>构造封包比对面板。</summary>

@@ -21,6 +21,9 @@ public sealed class RingBufferLogSink : ILogSink
     /// <inheritdoc />
     public LogLevel MinLevel { get; }
 
+    /// <summary>日志写入后触发（参数为已入环条目；订阅者异常不得影响日志写入，由订阅封装自行处理）。</summary>
+    public event Action<LogEntry>? EntryWritten;
+
     /// <summary>当前缓存条数。</summary>
     public int Count
     {
@@ -50,6 +53,8 @@ public sealed class RingBufferLogSink : ILogSink
                 _count++;
             }
         }
+
+        EntryWritten?.Invoke(entry);
     }
 
     /// <inheritdoc />

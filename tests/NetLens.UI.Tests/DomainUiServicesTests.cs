@@ -4,6 +4,7 @@ using NetLens.Application.Common;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
 using NetLens.Kernel.Models;
+using NetLens.Services.Codec;
 using NetLens.Services.Toolbox;
 using NetLens.UI;
 using NetLens.UI.Services;
@@ -57,7 +58,7 @@ public sealed class DomainUiServicesTests
         Assert.Single(last.Blocks);
 
         Assert.Throws<ArgumentOutOfRangeException>(() => PacketCompareService.Page(result, 0, 0));
-        var empty = PacketCompareService.Page(PacketDiff.Compare(string.Empty, string.Empty), 0);
+        var empty = PacketCompareService.Page(LineDiff.Compare(string.Empty, string.Empty), 0);
         Assert.Equal(1, empty.PageCount);
         Assert.Empty(empty.Blocks);
         Assert.Equal(0, empty.TotalBlocks);

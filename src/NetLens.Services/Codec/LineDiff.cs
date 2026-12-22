@@ -1,12 +1,12 @@
-namespace NetLens.UI;
+namespace NetLens.Services.Codec;
 
 using System.Text;
 
 /// <summary>
-/// 封包比对纯函数（UI 规范 §26.4.11）：按行做 LCS 差异，把相邻差异合并成块并输出统一 diff 文本；
-/// 公共前后缀先剥离，中间段再算 LCS，避免大段相同内容拖慢界面。
+/// 行级差异纯函数（主文档 §5 <c>CodecService.Diff</c>）：按行做 LCS 差异，把相邻差异合并成块并输出统一 diff 文本；
+/// 公共前后缀先剥离，中间段再算 LCS，避免大段相同内容拖慢比对。
 /// </summary>
-internal static class PacketDiff
+public static class LineDiff
 {
     /// <summary>差异块类型。</summary>
     public enum BlockKind
@@ -46,7 +46,7 @@ internal static class PacketDiff
 
         /// <summary>生成统一 diff 文本；<paramref name="hideEqual"/> 为 <c>true</c> 时省略相同行。</summary>
         /// <param name="hideEqual">是否隐藏无差异行。</param>
-        public string UnifiedText(bool hideEqual = false) => PacketDiff.FormatUnified(this, hideEqual);
+        public string UnifiedText(bool hideEqual = false) => LineDiff.FormatUnified(this, hideEqual);
     }
 
     /// <summary>按行比对两侧文本（<c>\r\n</c> / <c>\r</c> 统一为 <c>\n</c>；空串视为 0 行）。</summary>

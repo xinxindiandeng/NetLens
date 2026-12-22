@@ -1,22 +1,22 @@
 namespace NetLens.UI.Tests;
 
-using NetLens.UI;
+using NetLens.Services.Codec;
 using Xunit;
 
 /// <summary>封包比对纯函数测试（LCS 差异、块合并、统一 diff 输出与隐藏相同行）。</summary>
-public sealed class PacketDiffTests
+public sealed class LineDiffTests
 {
     [Fact]
     public void Compare_IdenticalText_ReportsIdentical()
     {
-        var result = PacketDiff.Compare("alpha\nbeta\ngamma", "alpha\nbeta\ngamma");
+        var result = LineDiff.Compare("alpha\nbeta\ngamma", "alpha\nbeta\ngamma");
 
         Assert.True(result.Identical);
         Assert.Equal(0, result.Added);
         Assert.Equal(0, result.Removed);
         Assert.Equal(0, result.ChangedBlocks);
         Assert.Single(result.Blocks);
-        Assert.Equal(PacketDiff.BlockKind.Equal, result.Blocks[0].Kind);
+        Assert.Equal(LineDiff.BlockKind.Equal, result.Blocks[0].Kind);
         Assert.Equal(3, result.Blocks[0].LeftCount);
 
         var unified = result.UnifiedText();
@@ -28,11 +28,11 @@ public sealed class PacketDiffTests
     [Fact]
     public void Compare_NormalizesLineEndings_AndTreatsEmptyAsZeroLines()
     {
-        var normalized = PacketDiff.Compare("a\r\nb\rc", "a\nb\nc");
+        var normalized = LineDiff.Compare("a\r\nb\rc", "a\nb\nc");
         Assert.True(normalized.Identical);
         Assert.Equal(3, normalized.LeftLines.Count);
 
-        var empty = PacketDiff.Compare(null, string.Empty);
+        var empty = LineDiff.Compare(null, string.Empty);
         Assert.True(empty.Identical);
         Assert.Empty(empty.LeftLines);
         Assert.Empty(empty.Blocks);
@@ -42,7 +42,7 @@ public sealed class PacketDiffTests
     [Fact]
     public void Compare_ChangedLineInMiddle_ProducesSingleChangeBlock()
     {
-        var result = PacketDiff.Compare("a\nb\nc", "a\nx\nc");
+        var result = LineDiff.Compare("a\nb\nc", "a\nx\nc");
 
         Assert.False(result.Identical);
         Assert.Equal(1, result.Added);
@@ -52,17 +52,17 @@ public sealed class PacketDiffTests
             result.Blocks,
             block =>
             {
-                Assert.Equal(PacketDiff.BlockKind.Equal, block.Kind);
+                Assert.Equal(LineDiff.BlockKind.Equal, block.Kind);
                 Assert.Equal((0, 1, 0, 1), (block.LeftStart, block.LeftCount, block.RightStart, block.RightCount));
             },
             block =>
             {
-                Assert.Equal(PacketDiff.BlockKind.Change, block.Kind);
+                Assert.Equal(LineDiff.BlockKind.Change, block.Kind);
                 Assert.Equal((1, 1, 1, 1), (block.LeftStart, block.LeftCount, block.RightStart, block.RightCount));
             },
             block =>
             {
-                Assert.Equal(PacketDiff.BlockKind.Equal, block.Kind);
+                Assert.Equal(LineDiff.BlockKind.Equal, block.Kind);
                 Assert.Equal((2, 1, 2, 1), (block.LeftStart, block.LeftCount, block.RightStart, block.RightCount));
             });
 
@@ -78,19 +78,19 @@ public sealed class PacketDiffTests
     [Fact]
     public void Compare_AddedAndRemovedLines_CountCorrectly()
     {
-        var added = PacketDiff.Compare("a\nb", "a\nb\nc");
+        var added = LineDiff.Compare("a\nb", "a\nb\nc");
         Assert.Equal(1, added.Added);
         Assert.Equal(0, added.Removed);
         Assert.Equal(1, added.ChangedBlocks);
         Assert.Contains("@@ -3,0 +3,1 @@\n+ c\n", added.UnifiedText(), StringComparison.Ordinal);
 
-        var removed = PacketDiff.Compare("a\nb\nc", "a\nc");
+        var removed = LineDiff.Compare("a\nb\nc", "a\nc");
         Assert.Equal(0, removed.Added);
         Assert.Equal(1, removed.Removed);
         Assert.Equal(1, removed.ChangedBlocks);
         Assert.Contains("@@ -2,1 +2,0 @@\n- b\n", removed.UnifiedText(), StringComparison.Ordinal);
 
-        var fromEmpty = PacketDiff.Compare(string.Empty, "one\ntwo");
+        var fromEmpty = LineDiff.Compare(string.Empty, "one\ntwo");
         Assert.Equal(2, fromEmpty.Added);
         Assert.Equal(0, fromEmpty.Removed);
         Assert.Equal(1, fromEmpty.ChangedBlocks);
@@ -99,14 +99,14 @@ public sealed class PacketDiffTests
     [Fact]
     public void Compare_MultipleChangedBlocks_AreSeparatedByEqualBlocks()
     {
-        var result = PacketDiff.Compare("a\nb\nc\nd\ne", "a\nX\nc\nY\ne");
+        var result = LineDiff.Compare("a\nb\nc\nd\ne", "a\nX\nc\nY\ne");
 
         Assert.Equal(2, result.ChangedBlocks);
         Assert.Equal(2, result.Added);
         Assert.Equal(2, result.Removed);
         Assert.Equal(5, result.Blocks.Count);
         Assert.Equal(
-            [PacketDiff.BlockKind.Equal, PacketDiff.BlockKind.Change, PacketDiff.BlockKind.Equal, PacketDiff.BlockKind.Change, PacketDiff.BlockKind.Equal],
+            [LineDiff.BlockKind.Equal, LineDiff.BlockKind.Change, LineDiff.BlockKind.Equal, LineDiff.BlockKind.Change, LineDiff.BlockKind.Equal],
             result.Blocks.Select(static block => block.Kind).ToArray());
 
         var hidden = result.UnifiedText(hideEqual: true);
