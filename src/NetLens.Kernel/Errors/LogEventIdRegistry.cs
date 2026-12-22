@@ -45,6 +45,13 @@ public static class LogEventIdRegistry
         new(LogEvents.WorkspacePanelSwitched, "WKS", LogLevel.Debug, "工作台面板切换：{PanelId} 耗时 {ElapsedMs}ms", true, "Kernel.Workspaces"),
         new(LogEvents.WorkspaceLayoutFallback, "WKS", LogLevel.Warn, "布局恢复/保存失败，回退默认布局：{Reason}", false, "Kernel.Workspaces"),
         new(LogEvents.WorkspacePanelUnavailable, "WKS", LogLevel.Warn, "面板不可用：{PanelId} 原因 {Reason}", false, "Kernel.Workspaces"),
+        new(LogEvents.LibraryTaskCompleted, "LIB", LogLevel.Info, "资料库任务完成：{Action} {Detail}", false, "UI.Library"),
+        new(LogEvents.LibraryTaskFailed, "LIB", LogLevel.Warn, "资料库任务失败：{Action} {Reason}", false, "UI.Library"),
+        new(LogEvents.UiAppearanceApplied, "UI", LogLevel.Debug, "外观/本地化应用：{Mode}", true, "UI.Services"),
+        new(LogEvents.UiServiceResolved, "UI", LogLevel.Debug, "界面服务解析：{Service}", true, "UI.Services"),
+        new(LogEvents.UiInteractionDegraded, "UI", LogLevel.Warn, "界面交互降级：{Reason}", false, "UI.Services"),
+        new(LogEvents.UiUnhandledException, "UI", LogLevel.Error, "未处理异常：{Reason}", false, "UI.Services"),
+        new(LogEvents.UiClipboardOrPickerFailed, "UI", LogLevel.Warn, "剪贴板/文件选择失败：{Reason}", false, "UI.Services"),
     ];
 
     /// <summary>全部已登记事件码。</summary>

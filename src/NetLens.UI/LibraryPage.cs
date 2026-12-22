@@ -10,6 +10,7 @@ using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
 using NetLens.Application.Dto;
+using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
 using NetLens.UI.Services;
 
@@ -316,7 +317,7 @@ internal sealed class LibraryPage
         var failed = _vm.StatusText.StartsWith("失败", StringComparison.Ordinal);
         _ui.Notifications.Show(
             failed ? UiNotificationLevel.Error : UiNotificationLevel.Success,
-            failed ? "LIB-2001" : "LIB-1001",
+            failed ? LogEvents.LibraryTaskFailed : LogEvents.LibraryTaskCompleted,
             _vm.StatusText);
     }
 

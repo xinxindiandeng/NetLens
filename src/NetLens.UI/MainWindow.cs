@@ -14,6 +14,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using NetLens.Application.Dto;
+using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
 using NetLens.UI.Services;
 
@@ -1105,7 +1106,7 @@ public sealed class MainWindow : Window
     {
         if (!await _ui.Clipboard.SetTextAsync(text).ConfigureAwait(true))
         {
-            _ui.Notifications.Show(UiNotificationLevel.Warning, "UI-2001", "复制失败：剪贴板不可用");
+            _ui.Notifications.Show(UiNotificationLevel.Warning, LogEvents.UiInteractionDegraded, "复制失败：剪贴板不可用");
         }
     }
 
@@ -1142,7 +1143,7 @@ public sealed class MainWindow : Window
         {
             _ui.Notifications.Show(
                 UiNotificationLevel.Warning,
-                "UI-2001",
+                LogEvents.UiInteractionDegraded,
                 "快捷键冲突：" + string.Join("；", conflicts.Select(item => $"{item.Gesture} → {string.Join('/', item.Commands)}")));
         }
     }

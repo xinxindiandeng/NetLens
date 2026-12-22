@@ -7,6 +7,7 @@ using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 using NetLens.Modules.Filtering;
 using NetLens.Modules.Storage;
+using NetLens.Services.Filtering;
 using NetLens.Services.Search;
 using Xunit;
 
@@ -145,7 +146,7 @@ public sealed class SearchTests : IDisposable
     }
 
     private static SearchTrafficUseCase CreateUseCase(TestHost host, ISearchIndex index) =>
-        new(new SearchService(host.Store, host.Pipeline, index), host.Runner, host.Filters);
+        new(new FilterSearchService(host.Store, host.Pipeline, index), host.Runner);
 
     private async Task<long> ImportSampleHarAsync(TestHost host)
     {

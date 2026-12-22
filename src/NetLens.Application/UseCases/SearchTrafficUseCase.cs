@@ -7,7 +7,6 @@ using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 using NetLens.Services.Filtering;
-using NetLens.Services.Search;
 
 /// <summary>搜索命令（会话内包级搜索；可附带显示过滤器预过滤与「下一条」起点）。</summary>
 public sealed record SearchTrafficCommand(
@@ -26,18 +25,16 @@ public sealed record SearchTrafficCommand(
 /// <summary>用例：会话内搜索（子串/整词/正则/十六进制/字段精确），返回命中列表与是否截断。</summary>
 public sealed class SearchTrafficUseCase
 {
-    private readonly SearchService _search;
+    private readonly FilterSearchService _search;
     private readonly UseCaseRunner _runner;
-    private readonly DisplayFilterService _filters;
 
-    /// <summary>构造搜索用例。</summary>
-    public SearchTrafficUseCase(SearchService search, UseCaseRunner runner, DisplayFilterService? filters = null)
+    /// <summary>构造搜索用例（经 <see cref="FilterSearchService"/> 统一编译过滤器与执行搜索）。</summary>
+    public SearchTrafficUseCase(FilterSearchService search, UseCaseRunner runner)
     {
         ArgumentNullException.ThrowIfNull(search);
         ArgumentNullException.ThrowIfNull(runner);
         _search = search;
         _runner = runner;
-        _filters = filters ?? new DisplayFilterService();
     }
 
     /// <summary>执行搜索；输入非法/过滤器错误返回 Validation 失败，不抛异常。</summary>
@@ -65,7 +62,7 @@ public sealed class SearchTrafficUseCase
         ICompiledFilter? preFilter = null;
         if (!string.IsNullOrWhiteSpace(command.Filter))
         {
-            var compiled = _filters.Compile(command.Filter);
+            var compiled = _search.Compile(command.Filter);
             if (!compiled.IsSuccess)
             {
                 return Result<SearchResultDto>.Failure(compiled.Error!);

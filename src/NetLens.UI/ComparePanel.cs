@@ -160,7 +160,7 @@ internal sealed class ComparePanel
 
     private void Compare()
     {
-        _last = PacketDiff.Compare(_left.Text, _right.Text);
+        _last = PacketCompareService.Compare(_left.Text, _right.Text);
         RenderOutput();
     }
 

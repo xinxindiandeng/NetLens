@@ -14,16 +14,16 @@ public sealed class QueryPacketsUseCase
 {
     private readonly TrafficQueryService _query;
     private readonly UseCaseRunner _runner;
-    private readonly DisplayFilterService _filters;
+    private readonly FilterSearchService _filters;
 
-    /// <summary>构造包查询用例。</summary>
-    public QueryPacketsUseCase(TrafficQueryService query, UseCaseRunner runner, DisplayFilterService? filters = null)
+    /// <summary>构造包查询用例（显示过滤器经 <see cref="FilterSearchService"/> 编译）。</summary>
+    public QueryPacketsUseCase(TrafficQueryService query, UseCaseRunner runner, FilterSearchService? filters = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(runner);
         _query = query;
         _runner = runner;
-        _filters = filters ?? new DisplayFilterService();
+        _filters = filters ?? new FilterSearchService();
     }
 
     /// <summary>执行分页查询（不带过滤器）。</summary>

@@ -3,6 +3,7 @@ namespace NetLens.UI;
 using System.Collections.ObjectModel;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
+using NetLens.UI.Services;
 
 /// <summary>
 /// 解码器视图模型（UI 规范 §26.4.12）：内置可逆编解码器清单 → 选中 → 输入 → 解码 / 编码 → 输出。
@@ -10,21 +11,18 @@ using NetLens.Application.UseCases;
 /// </summary>
 public sealed class DecoderViewModel : ObservableObject
 {
-    private readonly ListDecodersUseCase _listDecoders;
-    private readonly RunDecoderUseCase _runDecoder;
+    private readonly DecoderCatalogService _catalog;
 
     private DecoderDto? _selectedDecoder;
     private string _input = string.Empty;
     private string _output = "选择左侧解码器，输入内容后点击「解码 >>」或「<< 编码」。";
     private string _statusText = "解码器就绪";
 
-    /// <summary>构造解码器视图模型。</summary>
-    public DecoderViewModel(ListDecodersUseCase listDecoders, RunDecoderUseCase runDecoder)
+    /// <summary>构造解码器视图模型（清单与测试台执行经 <see cref="DecoderCatalogService"/> 界面服务）。</summary>
+    public DecoderViewModel(DecoderCatalogService catalog)
     {
-        ArgumentNullException.ThrowIfNull(listDecoders);
-        ArgumentNullException.ThrowIfNull(runDecoder);
-        _listDecoders = listDecoders;
-        _runDecoder = runDecoder;
+        ArgumentNullException.ThrowIfNull(catalog);
+        _catalog = catalog;
     }
 
     /// <summary>内置解码器清单。</summary>
@@ -112,7 +110,7 @@ public sealed class DecoderViewModel : ObservableObject
 
         try
         {
-            var result = await _runDecoder.ExecuteAsync(decoder.Id, Input, encode, ct).ConfigureAwait(true);
+            var result = await _catalog.RunAsync(decoder.Id, Input, encode, ct).ConfigureAwait(true);
             if (!result.IsSuccess || result.Value is null)
             {
                 StatusText = $"失败：{result.Error?.Message ?? "未知错误"}";
@@ -146,7 +144,7 @@ public sealed class DecoderViewModel : ObservableObject
     {
         try
         {
-            var result = await _listDecoders.ExecuteAsync(ct).ConfigureAwait(true);
+            var result = await _catalog.ListAsync(ct).ConfigureAwait(true);
             if (!result.IsSuccess || result.Value is null)
             {
                 StatusText = $"失败：加载解码器清单：{result.Error?.Message ?? "未知错误"}";

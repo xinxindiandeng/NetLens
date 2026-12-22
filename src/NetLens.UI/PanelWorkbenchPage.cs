@@ -39,6 +39,7 @@ internal sealed class PanelWorkbenchPage
     private readonly MainWindow _host;
     private readonly UiServices _ui;
     private readonly PanelWorkbenchViewModel _vm;
+    private readonly TrafficStatsService _stats = new();
     private readonly StackPanel _navStack = new() { Spacing = 1 };
     private readonly Dictionary<string, (Border Row, Border Indicator, TextBlock Label)> _navRows = [];
     private readonly Grid _contentHost = new();
@@ -1046,7 +1047,7 @@ internal sealed class PanelWorkbenchPage
         var packets = useLibrary
             ? (IEnumerable<PacketRowDto>)_shell.Library.PacketRows
             : _shell.Capture.Packets;
-        var summary = TrafficStatsSummary.Compute(packets);
+        var summary = _stats.Record(packets);
         var sourceLabel = useLibrary ? "会话库" : "实时抓包";
 
         var head = Ui.HStack(6);

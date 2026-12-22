@@ -10,6 +10,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using NetLens.Kernel.Errors;
 using NetLens.Kernel.Primitives;
 using NetLens.Kernel.Workspaces;
 
@@ -527,7 +528,7 @@ internal sealed class UiErrorPresenter(INotificationService notifications) : IUi
     public void PresentFatal(Exception exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
-        notifications.Show(UiNotificationLevel.Error, "UI-3001", $"未处理异常：{exception.Message}");
+        notifications.Show(UiNotificationLevel.Error, LogEvents.UiUnhandledException, $"未处理异常：{exception.Message}");
     }
 }
 

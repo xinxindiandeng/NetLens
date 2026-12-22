@@ -7,6 +7,7 @@ using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
+using NetLens.UI.Services;
 
 /// <summary>
 /// 主窗口视图模型（MVP 闭环，ADR-0001）：会话列表 → 导入 HAR/pcap → 包列表（可过滤）→ 协议树详情 → 搜索 → 导出。
@@ -26,6 +27,7 @@ public sealed class MainViewModel : ObservableObject
     private readonly GetPacketHexUseCase _packetHex;
     private readonly ManagePacketNotesUseCase? _notes;
     private readonly IAppEventBus? _events;
+    private readonly PacketPresentationService _presentation;
 
     private string _importPath = string.Empty;
     private string _searchText = string.Empty;
@@ -48,7 +50,8 @@ public sealed class MainViewModel : ObservableObject
         ExportSessionUseCase export,
         GetPacketHexUseCase packetHex,
         ManagePacketNotesUseCase? notes = null,
-        IAppEventBus? events = null)
+        IAppEventBus? events = null,
+        PacketPresentationService? presentation = null)
     {
         ArgumentNullException.ThrowIfNull(listSessions);
         ArgumentNullException.ThrowIfNull(import);
@@ -66,6 +69,7 @@ public sealed class MainViewModel : ObservableObject
         _packetHex = packetHex;
         _notes = notes;
         _events = events;
+        _presentation = presentation ?? new PacketPresentationService();
 
         // §24.2（11）：备注在别处增删时增量刷新（三个页面各有一个详情坞，只有可见的那个会重读）
         _events?.Subscribe<NoteChanged>((change, _) =>
@@ -330,7 +334,7 @@ public sealed class MainViewModel : ObservableObject
             }
 
             CurrentPacketId = packetId;
-            DetailText = PacketTextFormatter.FormatDetail(result.Value);
+            DetailText = _presentation.FormatDetail(result.Value);
             StatusText = $"包 #{result.Value.Sequence}：{result.Value.TopProtocol}/{result.Value.AppProtocol}，{result.Value.CapturedLength} 字节";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

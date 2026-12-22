@@ -332,7 +332,7 @@ internal sealed class LogPanel
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            _ui.Notifications.Show(UiNotificationLevel.Warning, "UI-2001", $"导出日志失败：{ex.Message}");
+            _ui.Notifications.Show(UiNotificationLevel.Warning, LogEvents.UiInteractionDegraded, $"导出日志失败：{ex.Message}");
         }
     }
 

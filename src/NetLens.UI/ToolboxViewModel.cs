@@ -3,12 +3,12 @@ namespace NetLens.UI;
 using System.Collections.ObjectModel;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
+using NetLens.UI.Services;
 
 /// <summary>协议工具箱视图模型（TUL-1001）：工具清单 → 输入 → 执行 → 输出，可按包 ID 带入原始字节。</summary>
 public sealed class ToolboxViewModel : ObservableObject
 {
-    private readonly ListProtocolToolsUseCase _listTools;
-    private readonly RunProtocolToolUseCase _run;
+    private readonly ToolboxService _toolbox;
     private readonly GetPacketHexUseCase _packetHex;
 
     private ProtocolToolDto? _selectedTool;
@@ -16,14 +16,12 @@ public sealed class ToolboxViewModel : ObservableObject
     private string _output = "选择左侧工具，输入内容后点击「执行」。";
     private string _statusText = "工具箱就绪";
 
-    /// <summary>构造工具箱视图模型。</summary>
-    public ToolboxViewModel(ListProtocolToolsUseCase listTools, RunProtocolToolUseCase run, GetPacketHexUseCase packetHex)
+    /// <summary>构造工具箱视图模型（目录与执行经 <see cref="ToolboxService"/> 界面服务）。</summary>
+    public ToolboxViewModel(ToolboxService toolbox, GetPacketHexUseCase packetHex)
     {
-        ArgumentNullException.ThrowIfNull(listTools);
-        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(toolbox);
         ArgumentNullException.ThrowIfNull(packetHex);
-        _listTools = listTools;
-        _run = run;
+        _toolbox = toolbox;
         _packetHex = packetHex;
         RunCommand = new AsyncCommand(() => RunAsync(), () => CanRun);
     }
@@ -95,7 +93,7 @@ public sealed class ToolboxViewModel : ObservableObject
 
         try
         {
-            var result = await _listTools.ExecuteAsync(ct).ConfigureAwait(true);
+            var result = await _toolbox.ListAsync(ct).ConfigureAwait(true);
             if (!result.IsSuccess || result.Value is null)
             {
                 StatusText = $"失败：加载工具清单：{result.Error?.Message ?? "未知错误"}";
@@ -133,7 +131,7 @@ public sealed class ToolboxViewModel : ObservableObject
 
         try
         {
-            var result = await _run.ExecuteAsync(tool.Id, Input, ct).ConfigureAwait(true);
+            var result = await _toolbox.RunAsync(tool.Id, Input, ct).ConfigureAwait(true);
             if (!result.IsSuccess || result.Value is null)
             {
                 StatusText = $"失败：{result.Error?.Message ?? "未知错误"}";

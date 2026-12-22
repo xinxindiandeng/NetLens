@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using NetLens.Application.Dto;
+using NetLens.Kernel.Errors;
 using NetLens.UI.Services;
 
 /// <summary>
@@ -228,7 +229,7 @@ internal sealed class ConfigPage
 
         if (target.Visible && panels.Count(item => item.Region == target.Region && item.Visible) <= 1)
         {
-            _ui.Notifications.Show(UiNotificationLevel.Warning, "UI-2001", $"「{target.Region}」至少保留一个面板");
+            _ui.Notifications.Show(UiNotificationLevel.Warning, LogEvents.UiInteractionDegraded, $"「{target.Region}」至少保留一个面板");
             return;
         }
 

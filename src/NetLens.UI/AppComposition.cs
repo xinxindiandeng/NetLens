@@ -18,10 +18,10 @@ using NetLens.Modules.TShark;
 using NetLens.Services.Applications;
 using NetLens.Services.Capture;
 using NetLens.Services.Classification;
+using NetLens.Services.Exporting;
 using NetLens.Services.Filtering;
 using NetLens.Services.Follow;
 using NetLens.Services.Query;
-using NetLens.Services.Search;
 using NetLens.Services.Session;
 using NetLens.UI.Services;
 
@@ -155,13 +155,13 @@ public static class AppComposition
             ctx.Get<IClock>(),
             ctx.Get<TrafficQueryService>()));
         registry.AddSingleton<PacketInspectionService>(ctx => new PacketInspectionService(ctx.Get<ISessionStore>(), ctx.Get<DissectorPipeline>()));
-        registry.AddSingleton<DisplayFilterService>(_ => new DisplayFilterService());
-        registry.AddSingleton<SearchService>(ctx => new SearchService(
+        registry.AddSingleton<FilterSearchService>(ctx => new FilterSearchService(
             ctx.Get<ISessionStore>(),
             ctx.Get<DissectorPipeline>(),
             ctx.Get<ISearchIndex>(),
             ctx.Get<ILogSink>(),
             ctx.Get<IClock>()));
+        registry.AddSingleton<ExportService>(ctx => new ExportService(ctx.Get<SessionService>(), ctx.Get<IClock>()));
         registry.AddSingleton<FollowStreamService>(ctx => new FollowStreamService(ctx.Get<ISessionStore>(), ctx.Get<DissectorPipeline>()));
         registry.AddSingleton<ClassificationPipeline>(ctx => new ClassificationPipeline(
             ClassificationModule.CreateDefaultClassifiers(),
@@ -169,7 +169,7 @@ public static class AppComposition
             new ClassificationCache()));
         registry.AddSingleton<ColorRuleEngine>(ctx =>
         {
-            var filters = ctx.Get<DisplayFilterService>();
+            var filters = ctx.Get<FilterSearchService>();
             return new ColorRuleEngine(DefaultColorRules.Create(), expression =>
             {
                 var compiled = filters.Compile(expression);
@@ -190,10 +190,10 @@ public static class AppComposition
         registry.AddSingleton<UseCaseRunner>(ctx => new UseCaseRunner(ctx.Get<ILogSink>(), ctx.Get<IClock>()));
         registry.AddSingleton<ListSessionsUseCase>(ctx => new ListSessionsUseCase(ctx.Get<SessionService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ImportCaptureFileUseCase>(ctx => new ImportCaptureFileUseCase(ctx.Get<SessionService>(), ctx.Get<UseCaseRunner>()));
-        registry.AddSingleton<QueryPacketsUseCase>(ctx => new QueryPacketsUseCase(ctx.Get<TrafficQueryService>(), ctx.Get<UseCaseRunner>(), ctx.Get<DisplayFilterService>()));
+        registry.AddSingleton<QueryPacketsUseCase>(ctx => new QueryPacketsUseCase(ctx.Get<TrafficQueryService>(), ctx.Get<UseCaseRunner>(), ctx.Get<FilterSearchService>()));
         registry.AddSingleton<GetPacketDetailUseCase>(ctx => new GetPacketDetailUseCase(ctx.Get<PacketInspectionService>(), ctx.Get<UseCaseRunner>(), ctx.Get<ClassificationService>()));
-        registry.AddSingleton<SearchTrafficUseCase>(ctx => new SearchTrafficUseCase(ctx.Get<SearchService>(), ctx.Get<UseCaseRunner>(), ctx.Get<DisplayFilterService>()));
-        registry.AddSingleton<ExportSessionUseCase>(ctx => new ExportSessionUseCase(ctx.Get<SessionService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<SearchTrafficUseCase>(ctx => new SearchTrafficUseCase(ctx.Get<FilterSearchService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ExportSessionUseCase>(ctx => new ExportSessionUseCase(ctx.Get<ExportService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListFlowsUseCase>(ctx => new ListFlowsUseCase(ctx.Get<FollowStreamService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<FollowFlowUseCase>(ctx => new FollowFlowUseCase(ctx.Get<FollowStreamService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListNetworkInterfacesUseCase>(ctx => new ListNetworkInterfacesUseCase(ctx.Get<NetworkInterfaceService>(), ctx.Get<UseCaseRunner>()));
@@ -219,6 +219,10 @@ public static class AppComposition
 
     private static void RegisterViewModels(ComponentRegistry registry)
     {
+        // UI 领域界面服务（UI 规范 §26.5）：工具箱/解码器/展示投影；统计与比对按页实例化（无状态或页内历史）
+        registry.AddSingleton<ToolboxService>(ctx => new ToolboxService(ctx.Get<ListProtocolToolsUseCase>(), ctx.Get<RunProtocolToolUseCase>()));
+        registry.AddSingleton<DecoderCatalogService>(ctx => new DecoderCatalogService(ctx.Get<ListDecodersUseCase>(), ctx.Get<RunDecoderUseCase>()));
+        registry.AddSingleton<PacketPresentationService>(_ => new PacketPresentationService());
         registry.AddSingleton<MainViewModel>(ctx => new MainViewModel(
             ctx.Get<ListSessionsUseCase>(),
             ctx.Get<ImportCaptureFileUseCase>(),
@@ -228,7 +232,8 @@ public static class AppComposition
             ctx.Get<ExportSessionUseCase>(),
             ctx.Get<GetPacketHexUseCase>(),
             ctx.Get<ManagePacketNotesUseCase>(),
-            ctx.Get<IAppEventBus>()));
+            ctx.Get<IAppEventBus>(),
+            ctx.Get<PacketPresentationService>()));
         registry.AddSingleton<CaptureViewModel>(ctx => new CaptureViewModel(
             ctx.Get<ListNetworkInterfacesUseCase>(),
             ctx.Get<ListRunningAppsUseCase>(),
@@ -238,10 +243,10 @@ public static class AppComposition
             ctx.Get<GetPacketDetailUseCase>(),
             ctx.Get<GetPacketHexUseCase>(),
             ctx.Get<ManagePacketNotesUseCase>(),
-            ctx.Get<IAppEventBus>()));
+            ctx.Get<IAppEventBus>(),
+            ctx.Get<PacketPresentationService>()));
         registry.AddSingleton<ToolboxViewModel>(ctx => new ToolboxViewModel(
-            ctx.Get<ListProtocolToolsUseCase>(),
-            ctx.Get<RunProtocolToolUseCase>(),
+            ctx.Get<ToolboxService>(),
             ctx.Get<GetPacketHexUseCase>()));
         registry.AddSingleton<FollowStreamViewModel>(ctx => new FollowStreamViewModel(
             ctx.Get<ListFlowsUseCase>(),
@@ -252,9 +257,7 @@ public static class AppComposition
             ctx.Get<RingBufferLogSink>(),
             ctx.Get<ILogSink>(),
             ctx.Get<IClock>()));
-        registry.AddSingleton<DecoderViewModel>(ctx => new DecoderViewModel(
-            ctx.Get<ListDecodersUseCase>(),
-            ctx.Get<RunDecoderUseCase>()));
+        registry.AddSingleton<DecoderViewModel>(ctx => new DecoderViewModel(ctx.Get<DecoderCatalogService>()));
         registry.AddSingleton<ShellViewModel>(ctx => new ShellViewModel(
             ctx.Get<CaptureViewModel>(),
             ctx.Get<MainViewModel>(),

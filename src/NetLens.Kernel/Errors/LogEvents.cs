@@ -122,4 +122,25 @@ public static class LogEvents
 
     /// <summary>WKS-2002：面板不可用（模块未安装 / 能力不可用 / 无选中）。</summary>
     public const string WorkspacePanelUnavailable = "WKS-2002";
+
+    /// <summary>LIB-1001：资料库长任务（导入/导出/读取）完成。</summary>
+    public const string LibraryTaskCompleted = "LIB-1001";
+
+    /// <summary>LIB-2001：资料库长任务失败。</summary>
+    public const string LibraryTaskFailed = "LIB-2001";
+
+    /// <summary>UI-1001：外观 / 本地化应用采样（Debug，默认采样）。</summary>
+    public const string UiAppearanceApplied = "UI-1001";
+
+    /// <summary>UI-1002：ViewModel 与界面服务解析采样（Debug，默认采样）。</summary>
+    public const string UiServiceResolved = "UI-1002";
+
+    /// <summary>UI-2001：导航 / 弹窗 / 快捷键冲突 / 图标缺失等界面交互降级。</summary>
+    public const string UiInteractionDegraded = "UI-2001";
+
+    /// <summary>UI-3001：未处理异常（Error；先落盘再呈现）。</summary>
+    public const string UiUnhandledException = "UI-3001";
+
+    /// <summary>UI-3002：剪贴板 / 文件选择失败。</summary>
+    public const string UiClipboardOrPickerFailed = "UI-3002";
 }

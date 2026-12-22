@@ -18,10 +18,10 @@ using NetLens.Modules.TShark;
 using NetLens.Services.Applications;
 using NetLens.Services.Capture;
 using NetLens.Services.Classification;
+using NetLens.Services.Exporting;
 using NetLens.Services.Filtering;
 using NetLens.Services.Follow;
 using NetLens.Services.Query;
-using NetLens.Services.Search;
 using NetLens.Services.Session;
 
 /// <summary>CLI 组合根：显式工厂装配全部单例（无反射），并声明宿主形态。</summary>
@@ -143,13 +143,13 @@ public static class CliComposition
             ctx.Get<TrafficQueryService>()));
         registry.AddSingleton<TrafficQueryService>(ctx => new TrafficQueryService(ctx.Get<ISessionStore>(), ctx.Get<DissectorPipeline>()));
         registry.AddSingleton<PacketInspectionService>(ctx => new PacketInspectionService(ctx.Get<ISessionStore>(), ctx.Get<DissectorPipeline>()));
-        registry.AddSingleton<DisplayFilterService>(_ => new DisplayFilterService());
-        registry.AddSingleton<SearchService>(ctx => new SearchService(
+        registry.AddSingleton<FilterSearchService>(ctx => new FilterSearchService(
             ctx.Get<ISessionStore>(),
             ctx.Get<DissectorPipeline>(),
             ctx.Get<ISearchIndex>(),
             ctx.Get<ILogSink>(),
             ctx.Get<IClock>()));
+        registry.AddSingleton<ExportService>(ctx => new ExportService(ctx.Get<SessionService>(), ctx.Get<IClock>()));
         registry.AddSingleton<FollowStreamService>(ctx => new FollowStreamService(ctx.Get<ISessionStore>(), ctx.Get<DissectorPipeline>()));
         registry.AddSingleton<ClassificationPipeline>(ctx => new ClassificationPipeline(
             ClassificationModule.CreateDefaultClassifiers(),
@@ -157,7 +157,7 @@ public static class CliComposition
             new ClassificationCache()));
         registry.AddSingleton<ColorRuleEngine>(ctx =>
         {
-            var filters = ctx.Get<DisplayFilterService>();
+            var filters = ctx.Get<FilterSearchService>();
             return new ColorRuleEngine(DefaultColorRules.Create(), expression =>
             {
                 var compiled = filters.Compile(expression);
@@ -178,10 +178,10 @@ public static class CliComposition
         registry.AddSingleton<UseCaseRunner>(ctx => new UseCaseRunner(ctx.Get<ILogSink>(), ctx.Get<IClock>()));
         registry.AddSingleton<ImportCaptureFileUseCase>(ctx => new ImportCaptureFileUseCase(ctx.Get<SessionService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListSessionsUseCase>(ctx => new ListSessionsUseCase(ctx.Get<SessionService>(), ctx.Get<UseCaseRunner>()));
-        registry.AddSingleton<QueryPacketsUseCase>(ctx => new QueryPacketsUseCase(ctx.Get<TrafficQueryService>(), ctx.Get<UseCaseRunner>(), ctx.Get<DisplayFilterService>()));
-        registry.AddSingleton<SearchTrafficUseCase>(ctx => new SearchTrafficUseCase(ctx.Get<SearchService>(), ctx.Get<UseCaseRunner>(), ctx.Get<DisplayFilterService>()));
+        registry.AddSingleton<QueryPacketsUseCase>(ctx => new QueryPacketsUseCase(ctx.Get<TrafficQueryService>(), ctx.Get<UseCaseRunner>(), ctx.Get<FilterSearchService>()));
+        registry.AddSingleton<SearchTrafficUseCase>(ctx => new SearchTrafficUseCase(ctx.Get<FilterSearchService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<GetPacketDetailUseCase>(ctx => new GetPacketDetailUseCase(ctx.Get<PacketInspectionService>(), ctx.Get<UseCaseRunner>(), ctx.Get<ClassificationService>()));
-        registry.AddSingleton<ExportSessionUseCase>(ctx => new ExportSessionUseCase(ctx.Get<SessionService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ExportSessionUseCase>(ctx => new ExportSessionUseCase(ctx.Get<ExportService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListFlowsUseCase>(ctx => new ListFlowsUseCase(ctx.Get<FollowStreamService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<FollowFlowUseCase>(ctx => new FollowFlowUseCase(ctx.Get<FollowStreamService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListExchangesUseCase>(ctx => new ListExchangesUseCase(ctx.Get<TrafficQueryService>(), ctx.Get<UseCaseRunner>()));

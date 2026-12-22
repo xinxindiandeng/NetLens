@@ -7,6 +7,7 @@ using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
+using NetLens.UI.Services;
 
 /// <summary>
 /// 实时抓包视图模型：网卡/应用两种来源 → 开始/停止 → 增量拉取包表 → 选中包看协议树。
@@ -25,6 +26,7 @@ public sealed class CaptureViewModel : ObservableObject
     private readonly GetPacketHexUseCase _packetHex;
     private readonly ManagePacketNotesUseCase? _notes;
     private readonly IAppEventBus? _events;
+    private readonly PacketPresentationService _presentation;
 
     private Action? _cancel;
     private NetworkInterfaceDto? _selectedInterface;
@@ -53,7 +55,8 @@ public sealed class CaptureViewModel : ObservableObject
         GetPacketDetailUseCase detail,
         GetPacketHexUseCase packetHex,
         ManagePacketNotesUseCase? notes = null,
-        IAppEventBus? events = null)
+        IAppEventBus? events = null,
+        PacketPresentationService? presentation = null)
     {
         ArgumentNullException.ThrowIfNull(interfaces);
         ArgumentNullException.ThrowIfNull(apps);
@@ -71,6 +74,7 @@ public sealed class CaptureViewModel : ObservableObject
         _packetHex = packetHex;
         _notes = notes;
         _events = events;
+        _presentation = presentation ?? new PacketPresentationService();
 
         // §24.2（11）：备注在别处增删（含另一个页面的字节视图）时增量刷新，不重载整页
         _events?.Subscribe<NoteChanged>((change, _) =>
@@ -485,7 +489,7 @@ public sealed class CaptureViewModel : ObservableObject
                 return;
             }
 
-            DetailText = PacketTextFormatter.FormatDetail(result.Value);
+            DetailText = _presentation.FormatDetail(result.Value);
             StatusText = $"包 #{result.Value.Sequence}：{result.Value.TopProtocol}/{result.Value.AppProtocol}，{result.Value.CapturedLength} 字节";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
