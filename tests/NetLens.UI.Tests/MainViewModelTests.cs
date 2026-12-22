@@ -201,7 +201,7 @@ public sealed class MainViewModelTests
             await vm.ImportAsync(ct);
 
             var packetId = vm.Packets[0].Id;
-            var hex = await vm.LoadPacketHexAsync(packetId, 4096, ct);
+            var hex = await vm.LoadPacketHexAsync(packetId, 4096, ct: ct);
             Assert.NotNull(hex);
             Assert.Equal(packetId, hex!.PacketId);
             Assert.Equal(1, hex.Sequence);
@@ -209,11 +209,11 @@ public sealed class MainViewModelTests
             Assert.False(hex.Truncated);
             Assert.Contains("45 00", hex.Hex, StringComparison.Ordinal);
 
-            var small = await vm.LoadPacketHexAsync(packetId, 4, ct);
+            var small = await vm.LoadPacketHexAsync(packetId, 4, ct: ct);
             Assert.NotNull(small);
             Assert.True(small!.Truncated);
 
-            var missing = await vm.LoadPacketHexAsync(999_999, 4096, ct);
+            var missing = await vm.LoadPacketHexAsync(999_999, 4096, ct: ct);
             Assert.Null(missing);
             Assert.Contains("失败：读取包字节", vm.StatusText, StringComparison.Ordinal);
         }

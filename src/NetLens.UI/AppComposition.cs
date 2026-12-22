@@ -22,6 +22,7 @@ using NetLens.Services.Follow;
 using NetLens.Services.Query;
 using NetLens.Services.Search;
 using NetLens.Services.Session;
+using NetLens.UI.Services;
 
 /// <summary>
 /// 桌面宿主显式组合根（无反射；ADR-0001）：装配 SQLite 会话库、解析/存储/流模块服务与全部用例；
@@ -89,6 +90,7 @@ public static class AppComposition
         RegisterServices(registry);
         RegisterUseCases(registry);
         RegisterViewModels(registry);
+        RegisterUiServices(registry);
         return registry.Build();
     }
 
@@ -99,6 +101,7 @@ public static class AppComposition
         registry.AddSingleton<IEventBus>(ctx => new TypedEventBus(log: ctx.Get<ILogSink>()));
         registry.AddSingleton<PacketBufferPool>(_ => new PacketBufferPool());
         registry.AddSingleton<ISessionStore>(ctx => new SqliteSessionStore(databasePath, ctx.Get<PacketBufferPool>(), ctx.Get<IClock>()));
+        registry.AddSingleton<INoteStore>(ctx => new SqlitePacketNoteStore(databasePath, ctx.Get<IClock>()));
         registry.AddSingleton<IExporter>(ctx => new PcapngWriter(ctx.Get<ISessionStore>()));
         registry.AddSingleton<ISearchIndex>(_ => new Fts5SearchIndex(databasePath));
     }
@@ -197,6 +200,12 @@ public static class AppComposition
         registry.AddSingleton<ListProtocolToolsUseCase>(ctx => new ListProtocolToolsUseCase(ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<RunProtocolToolUseCase>(ctx => new RunProtocolToolUseCase(ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<GetPacketHexUseCase>(ctx => new GetPacketHexUseCase(ctx.Get<PacketInspectionService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ManagePacketNotesUseCase>(ctx => new ManagePacketNotesUseCase(
+            ctx.Get<INoteStore>(),
+            ctx.Get<UseCaseRunner>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>(),
+            ctx.Get<IEventBus>()));
     }
 
     private static void RegisterViewModels(ComponentRegistry registry)
@@ -208,7 +217,9 @@ public static class AppComposition
             ctx.Get<GetPacketDetailUseCase>(),
             ctx.Get<SearchTrafficUseCase>(),
             ctx.Get<ExportSessionUseCase>(),
-            ctx.Get<GetPacketHexUseCase>()));
+            ctx.Get<GetPacketHexUseCase>(),
+            ctx.Get<ManagePacketNotesUseCase>(),
+            ctx.Get<IEventBus>()));
         registry.AddSingleton<CaptureViewModel>(ctx => new CaptureViewModel(
             ctx.Get<ListNetworkInterfacesUseCase>(),
             ctx.Get<ListRunningAppsUseCase>(),
@@ -216,7 +227,9 @@ public static class AppComposition
             ctx.Get<StartCaptureUseCase>(),
             ctx.Get<QueryPacketsUseCase>(),
             ctx.Get<GetPacketDetailUseCase>(),
-            ctx.Get<GetPacketHexUseCase>()));
+            ctx.Get<GetPacketHexUseCase>(),
+            ctx.Get<ManagePacketNotesUseCase>(),
+            ctx.Get<IEventBus>()));
         registry.AddSingleton<ToolboxViewModel>(ctx => new ToolboxViewModel(
             ctx.Get<ListProtocolToolsUseCase>(),
             ctx.Get<RunProtocolToolUseCase>(),
@@ -229,5 +242,37 @@ public static class AppComposition
             ctx.Get<MainViewModel>(),
             ctx.Get<ToolboxViewModel>(),
             ctx.Get<FollowStreamViewModel>()));
+    }
+
+    /// <summary>13 个界面服务与聚合快照（UI 规范 §30.3/§30.4）：显式装配，无反射与容器定位。</summary>
+    private static void RegisterUiServices(ComponentRegistry registry)
+    {
+        registry.AddSingleton<IUiDispatcher>(_ => new AvaloniaUiDispatcher());
+        registry.AddSingleton<INavigationService>(ctx => new ShellNavigationService(ctx.Get<ShellViewModel>()));
+        registry.AddSingleton<IDialogService>(ctx => new DialogService(ctx.Get<IUiDispatcher>()));
+        registry.AddSingleton<INotificationService>(ctx => new NotificationService(ctx.Get<IUiDispatcher>()));
+        registry.AddSingleton<IShellBusyService>(_ => new ShellBusyService());
+        registry.AddSingleton<IThemeService>(_ => new ThemeService());
+        registry.AddSingleton<IPanelService>(_ => new PanelService(UiLayout.IsPanelVisible, UiLayout.SetPanelVisible));
+        registry.AddSingleton<IClipboardService>(_ => new ClipboardService());
+        registry.AddSingleton<IFilePickerService>(_ => new FilePickerService());
+        registry.AddSingleton<IShortcutService>(_ => new ShortcutService());
+        registry.AddSingleton<ILocalizationService>(_ => new LocalizationService());
+        registry.AddSingleton<IOverlayService>(_ => new OverlayService());
+        registry.AddSingleton<IUiErrorPresenter>(ctx => new UiErrorPresenter(ctx.Get<INotificationService>()));
+        registry.AddSingleton<UiServices>(ctx => new UiServices(
+            ctx.Get<IUiDispatcher>(),
+            ctx.Get<INavigationService>(),
+            ctx.Get<IDialogService>(),
+            ctx.Get<INotificationService>(),
+            ctx.Get<IShellBusyService>(),
+            ctx.Get<IThemeService>(),
+            ctx.Get<IPanelService>(),
+            ctx.Get<IClipboardService>(),
+            ctx.Get<IFilePickerService>(),
+            ctx.Get<IShortcutService>(),
+            ctx.Get<ILocalizationService>(),
+            ctx.Get<IOverlayService>(),
+            ctx.Get<IUiErrorPresenter>()));
     }
 }

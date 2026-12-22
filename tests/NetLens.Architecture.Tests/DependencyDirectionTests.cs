@@ -111,6 +111,112 @@ public sealed class DependencyDirectionTests
         Assert.DoesNotContain(refs, name => name.Contains("SharpPcap", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public void UiViewModels_ExposeNoAvaloniaOrArcTypes()
+    {
+        // UI 规范 §30.6：视图模型只出现 DTO/值类型与 UI 服务契约，保住 headless 可测性。
+        var violations = Ui
+            .GetTypes()
+            .Where(type => !type.IsNested && type.Name.EndsWith("ViewModel", StringComparison.Ordinal))
+            .SelectMany(type => ExposedTypes(type).Select(member => (ViewModel: type.Name, Member: member)))
+            .Where(item => IsUiFrameworkType(item.Member))
+            .Select(item => $"{item.ViewModel}: {item.Member.FullName}")
+            .ToArray();
+        Assert.Empty(violations);
+    }
+
+    [Fact]
+    public void UiServiceContracts_ExposeNoUiFrameworkTypes()
+    {
+        // UI 规范 §30.6：契约与聚合快照只出现接口 / DTO，实现类才允许用 Avalonia（UiServices.cs）。
+        var violations = Ui
+            .GetTypes()
+            .Where(type => type.IsPublic && type.Namespace == "NetLens.UI.Services")
+            .SelectMany(type => ExposedTypes(type).Select(member => (Contract: type.Name, Member: member)))
+            .Where(item => IsUiFrameworkType(item.Member))
+            .Select(item => $"{item.Contract}: {item.Member.FullName}")
+            .ToArray();
+        Assert.Empty(violations);
+    }
+
+    [Fact]
+    public void UiServiceImplementations_DoNotReferenceModules()
+    {
+        // 界面层只能经 Application 用例访问业务：服务实现里出现模块名即越过依赖方向。
+        var directory = Path.GetDirectoryName(SourceFile("src", "NetLens.UI", "Services", "UiServices.cs"))!;
+        var offenders = Directory
+            .GetFiles(directory, "*.cs")
+            .Where(file => File.ReadAllText(file).Contains("NetLens.Modules", StringComparison.Ordinal))
+            .Select(Path.GetFileName)
+            .ToArray();
+        Assert.Empty(offenders);
+    }
+
+    [Fact]
+    public void ShellPages_AllRoutedToPageRoots()
+    {
+        // UI 规范 §30.6：新增 <see cref="ShellPage"/> 成员必须同时登记页面根控件，否则导航后空白。
+        var source = File.ReadAllText(SourceFile("src", "NetLens.UI", "MainWindow.cs"));
+        var missing = Enum
+            .GetValues<ShellPage>()
+            .Where(page => !source.Contains($"_pageRoots[ShellPage.{page}]", StringComparison.Ordinal))
+            .Select(page => page.ToString())
+            .ToArray();
+        Assert.Empty(missing);
+    }
+
+    /// <summary>从测试输出目录向上找到仓库内源文件（源码扫描类断言用）。</summary>
+    private static string SourceFile(params string[] relative)
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        {
+            var candidate = Path.Combine([directory.FullName, .. relative]);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        throw new FileNotFoundException("找不到源文件：" + Path.Combine(relative));
+    }
+
+    private static IEnumerable<Type> ExposedTypes(Type type)
+    {
+        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static))
+        {
+            yield return property.PropertyType;
+        }
+
+        foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
+        {
+            yield return field.FieldType;
+        }
+
+        foreach (var constructor in type.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
+        {
+            foreach (var parameter in constructor.GetParameters())
+            {
+                yield return parameter.ParameterType;
+            }
+        }
+    }
+
+    private static bool IsUiFrameworkType(Type type)
+    {
+        if (type.Namespace is { } ns
+            && (ns.StartsWith("Avalonia", StringComparison.Ordinal) || ns.StartsWith("TKCode.Arc", StringComparison.Ordinal)))
+        {
+            return true;
+        }
+
+        if (type.IsArray)
+        {
+            return IsUiFrameworkType(type.GetElementType()!);
+        }
+
+        return type.IsGenericType && type.GetGenericArguments().Any(IsUiFrameworkType);
+    }
+
     private static string[] ReferencedNames(Assembly assembly) =>
         assembly.GetReferencedAssemblies().Select(name => name.Name ?? string.Empty).ToArray();
 }

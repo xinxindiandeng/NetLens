@@ -4,6 +4,8 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
+using NetLens.Kernel.Contracts;
+using NetLens.Kernel.Models;
 
 /// <summary>
 /// 实时抓包视图模型：网卡/应用两种来源 → 开始/停止 → 增量拉取包表 → 选中包看协议树。
@@ -20,6 +22,8 @@ public sealed class CaptureViewModel : ObservableObject
     private readonly QueryPacketsUseCase _query;
     private readonly GetPacketDetailUseCase _detail;
     private readonly GetPacketHexUseCase _packetHex;
+    private readonly ManagePacketNotesUseCase? _notes;
+    private readonly IEventBus? _events;
 
     private Action? _cancel;
     private NetworkInterfaceDto? _selectedInterface;
@@ -46,7 +50,9 @@ public sealed class CaptureViewModel : ObservableObject
         StartCaptureUseCase capture,
         QueryPacketsUseCase query,
         GetPacketDetailUseCase detail,
-        GetPacketHexUseCase packetHex)
+        GetPacketHexUseCase packetHex,
+        ManagePacketNotesUseCase? notes = null,
+        IEventBus? events = null)
     {
         ArgumentNullException.ThrowIfNull(interfaces);
         ArgumentNullException.ThrowIfNull(apps);
@@ -62,6 +68,15 @@ public sealed class CaptureViewModel : ObservableObject
         _query = query;
         _detail = detail;
         _packetHex = packetHex;
+        _notes = notes;
+        _events = events;
+
+        // §24.2（11）：备注在别处增删（含另一个页面的字节视图）时增量刷新，不重载整页
+        _events?.Subscribe<PacketNoteChanged>((change, _) =>
+        {
+            NotesChanged?.Invoke(this, change);
+            return ValueTask.CompletedTask;
+        });
         StartCommand = new AsyncCommand(() => StartAsync(), () => !IsCapturing && _interfacesAvailable);
         StopCommand = new AsyncCommand(() => StopAsync());
     }
@@ -478,15 +493,17 @@ public sealed class CaptureViewModel : ObservableObject
         }
     }
 
-    /// <summary>读取指定包的原始字节 Hex（详情坞字节查看器用）；失败时回写状态文本并返回 <c>null</c>。</summary>
+    /// <summary>读取指定包指定来源的字节 Hex（详情坞字节查看器用）；失败时回写状态文本并返回 <c>null</c>。</summary>
     /// <param name="packetId">包 ID。</param>
     /// <param name="maxBytes">最多返回的字节数（缺省 <see cref="HexDumpFormatter.MaxBytes"/>）。</param>
+    /// <param name="source">字节来源（缺省原始帧）。</param>
+    /// <param name="offset">窗口起点（字节，相对来源起点）。</param>
     /// <param name="ct">取消令牌。</param>
-    public async Task<PacketHexDto?> LoadPacketHexAsync(long packetId, int maxBytes = HexDumpFormatter.MaxBytes, CancellationToken ct = default)
+    public async Task<PacketHexDto?> LoadPacketHexAsync(long packetId, int maxBytes = HexDumpFormatter.MaxBytes, ByteViewSource source = ByteViewSource.RawFrame, int offset = 0, CancellationToken ct = default)
     {
         try
         {
-            var result = await _packetHex.ExecuteAsync(packetId, maxBytes, ct).ConfigureAwait(true);
+            var result = await _packetHex.ExecuteAsync(packetId, maxBytes, ct, source, offset).ConfigureAwait(true);
             if (!result.IsSuccess || result.Value is null)
             {
                 StatusText = $"失败：读取包字节：{result.Error?.Message ?? "未知错误"}";
@@ -503,6 +520,95 @@ public sealed class CaptureViewModel : ObservableObject
     }
 
     private void OnPacket(NetLens.Kernel.Models.PacketRecord record) => Interlocked.Increment(ref _seen);
+
+    /// <summary>读取「包 + 字节来源」的选区备注（失败返回空列表，不打断字节视图）。</summary>
+    /// <param name="packetId">包 ID。</param>
+    /// <param name="source">字节来源。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<IReadOnlyList<PacketNote>> LoadPacketNotesAsync(long packetId, ByteViewSource source, CancellationToken ct = default)
+    {
+        if (_notes is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            var result = await _notes.ListAsync(packetId, source, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = $"失败：读取备注：{result.Error?.Message ?? "未知错误"}";
+                return [];
+            }
+
+            return result.Value;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：读取备注异常：{ex.Message}";
+            return [];
+        }
+    }
+
+    /// <summary>添加选区备注；成功返回 <c>null</c>，失败返回原因（编辑条保留草稿）。</summary>
+    /// <param name="anchor">锚点（包 + 来源 + 字节区间）。</param>
+    /// <param name="text">备注文本。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<string?> AddPacketNoteAsync(NoteAnchor anchor, string text, CancellationToken ct = default)
+    {
+        if (_notes is null)
+        {
+            return "备注功能未接入。";
+        }
+
+        try
+        {
+            var result = await _notes.AddAsync(anchor, text, ct).ConfigureAwait(true);
+            if (!result.IsSuccess)
+            {
+                StatusText = $"失败：添加备注：{result.Error?.Message ?? "未知错误"}";
+                return result.Error?.Message ?? "备注保存失败。";
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：添加备注异常：{ex.Message}";
+            return ex.Message;
+        }
+    }
+
+    /// <summary>备注变更（添加 / 删除）：详情坞据此按「包 + 来源」增量刷新。</summary>
+    public event EventHandler<PacketNoteChanged>? NotesChanged;
+
+    /// <summary>删除选区备注；成功返回 <c>null</c>，失败返回原因（由用例给出）。</summary>
+    /// <param name="note">要删除的备注。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<string?> RemovePacketNoteAsync(PacketNote note, CancellationToken ct = default)
+    {
+        if (_notes is null)
+        {
+            return "备注功能未接入。";
+        }
+
+        try
+        {
+            var result = await _notes.RemoveAsync(note, ct).ConfigureAwait(true);
+            if (!result.IsSuccess)
+            {
+                StatusText = $"失败：删除备注：{result.Error?.Message ?? "未知错误"}";
+                return result.Error?.Message ?? "备注删除失败。";
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：删除备注异常：{ex.Message}";
+            return ex.Message;
+        }
+    }
 
     /// <summary>视图层捕获到未预期异常时回写状态栏（内部使用）。</summary>
     internal void ReportUnexpected(Exception ex) => StatusText = $"失败：未预期异常：{ex.Message}";

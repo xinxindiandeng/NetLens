@@ -1,4 +1,4 @@
-# NetLens UI 设计与交互规范 v3.15（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.42（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
@@ -19,6 +19,32 @@
 > - **v3.13**：**§32 原型同步补齐（关闭审计 E3）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.9，新增独立页面 `?page=wechat`（左侧「专项」导航 + 四页签 + 合规门控 / 环境条 / 解码侧栏 / 包列表与解包进度 / 源码树与清单风险 / 对比视图 / 存储面板 / 手动画像对话框 / 移动端只读子集），不是第四条抓包通道；新增 `css/wechat.css`、`js/data/wechat.js`、`js/pages/wechat.js` 与 `tests/wechat.check.js`（69 条断言）；§32.8 第 15 项改为已完成。
 > - **v3.14**：**§23.1 增补「移动端接入形态（A–E）」**（自归档旧方案迁入，与现行 M10 Tunnel / M11 DeviceBridge / `NetLens.WebConsole` 对齐）；文档地图版本对齐（主文档 v3.14、编程规范 v1.5、审计报告 v5.0、微信专项 v1.2）。无界面契约变更。
 > - **v3.15**：**版本对齐（无界面内容变更）**——文档地图同步主文档 v3.15、功能表 / 事件码表 v3.15、微信专项 v1.3、编程规范 v1.6、审计报告 v5.1；`doc-lint` 增跨文档重复章节号、服务 / 用例唯一性、事件码已用码数 3 项检查（审计 v5.1 §8）。
+> - **v3.16**：**§30 / §31 与代码对齐**：§30 改为手写 MVVM（`ObservableObject`/`AsyncCommand`，去掉 `CommunityToolkit.Mvvm`）、C# 控件树视图（去掉 `.axaml`/`UiKit`）、13 个服务契约按落地签名重写并补「已接线」验收、ArchTest 标为已实现 1 条 + 待补 4 条；§31 按 `TKCode.Arc` 1.1.0 单包重写（要求 Avalonia `≥12.1.5`，无 Dock/DataGrid/PropertyGrid/Ribbon/Markdown/QrCode、无 `Card`/`Toast`，`SegmentedItem` 为 internal），包清单 / 体积预算 / 控件映射 / 验收同步；§31.10 补界面服务落地行。
+> - **v3.17**：**界面服务接线补齐**（契约不变，只接已有功能）：`IFilePickerService`（会话管理「浏览」选择导入 / 导出路径）、`IShortcutService`（`Ctrl+O` 会话管理 / `Ctrl+E` 导出 / `F5` 当前页刷新 / `Ctrl+Shift+F` 追踪流；启动时冲突告警 `UI-2001`）、`IDialogService`（仅在抓包进行中清空包表时确认——此时表格行不可恢复）、`INotificationService` + `IUiErrorPresenter`（状态栏右侧通知位 6 秒回落，未处理异常带 `UI-3001`）、`IShellBusyService`（导入 / 导出进忙碌区间）、`IThemeService`（配置中心外观三档；颜色令牌是构建期快照，应用后需重建窗口）、`ILocalizationService`（壳级标题与确认 / 取消文案）；§30.6 ArchTest 补 3 条（契约不出现 Avalonia 类型、界面服务实现不引用 `NetLens.Modules.*`、`ShellPage` 全部登记页面根控件）；`IPanelService` / `IOverlayService` 仍为已注册未接线。
+> - **v3.18**：**工作台面板框架（最小可用）**：§26.3 增「落地现状」表——应用 / Web 工作台各 5 个面板（请求列表 · 会话 · 统计分析 · 改写 · 详情坞）在构造期经 `IPanelService` 显式注册，`ApplyPanelLayout` 订阅 `Changed` 编排页签显隐与详情坞列宽（274→0），隐藏当前视图时自动切到第一个可见视图、全部隐藏时兜底回「请求列表」；配置中心增「工作台面板」分区（按 Region 分组芯片开关），关掉某 Region 最后一个面板时拒绝并提示 `UI-2001`；`IPanelService` 由此接线（13 个契约中 12 个已接线，仅剩 `IOverlayService`）。Kernel `IWorkspacePanelRegistry` / 布局持久化 / 18 面板内容 / 能力门控仍未做，已在 §26.3 列明。
+> - **v3.19**：**包行右键菜单（桌面最小闭环）**：`Ui.TableList` 增可选 `contextMenu` 工厂，右键命中的行自动选中并在打开时生成菜单，定位 / 点外关闭 / 键盘导航交给平台原生 `ContextMenu`；会话管理包行提供 复制包号 · 复制五元组 · 查看详情 · 在追踪流中查看（§24 增「落地现状」说明未做项：Kernel `Menus` 契约、插件贡献、`⋯` 溢出入口、长按档案、字节查看器）；复制失败不再静默，走通知位 `UI-2001`；`MainWindow.OpenFollow(long)` 抽出供工具栏 / 右键 / 快捷键共用。
+> - **v3.20**：**字节查看器行格式（桌面最小闭环）**：§24.2 增「落地现状」——`HexDumpFormatter` 改为复用 Kernel `HexFormat`（`ToHex` / `ToText` / `FormatOffset`），补行号列、两行表头与 `00…0F` 字节序号标尺（中文列名按显示宽度补齐对齐）；行宽固定后文本选区经 `TryMapSelection` 纯算术映射回字节区间，详情坞底部新增选区信息条（偏移区间 · 长度 · 十六进制 · 文本），「复制」改为有选区时复制选中字节的十六进制；多来源 / 分区色带 / 每行字节切换 / 查找 / 选区备注 / `.bin` 导出仍待做（依赖 Kernel `IPacketByteSource` 与 `PacketBinaryViewService`，已在 §24.2 列明）。
+> - **v3.21**：**字节查看器每行字节与查找**：§24.2「落地现状」续记——每行字节 8 / 16 / 32 三档芯片（行号、偏移与字节序号标尺同步重排，旧选区清空）；新增查找条（自动解析 Hex 或 UTF-8 文本查询、不重叠匹配、上限 500、`n/m` 计数与截断 `+`、`↑` / `↓` 循环回绕并选中命中字节滚到对应行）；命中字节 ↔ Hex 列字符区间由 `TrySelectRange` 换算，与 `TryMapSelection` 互逆；`Ctrl+F` / `F3` 快捷键、多来源、协议分区色带、编码与大小写切换、选区备注、`.bin` 导出仍待做。
+> - **v3.22**：**字节查看器编码与大小写**：§24.2「落地现状」续记——工具栏加 `Auto / ASCII / UTF-8 / Latin-1` 编码芯片与 `Aa` 大小写芯片，切换即按当前档位（每行字节 / 编码 / 大小写）重建转储并重算命中；编码经 Kernel `HexFormat.ToText` 按整窗判定回退（Auto 严格 UTF-8 失败回退 Latin-1，表头显示「回退」），文本列名由 `HexFormat.ColumnHeaders` 生成；大小写经 `HexFormat.ToHex` 同时作用于行内 Hex、选区信息条与复制结果，字节序号标尺恒为大写。`Ctrl+F` / `F3`、多来源、分区色带、选区备注、`.bin` 导出仍待做。
+> - **v3.23**：**字节查看器偏移基数**：§24.2「落地现状」续记——8 / 16 / 32 之后加 `0x` / `dec` 基数芯片，复用 Kernel `HexFormat.FormatOffset(offset, offsetBase)`：十六进制 8 位补零、十进制右对齐 8 位，列宽不变（表头、字节序号标尺与选区 / 命中映射无需重算）；选区信息条的偏移区间随基数显示。多来源、协议分区色带、选区备注、`.bin` 导出仍待做。
+> - **v3.24**：**字节查看器查找手势**：§24.2「落地现状」续记——查找条改为按需显示（`Ctrl+F` 打开并切到字节视图、`F3` 下一处、`Esc` 关闭并清空选区）；`UiShortcutBinding` 同手势同命令去重、`MainWindow` 手势表改为 `Func<bool>` 处理器，由详情坞 `Root.IsEffectivelyVisible` 判定接管，未命中时让位给后续处理器；新增 1 条 UI 测试守住去重（重复登记不报冲突、注册表只留一条）。多来源、协议分区色带、选区备注、`.bin` 导出仍待做。
+> - **v3.25**：**字节查看器多字节来源**：§24.2「落地现状」续记——字节视图新增**来源芯片**（原始帧 / 载荷 / 重组流 / 明文 / 改包预览），切换时清空选区、重读当前包该来源并把滚动复位（§24.2（2）各自的 0 偏移）。Kernel 新增 `ByteViewSource` 枚举，`PacketHexDto` 增 `Source` / `Unavailable` / `SourceNote`，`GetPacketHexUseCase` 增来源参数：`RawFrame` 取整帧，`TransportPayload` 取「传输层头之后」区间（长度按 `tcp.len` / `udp.length` 并夹到捕获长度内，来源说明显示载荷起点帧内偏移）；`ReassembledStream` / `DecryptedAppLayer` / `ModifiedPreview` 与 IP 分片、空载荷按 B4 返回 `Unavailable` + 原因，不显示伪数据。三个详情坞宿主页与两个视图模型的 `LoadPacketHexAsync` 同步增来源参数（缺省原始帧，工具箱调用不变）。新增 2 条服务测试守住载荷区间与不可用原因。协议分区色带、选区备注、`.bin` 导出、按窗口分页虚拟化仍待做。
+> - **v3.26**：**字节查看器 `.bin` 导出**：§24.2「落地现状」续记——字节视图动作区新增「导出 .bin」：有选区只导出选中字节（与选区信息条同源的 `TryMapSelection` 映射）、无选区导出当前窗口全部字节，经 `IFilePickerService.PickSaveAsync` 选路径后 `File.WriteAllBytesAsync` 落盘，成功后头部信息回显「已导出 N B · 文件名」；按钮仅在字节视图显示，来源不可用（B4）时无字节可导出。协议分区色带、选区备注、按窗口分页虚拟化仍待做。
+> - **v3.27**：**字节查看器协议分区色带**：§24.2「落地现状」续记——编码芯片行新增「色带」开关（默认开），`GetPacketHexUseCase` 按已解析层**起始偏移**切 `ByteRegion`（链路 / 网络 / 传输头各自到下一层开头、传输头之后到帧尾为应用层），换算到当前来源的 0 偏移并裁剪到窗口内，随 `PacketHexDto.Regions` 下发；`HexDumpFormatter.Band` 把分区映射成 Hex 列的字符区间（不跨行合并、同分区字节间的空格并入），详情坞用 `SelectableTextBlock.Inlines` 的 `Run.Background` 上 tint。底部图例列出色块 + 区间，点击即选中该分区字节并滚到其所在行。未做：逐字节悬停提示、填充区、文本列同步着色。
+> - **v3.28**：**字节查看器实机校验与三处修正**（无新增功能）——启动即 `NullReferenceException`：`v3.25` 插入来源芯片时残留一处过早在 `_caseLabel` / `_bandLabel` / 偏移芯片创建之前调用的 `StyleRowChips()`，删除并把色带高亮并入构造末尾那次调用（README：UI 测试只覆盖纯函数，构造期顺序需实机跑）。图例由 `StackPanel` 改 `WrapPanel`（详情坞宽度放不下四段时「应用」不再被横裁，换行显示）。字节头部列宽 `Auto,Auto,*,Auto` 改 `Auto,Auto,Auto,*`（来源说明较长时按剩余宽度省略，不再挤走 8/16/32 与基数芯片）。实机取像素验证四段 tint 均已渲染：链路 `#E1E4E7`、网络 `#DAE6F9`、传输 `#F8E9CE`、应用 `#D4EFE6`；点图例「应用」后选区信息条显示 `偏移 0x0036–0x007e · 73 B`；切「载荷」来源后单段 `应用 0x0–0x48`，与 `TransportPayload` 起点一致。
+> - **v3.29**：**字节查看器选区备注（§24.2（11））**：Kernel 新增 `NoteAnchor(PacketId, Source, ByteRange)` / `PacketNote` 与 `INoteStore` 契约，Storage 以 `SqlitePacketNoteStore` 落到会话库新表 `packet_notes`（`user_version` 1→2，随包级联删除，索引 `packet_id + source + byte_offset`），Application 新增 `ManagePacketNotesUseCase`（Add / List，校验空文本与 ≤200 字符，写入失败落 `STO-2005`，成功记 `BIN-1004` 只带 `packetId/source/offset/length` 不记文本）。详情坞「字节」页签底部新增 `＋ 选区备注` 与 chips 行：有选区（拖选或查找定位）才开编辑条，显示 `选区 0x起始–0x结束（N B）`，`Enter` 保存、`Esc` 取消，保存失败保留草稿并回显原因；chip 显示 `0x起始–0x结束 · 文本摘要`，点击即选中该 `ByteRange` 并滚到所在行；备注按 `pktId + source` 拉取，换来源不串。`Esc` 改为逐层关闭（备注编辑条 → 查找条）。新增 1 条服务测试守住「换来源不串 + 重开连接仍在」。实机验证：导入 `samples/demo.pcap` → 字节页签 → `Ctrl+F` 定位 `47 45 54` → 添加备注 → chip 出现、点击选中 `0x0036–0x0038`、切「载荷」后 chip 消失、重启应用后 chip 仍在。未做：行内 `.noted` 下划线标记、备注删除、`IAppEventBus.NoteChanged` 增量刷新、选区右键入口。
+> - **v3.30**：**字节查看器文本列同步着色**（补 `v3.27` 色带的最后一处视觉缺口）：`HexDumpFormatter.Band` 增 `textColumn` 开关——同一分区映射同时给出文本列字符区间（每字节 1 字符、行内起点 `TextStart`，紧邻无分隔符），行尾 `PadRight` 留白不染色；详情坞 `ApplyHexText` 把 Hex 列与文本列两组片段按字符位置合并排序后用同一 `BandBrush` 上 tint，色带开关一次作用于两列。字符索引不受 Inlines 分片影响（选区 / 查找 / 备注映射仍走同一份转储文本）。新增 1 条 UI 测试守住文本列区间与行尾留白。实机：导入 `samples/demo.pcap` → 字节页签 → 四段色带与图例正常、`Ctrl+F` 定位 `47 45 54` 后选区信息条仍为 `偏移 0x0036–0x0038 · 3 B · 47 45 54`（分片后映射未偏移）。未做：`Padding` 填充区。
+> - **v3.31**：**字节查看器逐字节悬停提示**：`HexDumpFormatter.TryByteAt` 把字符索引换算回字节偏移（Hex 列按槽位、文本列按 1 字符 1 字节，表头 / 标尺 / 行号与偏移列 / 行尾竖线与留白一律不命中），详情坞在 `SelectableTextBlock` 的 `PointerMoved` 上用 `TextLayout.HitTestPoint` 取字符位置，经 `ToolTip`（`ShowDelay` 250 ms）显示 `偏移 · 十六进制 · 协议分区 · 字符`（不可打印显示「不可打印」，偏移随 `0x` / `dec` 基数），指针离开或落到空白即清空。两列命中同一字节，提示与色带开关独立。新增 1 条 UI 测试守住两列映射与表头 / 留白不命中。实机：起 debug exe → 会话 #1 → 包 #1 → 字节页签渲染、色带图例与 `Ctrl+F` 选区映射均无回归；悬停气泡因当前 CU 无鼠标移动能力（仅 element_id 点击）未取到现场截图，内容生成走纯函数并由测试覆盖。
+> - **v3.32**：**字节查看器填充区色带**（补齐 `v3.27` 色带的最后一段）：`GetPacketHexUseCase` 按网络层**声明的报文长度**切出 `ByteRegionKind.Padding`——IPv4 取 `ip.offset + ip.len`、IPv6 取 `ipv6.offset + 40 + ipv6.plen`；应用层区间由帧尾收到声明长度，尾部多出的字节（以太网最小帧补齐 / 不解析尾部）单独成段，无传输层（如 ICMP）时同样正确切分。声明字段缺失时返回 0、不产出填充区（宁可少一段色带，不臆造）。UI 侧零改动：`RegionLabel` / `BandBrush` / 图例的 `_` 默认分支已覆盖该枚举。新增 1 条服务测试（帧尾补 4 个 `0x00` → 填充区 `offset = 总长 - 4`、`length = 4`，且应用层止于其前一字节）。实机：会话 #2（66 B）→ 包 #1 → 字节页签，图例五段「链路 `0x0–0xD` / 网络 `0xE–0x21` / 传输 `0x22–0x35` / 应用 `0x36–0x3B` / 填充 `0x3C–0x41`」，填充区紫色带与「应用」不重叠。
+> - **v3.33**：**详情坞可拖拽调宽**：`Ui.DockSplitter()` 统一分隔条外观（4 px、`ResizeDirection=Columns`），`CapturePage` / `LibraryPage` / 应用与 Web 工作台三处列定义改为 `*,Auto,274` 式并把坞放到末列（坞左边距 10→6，总间距不变）；`TxnWorkbenchPage.ApplyPanelLayout` 同步把分隔条的显隐与坞绑定，面板全部隐藏时列宽仍回 0。本机 CU 只有 `element_id` 点击、拖动落点打不中 4 px 分隔条（`drag` 工具虽存在但无 a11y 节点可锚定），故按「列定义 + 渲染无回归」记，拖动手感待真机鼠标复核。
+> - **v3.34**：**字节查看器行内标记（`.noted`）**：`HexDumpFormatter` 把「字节 → 字符区间」抽成私有 `Collect`，`Band`（色带）与新增的 `Marks`（备注标记）共用同一套映射（不跨行合并、同段内空格并入），`Marks` 返回 `HexMark(Start, Length)`；详情坞渲染改为取色带片段与标记片段的**切断点并集**、单次双指针扫描定每段样式（`Run.Background` + `Run.TextDecorations = Underline`），无样式时仍退回纯文本，选区 / 查找的字符映射不变。备注增删后自动重绘。新增 1 条 UI 测试守住两列区间与跨行断开。
+> - **v3.35**：**备注删除与增量刷新**：`INoteStore.RemoveAsync` + `SqlitePacketNoteStore` 的 `DELETE`（不存在返回 `false`），`ManagePacketNotesUseCase.RemoveAsync(PacketNote)` 校验 ID、区分 `storage.note.write_failed` / `app.note.not_found`，成功记 `BIN-1005`（只记 `noteId` 与包、来源）。Kernel 新增 `PacketNoteChanged(PacketId, Source)`，用例在添加 / 删除后经 `IEventBus` 发出；`CaptureViewModel` / `MainViewModel` 订阅并以 `NotesChanged` 事件转发，三个页面各自接到详情坞的 `RefreshNotes`（只有包与来源都命中才重读，无关变更不打扰）。备注 chip 右侧加 `×` 删除入口，失败在状态条回显。新增 1 条服务测试（删除清空列表 + 事件载荷 + 重复删除 NotFound）。
+> - **v3.37**：**详情坞分隔条改自绘（真可拖拽）**：`Ui.DockSplitter()` 由 `GridSplitter`（视觉 4 px＝命中区 4 px）换成自绘 `DockSplitterBar`——竖线仍是 4 px，命中区扩到 10 px，横向双向箭头光标，按下即捕获指针，拖动按 `ResizeWidth(起始宽, 位移, 行宽)` 改**右侧坞列**的像素宽（夹在 `200`–总宽−`320`），星号列自动让位；聚焦后 `←/→` 各调 16 px（`AutomationProperties.Name = 详情坞宽度分隔条`）。三个页面继续共用同一工厂，`TxnWorkbenchPage._dockSplitter` 字段类型改为 `Control`。新增 1 条 UI 测试守住位移方向与两端夹取。实机（`SetProcessDPIAware` + `mouse_event` 模拟真实鼠标）：会话管理页分隔条由 client-x 1271 拖到约 1133，详情坞加宽约 120 px、包列表同步变窄；本机 CU 的 `drag` 对任何目标都不生效（连窗口标题栏都拖不动），故拖拽验证改走系统级鼠标模拟。
+> - **v3.38**：**字节视图选区右键菜单**：详情坞的转储文本挂 `ContextMenu`——`复制选中字节（Hex）` / `导出选中字节 .bin` / `＋ 选区备注`，三项分别复用 `CopyAsync` / `ExportBytesAsync` / `OpenNoteEditor`，不新增动作逻辑；无选区时 `Opening` 取消，不弹空菜单。实机（系统级鼠标模拟）：在 `padding.pcap` 包 `#1` 的 Hex 列拖选出 `0x0000` 后右键，三项目录正常弹出、位置跟随光标；顺带确认拖选本身可用（此前 CU 无鼠标能力，一直没在实机上验过拖选）。
+> - **v3.39**：**跨窗备注跳转**：备注锚点统一为「来源 0 起」的绝对偏移——保存时 `offset + _windowOffset`，chip 与编辑条的区间显示、底部偏移信息条一并换成绝对偏移；点 chip 时若锚点不在当前窗口（每窗 4096 B）内，先经 `DetailDock.WindowStartFor` 对齐翻到包含它的那一窗（复用 `LoadHexAsync` 重读，不另写读取逻辑），再换算成窗口内偏移选中，本窗内仍走原路径不重读。新增 1 条 UI 测试守住窗口对齐边界（`0` / `4095` / `4096` / `5000` / `8192`）。实机（系统级鼠标模拟）：`big.pcap`（5092 B）包 `#1` → 字节页签 → 点图例「应用」选中 `0x36–0xfff` → `＋ 选区备注` 存「跨窗备注」→ `窗 ▶` 翻到第 1 窗（`共 996 B`、`◀ 窗` 出现）→ 点该 chip，自动翻回第 0 窗并选中 `偏移 0x0036–0x0fff · 4042 B`，`◀ 窗` 随之隐藏。
+> - **v3.40**：**详情坞宽度记忆（落盘 + 启动恢复）**：`Ui.cs` 新增 `DockLayout`（默认 274 px、上限 720 px），把坞宽落盘到会话库同目录的 `%LOCALAPPDATA%/NetLens/ui-layout.json`（一行 `dockWidth=356`）；文件缺失 / 读失败 / 越界 / 脏值一律回落默认宽度，写盘失败静默，均不阻断启动。`DockSplitterBar` 只在拖动结束（`PointerReleased`，且宽度真的变了）与 `←/→` 调宽后写盘，拖动过程中不落盘。三个工作台与会话管理页的坞列初始宽由硬编码 `274` 改为 `DockLayout.Width`，`TxnWorkbenchPage.ApplyPanelLayout` 面板显隐时也按记忆宽度恢复（此前每次显隐都会把列宽重置回 274）。新增 1 条 UI 测试守住「缺失回默认 / 写后读回取整 / 越界夹回上限 / 脏值回默认」。实机（系统级鼠标模拟）：会话管理页分隔条由 client-x 1271 拖到 1168（坞 274→356），`ui-layout.json` 同步为 `dockWidth=356`；关进程重启后分隔条落在 1169，宽度保持。
+> - **v3.41**：**工作台面板显隐记忆（落盘 + 启动恢复）**：`DockLayout` 扩成 `UiLayout`（包内改名，默认坞宽 274 / 上限 720 不变），同一份 `ui-layout.json` 增加 `panel.<面板Id>=0|1` 键；`PanelService` 注册时按记忆覆盖注册方给的默认可见（关掉过的面板重启后仍关着），`SetVisible` 成功后写盘。为免单测写进真实用户目录，`PanelService` 的记忆读写改为构造期注入的 `Func<string,bool>` / `Action<string,bool>`，`AppComposition` 接 `UiLayout.IsPanelVisible` / `SetPanelVisible`，测试缺省只走内存。`UiLayout.ParseDockWidth` 顺带把读回的坞宽取整（px 无小数意义）。新增 1 条 UI 测试守住「坞宽读写 / 越界夹取 / 脏值回默认」与「注册按记忆恢复、切换写回」。实机（系统级鼠标模拟）：配置中心关掉应用工作台的「统计分析」→ `ui-layout.json` 出现 `panel.workbench.app.stats=0` → 重启后应用抓包页签只剩「请求列表 / 应用会话 / 拦截改写」，该面板的页签与内容保持收起。
+> - **v3.42**：**协议工具箱补全（37 项中 30 项可执行）与文档对齐**：`ProtocolToolCatalog` 新增 20 项 `Implemented=true` 工具（VLAN、EtherType、MAC OUI、子网、ICMP、分片、RTT、DNS 记录类型/标志位、证书、SNI、密钥日志、QUIC 版本、JWT、Cookie、curl、HTTP/2 帧、WS 帧/掩码、JSON-RPC），工具箱页按清单动态展示 30 项「可执行」/ 7 项「规划中」（灰显不可执行）；文档地图对齐架构主文档 v3.26。
 
 ---
 
@@ -26,8 +52,8 @@
 
 | 文档 | 内容 | 版本 |
 |---|---|---|
-| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.15（文件名保留 v3.8） |
-| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.15 |
+| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.42（文件名保留 v3.8） |
+| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.26 |
 | 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F334 归属 / 事件码前缀与码段 | v3.15（内容冻结于 v3.12） |
 | 《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》 | 微信/小程序：事实基础 · 格式 · 解密画像 · 工作流 · 解码矩阵 · 安全 · 测试 · 来源 | v1.3 |
 | 《[编程与架构规范.md](./编程与架构规范.md)》 | 编码 · 契约 · 日志 · 测试 · CI 门禁 · 文档关系 | v1.6 |
@@ -301,6 +327,8 @@ flowchart LR
 
 > 目标：① 把**右击菜单**做成跨六端统一的交互能力（桌面右键、触屏长按、键盘菜单键、`⋯` 溢出按钮四种触发都落到同一 `ContextMenuModel`，命令统一路由到既有应用用例）；② 为每个包提供**二进制（Hex）与文本对照查看**，两者共享同一字节坐标、支持协议分区与双向选区联动，并能衔接知识助手与改包草案（只出草案）；③ **v2.9.1** 在字节查看器中补齐**行号列 + 字节序号标尺表头**、**查找**（自动/Hex/文本、计数、循环导航）与**选区备注**（Hex/文本共用 `ByteRange` 锚点、可定位），并强化 Hex 选区 ↔ 文本联动（状态条文本预览、命中/备注双列同步）。
 > 涉及层：内核 `§3.9` 模型/契约 → 服务 `ContextMenuService` / `PacketBinaryViewService`（§5）→ 应用 `ShowContextMenuUseCase` / `InvokeContextMenuCommandUseCase` / `InspectPacketBytesUseCase`（§6.1）→ UI `ContextMenuController` / `BinaryViewerViewModel` + `HexTextView`（§7.1）；功能编号 F221–F244（§10.9）；事件码 `CTX-*` / `BIN-*`（§24.4、§11.7）。令牌与原型见 §23.6/§23.7。
+>
+> **落地现状（`v3.19`，桌面最小闭环）**：包列表行右键已可用——`Ui.TableList` 增可选 `contextMenu` 工厂（`Func<T, IReadOnlyList<(Text, Invoke)>>`），右键命中的行自动选中，菜单项在打开时按该行生成，定位 / 点外关闭 / 键盘导航交给平台原生 `ContextMenu`（不重复造浮层）。会话管理包行提供 复制包号 · 复制五元组 · 查看详情 · 在追踪流中查看，应用 / Web 工作台请求行提供 复制 URL · 复制包号 · 查看详情 · 在追踪流中查看。**未做**：Kernel `NetLens.Kernel.Menus` 模型与 `IContextMenuProvider` 插件贡献、`ContextMenuService` 去重排序与能力门控、`⋯` 溢出入口、长按 / 菜单键档案、字节查看器的多来源 / 查找 / 备注（见 §24.2「落地现状」）；届时把行内工厂替换为 `ContextMenuModel` 渲染器即可，调用点不变。`IOverlayService` 仍留作抽屉 / 自定义浮层宿主（菜单这类"贴指针弹出"交给原生控件更少代码）。
 
 ### 24.1 上下文菜单（右击 / 长按 / 键盘 / 溢出）
 
@@ -455,6 +483,21 @@ flowchart TD
 > 无障碍语义：桌面实现 `role="menu"` / `role="menuitem"`、`aria-haspopup="menu"`、`aria-expanded`、`aria-disabled` 与 `aria-describedby`（禁用原因）；移动端把动作表标题与项读屏播报（原型用语义标签模拟）。
 
 ### 24.2 包的二进制与文本对照查看
+
+> **落地现状（`v3.28`，桌面最小闭环）**：详情坞「字节」页签把既有 `LoadPacketHexAsync` 数据源升级为本文的行格式——`HexDumpFormatter` 复用 Kernel `HexFormat`（`ToHex` 每字节 2 位 + 空格、8 B 分组；`ToText` 逐字节列映射、不可打印为 `·`；`FormatOffset` 8 位偏移），并补**行号列**与**两行表头**（`行号` / `偏移` / `Hex（每字节 2 位 + 空格）` / `文本（ASCII）` + `00…0F` 字节序号标尺，中文列名按显示宽度补齐，保证与数据列逐列对齐）。行宽固定，因此文本选区的字符索引经 `TryMapSelection` 纯算术映射回字节区间：底部选区信息条显示 `偏移 0x起始–0x结束 · N B · 十六进制 · 文本「…」`，「复制」在有选区时复制选中字节的十六进制、无选区复制整份转储。**每行字节 8 / 16 / 32** 三档芯片即时重排（行号、偏移与字节序号标尺同步重算，旧选区清空）；**查找条**按（10）的自动规则解析查询（去 `0x` / 空白 / 逗号后全为十六进制且偶数位，且原文含分隔或 `0x` 或长度 ≥ 4 走 Hex，否则按查询的 UTF-8 字节），在当前窗口内不重叠匹配、上限 500（截断显示 `+`），计数显示 `n/m`，`↑` / `↓` 循环回绕并选中命中字节、滚到对应行（行高按文本块实际高度推算，不按字体估算）。查找命中字节 ↔ Hex 列字符区间由 `TrySelectRange` 纯算术换算，与 `TryMapSelection` 互逆。**文本列编码 Auto / ASCII / UTF-8 / Latin-1** 与 **Hex 大小写** 芯片即时重排：编码回退按整窗判一次（Auto 严格 UTF-8 不通过则回退 Latin-1，表头标注「回退」，§24.2 B6），大小写同时作用于行内 Hex、选区信息条与复制结果（字节序号标尺恒为大写）。**偏移基数 `0x` / `dec`** 芯片切换偏移列（十六进制 8 位补零 / 十进制右对齐，列宽不变，表头与字节序号标尺无需重算），选区信息条的偏移区间随基数显示（`0x0010–0x0011` 或 `16–17`）。**查找条按需显示**：`Ctrl+F` 切到字节视图并打开（输入框聚焦、内容全选），`F3` 下一处命中（未打开时先打开），`Esc` 关闭并清空选区；手势经 `IShortcutService` 登记，同手势同命令在注册表内去重（三个页面的详情坞各登记一次不报冲突），`MainWindow` 手势表改为返回 `bool` 的处理器——由 `Root.IsEffectivelyVisible` 判定哪个详情坞响应，不适用即让位给后续处理器。
+> **多字节来源（`v3.25`）**：字节视图在编码芯片上方新增**来源芯片** `原始帧 / 载荷 / 重组流 / 明文 / 改包预览`；切换来源即清空选区、按新来源重读当前包并把滚动复位到顶部（每个来源有自己的 0 偏移，§24.2（2）），不可用来源只显示原因（B4）。`GetPacketHexUseCase` 增 `ByteViewSource` 参数：`TransportPayload` 的起点 = 传输层节点头之后，长度按 `tcp.len` / `udp.length` 字段取并夹到捕获长度内，头部信息显示「载荷起点 = 帧内偏移 0x…」；`ReassembledStream`（未接入流内偏移）、`DecryptedAppLayer`（未接入解密，遵守明文最小暴露）、`ModifiedPreview`（仅改包工作台提供）以及 IP 分片 / 空载荷包一律 `Unavailable` + 原因，不渲染伪数据。
+> **`.bin` 导出（`v3.26`）**：字节视图动作区在「复制」旁新增「导出 .bin」：有选区只导出选中字节、无选区导出当前来源已加载窗口的全部字节（单窗上限 4096 B）；路径经 `IFilePickerService.PickSaveAsync`（`*.bin`）选择，取消不动作，成功后头部信息回显「已导出 N B · 文件名」，不写日志、不展示明文以外内容。
+> **协议分区色带（`v3.27`）**：编码芯片行新增「色带」开关（默认开）。分区只取已解析层的**起始偏移**：链路头到网络头、网络头到传输头、传输头按 `tcp` / `udp` 头长收尾，之后到帧尾为应用层；换算到当前来源的 0 偏移并裁剪，完全落在窗口外的丢弃。Hex 列按分区 token 的 16% tint 上色（`HexDumpFormatter.Band` 给字符区间，详情坞用 `Inlines` 的 `Run.Background` 渲染），色带不跨行合并，同一分区字节间的空格并入色带；底部图例列出色块与区间，点击即选中该分区字节并把滚动带到其所在行，选区信息条同步。文本列同步着色见 `v3.30`，逐字节悬停提示见 `v3.31`，填充区见 `v3.32`。
+> **文本列同步着色（`v3.30`）**：`Band` 增 `textColumn` 开关，同一分区映射同时产出文本列字符区间（每字节 1 字符、无分隔符、行尾留白不染），详情坞把两组区间按字符位置合并排序后用同一 tint 渲染，色带开关一次管两列。
+> **逐字节悬停提示（`v3.31`）**：`HexDumpFormatter.TryByteAt` 由字符索引反查字节（Hex 列按槽位、文本列 1 字符 1 字节；表头、标尺、行号 / 偏移列、行尾竖线与留白都不命中），详情坞在 `PointerMoved` 时用 `TextLayout.HitTestPoint` 取字符位置，`ToolTip` 显示 `偏移 · 十六进制 · 协议分区 · 字符`；指针离开文本块即清空。
+> **填充区（`v3.32`）**：`DeclaredFrameEnd` 取网络层声明的报文结束位置（IPv4 `ip.len`、IPv6 `40 + ipv6.plen`），应用层止于该位置、其后的捕获字节归 `Padding`；声明字段缺失时不产出填充区。`RegionLabel` 显示「填充」，色块走 `TagPurpleBg`，图例与选区行为与其余分区一致。
+> **行内标记与备注删除（`v3.34` / `v3.35`）**：`HexDumpFormatter.Marks` 与色带共用字节→字符映射，备注覆盖的字节在 Hex 列与文本列加下划线（`Run.TextDecorations`），与色带背景可叠加；chip 右侧 `×` 删除备注，删除 / 添加都发 `PacketNoteChanged`，各页面详情坞按「包 + 来源」重读。
+> **按窗口分页（`v3.36`）**：`GetPacketHexUseCase` 的 `offset` 决定窗口起点（默认 0），行字节芯片行尾「`◀ 窗` / `窗 ▶`」翻窗，头部显示 `窗口 0x起始–0x结束 · 共 N B`；窗口内色带、选区、查找、备注标记都按窗口重算。
+> **实机校验（`v3.28`）**：在 Windows 桌面实机跑通「导入 `samples/demo.pcap` → 选包 → 字节页签」，取像素确认四段 tint 均已渲染（链路 `#E1E4E7` / 网络 `#DAE6F9` / 传输 `#F8E9CE` / 应用 `#D4EFE6`），图例四段均可见且点击即选中对应字节；「载荷」来源下只剩单段 `应用 0x0–0x48`。同轮修掉三处：构造期过早调用 `StyleRowChips()` 导致的启动崩溃、图例容器 `StackPanel` 横裁（改 `WrapPanel`）、头部列宽把行字节 / 基数芯片挤掉（末列改星号宽度 + 省略）。
+> **选区备注（`v3.29`）**：Kernel 新增 `NoteAnchor(PacketId, Source, ByteRange)` / `PacketNote` 与 `INoteStore` 契约，`SqlitePacketNoteStore` 落会话库 `packet_notes` 表（`user_version` 1→2，随包级联删除）。详情坞字节页签底部为「`＋ 选区备注` + chips」行：有选区（拖选或查找定位）才打开单行编辑条，标题显示 `选区 0x起始–0x结束（N B）`，`Enter` 保存、`Esc` 取消，空文本不保存，写入失败（`STO-2005`）保留草稿并回显原因；chip 为 `0x起始–0x结束 · 文本摘要`（摘要单行化并截到 24 字符），点击即选中该 `ByteRange` 并滚到所在行。备注按 `pktId + source` 拉取（换来源、换包即重取，不串），日志只记位置元数据。`Esc` 改为逐层关闭：备注编辑条 → 查找条，都没有打开时让位。
+> **跨窗备注跳转（`v3.39`）**：备注锚点、chip 区间与选区信息条统一为「来源 0 起」的绝对偏移；点 chip 时目标不在当前窗口内，先按 `WindowStartFor(offset)` 取包含它的那一窗起点并重读该窗，再换算成窗口内偏移选中，本窗内仍直接选中、不重读。
+> **选区右键菜单（`v3.38`）**：字节视图的转储文本上挂 `ContextMenu`——`复制选中字节（Hex）` / `导出选中字节 .bin` / `＋ 选区备注`，三项都直接复用工具条已有的动作方法（选区映射、文件选择、备注编辑条不另写一套）；无选区时在 `Opening` 里取消，不弹空菜单。
+> **未做**：把文本转储替换为 Kernel `HexTextView` 控件（真虚拟化：只按可见行生成 Run）、独立的 `IAppEventBus`（当前复用 Kernel `IEventBus` + `PacketNoteChanged`）。
 
 **（1）目标与硬性不变量**
 
@@ -634,6 +677,7 @@ flowchart TD
 | `BIN-1002` | Debug（采样 1/50） | 复制 / 导出字节 | `packetId`, `source`, `format`, `selectionLength`, `revealedDecrypted` | 不含内容 |
 | `BIN-1003`（v2.9.1） | Debug（采样 1/50） | 字节/文本查找执行 | `packetId`, `source`, `mode`（`Auto/Hex/Text`）, `hitCount`, `truncated`, `elapsedMs` | **不记查询原文与命中内容**（可能含明文片段） |
 | `BIN-1004`（v2.9.1） | Info | 选区备注添加 | `packetId`, `source`, `offset`, `length` | **不记备注文本**；备注内容只存 `INoteStore` |
+| `BIN-1005`（v3.35） | Info | 选区备注删除 | `noteId`, `packetId`, `source` | 失败走 `STO-2005`；成功即发 `PacketNoteChanged` |
 | `BIN-2001` | Debug（采样 1/20） | 文本编码回退 | `requested`, `effective`, `windowOffset` | UTF-8 严格校验失败回退 Latin-1 |
 | `BIN-2002` | Warn | 窗口读取失败（重试 1 次后） | `packetId`, `source`, `errorKind` | 返回 `Result` 失败 + 空态提示 |
 | `BIN-2003` | Info | 来源不可用 | `packetId`, `source`, `reason`（`NoKey`/`NotDecrypted`/`NotReassembled`/`PrivacyOff`/`NoRawBytes`） | 正常业务态，不是错误 |
@@ -776,6 +820,15 @@ public interface IWorkspacePanelStateStore
 | W6 | 面板内容必须有三态 | loading / empty（带下一步动作）/ error（带原因与重试） |
 | W7 | 激活面板切换 P95 ≤ 50 ms（已加载模块） | 懒加载首次 ≤ 400 ms，先显示骨架 |
 | W8 | 布局持久化失败不阻塞启动 | 回退默认布局，`WKS-2001` Warn |
+
+**落地现状（`v3.18`，最小面板框架）**：先只落 UI 层编排，不开 Kernel `NetLens.Kernel.Workspaces`（避免与 §26.4 的 18 面板内容一起做）。
+
+| 层 | 现状 | 说明 |
+|---|---|---|
+| 注册 | `IPanelService`（§30.3）+ `UiPanelDescriptor(Id, Title, Region, Visible)`；各工作台页在构造期**显式注册** | 应用 / Web 工作台各 5 个：请求列表 · 会话 · 统计分析 · 改写 · 详情坞，Id 形如 `workbench.app.req` / `workbench.web.dock`，Region 为「应用工作台 / Web 工作台」 |
+| 编排 | `TxnWorkbenchPage.ApplyPanelLayout`（订阅 `Changed`）：页签显隐、详情坞 `IsVisible` + 列宽 274→0（`v3.33` 起坞前插 `Ui.DockSplitter()`，显隐随之同步；`v3.37` 起该分隔条为自绘 `DockSplitterBar`，10 px 命中区、拖动或 `←/→` 调右邻坞列宽；`v3.40` 起列宽取自 `UiLayout.DockWidth`（落盘记忆），显隐不再重置回默认 274；`v3.41` 起面板显隐本身也落盘（`ui-layout.json` 的 `panel.<id>`，注册时按记忆恢复））、隐藏当前视图时切到第一个可见视图 | 隐藏全部视图时兜底回「请求列表」，页签至少可点 |
+| 操作入口 | 配置中心「工作台面板」分区（按 Region 分组芯片，芯片即开关） | 关掉某 Region 最后一个可见面板时拒绝并提示 `UI-2001`（每个工作台至少一个面板） |
+| 未做 | Kernel `IWorkspacePanelRegistry` / `WorkspaceLayoutState` / `IWorkspacePanelStateStore`、18 面板内容、能力门控、Kernel 侧布局持久化（`config/workspace.json`；坞宽与面板显隐已由 `v3.40` / `v3.41` 的 `UiLayout` 落到 `ui-layout.json`） | 落地面板内容时按本表逐项补，`UiPanelDescriptor` 再扩 `Group`/`Order`/`ModuleId`/`RequiredCapability` |
 
 ### 26.4 逐面板功能与按钮清单（工作台 18 面板）
 
@@ -1822,23 +1875,23 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 
 | 层 | 组成 | 允许依赖 | 禁止 |
 |---|---|---|---|
-| 视图 View（`.axaml` + 极薄 code-behind） | 控件树、样式、模板、动画 | `NetLens.UiKit` 暴露的 NetLens 控件、本页 ViewModel 的公开属性与命令 | 业务逻辑、调用用例/服务、`new` 服务对象、读写文件或网络、直接 `Dispatcher.` 静态调用 |
+| 视图 View（C# 构建控件树，无 `.axaml`） | 控件树、样式、模板、动画 | 本页 ViewModel 的公开属性与命令、`Ui`/`UiTheme` 帮助类与设计令牌 | 业务逻辑、调用用例/服务、`new` 服务对象、读写文件或网络、直接 `Dispatcher.` 静态调用 |
 | 视图模型 ViewModel | 状态、命令、校验、DTO 投影、面板可见性 | 应用层用例与 DTO、UI 服务契约（§30.3）、Kernel 模型（只读） | 引用 `Avalonia.Controls.*` / `TKCode.Arc.*` 类型、持有 `Window`/`Control`、直接访问 SQLite/HTTP |
-| UI 服务（`NetLens.UI.Services`） | 导航、弹窗、通知、主题、面板、剪贴板、文件选择、忙碌、快捷键、本地化、错误呈现 | App 契约与用例、`NetLens.UiKit`、`TKCode.Arc.Foundation`、Kernel 模型 | 业务规则、直接改 ViewModel 状态、反向调用 View |
-| 组合根（`AppBootstrapper` / `ViewLocator`） | DI 注册、ViewModel 解析、窗口与页签装配 | 以上全部 | 出现在 View 或 ViewModel 内部（Service Locator 禁止） |
+| UI 服务（`NetLens.UI.Services`） | 导航、弹窗、通知、主题、面板、剪贴板、文件选择、忙碌、快捷键、本地化、浮层、错误呈现、调度 | App 契约与用例、Kernel 模型 | 业务规则、直接改 ViewModel 状态、反向调用 View |
+| 组合根（`AppComposition`） | DI 注册、ViewModel 解析、窗口与页面装配 | 以上全部 | 出现在 View 或 ViewModel 内部（Service Locator 禁止） |
 
 **必须**：依赖只允许单向 `View → ViewModel → (用例 | UI 服务)`；UI 服务实现可以依赖 App/平台契约，但**不得回调 ViewModel**，状态变化只经 `IAppEventBus` 或命令返回值。
-**必须**：VM 与 UI 服务之间只经接口通信；接口定义在 `NetLens.UI.Contracts`（不依赖 Avalonia）。
+**必须**：VM 与 UI 服务之间只经接口通信；接口集中在 `src/NetLens.UI/Services/UiServiceContracts.cs`（该文件不引用 Avalonia，可被移动端/命令行复用），Avalonia 类型只允许出现在同目录 `UiServices.cs`。
 **禁止**：ViewModel 里出现 `Avalonia.*`（含 `Dispatcher`、`IBrush`、`Thickness`）；跨线程一律经 `IUiDispatcher`。
 
 ### 30.2 ViewModel 规范
 
 | 项 | 约定 |
 |---|---|
-| 基类 | `ViewModelBase : ObservableObject`；需校验的用 `ObservableValidator`（`CommunityToolkit.Mvvm` 8.4.x 源生成） |
-| 属性 | `[ObservableProperty]` 私有字段 + `partial` 属性；派生属性用 `[NotifyPropertyChangedFor]`，禁止手写 `OnPropertyChanged` |
-| 命令 | `[RelayCommand]`；异步命令带 `CancellationToken`，`CanExecute` 由状态派生并 `NotifyCanExecuteChangedFor` 联动；**禁止** `async void`、禁止命令里 `catch` 后静默 |
-| 线程 | 只经 `IUiDispatcher.Post/InvokeAsync` 回 UI 线程；热路径批量刷新用 `BatchObservableCollection<T>`（30 Hz 合并 flush，见主文档 §7.1） |
+| 基类 | 手写 `ObservableObject`（`SetProperty`/`OnPropertyChanged`）+ `AsyncCommand`（ADR-0001）；**不引** `CommunityToolkit.Mvvm`，不依赖源生成 |
+| 属性 | 私有字段 + `SetProperty(ref field, value)`（值相同不通知）；派生属性在 setter 内显式 `OnPropertyChanged(nameof(...))` |
+| 命令 | `AsyncCommand`：执行期自禁用（防重复触发），`CanExecute` 由状态派生并 `RaiseCanExecuteChanged()` 联动；**禁止** `async void`、禁止命令里 `catch` 后静默 |
+| 线程 | 只经 `IUiDispatcher.Post/InvokeAsync` 回 UI 线程；热路径批量刷新由视图合并（工作台 500 ms 轮询 + `_posted` 去抖，见主文档 §7.1） |
 | 生命周期 | 实现 `IActivatable`（`Activate`/`Deactivate`）与 `IAsyncDisposable`；`Deactivate` 内退订 `IAppEventBus`、取消在飞任务、停定时器 |
 | 数据 | 只持有 DTO/值类型；不持有可变共享对象（会话、包数组）的引用，按需经用例取投影 |
 | 可测 | 每个 ViewModel 至少 1 个 headless 用例（`Avalonia.Headless`）：命令可执行性 + 状态迁移；UI 服务用假实现注入 |
@@ -1852,58 +1905,60 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 > 数量上限 **13 个**；新增须同步本节与 §30.8 验收，并说明「为何不能并入已有服务」。
 > 口径（v3.14 澄清）：本节 13 个是**框架级 UI 服务契约**（不触碰业务）；§26.5 的 8 个是**领域界面服务**（工作台 / 统计 / 比对等编排），两组不重名、不重复计数。
 
-| # | 契约 | 职责 | 关键成员 | 失败码 |
+| # | 契约 | 职责 | 关键成员（落地签名） | 失败码 |
 |---|---|---|---|---|
-| 1 | `IUiDispatcher` | UI 线程调度、批量投递、模态等待 | `void Post(Action)`, `Task InvokeAsync(Func<Task>)`, `bool CheckAccess()` | `UI-3001` |
-| 2 | `INavigationService` | 工作台/页签/设置页导航、返回栈、路由参数 | `Task<bool> NavigateAsync(RouteKey route, object? args)`, `Task GoBackAsync()`, `RouteKey Current` | `UI-2001` |
-| 3 | `IDialogService` | 确认/输入/错误/自定义 VM 模态框 | `Task<bool> ConfirmAsync(string title, string message)`, `Task<TResult?> ShowAsync<TViewModel, TResult>(Action<TViewModel>? setup)` | `UI-3001` |
-| 4 | `INotificationService` | Toast/横幅/通知中心，去重与限速 | `void Show(NotificationLevel level, string code, string message)`, `void Dismiss(string key)` | `UI-2001` |
-| 5 | `IShellBusyService` | 全局忙碌遮罩与进度（>500 ms 才显示、可取消） | `IDisposable Begin(string title, CancellationToken ct)`, `void Report(int percent)` | — |
-| 6 | `IThemeService` | 外观（系统/亮/暗）、强调色、密度、动效等级 | `Appearance Appearance`, `MotionLevel Motion`, `Task ApplyAsync(Appearance, AccentPreset)` | `CFG-2001` |
-| 7 | `IPanelService` | 面板注册/显隐/停靠/布局保存（接 §26.3） | `void Register(PanelDescriptor)`, `Task ShowAsync(PanelId)`, `Task SaveLayoutAsync()` | `WKS-2001` |
-| 8 | `IClipboardService` | 文本/Hex/图片/文件列表复制，含脱敏提示 | `Task SetTextAsync(string)`, `Task SetHexAsync(ReadOnlyMemory<byte>)`, `bool HasFiles` | `UI-3002` |
-| 9 | `IFilePickerService` | 打开/保存/目录/多选，返回规范化路径 | `Task<string?> PickOpenAsync(FilePickerOptions)`, `Task<string?> PickSaveAsync(FilePickerOptions)` | `UI-3002` |
-| 10 | `IShortcutService` | 快捷键表注册、作用域、冲突检测、展示为菜单手势 | `void Register(ShortcutBinding)`, `IReadOnlyList<ShortcutConflict> Validate()` | `UI-2001` |
-| 11 | `ILocalizationService` | zh-Hans/en 文案、格式、切换即刷新 | `string this[string key] { get; }`, `Task SwitchAsync(string culture)` | `CFG-2001` |
-| 12 | `IOverlayService` | 抽屉/浮层/右键菜单宿主（§24.1 菜单渲染） | `Task<T?> ShowOverlayAsync<T>(OverlayRequest)`, `void CloseAll()` | `UI-2001` |
-| 13 | `IUiErrorPresenter` | 统一错误呈现：码 + 本地化文案 + 复制详情 + 去重 | `void Present(ErrorInfo error)`, `void PresentFatal(Exception ex)` | `UI-3001` |
+| 1 | `IUiDispatcher` | UI 线程调度、投递、模态等待 | `bool CheckAccess()`, `void Post(Action)`, `Task InvokeAsync(Func<Task>)` | `UI-3001` |
+| 2 | `INavigationService` | 页面导航（路由即 `ShellPage`）、返回栈 | `bool Navigate(ShellPage)`, `bool GoBack()`, `ShellPage Current`, `event Navigated` | `UI-2001` |
+| 3 | `IDialogService` | 确认/提示模态框 | `Task<bool> ConfirmAsync(title, message, confirm, cancel)`, `Task AlertAsync(title, message, close)` | `UI-3001` |
+| 4 | `INotificationService` | 通知中心，按码+文案去重、保留 100 条 | `void Show(UiNotificationLevel, string code, string message)`, `void Dismiss(string code)`, `History`, `event Notified` | `UI-2001` |
+| 5 | `IShellBusyService` | 全局忙碌与进度（可嵌套计数） | `IDisposable Begin(string title)`, `void Report(int percent)`, `bool IsBusy`, `event Changed` | — |
+| 6 | `IThemeService` | 外观（系统/亮/暗）、动效等级 | `UiAppearance Appearance`, `UiMotionLevel Motion`, `Task ApplyAsync(UiAppearance, UiMotionLevel)` | `CFG-2001` |
+| 7 | `IPanelService` | 面板注册/显隐（§26.3） | `void Register(UiPanelDescriptor)`, `bool SetVisible(string id, bool visible)`, `Panels`, `event Changed` | `WKS-2001` |
+| 8 | `IClipboardService` | 文本复制（失败返回 `false` 由调用方提示） | `Task<bool> SetTextAsync(string)` | `UI-3002` |
+| 9 | `IFilePickerService` | 打开/保存，返回本地路径 | `Task<IReadOnlyList<string>> PickOpenAsync(UiFilePickerOptions)`, `Task<string?> PickSaveAsync(UiFilePickerOptions)` | `UI-3002` |
+| 10 | `IShortcutService` | 快捷键注册、冲突检测 | `void Register(UiShortcutBinding)`, `IReadOnlyList<UiShortcutConflict> Validate()` | `UI-2001` |
+| 11 | `ILocalizationService` | zh-Hans/en 文案，缺键回退键名 | `string this[string key]`, `Task SwitchAsync(string culture)`, `string Culture` | `CFG-2001` |
+| 12 | `IOverlayService` | 浮层/菜单宿主（挂到 `OverlayLayer`） | `bool Show(object content)`, `void CloseAll()`, `bool IsOpen` | `UI-2001` |
+| 13 | `IUiErrorPresenter` | 统一错误呈现：码 + 文案 | `void Present(ErrorInfo)`, `void PresentFatal(Exception)`（`UI-3001`） | `UI-3001` |
 
-**必须**：服务实现不缓存业务数据；`IPanelService` 的布局持久化走 `ISettingsStore`（§27.3），不另建配置文件。
-**必须**：`IThemeService` 只经令牌与主题 API 改外观（§31.3），禁止局部硬编码颜色。
+**必须**：13 个契约与实现分别在 `src/NetLens.UI/Services/UiServiceContracts.cs` 与 `UiServices.cs`；组合根把 13 个单例再聚合成 `UiServices` 快照（唯一注入点，替代容器定位）。
+**必须**：服务实现不缓存业务数据；`IPanelService` 的布局持久化待设置存储接入（当前为内存态）。
+**必须**：`IThemeService` 只经主题 API 改外观（§31.3），禁止局部硬编码颜色。
 **禁止**：新增「窗口服务/屏幕服务/控件工厂」这类把 View 泄漏给 VM 的契约。
 
 ### 30.4 装配与生命周期
 
 | 项 | 约定 |
 |---|---|
-| 注册 | `AppBootstrapper` 中按单例注册：1/5/6/7/10/11/13；按窗口注册：2/3/4/8/9/12（多窗口各自独立，避免路由串台） |
-| 解析 | `ViewLocator` 按 `XxxViewModel → XxxView` 命名约定解析；VM 由 DI 工厂创建，禁止 `Activator.CreateInstance` 反射 |
-| 会话绑定 | 页签/会话级 VM 随会话创建与销毁；关闭顺序 `Deactivate → Dispose`，同时取消其订阅 |
-| 首屏 | 壳级 VM 只允许初始化 T0/T1 资源（主文档 §16.7）；面板数据在 `Activate` 后分片加载 |
-| 插件 | 插件面板只拿到 `IUiServiceProvider` 只读快照（12/4/13 三个契约），拿不到全局容器 |
-| 冒烟 | 启动期断言：`RouteTable` 中每个路由都能解析出 View 与 VM，缺失即 `UI-3001` 并降级为占位页 |
+| 注册 | `AppComposition.RegisterUiServices`：13 个契约全部单例注册，再聚合成 `UiServices` 快照（与单契约同实例） |
+| 解析 | 无反射、无容器定位：`App.OnFrameworkInitializationCompleted` 显式 `new MainWindow(graph.Get<ShellViewModel>(), graph.Get<UiServices>())` |
+| 会话绑定 | 页面根控件随 `ShellPage` 切换显隐（一页一通道）；窗口关闭时 `ComponentGraph.Dispose()` 统一释放 |
+| 首屏 | 壳级 VM 只允许初始化 T0/T1 资源（主文档 §16.7）；页面数据在 `Loaded` 后分片加载 |
+| 插件 | 插件面板只拿到 `INotificationService` / `IDialogService` / `IUiErrorPresenter` 三个契约，拿不到全局容器 |
+| 冒烟 | `UiServiceTests.Composition_RegistersAllUiServices` 断言 13 个服务可解析且与快照同实例 |
 
 **禁止**：View 构造函数里启动长任务或订阅事件；**禁止**：`App.Current.Services` 之类的全局定位。
 
 ### 30.5 视图与控件规则
 
-**必须**：编译绑定 + `x:DataType`，禁止反射式 `{Binding Path}`。
-**必须**：`*.axaml.cs` 只允许 `InitializeComponent()` 与纯视图事件（滚动、焦点、指针几何），出现业务判断即视为违规。
-**必须**：控件一律经 `NetLens.UiKit` 的语义化别名引入（`xmlns:kit`，§31.5），页面不直接散落组件库命名空间。
-**必须**：颜色/字号/间距/圆角只走设计令牌资源（§23.6），不在页面写十六进制色值。
+**必须**：视图用 C# 构建控件树（ADR-0001）：一个页面一个 `XxxPage` 类，经 `Root` 暴露根控件，与 `XxxViewModel` 一一对应。
+**必须**：页面只做「绑定属性 + 转发选择事件 + 用 `Ui.*` 帮助类拼装控件」；出现业务判断即视为违规。
+**必须**：控件一律经 `Ui`（`Ui.Text`/`Ui.Clickable`/`Ui.Input`/`Ui.TableList`/`Ui.Card`/`Ui.Empty` 等）与 `UiTheme` 令牌产出，页面不直连第三方控件库命名空间（§31.5）。
+**必须**：颜色/字号/间距/圆角只走设计令牌（`UiTheme.Palette`，§23.6），不在页面写十六进制色值。
 **应该**：动效跟随 `IThemeService.Motion`（Full / Reduced / Off），系统"减少动态效果"时自动降为 Reduced。
 
 ### 30.6 可测试性与架构守护（ArchTest）
 
-| 断言 | 说明 |
-|---|---|
-| `NetLens.UI` 的 ViewModel 命名空间内 0 处引用 `Avalonia.Controls` / `Avalonia.Media` / `TKCode.Arc` | 保住 VM 可测性 |
-| VM 只经构造注入拿依赖 | 反射扫描构造函数参数类型，全部为接口或 DTO |
-| `NetLens.UI.Contracts` 不引用 Avalonia | 契约可被移动端/命令行复用 |
-| 路由完备 | `RouteTable` 与 `ViewLocator` 双向覆盖，缺一即失败 |
-| UI 服务实现不引用 `NetLens.Modules.*` | 只能经 App 用例，防止 UI 直连模块 |
+| 断言 | 状态 | 说明 |
+|---|---|---|
+| `UiViewModels_ExposeNoAvaloniaOrArcTypes`：ViewModel 的属性/字段/构造参数不出现 `Avalonia*` / `TKCode.Arc*` 类型 | ✅ 已实现（`NetLens.Architecture.Tests`） | 保住 VM 可测性 |
+| `UiServiceContracts_ExposeNoUiFrameworkTypes`：`NetLens.UI.Services` 公开类型（契约 + 聚合快照）不出现 Avalonia/Arc 类型 | ✅ 已实现（v3.17） | 契约可被移动端/命令行复用 |
+| `ShellPages_AllRoutedToPageRoots`：每个 `ShellPage` 成员都在 `MainWindow` 登记页面根控件 | ✅ 已实现（v3.17，源码扫描） | 缺失即导航后空白页 |
+| `UiServiceImplementations_DoNotReferenceModules`：`src/NetLens.UI/Services/*.cs` 不出现 `NetLens.Modules` | ✅ 已实现（v3.17，源码扫描） | 只能经 App 用例，防止 UI 直连模块 |
+| VM 只经构造注入拿依赖（扫描构造参数类型） | ⏳ 待补（`ShellViewModel` 等外壳 VM 注入子 VM，规则需先收窄） | 反射扫描构造函数参数类型 |
 
-**必须**：上述 5 条进 `NetLens.Architecture.Tests`；ViewModel 单测放 `NetLens.Ui.Tests`（headless）。
+**必须**：已实现项进 `NetLens.Architecture.Tests`；待补项按里程碑补齐，补齐前由代码评审守护。
+**必须**：服务与视图模型用例放 `NetLens.UI.Tests`；服务用假实现注入（`InlineDispatcher`），不启动 Avalonia 消息循环。
 **应该**：每个工作台页至少 1 条"加载 → 筛选 → 选中 → 详情"的 headless 链路用例（对齐《编程与架构规范》§12.2 L4）。
 
 ### 30.7 失败、降级与事件码
@@ -1920,10 +1975,10 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 
 ### 30.8 验收清单（`v3.10`）
 
-1. ArchTest 五条全绿（§30.6），`NetLens.UI` 内 VM 对 Avalonia/Arc 引用 0 处。
-2. 13 个 UI 服务均有实现与假实现（测试用），注册表缺一即启动断言失败。
-3. 导航/弹窗/通知/主题四类各 1 条 headless 用例通过。
-4. 主题三态（系统/亮/暗）× 三档动效切换无闪烁，单次应用 ≤100 ms。
+1. ArchTest 已实现项全绿（§30.6）；`NetLens.UI` 内 VM 对 Avalonia/Arc 类型引用 0 处。
+2. 13 个 UI 服务均可在组合根解析，且与 `UiServices` 快照同实例（服务缺失即启动断言失败）。
+3. 导航 / 通知去重 / 快捷键冲突 / 本地化切换 / 忙碌嵌套 5 条服务用例通过（`tests/NetLens.UI.Tests/UiServiceTests.cs`）。
+4. 真实调用点已接线（v3.18 起 13 个契约中 12 个已接线）：`IUiDispatcher`（工作台三处 `_posted` 去抖）、`IClipboardService`（主窗口 / 追踪流复制）、`INavigationService`（左侧导航）、`IFilePickerService`（会话管理导入 / 导出「浏览」）、`IShortcutService`（4 个手势 + 冲突告警）、`IDialogService`（抓包中清空确认）、`INotificationService` + `IUiErrorPresenter`（状态栏右侧通知位）、`IShellBusyService`（导入 / 导出）、`IThemeService`（配置中心外观）、`ILocalizationService`（壳级标题与确认文案）、`IPanelService`（工作台面板注册 / 显隐 + 配置中心开关，§26.3 落地现状）；`IOverlayService` 待 §24 上下文菜单宿主落地后接入。
 5. 首屏不触发 T2–T4 资源加载（主文档 §16.7、§16.10 验收）。
 6. 任一 UI 服务缺失时，界面降级为占位且可继续操作（手工注入空实现验证）。
 
@@ -1932,16 +1987,16 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 ## 31. TKCode.Arc 组件库接入规范（`v3.10` 新增）
 
 > 目标：界面**不自己造控件**。组件、主题、动效、图标统一由 [TKCode.Arc](https://github.com/AIDotNet/TKCode.Arc) 提供，我们只写 NetLens 业务语义控件与少量自研视图（协议树、字节查看器）。
-> 依据版本：Arc 1.3.x（MIT），要求 Avalonia `[12.2.1, 13.0.0)`、`net8.0`/`net10.0`/`net11.0`；文档站 `docs.tkcode.si` 提供 `llms.txt` 与每页 Markdown，可离线引用。
+> 实际依据版本：**`TKCode.Arc` 1.1.0**（MIT），要求 Avalonia `[12.1.5, 13.0.0)`；与本机锁定的 **Avalonia 12.1.6** 对齐（ADR-0002）。下文凡写 1.3.x / `[12.2.1,13)` 的段落均为**目标版本**，落地差异统一见 §31.10。
 
 ### 31.1 选型结论与依据
 
 | 项 | 结论 | 依据 |
 |---|---|---|
 | 许可证 | ✅ 采用 | Arc 为 MIT，仅依赖 Avalonia（MIT）与自家 MIT 包，可与本项目 MIT 同包分发；无商业/OEM 授权（对齐主文档 §22） |
-| 框架版本 | ✅ 兼容 | Arc 要求 Avalonia `[12.2.1, 13.0.0)`，与主文档 §1.3 的 `Avalonia 12.2.x` 对齐；不能先升 Avalonia 13 |
+| 框架版本 | ⚠️ 有偏差 | 目标 Arc 1.3.x 要求 Avalonia `[12.2.1, 13.0.0)`；本机 NuGet 缓存仅有 **1.1.0**（要求 Avalonia ≥12.1.5），故锁定 12.1.6 + Arc 1.1.0，不能先升 Avalonia 13（ADR-0002） |
 | AOT / 裁剪 | ✅ 可接受 | Arc 库自身声明 trimming/AOT compatible；本项目桌面 UI 仍**不裁剪、不 AOT**（主文档 §1.2 S4），Arc 只降低未来裁剪风险，不改变策略 |
-| 组件规模 | ✅ 覆盖需求 | 112 个 Arc 组件 + 页面级 blocks + `DataGrid`/`Dock`/`PropertyGrid`/`Ribbon`/`Markdown`/`QrCode`，覆盖 §26 的 18 面板与 §27 配置中心绝大多数控件需求 |
+| 组件规模 | ⚠️ 部分覆盖 | 1.1.0 实际提供 `Button`/`Input`/`Textarea`/`Combobox`/`Tabs`/`TabItem`/`Table`+`DataTableColumn`/`Badge`/`EmptyState`/`SearchField`；**无** `Card`/`Toast`/`DataGrid`/`Dock`/`PropertyGrid`/`Ribbon`/`Markdown`/`QrCode`，这些仍是自研或规划 |
 | 主题与令牌 | ✅ 单一来源 | Arc 自带 token 系统（亮/暗、8 套强调色、整包主题），作为 §23.6 令牌在各端的**桌面实现**；令牌源仍是 `design/tokens/platform-tokens.json` |
 | 动效 | ✅ 内建 | 弹簧引擎 + Full/Reduced/Off 三档，正好映射"减少动态效果"与低端降级（§30.5） |
 | 版本纪律 | ⚠️ 需约束 | 30 个包同版本发布，必须整体锁定同一版本；1.x 起遵守 SemVer（破坏性变更只随大版本） |
@@ -1952,20 +2007,10 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 
 | 类别 | 包 | 触发方式 | 说明 |
 |---|---|---|---|
-| 必引 | `TKCode.Arc` | 启动即载 | 基础组件 + 布局面板 + `Form`/`TreeSelect`/`PropertyGrid`/`Cascader`/`TransferBox` |
-| 必引（传递） | `TKCode.Arc.Foundation`、`TKCode.Arc.Core` | 由 `TKCode.Arc` 带入 | 令牌、主题、语言、包注册运行时；动效引擎；内置 Lucide 字形 |
-| 必引 | `TKCode.Arc.Icons.Lucide` | 启动即载 | 源生成按需编译图标，只计入实际使用的图标（体积可控） |
-| 必引 | `TKCode.Arc.Fonts` | 启动即载 | Geist / Geist Mono（OFL）；不内嵌 CJK 字体（主文档 §1.2 S9） |
-| 按需 | `TKCode.Arc.Dock` | 工作台面板坞（§26.3）打开时 | IDE 式分栏 + JSON 布局持久化，布局落 `ISettingsStore` |
-| 按需 | `TKCode.Arc.AdvancedCharts` | 包表格/统计页打开时 | `DataGrid`（区间选择、行内编辑、分组、导出）+ `RealtimeStream`/`FunnelChart` 等统计图 |
-| 按需 | `TKCode.Arc.Special` | 骨架屏/加载动画/动效页 | loader、skeleton、玻璃与过渡效果 |
-| 按需 | `TKCode.Arc.Markdown` | AI 助手/知识库面板打开时 | 流式 Markdown 与 `ChatThread`/`ChatComposer`（§14、§26.4） |
-| 按需 | `TKCode.Arc.QrCode` | 移动配对面板（§23.5） | 零依赖 QR 编码 + `QrCode` 控件（含中心图与状态覆盖） |
-| 可选 | `TKCode.Arc.Ribbon` | 桌面命令栏（M1 评估） | Office 式功能区，窗口变窄自动折叠 |
-| 可选 | `TKCode.Arc.Blocks` | 设置页/空态/登录式整页 | 页面级组合块，需按令牌改色后再用 |
-| 可选 | `TKCode.Arc.Themes.Corners` | 全局圆角统一 | 只做圆角，与 §23.6 令牌不冲突；`Themes.Pixel` **禁引**（与令牌体系冲突） |
+| 必引（唯一） | `TKCode.Arc` | 启动即载 | 1.1.0 单包：基础控件（`Button`/`Input`/`Textarea`/`Combobox`/`Tabs`/`Table`/`Badge`/`EmptyState`/`SearchField`）+ 主题与令牌 |
+| 未引 | `Dock`、`AdvancedCharts`、`Foundation`、`Core`、`Icons.Lucide`、`Fonts`、`Blocks`、`Ribbon`、`Markdown`、`QrCode`、`Special`、`Themes.Corners` | — | 1.1.0 无对应包，或当前无需求/待体积评估；需要时按本节流程评估并同 PR 更新 §31.7 |
 | 禁引（首版） | `Terminal`、`Pdf*`、`Audio*`、`Video*`、`Graphics3D*` | — | 原生库/许可证核对/体积成本，且当前无产品需求 |
-| 禁引（待定） | `Workflow`、`Mobile`、`Highlighting`、`StreamMark.*` | — | `Workflow` 待规则编排（M4+）再评估；其余随 `Markdown` 传递按需评估 |
+| 禁引（待定） | `Workflow`、`Mobile`、`Highlighting`、`StreamMark.*`、`Themes.Pixel` | — | `Workflow` 待规则编排（M4+）再评估；`Themes.Pixel` 与令牌体系冲突 |
 
 **必须**：在 `Directory.Packages.props` 中集中锁定 `TKCode.Arc*` 为**同一版本**，禁止逐包单独升级；新增 Arc 包必须在同 PR 更新本节与 §31.7 体积预算。
 **必须**：按需包必须真的懒加载（面板触发），不得在启动路径 `UseArc*()` 里全部注册后再不用。
@@ -1973,14 +2018,11 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 ### 31.3 初始化与主题
 
 ```csharp
-public static AppBuilder BuildAvaloniaApp() =>
-    AppBuilder.Configure<App>()
-        .UsePlatformDetect()
-        .UseArc(arc => arc
-            .UseArcControls()          // 组件 + 令牌 + 主题
-            .UseArcIcons()             // Lucide 源生成图标
-            .WithTheme(t => t.Appearance(ArcAppearance.System)
-                              .Accent(ArcAccentPreset.Neutral)));
+public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
+    .UsePlatformDetect()
+    .UseArc(arc => arc
+        .UseArcControls()              // 组件 + 令牌 + 主题（1.1.0 无图标/字体分包）
+        .WithTheme(theme => theme.Appearance(ArcAppearance.System)));
 ```
 
 | 项 | 约定 |
@@ -1989,8 +2031,8 @@ public static AppBuilder BuildAvaloniaApp() =>
 | 强调色 | 由 `design/tokens/platform-tokens.json` 的 `accent` 映射到最近的 `ArcAccentPreset`；映射不足时用 token 覆盖，**禁止**在控件上写死颜色 |
 | 圆角/密度 | 桌面跟随 `IPlatformUiProfile`（§23.4），用主题参数与 `Themes.Corners` 表达 |
 | 动效 | `MotionLevel.Full/Reduced/Off` ↔ Arc 三档；系统"减少动态效果"→ Reduced，低端/省电→ Off |
-| 按需注册 | `UseArcDock()` / `UseArcAdvancedCharts()` 等在第 7 个面板首次打开时注册（对齐主文档 §16.7 T3），不在启动路径全量注册 |
-| 失败降级 | Arc 初始化失败（版本不匹配、主题资源缺失）→ 回退内置 Fluent 主题与自绘控件，记 `UI-3001`，**不阻塞启动** |
+| 按需注册 | 1.1.0 为单包，无按需子包；后续引入按需包时在该面板首次打开时注册（对齐主文档 §16.7 T3），不在启动路径全量注册 |
+| 失败降级 | Arc 初始化失败（版本不匹配、主题资源缺失）→ 回退内置 Fluent 主题与自绘控件，记 `UI-3001`，**不阻塞启动**（当前 `App.Initialize` 保留 `FluentTheme` 即为此兜底） |
 
 **禁止**：在 `App.axaml` 里同时叠加多套第三方主题包；**禁止**：绕过 `IThemeService` 直接改 `Application.Current.Resources`。
 
@@ -1998,27 +2040,26 @@ public static AppBuilder BuildAvaloniaApp() =>
 
 | NetLens 需求 | Arc 提供 | 差异与处理 | 归属 |
 |---|---|---|---|
-| 包列表（§7.1 `PacketListViewModel`） | `AdvancedCharts` → `DataGrid` | 保留 `Sequence` 升序锁定、30 Hz 批量 flush、着色规则；列头排序仅改视图 | UI |
-| 工作台面板坞（§26.3） | `Dock` | 面板注册仍由 `IPanelService` 管，Dock 只负责几何与布局持久化 | UI |
-| 命令栏 / 主工具栏 | `Ribbon`（可选）或 `ToolBar` + `MenuFlyout` | M0 用 `ToolBar`，M1 再评估 Ribbon | UI |
-| 目标条 / 过滤 chips | `Tag` / `TagInput` | 归属统计徽标用 `Badge` 组合 | UI |
-| 过滤表达式输入 | `AutoComplete` + `Select` | 语法校验与错误定位仍由 `FilterBarViewModel` 提供 | UI |
-| 协议详情（属性表） | `PropertyGrid` | 只读模式 + 复制单元格；字段树仍用自研 `ProtocolTreeView` | UI |
-| 字节查看器（§24.2） | 容器与滚动由 Arc 提供 | 双表头、选区、查找高亮、备注 chips 为自研 `HexView` | UI（保留自研） |
-| AI 助手对话（§14） | `Markdown` + `ChatThread` + `ChatComposer` | 流式渲染直接用；工具确认卡片用 `Card` + `Button` 组合 | UI |
-| 通知 / Toast / 横幅 | `Notification` | 去重与限速由 `INotificationService` 统一 | UI |
-| 模态与对话框 | `Modal` / 对话框宿主 | 统一经 `IDialogService`，页面不直接弹 | UI |
-| 空态 / 骨架屏 | `Special` → `Empty` / `Skeleton` | 文案与插图走令牌与本地化 | UI |
-| 移动配对二维码（§23.5） | `QrCode` | 配对码 + 指纹同屏 | UI |
-| 统计图表（§26.4） | `AdvancedCharts` / `RealtimeStream` | 数据由 `TrafficStatsService` 提供 | UI |
+| 包列表（§7.1 `PacketListViewModel`） | `Table` + `DataTableColumn` | 1.1.0 无 `DataGrid`：序号升序锁定、500 ms 批量刷新、着色规则仍由 `Ui.TableList` 承担；接 Arc `Table` 前保持自研表格 | UI（暂自研） |
+| 命令按钮 / 工具栏 | `Button`（`Variant`/`IsLoading`） | 图标按钮仍用 `Ui.Clickable` + 字形；Arc 按钮用于对话框与配置页 | UI |
+| 目标条 / 过滤输入 | `Input` / `SearchField` | 过滤语法校验与错误定位仍由 `FilterBar` 提供 | UI |
+| 页签（视图条 / 子标签） | `Tabs` + `TabItem` | 1.1.0 `SegmentedItem` 为 internal，模式选择改用 `Combobox` 或自研 `ViewBar` | UI |
+| 状态徽标 | `Badge` | 归属统计徽标组合 `Badge` + 令牌着色 | UI |
+| 空态 | `EmptyState` | 文案与插图走令牌与本地化；`Ui.Empty` 逐步替换 | UI |
+| 协议详情 / 字节查看器（§24.2） | 无 | 1.1.0 无 `PropertyGrid`；协议树与 `HexView` 保持自研 | UI（自研） |
+| 统计图表（§26.4） | 无 | 1.1.0 无图表包；统计页用自研条形/表格 | UI（自研） |
+| 通知 / Toast | 无 | 1.1.0 无 `Toast`；通知走 `INotificationService` 历史 + 状态栏呈现 | UI（自研） |
+| 模态与对话框 | `Button` 组合 | 无 `Modal`：`DialogService` 用 `Window` + Arc `Button`；页面不直接弹窗 | UI |
+| 工作台面板坞（§26.3） | 无 | 无 `Dock`：面板由 `IPanelService` 管注册与显隐，几何用固定布局 | UI（规划） |
+| 移动配对二维码（§23.5） | 无 | 无 `QrCode` 包，延后到移动伴侣里程碑 | UI（规划） |
 
 **必须**：替换控件不得改变既有不变量——包表格的序号锁定、字节查看器的双表头与选区语义、通道隔离（§29）都按原规范执行。
 
 ### 31.5 边界与封装
 
-**必须**：`TKCode.Arc*` 引用只允许出现在 `NetLens.UI` 与 `NetLens.UiKit` 两个工程；`Kernel`/`Kernel.Boundary`/`Modules.*`/`Services`/`App` 一律禁止（ArchTest 断言 csproj 依赖闭包）。
-**必须**：`NetLens.UiKit` 对外暴露 **NetLens 语义化控件**（`PacketGrid`、`TargetBar`、`ProtocolTreeView`、`HexView`、`WorkbenchStatusBar`、`EmptyState`、`CodeBlock`），内部用 Arc 组合；页面只 `xmlns:kit`。
-**必须**：ViewModel 不感知 Arc 类型（§30.2）；控件映射只发生在 View/XAML 层。
+**必须**：`TKCode.Arc*` 引用只允许出现在 `NetLens.UI`（当前无 `NetLens.UiKit` 工程）；`Kernel`/`Kernel.Boundary`/`Modules.*`/`Services`/`App` 一律禁止（ArchTest 断言 csproj 依赖闭包）。
+**必须**：语义化控件由 `NetLens.UI` 内的 `Ui`（`Text`/`Clickable`/`Card`/`TableList`/`Empty`/`ProtoTag`/`OwnerTag` 等）+ `UiTheme` 令牌提供，内部可用 Arc 组合；页面只用 `Ui.*`，不散落 Arc 命名空间。
+**必须**：ViewModel 不感知 Arc 类型（§30.2）；控件映射只发生在视图（C# 控件树）层。
 **禁止**：把 Arc 控件当契约传进应用层（例如用例参数里出现 `DataGrid`/`Control`）。
 **禁止**：在 `NetLens.UiKit` 里放业务规则；它只做外观与交互封装。
 
@@ -2027,7 +2068,7 @@ public static AppBuilder BuildAvaloniaApp() =>
 | 场景 | 做法 |
 |---|---|
 | Arc 常规升级 | 独立 PR：只改 `Directory.Packages.props` 一处 → `dotnet restore --locked-mode` → headless 快照 + 工作台冒烟（§30.8）→ 摘录 CHANGELOG 迁移项进 PR |
-| Avalonia 升级 | 先确认 Arc 支持区间（当前 `[12.2.1, 13.0.0)`）；Avalonia 升 13 必须等 Arc 发版，禁止混用 |
+| Avalonia 升级 | 先确认 Arc 支持区间（1.1.0 为 `[12.1.5, 13.0.0)`）；Avalonia 升 13 必须等 Arc 发版，禁止混用 |
 | 控件替换（自研 ↔ Arc） | 保留原语义与验收用例；替换 PR 必须附前后截图与包表格滚动帧率对比 |
 | 回退 | Arc 引入问题时可整体回退到"令牌 + 自研控件"基线（§31.7 体积余量即为此留） |
 
@@ -2037,9 +2078,7 @@ public static AppBuilder BuildAvaloniaApp() =>
 
 | 项 | 预算 | 说明 |
 |---|---|---|
-| `TKCode.Arc` + `Foundation` + `Core` + `Icons.Lucide` + `Fonts` | ≤ 8 MB | 计入主文档 §1.1「桌面端精简版 ≤18 MB」；实测后回填，超支需写明替代方案 |
-| `TKCode.Arc.Dock` | ≤ 1.5 MB | 按需加载，不进启动路径 |
-| `TKCode.Arc.AdvancedCharts` | ≤ 2.5 MB | 按需加载；包表格与统计页共用 |
+| `TKCode.Arc`（单包） | ≤ 3 MB | 计入主文档 §1.1「桌面端精简版 ≤18 MB」；实测后回填，超支需写明替代方案 |
 | 动效默认档 | 桌面 Full，移动 Off | 低端机（`PlatformCapabilities` 判定）自动 Off |
 | 包表格吞吐 | 10 万行滚动 ≥60 fps | 虚拟化 + 批量替换，禁止逐行 `Insert` |
 | 主题切换 | ≤100 ms | 不重建窗口、不重载图标集 |
@@ -2059,12 +2098,12 @@ public static AppBuilder BuildAvaloniaApp() =>
 
 ### 31.9 验收清单（`v3.10`）
 
-1. `dotnet list package` 断言全部 `TKCode.Arc*` 同版本；构建无版本告警。
+1. `Directory.Packages.props` 中 `TKCode.Arc` 只有一个版本（1.1.0）；构建无版本冲突告警。
 2. ArchTest：`Kernel`/`Modules.*`/`Services`/`App` 对 `TKCode.Arc*` 引用 **0 处**。
-3. 主题三态 × 三档动效切换 headless 通过；系统"减少动态效果"生效（§30.8 第 4 条）。
-4. 包表格 10 万行滚动帧率达标；面板坞布局保存/恢复跨重启一致。
+3. 主题三态切换经 `IThemeService.ApplyAsync` 生效且不重建窗口（系统"减少动态效果"另见 §30.5）。
+4. 包表格 10 万行滚动帧率达标。
 5. 体积实测回填 §31.7 与主文档 §1.1，超支项已写明替代方案。
-6. 按需包未打开时不加载（进程模块列表验证 `TKCode.Arc.Dock` 未载入）。
+6. Arc 初始化失败时回退 Fluent 主题仍可操作（`UI-3001` 记日志，不阻塞启动）。
 
 ### 31.10 落地现状与原型映射（`v3.23` 补记，`v3.24` 续记）
 
@@ -2075,10 +2114,11 @@ public static AppBuilder BuildAvaloniaApp() =>
 | 主题 | `UseArc(...WithTheme(Appearance=System))` + 保留 `FluentTheme` | 冒烟未发现双主题冲突；冲突时移除 Fluent 并回写 ADR-0002 |
 | 已落地页面（`v3.23`） | `ShellViewModel.ShellPage` 8 页 | 抓包工作台·网卡（`CapturePage` 四视图）/ 应用抓包、Web 抓包（`TxnWorkbenchPage` 四视图）/ 归属诊断（`DiagPage`）/ 微信与小程序（`WeChatPage` 占位）/ 会话管理（`LibraryPage`）/ 协议工具箱（`ToolboxPage`）/ 配置中心（`ConfigPage`）；外壳 `MainWindow` + `Ui`/`UiTheme` 控件工厂与令牌；分析层 `TrafficAnalysis` 纯函数（对齐 `nic-analysis.js`/`txn-analysis.js`） |
 | 控件现状（`v3.23`） | 原生 Avalonia 控件树 + Arc 主题初始化 | `Program.BuildAvaloniaApp` 调 `UseArc(...WithTheme(Appearance=System))`；视图全部用 C# 构建（`Ui.cs`），未使用 Arc 的 `Table`/`Tabs`/`Badge` 等控件；§31.4 需求→控件映射仍为规划 |
-| 字节查看器（`v3.24`） | 详情坞「协议树 / 字节」双页签 | `DetailDock` 重写：切到「字节」按需经 `GetPacketHexUseCase` 读取当前包（`HexDumpFormatter` 16 字节/行，偏移 + Hex + ASCII，单次上限 4096 B，截断时显示「显示前 N B / 共 M B」）；复制按钮按页签复制详情或字节；非 §24.2 完整 `HexView`（选区 / 查找 / 分区色带 / 备注仍为规划） |
+| 字节查看器（`v3.27`，`v3.36` 续记） | 详情坞「协议树 / 字节」双页签 | `DetailDock` 重写：切到「字节」按需经 `GetPacketHexUseCase` 读取当前包（`HexDumpFormatter` 16 字节/行，偏移 + Hex + ASCII）；复制按钮按页签复制详情或字节；`v3.29` 起选区备注（`INoteStore` / `ManagePacketNotesUseCase` + 底部 chips 与编辑条），`v3.30` 起协议分区色带同时作用于 Hex 列与文本列，`v3.31` 起逐字节悬停提示（`TryByteAt` + `ToolTip`），`v3.32` 起填充区色带（按网络层声明长度切 `Padding`），`v3.34` 起行内备注下划线（`HexDumpFormatter.Marks` + `Run.TextDecorations`），`v3.35` 起备注删除（chip `×`，`BIN-1005`）与 `PacketNoteChanged` 增量刷新，`v3.36` 起按窗口分页（`offset` + 「◀ 窗 / 窗 ▶」，单窗仍 4096 B），`v3.39` 起跨窗备注跳转（锚点为绝对偏移，点 chip 自动翻到目标窗）；非 §24.2 完整 `HexView`（选区右键入口 / 真虚拟化控件 `HexTextView` 仍为规划） |
 | 追踪流窗口（`v3.24`） | `FollowStreamWindow` + `FollowStreamViewModel` | 通道工具栏 / 菜单栏「追踪流」按当前会话打开（网卡 / 应用取抓包会话，Web 取库会话）；左侧流摘要列表（`ListFlowsUseCase`），右侧 `FollowFlowUseCase` 重组文本或「Hex 转储」切换、复制、刷新 |
 | 显示过滤输入（`v3.24`） | `FilterBar` 表达式输入 + 应用 / 清除 | 位于筛选栏最左（chips 之前），回车或「应用」提交；网卡 / 应用通道走 `CaptureViewModel.ApplyDisplayFilterAsync`（查询层过滤并重查包表，`PollAsync` 沿用已生效表达式），Web 通道走 `MainViewModel.FilterExpression` / `ApplyFilterAsync`；表达式非法时保留上次生效结果并回写「失败：」状态 |
-| 原型边界 | `docs/ui-prototype/` 仅作交互原型 | 正式实现是 `NetLens.UI` 的 8 个页面 + 对应 ViewModel，HTML 不再演进；§26.4 的 18 面板与 §26.5 / §30.3 界面服务仍为规划 |
+| 界面服务（`v3.25` 落地 / `v3.26` 起接线） | §30.3 的 13 个契约与实现已落地，12 个已接线 | `src/NetLens.UI/Services/UiServiceContracts.cs`（无 Avalonia）+ `UiServices.cs`（Avalonia 实现 + `UiServices` 聚合）；`AppComposition.RegisterUiServices` 显式注册。已接线：`IUiDispatcher`（三处工作台 `_posted` 去抖）、`IClipboardService`（主窗口 / 追踪流复制）、`INavigationService`（左侧导航）、`IFilePickerService`（会话管理导入 / 导出「浏览」）、`IShortcutService`（4 个手势 + 启动冲突告警）、`IDialogService`（抓包中清空确认）、`INotificationService` + `IUiErrorPresenter`（状态栏右侧通知位）、`IShellBusyService`（导入 / 导出）、`IThemeService`（配置中心外观三档）、`ILocalizationService`（壳级标题 / 确认文案）、`IPanelService`（工作台面板注册 / 显隐 + 配置中心开关）；未接线：`IOverlayService`（右键菜单 / 抽屉尚无宿主） |
+| 原型边界 | `docs/ui-prototype/` 仅作交互原型 | 正式实现是 `NetLens.UI` 的 8 个页面 + 对应 ViewModel，HTML 不再演进；§26.4 的 18 面板仍为规划 |
 
 **必须**：此后新增界面能力先补 ViewModel 与用例，再改 `NetLens.UI`；不得把 HTML 原型当作交付物。
 

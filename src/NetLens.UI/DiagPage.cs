@@ -7,8 +7,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Threading;
 using NetLens.Application.Dto;
+using NetLens.UI.Services;
 
 /// <summary>
 /// 归属诊断页（原型 <c>renderDiagDesktop</c>）：指标卡 + 归属分布 + 归属组件 + 异常明细。
@@ -18,18 +18,22 @@ internal sealed class DiagPage
 {
     private readonly CaptureViewModel _capture;
     private readonly MainViewModel _library;
+    private readonly IUiDispatcher _dispatcher;
     private readonly StackPanel _content = new() { Spacing = 12 };
     private bool _posted;
 
     /// <summary>构建归属诊断页。</summary>
     /// <param name="capture">实时抓包视图模型。</param>
     /// <param name="library">会话与包视图模型。</param>
-    public DiagPage(CaptureViewModel capture, MainViewModel library)
+    /// <param name="dispatcher">UI 线程调度（服务契约，§30.3）。</param>
+    public DiagPage(CaptureViewModel capture, MainViewModel library, IUiDispatcher dispatcher)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(library);
+        ArgumentNullException.ThrowIfNull(dispatcher);
         _capture = capture;
         _library = library;
+        _dispatcher = dispatcher;
         var palette = Ui.P;
         Root = new Border
         {
@@ -69,7 +73,7 @@ internal sealed class DiagPage
         }
 
         _posted = true;
-        Dispatcher.UIThread.Post(() =>
+        _dispatcher.Post(() =>
         {
             _posted = false;
             Refresh();

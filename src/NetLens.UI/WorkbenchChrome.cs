@@ -107,6 +107,20 @@ internal sealed class ViewBar
         ApplyAll();
     }
 
+    /// <summary>按面板显隐收起/展开页签（§26.3 工作台面板框架）。</summary>
+    /// <param name="key">视图键。</param>
+    /// <param name="visible">是否可见。</param>
+    public void SetVisible(string key, bool visible)
+    {
+        foreach (var (tabKey, root, _) in _tabs)
+        {
+            if (tabKey == key)
+            {
+                root.IsVisible = visible;
+            }
+        }
+    }
+
     private void ApplyAll()
     {
         foreach (var (key, root, label) in _tabs)

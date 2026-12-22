@@ -1,6 +1,7 @@
 namespace NetLens.UI.Tests;
 
 using System.Buffers.Binary;
+using NetLens.Services.Toolbox;
 using NetLens.UI;
 using Xunit;
 
@@ -21,8 +22,8 @@ public sealed class ToolboxViewModelTests
             await shell.LoadAsync(ct);
 
             var toolbox = shell.Toolbox;
-            Assert.Equal(37, toolbox.Tools.Count);
-            Assert.Equal(10, toolbox.Tools.Count(tool => tool.Implemented));
+            Assert.Equal(ProtocolToolCatalog.All.Count, toolbox.Tools.Count);
+            Assert.Equal(ProtocolToolCatalog.All.Count(tool => tool.Implemented), toolbox.Tools.Count(tool => tool.Implemented));
             Assert.True(toolbox.CanRun);
 
             // 导入后把首包原始字节带进输入框
@@ -61,7 +62,7 @@ public sealed class ToolboxViewModelTests
             var toolbox = graph.Get<ToolboxViewModel>();
             await toolbox.LoadAsync(ct);
 
-            toolbox.SelectedTool = toolbox.Tools.First(tool => tool.Id == "sni");
+            toolbox.SelectedTool = toolbox.Tools.First(tool => !tool.Implemented);
             Assert.False(toolbox.CanRun);
             await toolbox.RunAsync(ct);
             Assert.Contains("规划中", toolbox.StatusText, StringComparison.Ordinal);

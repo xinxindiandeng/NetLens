@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Input;
@@ -14,6 +15,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using NetLens.Application.Dto;
 using NetLens.Kernel.Models;
+using NetLens.UI.Services;
 
 /// <summary>
 /// 主窗口（原型桌面外壳 §26.2 / §29.10）：左侧导航（抓包工作台 / 应用抓包 / Web 抓包 / 归属诊断 / 微信与小程序 +
@@ -23,6 +25,7 @@ using NetLens.Kernel.Models;
 public sealed class MainWindow : Window
 {
     private readonly ShellViewModel _shell;
+    private readonly UiServices _ui;
     private readonly DispatcherTimer _pollTimer;
     private readonly Dictionary<ShellPage, Control> _pageRoots = [];
     private readonly Dictionary<ShellPage, NavEntry> _nav = [];
@@ -57,30 +60,38 @@ public sealed class MainWindow : Window
     private readonly TextBlock _statusModified;
     private readonly Border _navFootDot;
     private readonly TextBlock _navFootText;
+    private readonly TextBlock _statusRight;
+    private readonly DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromSeconds(6) };
+    private readonly List<(Key Key, KeyModifiers Modifiers, Func<bool> Invoke)> _shortcuts = [];
+    private string? _noticeText;
+    private IBrush? _noticeBrush;
     private bool _updating;
 
     /// <summary>构造主窗口并绑定外壳视图模型。</summary>
     /// <param name="shell">外壳视图模型（组合根解析）。</param>
-    public MainWindow(ShellViewModel shell)
+    /// <param name="ui">界面服务聚合（导航 / 剪贴板 / 调度等，§30.3）。</param>
+    public MainWindow(ShellViewModel shell, UiServices ui)
     {
         ArgumentNullException.ThrowIfNull(shell);
+        ArgumentNullException.ThrowIfNull(ui);
         _shell = shell;
+        _ui = ui;
         DataContext = shell;
-        Title = "NetLens 网络包分析";
+        Title = ui.Localization["app.title"];
         Width = 1320;
         Height = 860;
         MinWidth = 1120;
         MinHeight = 680;
         Background = Ui.P.Bg;
 
-        _nicPage = new CapturePage(shell.Capture, this);
-        _appPage = new TxnWorkbenchPage("app", shell.Capture, shell.Library, this);
-        _webPage = new TxnWorkbenchPage("web", shell.Capture, shell.Library, this);
-        var diagPage = new DiagPage(shell.Capture, shell.Library);
+        _nicPage = new CapturePage(shell.Capture, this, ui.Dispatcher);
+        _appPage = new TxnWorkbenchPage("app", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
+        _webPage = new TxnWorkbenchPage("web", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
+        var diagPage = new DiagPage(shell.Capture, shell.Library, ui.Dispatcher);
         var weChatPage = new WeChatPage();
-        _libraryPage = new LibraryPage(shell.Library, this);
+        _libraryPage = new LibraryPage(shell.Library, this, ui);
         var toolboxPage = new ToolboxPage(shell, this);
-        var configPage = new ConfigPage(shell.Capture, this);
+        var configPage = new ConfigPage(shell.Capture, this, ui);
 
         _pageRoots[ShellPage.Nic] = _nicPage.Root;
         _pageRoots[ShellPage.App] = _appPage.Root;
@@ -114,7 +125,7 @@ public sealed class MainWindow : Window
         };
         _filterHost = new ContentControl();
 
-        Content = BuildContent(out _statusDot, out _statusCapture, out _statusCounts, out _statusBlocked, out _statusModified, out _navFootDot, out _navFootText);
+        Content = BuildContent(out _statusDot, out _statusCapture, out _statusCounts, out _statusBlocked, out _statusModified, out _statusRight, out _navFootDot, out _navFootText);
 
         _shell.PropertyChanged += OnShellChanged;
         _shell.Capture.PropertyChanged += OnCaptureChanged;
@@ -122,6 +133,17 @@ public sealed class MainWindow : Window
         _shell.Library.SessionItems.CollectionChanged += OnSessionsChanged;
         _shell.Capture.Interfaces.CollectionChanged += OnInterfacesChanged;
         _shell.Capture.RunningApps.CollectionChanged += OnAppsChanged;
+
+        // 状态栏右侧一栏复用为「通知 / 忙碌」提示（§30.3 INotificationService / IShellBusyService）
+        _noticeTimer.Tick += (_, _) =>
+        {
+            _noticeTimer.Stop();
+            _noticeText = null;
+            UpdateStatusRight();
+        };
+        _ui.Notifications.Notified += OnNotified;
+        _ui.Busy.Changed += OnBusyChanged;
+        RegisterShortcuts();
 
         // 抓包进行中每 500ms 拉一次新包：抓包线程只计数，表格更新永远在 UI 线程
         _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -132,7 +154,13 @@ public sealed class MainWindow : Window
             await RunSafeAsync(() => _shell.LoadAsync());
             ApplyPage();
         };
-        Closed += (_, _) => _pollTimer.Stop();
+        Closed += (_, _) =>
+        {
+            _pollTimer.Stop();
+            // 服务是单例：窗口重建（外观切换）后旧窗必须退订，否则事件会留住已关闭窗口。
+            _ui.Notifications.Notified -= OnNotified;
+            _ui.Busy.Changed -= OnBusyChanged;
+        };
     }
 
     /// <summary>外壳视图模型（供页面导航）。</summary>
@@ -144,6 +172,7 @@ public sealed class MainWindow : Window
         out TextBlock statusCounts,
         out TextBlock statusBlocked,
         out TextBlock statusModified,
+        out TextBlock statusRight,
         out Border navFootDot,
         out TextBlock navFootText)
     {
@@ -177,7 +206,7 @@ public sealed class MainWindow : Window
         body.Children.Add(main);
         root.Children.Add(body);
 
-        var status = BuildStatusBar(out statusDot, out statusCapture, out statusCounts, out statusBlocked, out statusModified);
+        var status = BuildStatusBar(out statusDot, out statusCapture, out statusCounts, out statusBlocked, out statusModified, out statusRight);
         Grid.SetRow(status, 1);
         root.Children.Add(status);
         return root;
@@ -343,7 +372,7 @@ public sealed class MainWindow : Window
         {
             if (e.GetCurrentPoint(root).Properties.IsLeftButtonPressed)
             {
-                _shell.Navigate(page);
+                _ui.Navigation.Navigate(page);
                 e.Handled = true;
             }
         };
@@ -359,8 +388,10 @@ public sealed class MainWindow : Window
         tags = Ui.HStack(6);
         info = Ui.Text(string.Empty, 11, palette.Muted, ellipsis: true);
         var actions = Ui.HStack(6);
-        actions.Children.Add(SmallAction("切换", () => _shell.Navigate(ShellPage.Sessions)));
-        actions.Children.Add(SmallAction("导出", () => _ = RunSafeAsync(ExportCurrentAsync)));
+        actions.Children.Add(SmallAction("切换", () => _ui.Navigation.Navigate(ShellPage.Sessions)));
+        var export = SmallAction("导出", () => _ = RunSafeAsync(ExportCurrentAsync));
+        ToolTip.SetTip(export, $"{GestureExport} 导出当前会话");
+        actions.Children.Add(export);
 
         var grid = new Grid
         {
@@ -409,15 +440,17 @@ public sealed class MainWindow : Window
         start = ToolButton("启动", "play", () => _ = RunSafeAsync(() => _shell.Capture.StartAsync()), () => !_shell.Capture.IsCapturing, primary: true);
         stop = ToolButton("停止", "stop", () => _ = RunSafeAsync(() => _shell.Capture.StopAsync()), () => _shell.Capture.IsCapturing);
         restart = ToolButton("重新开始", "pulse", () => _ = RunSafeAsync(() => _shell.Capture.RestartAsync()), () => true);
-        clear = ToolButton("清空", "x", () => _shell.Capture.ClearPackets(), () => _shell.Capture.Packets.Count > 0);
+        clear = ToolButton("清空", "x", () => _ = RunSafeAsync(ClearPacketsAsync), () => _shell.Capture.Packets.Count > 0);
         row.Children.Add(start);
         row.Children.Add(stop);
         row.Children.Add(restart);
         row.Children.Add(clear);
         row.Children.Add(ToolSeparator());
-        row.Children.Add(ToolButton("配置", "gear", () => _shell.Navigate(ShellPage.Config), () => true));
-        row.Children.Add(ToolButton("断点", "sliders", () => _shell.Navigate(ShellPage.Config), () => false));
-        row.Children.Add(ToolButton("追踪流", "send", OpenFollowFromCurrent, () => FollowSessionId() is not null));
+        row.Children.Add(ToolButton("配置", "gear", () => _ui.Navigation.Navigate(ShellPage.Config), () => true));
+        row.Children.Add(ToolButton("断点", "sliders", () => _ui.Navigation.Navigate(ShellPage.Config), () => false));
+        var follow = ToolButton("追踪流", "send", OpenFollowFromCurrent, () => FollowSessionId() is not null);
+        ToolTip.SetTip(follow, $"{GestureFollow} 追踪流");
+        row.Children.Add(follow);
 
         countText = Ui.Text(string.Empty, 11, palette.Muted);
         countText.HorizontalAlignment = HorizontalAlignment.Right;
@@ -442,7 +475,7 @@ public sealed class MainWindow : Window
         var palette = Ui.P;
         var row = Ui.HStack(4);
         row.Margin = new Thickness(9, 0, 9, 0);
-        row.Children.Add(ToolButton("会话管理", "clock", () => _shell.Navigate(ShellPage.Sessions), () => true));
+        row.Children.Add(ToolButton("会话管理", "clock", () => _ui.Navigation.Navigate(ShellPage.Sessions), () => true));
         row.Children.Add(ToolButton("刷新会话", "pulse", () => _ = RunSafeAsync(() => _shell.Library.RefreshAsync()), () => true));
         row.Children.Add(ToolButton("导出", "share", () => _ = RunSafeAsync(() => _shell.Library.ExportAsync()), () => _shell.Library.SelectedSession is not null));
         countText = Ui.Text(string.Empty, 11, palette.Muted);
@@ -468,7 +501,8 @@ public sealed class MainWindow : Window
         out TextBlock capture,
         out TextBlock counts,
         out TextBlock blocked,
-        out TextBlock modified)
+        out TextBlock modified,
+        out TextBlock right)
     {
         var palette = Ui.P;
         dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = palette.TagSlateFg };
@@ -478,7 +512,7 @@ public sealed class MainWindow : Window
         counts = Ui.Text("0 已捕获", 11, palette.Muted);
         blocked = Ui.Text("拦截 0", 11, palette.Muted);
         modified = Ui.Text("修改 0", 11, palette.Muted);
-        var right = Ui.Text("NetLens 桌面 · 本地处理", 10.5, palette.Muted);
+        right = Ui.Text("NetLens 桌面 · 本地处理", 10.5, palette.Muted, ellipsis: true);
 
         var grid = new Grid
         {
@@ -823,9 +857,9 @@ public sealed class MainWindow : Window
         var left = Ui.HStack(4);
         left.Children.Add(Ui.Text(caption, 10, palette.Muted));
         left.Children.Add(ToolSeparator());
-        left.Children.Add(MenuLink("会话管理", () => _shell.Navigate(ShellPage.Sessions)));
-        left.Children.Add(MenuLink("协议工具箱", () => _shell.Navigate(ShellPage.Toolbox)));
-        left.Children.Add(MenuLink("配置中心", () => _shell.Navigate(ShellPage.Config)));
+        left.Children.Add(MenuLink("会话管理", () => _ui.Navigation.Navigate(ShellPage.Sessions)));
+        left.Children.Add(MenuLink("协议工具箱", () => _ui.Navigation.Navigate(ShellPage.Toolbox)));
+        left.Children.Add(MenuLink("配置中心", () => _ui.Navigation.Navigate(ShellPage.Config)));
         left.Children.Add(MenuLink("追踪流", OpenFollowFromCurrent));
 
         var right = Ui.HStack(4);
@@ -1002,7 +1036,7 @@ public sealed class MainWindow : Window
 
         if (_shell.Library.CurrentSessionId is null)
         {
-            _shell.Navigate(ShellPage.Sessions);
+            _ui.Navigation.Navigate(ShellPage.Sessions);
             return;
         }
 
@@ -1021,11 +1055,15 @@ public sealed class MainWindow : Window
     {
         if (FollowSessionId() is { } sessionId)
         {
-            new FollowStreamWindow(_shell.Follow, sessionId).Show();
+            OpenFollow(sessionId);
         }
     }
 
-    /// <summary>窗口级异常兜底：写回当前页的状态文本，不弹未处理异常。</summary>
+    /// <summary>按会话打开追踪流窗口（工具栏 / 右键菜单 / 快捷键共用）。</summary>
+    internal void OpenFollow(long sessionId) =>
+        new FollowStreamWindow(_shell.Follow, sessionId, _ui.Clipboard).Show();
+
+    /// <summary>窗口级异常兜底：写回当前页的状态文本并统一呈现（§30.3 IUiErrorPresenter），不弹未处理异常。</summary>
     internal async Task RunSafeAsync(Func<Task> action)
     {
         try
@@ -1048,12 +1086,176 @@ public sealed class MainWindow : Window
                 default:
                     break;
             }
+
+            _ui.Errors.PresentFatal(ex);
         }
     }
 
-    /// <summary>复制文本到剪贴板（工具箱与详情坞用）。</summary>
-    internal async Task CopyAsync(string text) =>
-        await (GetTopLevel(this)?.Clipboard?.SetTextAsync(text) ?? Task.CompletedTask).ConfigureAwait(true);
+    /// <summary>复制文本到剪贴板（工具箱与详情坞用；失败提示而不静默，UI 规范 §30.7）。</summary>
+    internal async Task CopyAsync(string text)
+    {
+        if (!await _ui.Clipboard.SetTextAsync(text).ConfigureAwait(true))
+        {
+            _ui.Notifications.Show(UiNotificationLevel.Warning, "UI-2001", "复制失败：剪贴板不可用");
+        }
+    }
+
+    /// <summary>把字节保存成 .bin（详情坞字节视图「导出 .bin」用）；取消返回 <c>null</c>。</summary>
+    internal async Task<string?> SaveBytesAsync(byte[] bytes)
+    {
+        var path = await _ui.Files.PickSaveAsync(new UiFilePickerOptions("导出字节（.bin）", ["*.bin"])).ConfigureAwait(true);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        await File.WriteAllBytesAsync(path, bytes).ConfigureAwait(true);
+        return path;
+    }
+
+    /// <summary>导出当前会话的手势（注册与提示共用同一常量，避免文案漂移）。</summary>
+    private const string GestureExport = "Ctrl+E";
+
+    /// <summary>追踪流手势。</summary>
+    private const string GestureFollow = "Ctrl+Shift+F";
+
+    /// <summary>注册快捷键（§30.3 IShortcutService）：注册表用于展示与冲突检查，行为由同一张表分发。</summary>
+    private void RegisterShortcuts()
+    {
+        AddShortcut(Key.O, KeyModifiers.Control, "Ctrl+O", "会话管理·导入", () => _ui.Navigation.Navigate(ShellPage.Sessions));
+        AddShortcut(Key.E, KeyModifiers.Control, GestureExport, "会话·导出", () => _ = RunSafeAsync(ExportCurrentAsync));
+        AddShortcut(Key.F5, KeyModifiers.None, "F5", "当前页刷新", () => _ = RunSafeAsync(RefreshCurrentAsync));
+        AddShortcut(Key.F, KeyModifiers.Control | KeyModifiers.Shift, GestureFollow, "追踪流", OpenFollowFromCurrent);
+
+        // 冲突在启动时暴露，避免重复手势静默失效（§30.3 IShortcutService.Validate）。
+        var conflicts = _ui.Shortcuts.Validate();
+        if (conflicts.Count > 0)
+        {
+            _ui.Notifications.Show(
+                UiNotificationLevel.Warning,
+                "UI-2001",
+                "快捷键冲突：" + string.Join("；", conflicts.Select(item => $"{item.Gesture} → {string.Join('/', item.Commands)}")));
+        }
+    }
+
+    private void AddShortcut(Key key, KeyModifiers modifiers, string gesture, string command, Action invoke) =>
+        AddShortcut(key, modifiers, gesture, command, () => { invoke(); return true; });
+
+    /// <summary>
+    /// 登记手势与行为；返回 <c>false</c> 表示该处理器当前不适用（如所在页未显示），由后续处理器接手。
+    /// 页内组件（详情坞）用此重载登记局部手势，同一手势多页各登记一次不会报冲突。
+    /// </summary>
+    internal void AddShortcut(Key key, KeyModifiers modifiers, string gesture, string command, Func<bool> invoke)
+    {
+        _shortcuts.Add((key, modifiers, invoke));
+        _ui.Shortcuts.Register(new UiShortcutBinding(gesture, command));
+    }
+
+    /// <inheritdoc />
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        foreach (var (key, modifiers, invoke) in _shortcuts)
+        {
+            if (e.Key == key && e.KeyModifiers == modifiers && invoke())
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
+        base.OnKeyDown(e);
+    }
+
+    private async Task RefreshCurrentAsync()
+    {
+        if (_shell.Page is ShellPage.Web or ShellPage.Sessions or ShellPage.Diag)
+        {
+            await _shell.Library.RefreshAsync().ConfigureAwait(true);
+            return;
+        }
+
+        await _shell.Capture.LoadAsync().ConfigureAwait(true);
+    }
+
+    /// <summary>清空包表：抓包中清空会丢掉表格已采集的行（会话库不受影响），只在不可恢复时确认（§30.3 IDialogService）。</summary>
+    private async Task ClearPacketsAsync()
+    {
+        if (_shell.Capture.IsCapturing
+            && !await _ui.Dialogs.ConfirmAsync(
+                "清空包表",
+                "抓包进行中：表格里已采集的行清空后不会自动恢复（会话库中的包不受影响）。继续吗？",
+                _ui.Localization["action.confirm"],
+                _ui.Localization["action.cancel"]).ConfigureAwait(true))
+        {
+            return;
+        }
+
+        _shell.Capture.ClearPackets();
+    }
+
+    /// <summary>状态栏右侧：忙碌优先，其次最近通知（6 秒后回落到默认文案）。</summary>
+    private void UpdateStatusRight()
+    {
+        var palette = Ui.P;
+        if (_ui.Busy.IsBusy)
+        {
+            _statusRight.Text = $"{_ui.Busy.Title} · {_ui.Busy.Percent}%";
+            _statusRight.Foreground = palette.AccentText;
+        }
+        else if (_noticeText is not null)
+        {
+            _statusRight.Text = _noticeText;
+            _statusRight.Foreground = _noticeBrush ?? palette.Muted;
+        }
+        else
+        {
+            _statusRight.Text = "NetLens 桌面 · 本地处理";
+            _statusRight.Foreground = palette.Muted;
+        }
+    }
+
+    private void OnBusyChanged(object? sender, EventArgs e) => _ui.Dispatcher.Post(UpdateStatusRight);
+
+    private void OnNotified(object? sender, UiNotification notification)
+    {
+        var palette = Ui.P;
+        _noticeText = $"{LevelLabel(notification.Level)} · {notification.Code} · {notification.Message}";
+        _noticeBrush = notification.Level switch
+        {
+            UiNotificationLevel.Error => palette.BadFg,
+            UiNotificationLevel.Warning => palette.InfFg,
+            UiNotificationLevel.Success => palette.OkFg,
+            _ => palette.Muted,
+        };
+        _noticeTimer.Stop();
+        _noticeTimer.Start();
+        UpdateStatusRight();
+    }
+
+    private static string LevelLabel(UiNotificationLevel level) => level switch
+    {
+        UiNotificationLevel.Success => "成功",
+        UiNotificationLevel.Warning => "警告",
+        UiNotificationLevel.Error => "错误",
+        _ => "信息",
+    };
+
+    /// <summary>
+    /// 外观切换后重建控件树：颜色令牌在构建期取快照，只改 <see cref="Application.RequestedThemeVariant"/> 不会重绘手写控件。
+    /// 先显示新窗再关旧窗，避免「最后窗口关闭」触发应用退出。
+    /// </summary>
+    internal void Recreate()
+    {
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            return;
+        }
+
+        var next = new MainWindow(_shell, _ui);
+        desktop.MainWindow = next;
+        next.Show();
+        Close();
+    }
 
     private void OnShellChanged(object? sender, PropertyChangedEventArgs e)
     {

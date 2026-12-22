@@ -1,8 +1,12 @@
 namespace NetLens.Services.Tests;
 
 using Microsoft.Data.Sqlite;
+using NetLens.Application.Common;
+using NetLens.Application.UseCases;
+using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
+using NetLens.Kernel.Primitives;
 using NetLens.Modules.Storage;
 using NetLens.Modules.Storage.Sqlite;
 using Xunit;
@@ -185,6 +189,97 @@ public sealed class SqliteStorageTests : IDisposable
         Assert.Equal(0x0A0D0D0Au, BitConverter.ToUInt32(bytes, 0));
         Assert.Equal(1u, BitConverter.ToUInt32(bytes, 28));
         Assert.Equal(0, BitConverter.ToUInt16(bytes, 36));
+    }
+
+    [Fact]
+    public async Task PacketNotes_AreScopedBySource_AndPersistAcrossReopen()
+    {
+        // §24.2（11）：备注只按「包 + 来源」归属，换个来源不串；重开连接后仍在（持久化）。
+        var dbPath = Path.Combine(_workspace, "notes.db");
+        long packetId = 0;
+        using (var store = new SqliteSessionStore(dbPath))
+        {
+            var sessionId = await store.CreateSessionAsync("notes", CaptureMode.FileImport, CaptureSourceKind.File, null, CancellationToken.None);
+            await store.AppendPacketsAsync(sessionId, [BuildRecord(1, [1, 2, 3])], CancellationToken.None);
+            await foreach (var packet in store.QueryPacketsAsync(new PacketQuery(sessionId), CancellationToken.None))
+            {
+                packetId = packet.Id;
+                break;
+            }
+        }
+
+        using (var store = new SqlitePacketNoteStore(dbPath))
+        {
+            var notes = new ManagePacketNotesUseCase(store, new UseCaseRunner());
+            var added = await notes.AddAsync(
+                new NoteAnchor(packetId, ByteViewSource.RawFrame, new ByteRange(1, 2)),
+                "  起始两字节  ",
+                CancellationToken.None);
+            Assert.True(added.IsSuccess);
+            Assert.Equal("起始两字节", added.Value!.Text);
+            Assert.Equal(1, added.Value.Anchor.Offset);
+
+            var blank = await notes.AddAsync(new NoteAnchor(packetId, ByteViewSource.RawFrame, new ByteRange(1, 2)), "   ", CancellationToken.None);
+            Assert.False(blank.IsSuccess);
+            Assert.Equal("app.note.empty_text", blank.Error!.Code);
+
+            var raw = await notes.ListAsync(packetId, ByteViewSource.RawFrame, CancellationToken.None);
+            Assert.True(raw.IsSuccess);
+            Assert.Single(raw.Value!);
+
+            var payload = await notes.ListAsync(packetId, ByteViewSource.TransportPayload, CancellationToken.None);
+            Assert.True(payload.IsSuccess);
+            Assert.Empty(payload.Value!);
+        }
+
+        using (var reopened = new SqlitePacketNoteStore(dbPath))
+        {
+            var listed = await new ManagePacketNotesUseCase(reopened, new UseCaseRunner())
+                .ListAsync(packetId, ByteViewSource.RawFrame, CancellationToken.None);
+            Assert.True(listed.IsSuccess);
+            Assert.Single(listed.Value!);
+        }
+    }
+
+    [Fact]
+    public async Task PacketNote_Remove_DeletesAndPublishesChange()
+    {
+        // §24.2（11）：删除后列表清空，并发出 NoteChanged（包 + 来源）供界面增量刷新；重复删除返回 NotFound
+        var dbPath = Path.Combine(_workspace, "notes-remove.db");
+        long packetId = 0;
+        using (var sessions = new SqliteSessionStore(dbPath))
+        {
+            var sessionId = await sessions.CreateSessionAsync("note-remove", CaptureMode.FileImport, CaptureSourceKind.File, null, CancellationToken.None);
+            await sessions.AppendPacketsAsync(sessionId, [BuildRecord(1, [1, 2, 3])], CancellationToken.None);
+            await foreach (var packet in sessions.QueryPacketsAsync(new PacketQuery(sessionId), CancellationToken.None))
+            {
+                packetId = packet.Id;
+                break;
+            }
+        }
+
+        using var store = new SqlitePacketNoteStore(dbPath);
+        var bus = new TypedEventBus();
+        var changes = new List<PacketNoteChanged>();
+        bus.Subscribe<PacketNoteChanged>((change, _) =>
+        {
+            changes.Add(change);
+            return ValueTask.CompletedTask;
+        });
+
+        var notes = new ManagePacketNotesUseCase(store, new UseCaseRunner(), events: bus);
+        var added = await notes.AddAsync(new NoteAnchor(packetId, ByteViewSource.RawFrame, new ByteRange(0, 2)), "x", CancellationToken.None);
+        Assert.True(added.IsSuccess);
+        Assert.Equal(new PacketNoteChanged(packetId, ByteViewSource.RawFrame), Assert.Single(changes));
+
+        var removed = await notes.RemoveAsync(added.Value!, CancellationToken.None);
+        Assert.True(removed.IsSuccess);
+        Assert.Equal(2, changes.Count);
+        Assert.Empty((await notes.ListAsync(packetId, ByteViewSource.RawFrame, CancellationToken.None)).Value!);
+
+        var again = await notes.RemoveAsync(added.Value!, CancellationToken.None);
+        Assert.False(again.IsSuccess);
+        Assert.Equal(ErrorKind.NotFound, again.Error!.Kind);
     }
 
     private static PacketRecord BuildRecord(long sequence, byte[] payload, ProtocolId app = ProtocolId.Unknown, PacketDirection direction = PacketDirection.Inbound, int linkType = 1)

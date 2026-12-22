@@ -5,41 +5,46 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Styling;
 using NetLens.Application.Dto;
+using NetLens.UI.Services;
 
 /// <summary>
-/// 配置中心页（原型「配置中心」入口的落地形态）：抓包环境 / 网络接口 / 运行中应用。
+/// 配置中心页（原型「配置中心」入口的落地形态）：抓包环境 / 网络接口 / 运行中应用 / 外观主题。
 /// 只读展示视图模型已加载的真实状态；「刷新环境」重新调用 <see cref="CaptureViewModel.LoadAsync"/>。
 /// </summary>
 internal sealed class ConfigPage
 {
     private readonly CaptureViewModel _capture;
     private readonly MainWindow _host;
+    private readonly UiServices _ui;
     private readonly TextBlock _driver;
     private readonly TextBlock _mode;
     private readonly TextBlock _bpf;
     private readonly TextBlock _maxPackets;
-    private readonly TextBlock _theme;
     private readonly TextBlock _appCount;
+    private readonly List<(UiAppearance Value, Border Root, TextBlock Label)> _appearanceChips = [];
+    private readonly List<(string Id, Border Root, TextBlock Label)> _panelChips = [];
 
     /// <summary>构建配置中心页。</summary>
     /// <param name="capture">抓包视图模型。</param>
     /// <param name="host">宿主窗口。</param>
-    public ConfigPage(CaptureViewModel capture, MainWindow host)
+    /// <param name="ui">界面服务（外观 / 本地化）。</param>
+    public ConfigPage(CaptureViewModel capture, MainWindow host, UiServices ui)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(ui);
         _capture = capture;
         _host = host;
+        _ui = ui;
         var palette = Ui.P;
         _driver = ValueText();
         _mode = ValueText();
         _bpf = ValueText();
         _maxPackets = ValueText();
-        _theme = ValueText();
         _appCount = ValueText();
 
         var stack = Ui.VStack(12);
@@ -72,9 +77,39 @@ internal sealed class ConfigPage
         AddKv(kv, 2, "BPF 过滤", _bpf);
         AddKv(kv, 3, "包数上限", _maxPackets);
         AddKv(kv, 4, "运行中应用", _appCount);
-        AddKv(kv, 5, "外观主题", _theme);
+        AddKv(kv, 5, "外观主题", BuildAppearanceChips());
         env.Children.Add(kv);
         stack.Children.Add(Ui.Card(env));
+
+        // 工作台面板（§26.3）：面板由各工作台页显式注册，这里只管显隐
+        var panelCard = Ui.VStack(8);
+        panelCard.Children.Add(Ui.Text("工作台面板", 11, palette.Muted, FontWeight.SemiBold));
+        panelCard.Children.Add(Ui.Text("隐藏后对应视图页签与详情坞一起收起；每个工作台至少保留一个面板。", 10.5, palette.Muted));
+        foreach (var region in _ui.Panels.Panels.Select(item => item.Region).Distinct())
+        {
+            panelCard.Children.Add(Ui.Text(region, 10.5, palette.Text, FontWeight.SemiBold));
+            var regionRow = Ui.HStack(4);
+            foreach (var panel in _ui.Panels.Panels.Where(item => item.Region == region))
+            {
+                var text = Ui.Text(panel.Title, 10.5, palette.Muted);
+                var chip = Chip(text);
+                var id = panel.Id;
+                chip.PointerPressed += (_, e) =>
+                {
+                    if (e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed)
+                    {
+                        TogglePanel(id);
+                        e.Handled = true;
+                    }
+                };
+                _panelChips.Add((id, chip, text));
+                regionRow.Children.Add(chip);
+            }
+
+            panelCard.Children.Add(regionRow);
+        }
+
+        stack.Children.Add(Ui.Card(panelCard));
 
         // 网络接口
         var ifaceGrid = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), Height = 280, RowSpacing = 8 };
@@ -116,6 +151,7 @@ internal sealed class ConfigPage
 
         _capture.PropertyChanged += OnCaptureChanged;
         UpdateValues();
+        UpdatePanelChips();
     }
 
     /// <summary>页面根控件。</summary>
@@ -136,7 +172,99 @@ internal sealed class ConfigPage
         _bpf.Text = string.IsNullOrWhiteSpace(_capture.BpfFilter) ? "无" : _capture.BpfFilter;
         _maxPackets.Text = string.IsNullOrWhiteSpace(_capture.MaxPacketsText) ? "不限" : _capture.MaxPacketsText;
         _appCount.Text = $"{_capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个";
-        _theme.Text = Application.Current?.ActualThemeVariant == ThemeVariant.Dark ? "暗色（跟随系统）" : "亮色（跟随系统）";
+        UpdateAppearanceChips();
+    }
+
+    /// <summary>外观三档（跟随系统 / 亮色 / 暗色）：经 <see cref="IThemeService"/> 应用后重建控件树。</summary>
+    private StackPanel BuildAppearanceChips()
+    {
+        var palette = Ui.P;
+        var row = Ui.HStack(4);
+        row.HorizontalAlignment = HorizontalAlignment.Right;
+        foreach (var (value, label) in new[] { (UiAppearance.System, "跟随系统"), (UiAppearance.Light, "亮色"), (UiAppearance.Dark, "暗色") })
+        {
+            var text = Ui.Text(label, 10.5, palette.Muted);
+            var chip = Chip(text);
+            chip.PointerPressed += (_, e) =>
+            {
+                if (e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed)
+                {
+                    _ = _host.RunSafeAsync(() => ApplyAppearanceAsync(value));
+                    e.Handled = true;
+                }
+            };
+            _appearanceChips.Add((value, chip, text));
+            row.Children.Add(chip);
+        }
+
+        UpdateAppearanceChips();
+        return row;
+    }
+
+    private async Task ApplyAppearanceAsync(UiAppearance appearance)
+    {
+        await _ui.Theme.ApplyAsync(appearance, _ui.Theme.Motion).ConfigureAwait(true);
+        _host.Recreate();
+    }
+
+    private void UpdateAppearanceChips()
+    {
+        foreach (var (value, root, label) in _appearanceChips)
+        {
+            StyleChip(root, label, value == _ui.Theme.Appearance);
+        }
+    }
+
+    /// <summary>切换面板显隐（§26.3）；每个工作台至少保留一个可见面板，否则拒绝并提示。</summary>
+    private void TogglePanel(string id)
+    {
+        var panels = _ui.Panels.Panels;
+        var target = panels.FirstOrDefault(item => item.Id == id);
+        if (target is null)
+        {
+            return;
+        }
+
+        if (target.Visible && panels.Count(item => item.Region == target.Region && item.Visible) <= 1)
+        {
+            _ui.Notifications.Show(UiNotificationLevel.Warning, "UI-2001", $"「{target.Region}」至少保留一个面板");
+            return;
+        }
+
+        _ui.Panels.SetVisible(id, !target.Visible);
+        UpdatePanelChips();
+    }
+
+    private void UpdatePanelChips()
+    {
+        var panels = _ui.Panels.Panels;
+        foreach (var (id, root, label) in _panelChips)
+        {
+            StyleChip(root, label, panels.FirstOrDefault(item => item.Id == id)?.Visible ?? true);
+        }
+    }
+
+    /// <summary>胶囊芯片外壳（外观与面板显隐共用）。</summary>
+    private static Border Chip(TextBlock text) => new()
+    {
+        Height = 22,
+        Padding = new Thickness(9, 0, 9, 0),
+        CornerRadius = new CornerRadius(999),
+        BorderThickness = new Thickness(1),
+        BorderBrush = Ui.P.Border,
+        Background = Ui.P.Transparent,
+        Cursor = new Cursor(StandardCursorType.Hand),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = text,
+    };
+
+    private static void StyleChip(Border root, TextBlock label, bool on)
+    {
+        var palette = Ui.P;
+        root.Background = on ? palette.AccentSoft : palette.Transparent;
+        root.BorderBrush = on ? palette.Transparent : palette.Border;
+        label.Foreground = on ? palette.AccentText : palette.Muted;
+        label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
     }
 
     private static IReadOnlyList<UiColumn<NetworkInterfaceDto>> BuildInterfaceColumns()

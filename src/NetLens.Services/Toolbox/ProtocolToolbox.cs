@@ -19,7 +19,7 @@ public static partial class ProtocolToolbox
             ?? throw new FormatException($"未知工具：{toolId}。");
         if (!definition.Implemented)
         {
-            throw new FormatException($"工具「{definition.Name}」尚未实现（规划中），本轮只提供已实现的 10 个工具。");
+            throw new FormatException($"工具「{definition.Name}」尚未实现（规划中），当前只提供已实现的工具。");
         }
 
         var text = input?.Trim() ?? string.Empty;
@@ -35,6 +35,26 @@ public static partial class ProtocolToolbox
             "dnsname" => DnsName(text),
             "ipv4" => Ipv4(text),
             "arp" => Arp(text),
+            "vlan" => Vlan(text),
+            "ethertype" => EtherType(text),
+            "oui" => Oui(text),
+            "subnet" => Subnet(text),
+            "icmp" => Icmp(text),
+            "frag" => Frag(text),
+            "rtt" => Rtt(text),
+            "dnstype" => DnsType(text),
+            "dnsflag" => DnsFlag(text),
+            "cert" => Cert(text),
+            "sni" => Sni(text),
+            "keylog" => KeyLog(text),
+            "quicver" => QuicVersion(text),
+            "jwt" => Jwt(text),
+            "cookie" => Cookie(text),
+            "curl" => Curl(text),
+            "h2" => Http2Frame(text),
+            "wsframe" => WsFrame(text),
+            "wsmask" => WsMask(text),
+            "jsonrpc" => JsonRpc(text),
             _ => throw new FormatException($"工具「{definition.Name}」缺少实现，请补充。"),
         };
     }

@@ -25,7 +25,7 @@ public sealed class App : Application
         {
             var databasePath = AppComposition.ParseDatabaseArgument(desktop.Args ?? []);
             _graph = AppComposition.Build(databasePath);
-            desktop.MainWindow = new MainWindow(_graph.Get<ShellViewModel>());
+            desktop.MainWindow = new MainWindow(_graph.Get<ShellViewModel>(), _graph.Get<Services.UiServices>());
             desktop.ShutdownRequested += (_, _) =>
             {
                 _graph?.Dispose();

@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 public sealed class SqliteSchemaMigrator
 {
     /// <summary>当前 schema 版本（PRAGMA user_version）。</summary>
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     private static readonly string[] Statements =
     [
@@ -65,6 +65,20 @@ public sealed class SqliteSchemaMigrator
           SELECT RAISE(ABORT, 'packets.sequence is immutable');
         END;
         """,
+        // v2：选区备注（§24.2（11））——只存锚点与用户文本，随包级联删除
+        """
+        CREATE TABLE IF NOT EXISTS packet_notes (
+          note_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+          packet_id     INTEGER NOT NULL,
+          source        INTEGER NOT NULL,
+          byte_offset   INTEGER NOT NULL,
+          byte_length   INTEGER NOT NULL,
+          text          TEXT NOT NULL,
+          created_at_ns INTEGER NOT NULL,
+          FOREIGN KEY(packet_id) REFERENCES packets(packet_id) ON DELETE CASCADE
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_packet_notes_packet_source ON packet_notes(packet_id, source, byte_offset);",
     ];
 
     /// <summary>执行迁移（幂等）；返回迁移后的 schema 版本。</summary>

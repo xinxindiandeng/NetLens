@@ -9,6 +9,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using NetLens.Application.Dto;
+using NetLens.UI.Services;
 
 /// <summary>
 /// 追踪流窗口：左侧会话流列表（<see cref="FollowStreamViewModel.Flows"/>），右侧重组文本 / Hex 转储，
@@ -18,6 +19,7 @@ internal sealed class FollowStreamWindow : Window
 {
     private readonly FollowStreamViewModel _vm;
     private readonly long _sessionId;
+    private readonly IClipboardService _clipboard;
     private readonly SelectableTextBlock _stream;
     private readonly TextBlock _status;
     private readonly TextBlock _summary;
@@ -27,11 +29,14 @@ internal sealed class FollowStreamWindow : Window
     /// <summary>构建追踪流窗口。</summary>
     /// <param name="vm">追踪流视图模型（组合根单例）。</param>
     /// <param name="sessionId">要追踪的会话 ID。</param>
-    public FollowStreamWindow(FollowStreamViewModel vm, long sessionId)
+    /// <param name="clipboard">剪贴板服务（§30.3）。</param>
+    public FollowStreamWindow(FollowStreamViewModel vm, long sessionId, IClipboardService clipboard)
     {
         ArgumentNullException.ThrowIfNull(vm);
+        ArgumentNullException.ThrowIfNull(clipboard);
         _vm = vm;
         _sessionId = sessionId;
+        _clipboard = clipboard;
         var palette = Ui.P;
         Title = $"追踪流 · 会话 #{sessionId.ToString(CultureInfo.InvariantCulture)}";
         Width = 1080;
@@ -198,7 +203,7 @@ internal sealed class FollowStreamWindow : Window
     }
 
     private async Task CopyAsync() =>
-        await (GetTopLevel(this)?.Clipboard?.SetTextAsync(_vm.StreamText) ?? Task.CompletedTask).ConfigureAwait(true);
+        await _clipboard.SetTextAsync(_vm.StreamText).ConfigureAwait(true);
 
     private async Task RunSafeAsync(Func<Task> action)
     {

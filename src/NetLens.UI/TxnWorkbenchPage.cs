@@ -8,9 +8,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Threading;
 using NetLens.Application.Dto;
 using NetLens.Kernel.Models;
+using NetLens.UI.Services;
 
 /// <summary>
 /// 应用 / Web 抓包工作台（原型 <c>renderTxnWs</c> §29.13）：四视图（请求列表 / 应用或域名会话 / 统计分析 / 拦截或断点改写）。
@@ -73,6 +73,10 @@ internal sealed class TxnWorkbenchPage
     private readonly CaptureViewModel _capture;
     private readonly MainViewModel _library;
     private readonly MainWindow _host;
+    private readonly IUiDispatcher _dispatcher;
+    private readonly IPanelService _panels;
+    private readonly string _panelRegion;
+    private readonly (string Key, string Label)[] _views;
     private readonly DetailDock _dock;
     private readonly FilterBar _filterBar = new();
     private readonly ViewBar _viewBar;
@@ -85,6 +89,8 @@ internal sealed class TxnWorkbenchPage
     private readonly Control _groupTable;
     private readonly ContentControl _statHost = new();
     private readonly Control _blockTable;
+    private readonly Grid _body;
+    private readonly Control _dockSplitter;
     private IReadOnlyList<TxnGroupRow> _groups = [];
     private string _view = "req";
     private string _tab = "all";
@@ -96,29 +102,61 @@ internal sealed class TxnWorkbenchPage
     /// <param name="capture">实时抓包视图模型（应用通道数据源）。</param>
     /// <param name="library">会话与包视图模型（Web 通道数据源）。</param>
     /// <param name="host">宿主窗口。</param>
-    public TxnWorkbenchPage(string mode, CaptureViewModel capture, MainViewModel library, MainWindow host)
+    /// <param name="dispatcher">UI 线程调度（服务契约，§30.3）。</param>
+    /// <param name="panels">面板注册与显隐（§26.3 工作台面板框架）。</param>
+    public TxnWorkbenchPage(string mode, CaptureViewModel capture, MainViewModel library, MainWindow host, IUiDispatcher dispatcher, IPanelService panels)
     {
         ArgumentException.ThrowIfNullOrEmpty(mode);
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(library);
         ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(dispatcher);
+        ArgumentNullException.ThrowIfNull(panels);
         _mode = mode;
         _capture = capture;
         _library = library;
         _host = host;
+        _dispatcher = dispatcher;
+        _panels = panels;
+        _panelRegion = mode == "app" ? "应用工作台" : "Web 工作台";
         var app = mode == "app";
 
-        _dock = new DetailDock(host, packetId => app ? _capture.LoadPacketHexAsync(packetId) : _library.LoadPacketHexAsync(packetId));
+        _views =
+        [
+            ("req", "请求列表"),
+            ("group", app ? "应用会话" : "域名会话"),
+            ("stats", "统计分析"),
+            ("block", app ? "拦截改写" : "断点改写"),
+        ];
+
+        _dock = new DetailDock(
+            host,
+            (packetId, source, offset) => app
+                ? _capture.LoadPacketHexAsync(packetId, HexDumpFormatter.MaxBytes, source, offset)
+                : _library.LoadPacketHexAsync(packetId, HexDumpFormatter.MaxBytes, source, offset),
+            (packetId, source) => app
+                ? _capture.LoadPacketNotesAsync(packetId, source)
+                : _library.LoadPacketNotesAsync(packetId, source),
+            (anchor, text) => app
+                ? _capture.AddPacketNoteAsync(anchor, text)
+                : _library.AddPacketNoteAsync(anchor, text),
+            note => app
+                ? _capture.RemovePacketNoteAsync(note)
+                : _library.RemovePacketNoteAsync(note));
+        // 备注在任一页面增删都发 NoteChanged：本页详情坞按「包 + 来源」增量刷新
+        _capture.NotesChanged += (_, change) => _dock.RefreshNotes(change);
+        _library.NotesChanged += (_, change) => _dock.RefreshNotes(change);
         _dock.SetChannel(app ? "应用通道" : "Web 通道");
-        _viewBar = new ViewBar(
-            [
-                ("req", "请求列表"),
-                ("group", app ? "应用会话" : "域名会话"),
-                ("stats", "统计分析"),
-                ("block", app ? "拦截改写" : "断点改写"),
-            ],
-            _view,
-            OnViewSelected);
+
+        // §26.3 W1：面板显式注册（禁止反射扫描）；注册后由配置中心控制显隐，切换逻辑只在 ApplyPanelLayout。
+        foreach (var (key, label) in _views)
+        {
+            _panels.Register(new UiPanelDescriptor(PanelId(key), label, _panelRegion));
+        }
+
+        _panels.Register(new UiPanelDescriptor(PanelId(DockPanelKey), "详情坞", _panelRegion));
+        _panels.Changed += OnPanelsChanged;
+        _viewBar = new ViewBar(_views, _view, OnViewSelected);
         _subBar = new SubBar(OnTabSelected);
 
         _reqTable = Ui.TableList(
@@ -129,7 +167,8 @@ internal sealed class TxnWorkbenchPage
             app
                 ? "选择目标应用后点击工具栏「启动」开始应用抓包；若已选分类，切回「全部请求」可查看全部。"
                 : "在「会话管理」导入抓包文件（pcap / pcapng / har）并选择会话后显示；若已选分类，切回「全部请求」可查看全部。",
-            30);
+            30,
+            contextMenu: ReqMenu);
         _groupTable = Ui.TableList(
             app ? BuildAppGroupColumns() : BuildWebGroupColumns(),
             _groupRows,
@@ -164,16 +203,19 @@ internal sealed class TxnWorkbenchPage
         left.Children.Add(tableHost);
         tableHost.Margin = new Thickness(0, 8, 0, 0);
 
-        var root = new Grid
+        _dockSplitter = Ui.DockSplitter();
+        _body = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,274"),
+            ColumnDefinitions = new ColumnDefinitions($"*,Auto,{UiLayout.DockWidth:0}"),
             Margin = new Thickness(12, 10, 12, 10),
         };
-        root.Children.Add(left);
-        Grid.SetColumn(_dock.Root, 1);
-        root.Children.Add(_dock.Root);
-        _dock.Root.Margin = new Thickness(10, 0, 0, 0);
-        Root = root;
+        _body.Children.Add(left);
+        Grid.SetColumn(_dockSplitter, 1);
+        _body.Children.Add(_dockSplitter);
+        Grid.SetColumn(_dock.Root, 2);
+        _body.Children.Add(_dock.Root);
+        _dock.Root.Margin = new Thickness(6, 0, 0, 0);
+        Root = _body;
 
         if (app)
         {
@@ -189,6 +231,7 @@ internal sealed class TxnWorkbenchPage
         _filterBar.Changed += RefreshAll;
         _filterBar.ExpressionApplied += () => _ = _host.RunSafeAsync(ApplyExpressionAsync);
         SetView("req", "all");
+        ApplyPanelLayout();
     }
 
     /// <summary>页面根控件。</summary>
@@ -349,6 +392,77 @@ internal sealed class TxnWorkbenchPage
         _blockTable.IsVisible = view == "block";
         _subBar.Root.IsVisible = view != "block";
         RefreshAll();
+    }
+
+    /// <summary>请求行右键菜单（§24）：复制 URL / 包号 / 查看详情 / 追踪流（有会话时）。</summary>
+    private IReadOnlyList<(string Text, Action Invoke)> ReqMenu(TxnRow row)
+    {
+        var items = new List<(string Text, Action Invoke)>
+        {
+            ("复制 URL", () => { _ = _host.CopyAsync(string.Concat(row.Host, row.Path)); }),
+            ("复制包号", () => { _ = _host.CopyAsync(row.Packet.Sequence.ToString(CultureInfo.InvariantCulture)); }),
+            ("查看详情", () => SelectPacket(row.Packet)),
+        };
+        var sessionId = _mode == "app" ? _capture.SessionId : _library.CurrentSessionId;
+        if (sessionId is { } id)
+        {
+            items.Add(("在追踪流中查看", () => _host.OpenFollow(id)));
+        }
+
+        return items;
+    }
+
+    /// <summary>详情坞面板键（与四个视图一起注册，便于整体编排显隐）。</summary>
+    private const string DockPanelKey = "dock";
+
+    private string PanelId(string key) => $"workbench.{_mode}.{key}";
+
+    private bool IsPanelVisible(string key)
+    {
+        foreach (var panel in _panels.Panels)
+        {
+            if (panel.Id == PanelId(key))
+            {
+                return panel.Visible;
+            }
+        }
+
+        return true;
+    }
+
+    private void OnPanelsChanged(object? sender, EventArgs e) => ApplyPanelLayout();
+
+    /// <summary>面板显隐 → 视图条页签与详情坞列宽（§26.3）；当前视图被隐藏时切到第一个可见视图。</summary>
+    private void ApplyPanelLayout()
+    {
+        foreach (var (key, _) in _views)
+        {
+            _viewBar.SetVisible(key, IsPanelVisible(key));
+        }
+
+        var dockVisible = IsPanelVisible(DockPanelKey);
+        _dock.Root.IsVisible = dockVisible;
+        _dockSplitter.IsVisible = dockVisible;
+        _dock.Root.Margin = dockVisible ? new Thickness(6, 0, 0, 0) : default;
+        _body.ColumnDefinitions[2].Width = dockVisible ? new GridLength(UiLayout.DockWidth) : new GridLength(0);
+
+        if (IsPanelVisible(_view))
+        {
+            return;
+        }
+
+        foreach (var (key, _) in _views)
+        {
+            if (IsPanelVisible(key))
+            {
+                SetView(key, DefaultTab(key));
+                return;
+            }
+        }
+
+        // 全部隐藏（配置中心已拒绝，这里兜底外部直接调服务）：强制回到请求列表。
+        _viewBar.SetVisible("req", true);
+        SetView("req", DefaultTab("req"));
     }
 
     private async Task ApplyExpressionAsync()
@@ -602,7 +716,7 @@ internal sealed class TxnWorkbenchPage
         }
 
         _posted = true;
-        Dispatcher.UIThread.Post(() =>
+        _dispatcher.Post(() =>
         {
             _posted = false;
             RefreshAll();

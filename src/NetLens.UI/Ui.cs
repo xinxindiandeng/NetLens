@@ -2,7 +2,9 @@ namespace NetLens.UI;
 
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
@@ -320,6 +322,7 @@ internal static class Ui
     /// <param name="emptyHint">空态说明（可空）。</param>
     /// <param name="rowHeight">行高（缺省 30）。</param>
     /// <param name="hint">表格底部说明（可空）。</param>
+    /// <param name="contextMenu">行右键菜单项工厂（可空；定位与点外关闭交给平台原生 <see cref="ContextMenu"/>）。</param>
     public static Control TableList<T>(
         IReadOnlyList<UiColumn<T>> columns,
         ObservableCollection<T> items,
@@ -327,7 +330,8 @@ internal static class Ui
         string emptyText,
         string? emptyHint = null,
         double rowHeight = 30,
-        string? hint = null)
+        string? hint = null,
+        Func<T, IReadOnlyList<(string Text, Action Invoke)>>? contextMenu = null)
         where T : class
     {
         ArgumentNullException.ThrowIfNull(columns);
@@ -390,6 +394,11 @@ internal static class Ui
             };
         }
 
+        if (contextMenu is not null)
+        {
+            AttachContextMenu(list, contextMenu);
+        }
+
         var empty = BuildEmpty(emptyText, emptyHint);
         empty.IsVisible = items.Count == 0;
         items.CollectionChanged += OnItemsChanged;
@@ -419,6 +428,50 @@ internal static class Ui
         }
 
         return root;
+    }
+
+    /// <summary>行右键菜单：右键命中的行即选中行，菜单项在打开时按当前行生成（原生菜单负责定位与点外关闭）。</summary>
+    private static void AttachContextMenu<T>(ListBox list, Func<T, IReadOnlyList<(string Text, Action Invoke)>> provider)
+        where T : class
+    {
+        var menu = new ContextMenu();
+        var target = default(T);
+        list.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(list).Properties.PointerUpdateKind != PointerUpdateKind.RightButtonPressed)
+            {
+                return;
+            }
+
+            var control = e.Source as Control;
+            while (control is not null and not ListBoxItem)
+            {
+                control = control.Parent as Control;
+            }
+
+            if (control is ListBoxItem { DataContext: T row })
+            {
+                target = row;
+                list.SelectedItem = row;
+            }
+        };
+        menu.Opening += (_, e) =>
+        {
+            menu.Items.Clear();
+            if (target is null)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            foreach (var (text, invoke) in provider(target))
+            {
+                var item = new MenuItem { Header = text };
+                item.Click += (_, _) => invoke();
+                menu.Items.Add(item);
+            }
+        };
+        list.ContextMenu = menu;
     }
 
     /// <summary>构建空态提示（居中标题 + 说明）。</summary>
@@ -542,6 +595,9 @@ internal static class Ui
     /// <param name="widths">如 <c>"64,130,*,54"</c>。</param>
     public static ColumnDefinitions BuildColumns(string widths) => new(widths);
 
+    /// <summary>详情坞与主区之间的列分隔条：命中区 10 px、中间 4 px 竖线，拖动或 ←/→ 调坞宽（三个页面共用）。</summary>
+    public static Control DockSplitter() => new DockSplitterBar();
+
     private static ColumnDefinitions BuildColumns<T>(IReadOnlyList<UiColumn<T>> columns)
     {
         var defs = new ColumnDefinitions();
@@ -620,5 +676,234 @@ internal static class Ui
             BorderThickness = new Thickness(0, 0, 0, 1),
             Child = grid,
         };
+    }
+}
+
+/// <summary>
+/// 详情坞列分隔条（<see cref="Ui.DockSplitter"/>）：视觉仍是 4 px 竖线，但命中区放到 10 px，
+/// 拖动或聚焦后按 ←/→ 调**右侧**那一列（详情坞）的像素宽。
+/// 自绘而不用 <see cref="GridSplitter"/>：4 px 的命中区落点难对准（指针 / 自动化都容易打偏），
+/// 且 GridSplitter 没有键盘调宽。ponytail: 只改右邻列宽（三个页面的坞列都是固定像素），星号列自动让位。
+/// </summary>
+internal sealed class DockSplitterBar : Border
+{
+    /// <summary>坞最小宽度（px）。</summary>
+    public const double MinDockWidth = 200;
+
+    /// <summary>主区最小宽度（px）。</summary>
+    public const double MinMainWidth = 320;
+
+    private const double HitWidth = 10;
+    private const double VisualWidth = 4;
+    private const double Step = 16;
+
+    private Grid? _grid;
+    private bool _dragging;
+    private double _startPointer;
+    private double _startWidth;
+    private double _appliedWidth;
+
+    public DockSplitterBar()
+    {
+        Width = HitWidth;
+        Background = Brushes.Transparent;
+        Focusable = true;
+        Cursor = new Cursor(StandardCursorType.SizeWestEast);
+        AutomationProperties.SetName(this, "详情坞宽度分隔条");
+        Child = new Border
+        {
+            Width = VisualWidth,
+            Background = Ui.P.Border,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Stretch,
+        };
+
+        PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || Target() is not { } target)
+            {
+                return;
+            }
+
+            _startWidth = target.ActualWidth;
+            _appliedWidth = _startWidth;
+            _startPointer = e.GetPosition(_grid).X;
+            _dragging = true;
+            Focus();
+            e.Pointer.Capture(this);
+            e.Handled = true;
+        };
+        PointerMoved += (_, e) =>
+        {
+            if (_dragging && Target() is { } target)
+            {
+                _appliedWidth = ResizeWidth(_startWidth, e.GetPosition(_grid).X - _startPointer, _grid!.Bounds.Width);
+                Apply(target, _appliedWidth);
+                e.Handled = true;
+            }
+        };
+        PointerReleased += (_, e) =>
+        {
+            if (!_dragging)
+            {
+                return;
+            }
+
+            _dragging = false;
+            e.Pointer.Capture(null);
+            // 拖动结束才落盘：拖动过程中每帧都写文件没必要。
+            if (!_appliedWidth.Equals(_startWidth))
+            {
+                UiLayout.DockWidth = _appliedWidth;
+            }
+        };
+        KeyDown += (_, e) =>
+        {
+            if (e.Key is not (Key.Left or Key.Right) || Target() is not { } target)
+            {
+                return;
+            }
+
+            var width = ResizeWidth(target.ActualWidth, e.Key == Key.Left ? -Step : Step, _grid!.Bounds.Width);
+            Apply(target, width);
+            UiLayout.DockWidth = width;
+            e.Handled = true;
+        };
+    }
+
+    /// <summary>
+    /// 按位移算新坞宽：指针右移（或按 →）让坞变窄，结果夹到 <see cref="MinDockWidth"/>–（总宽 − <see cref="MinMainWidth"/>）。
+    /// </summary>
+    /// <param name="startWidth">起始坞宽（px）。</param>
+    /// <param name="delta">位移（px，向右为正）。</param>
+    /// <param name="gridWidth">整行可用宽度（px）。</param>
+    public static double ResizeWidth(double startWidth, double delta, double gridWidth) =>
+        Math.Clamp(startWidth - delta, MinDockWidth, Math.Max(MinDockWidth, gridWidth - MinMainWidth));
+
+    private ColumnDefinition? Target()
+    {
+        if (Parent is not Grid grid)
+        {
+            return null;
+        }
+
+        var index = Grid.GetColumn(this) + 1;
+        _grid = grid;
+        return index < grid.ColumnDefinitions.Count ? grid.ColumnDefinitions[index] : null;
+    }
+
+    private static void Apply(ColumnDefinition target, double width) => target.Width = new GridLength(width);
+}
+
+/// <summary>
+/// 界面布局记忆（三个工作台与配置中心共用）：落盘到会话库同目录的 <c>ui-layout.json</c>，
+/// 内容是 <c>dockWidth=356</c> / <c>panel.workbench.app.req=0</c> 这样的键值行。
+/// 文件缺失 / 读失败 / 脏值一律按默认处理，不影响启动。
+/// </summary>
+internal static class UiLayout
+{
+    /// <summary>默认坞宽（px，原型取值）。</summary>
+    public const double DefaultDockWidth = 274;
+
+    /// <summary>记忆宽度上限（px）：再宽主区就没法看了，不必等窗口夹取。</summary>
+    public const double MaxDockWidth = 720;
+
+    private const string DockWidthKey = "dockWidth";
+    private const string PanelPrefix = "panel.";
+
+    private static Dictionary<string, string>? _cache;
+
+    /// <summary>落盘路径：与会话库同目录。</summary>
+    public static string DefaultPath
+    {
+        get
+        {
+            var root = Path.GetDirectoryName(AppComposition.DefaultDatabasePath());
+            return Path.Combine(string.IsNullOrEmpty(root) ? AppContext.BaseDirectory : root, "ui-layout.json");
+        }
+    }
+
+    /// <summary>当前坞宽：首次访问读盘，拖动结束 / 键盘调宽时写盘。</summary>
+    public static double DockWidth
+    {
+        get => ParseDockWidth(Values().GetValueOrDefault(DockWidthKey));
+        set => Update(DockWidthKey, Math.Round(value).ToString(CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>面板是否可见（从未记录过按可见）。</summary>
+    /// <param name="id">面板 Id（<c>UiPanelDescriptor.Id</c>）。</param>
+    public static bool IsPanelVisible(string id) => Values().GetValueOrDefault(PanelPrefix + id) != "0";
+
+    /// <summary>记住面板显隐（配置中心开关时写盘，重启后按此恢复）。</summary>
+    /// <param name="id">面板 Id。</param>
+    /// <param name="visible">是否可见。</param>
+    public static void SetPanelVisible(string id, bool visible) => Update(PanelPrefix + id, visible ? "1" : "0");
+
+    /// <summary>解析坞宽：空 / 非数字回默认，越界夹到 <see cref="DockSplitterBar.MinDockWidth"/>–<see cref="MaxDockWidth"/>。</summary>
+    /// <param name="raw">文件里的原始值。</param>
+    public static double ParseDockWidth(string? raw) =>
+        double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var width)
+            ? Math.Round(Math.Clamp(width, DockSplitterBar.MinDockWidth, MaxDockWidth))
+            : DefaultDockWidth;
+
+    /// <summary>读取布局文件为键值表（缺失 / 读失败返回空表）。</summary>
+    /// <param name="path">布局文件路径。</param>
+    public static Dictionary<string, string> Read(string path)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            if (File.Exists(path))
+            {
+                foreach (var line in File.ReadAllLines(path))
+                {
+                    var index = line.IndexOf('=');
+                    if (index > 0)
+                    {
+                        values[line[..index]] = line[(index + 1)..];
+                    }
+                }
+            }
+        }
+        catch (IOException)
+        {
+            // 布局记忆只影响观感，读不到就当没存过。
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+
+        return values;
+    }
+
+    /// <summary>整体写回布局文件；写失败静默，下次操作再试。</summary>
+    /// <param name="path">布局文件路径。</param>
+    /// <param name="values">全部键值（文件很小，整体重写最省事）。</param>
+    public static void Write(string path, IReadOnlyDictionary<string, string> values)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            File.WriteAllLines(path, values.Select(item => item.Key + "=" + item.Value));
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static Dictionary<string, string> Values() => _cache ??= Read(DefaultPath);
+
+    private static void Update(string key, string value)
+    {
+        Values()[key] = value;
+        Write(DefaultPath, _cache!);
     }
 }

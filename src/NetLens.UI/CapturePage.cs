@@ -7,8 +7,8 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Threading;
 using NetLens.Application.Dto;
+using NetLens.UI.Services;
 
 /// <summary>
 /// 抓包工作台（网卡通道，原型 <c>renderNicWs</c> §29.12）：四视图（数据包 / 通信会话 / 统计分析 / 进程分析）
@@ -59,6 +59,7 @@ internal sealed class CapturePage
 
     private readonly CaptureViewModel _vm;
     private readonly MainWindow _host;
+    private readonly IUiDispatcher _dispatcher;
     private readonly DetailDock _dock;
     private readonly FilterBar _filterBar = new();
     private readonly ViewBar _viewBar;
@@ -79,13 +80,23 @@ internal sealed class CapturePage
     /// <summary>构建网卡工作台页。</summary>
     /// <param name="vm">抓包视图模型。</param>
     /// <param name="host">宿主窗口。</param>
-    public CapturePage(CaptureViewModel vm, MainWindow host)
+    /// <param name="dispatcher">UI 线程调度（服务契约，§30.3）。</param>
+    public CapturePage(CaptureViewModel vm, MainWindow host, IUiDispatcher dispatcher)
     {
         ArgumentNullException.ThrowIfNull(vm);
         ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(dispatcher);
         _vm = vm;
         _host = host;
-        _dock = new DetailDock(host, packetId => _vm.LoadPacketHexAsync(packetId));
+        _dispatcher = dispatcher;
+        _dock = new DetailDock(
+            host,
+            (packetId, source, offset) => _vm.LoadPacketHexAsync(packetId, HexDumpFormatter.MaxBytes, source, offset),
+            (packetId, source) => _vm.LoadPacketNotesAsync(packetId, source),
+            (anchor, text) => _vm.AddPacketNoteAsync(anchor, text),
+            note => _vm.RemovePacketNoteAsync(note));
+        // 备注在任一页面增删都发 NoteChanged：本页详情坞按「包 + 来源」增量刷新
+        _vm.NotesChanged += (_, change) => _dock.RefreshNotes(change);
         _dock.SetChannel("网卡通道");
         _viewBar = new ViewBar(Views, _view, OnViewSelected);
         _subBar = new SubBar(OnTabSelected);
@@ -137,15 +148,18 @@ internal sealed class CapturePage
         left.Children.Add(tableHost);
         tableHost.Margin = new Thickness(0, 8, 0, 0);
 
+        var splitter = Ui.DockSplitter();
         var root = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,274"),
+            ColumnDefinitions = new ColumnDefinitions($"*,Auto,{UiLayout.DockWidth:0}"),
             Margin = new Thickness(12, 10, 12, 10),
         };
         root.Children.Add(left);
-        Grid.SetColumn(_dock.Root, 1);
+        Grid.SetColumn(splitter, 1);
+        root.Children.Add(splitter);
+        Grid.SetColumn(_dock.Root, 2);
         root.Children.Add(_dock.Root);
-        _dock.Root.Margin = new Thickness(10, 0, 0, 0);
+        _dock.Root.Margin = new Thickness(6, 0, 0, 0);
 
         Root = root;
         _vm.Packets.CollectionChanged += OnPacketsChanged;
@@ -460,7 +474,7 @@ internal sealed class CapturePage
         }
 
         _posted = true;
-        Dispatcher.UIThread.Post(() =>
+        _dispatcher.Post(() =>
         {
             _posted = false;
             RefreshAll();

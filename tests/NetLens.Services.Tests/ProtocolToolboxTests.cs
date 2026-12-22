@@ -87,7 +87,7 @@ public sealed class ProtocolToolboxTests
         var shortHeader = Assert.Throws<FormatException>(() => ProtocolToolbox.Execute("ipv4", "4500"));
         Assert.Contains("至少 20 B", shortHeader.Message, StringComparison.Ordinal);
 
-        var planned = Assert.Throws<FormatException>(() => ProtocolToolbox.Execute("sni", "16030100"));
+        var planned = Assert.Throws<FormatException>(() => ProtocolToolbox.Execute("doh", "example.com"));
         Assert.Contains("规划中", planned.Message, StringComparison.Ordinal);
 
         var unknown = Assert.Throws<FormatException>(() => ProtocolToolbox.Execute("nope", "x"));
@@ -95,10 +95,12 @@ public sealed class ProtocolToolboxTests
     }
 
     [Fact]
-    public void Catalog_MarksExactlyTenImplementedTools()
+    public void Catalog_MarksImplementedAndPlannedTools()
     {
-        Assert.Equal(10, ProtocolToolCatalog.All.Count(tool => tool.Implemented));
-        Assert.All(ProtocolToolCatalog.All.Where(tool => tool.Implemented), tool =>
+        Assert.Equal(37, ProtocolToolCatalog.All.Count);
+        Assert.Equal(30, ProtocolToolCatalog.All.Count(tool => tool.Implemented));
+        Assert.Equal(7, ProtocolToolCatalog.All.Count(tool => !tool.Implemented));
+        Assert.All(ProtocolToolCatalog.All, tool =>
             Assert.False(string.IsNullOrWhiteSpace(tool.Name) || string.IsNullOrWhiteSpace(tool.Hint)));
     }
 }

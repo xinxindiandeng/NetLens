@@ -66,6 +66,12 @@ public static class LogEvents
     /// <summary>STO-2005：备注/插件 KV/实时表写入失败。</summary>
     public const string StorageAuxWriteFailed = "STO-2005";
 
+    /// <summary>BIN-1004：选区备注添加（Info；只记 packetId/source/offset/length，不记备注文本）。</summary>
+    public const string PacketNoteAdded = "BIN-1004";
+
+    /// <summary>BIN-1005：选区备注删除（Info；只记 noteId 与 packetId/source）。</summary>
+    public const string PacketNoteRemoved = "BIN-1005";
+
     /// <summary>PDT-1001：保存包数据完成。</summary>
     public const string PacketDataSaved = "PDT-1001";
 

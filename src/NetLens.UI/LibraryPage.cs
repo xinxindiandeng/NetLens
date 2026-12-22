@@ -11,6 +11,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using NetLens.Application.Dto;
 using NetLens.Kernel.Models;
+using NetLens.UI.Services;
 
 /// <summary>
 /// 会话管理页（原「会话与包」资料库）：导入 / 导出 / 会话列表 / 显示过滤 / 搜索 / 包列表 / 协议树详情。
@@ -20,6 +21,7 @@ internal sealed class LibraryPage
 {
     private readonly MainViewModel _vm;
     private readonly MainWindow _host;
+    private readonly UiServices _ui;
     private readonly DetailDock _dock;
     private readonly List<(string Format, Border Root, TextBlock Label)> _formatChips = [];
     private readonly TextBlock _sessionTitle;
@@ -27,14 +29,24 @@ internal sealed class LibraryPage
     /// <summary>构建会话管理页。</summary>
     /// <param name="vm">会话与包视图模型。</param>
     /// <param name="host">宿主窗口。</param>
-    public LibraryPage(MainViewModel vm, MainWindow host)
+    /// <param name="ui">界面服务（文件选择 / 忙碌 / 通知）。</param>
+    public LibraryPage(MainViewModel vm, MainWindow host, UiServices ui)
     {
         ArgumentNullException.ThrowIfNull(vm);
         ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(ui);
         _vm = vm;
         _host = host;
+        _ui = ui;
         var palette = Ui.P;
-        _dock = new DetailDock(host, packetId => _vm.LoadPacketHexAsync(packetId));
+        _dock = new DetailDock(
+            host,
+            (packetId, source, offset) => _vm.LoadPacketHexAsync(packetId, HexDumpFormatter.MaxBytes, source, offset),
+            (packetId, source) => _vm.LoadPacketNotesAsync(packetId, source),
+            (anchor, text) => _vm.AddPacketNoteAsync(anchor, text),
+            note => _vm.RemovePacketNoteAsync(note));
+        // 备注在任一页面增删都发 NoteChanged：本页详情坞按「包 + 来源」增量刷新
+        _vm.NotesChanged += (_, change) => _dock.RefreshNotes(change);
         _dock.SetChannel("会话库");
 
         var left = BuildLeftPanel();
@@ -58,20 +70,24 @@ internal sealed class LibraryPage
             row => SelectPacket(row),
             "选择左侧会话后显示包列表",
             "先在「导入」输入 pcap / pcapng / har 路径并导入，再在会话列表选择会话。",
-            30);
+            30,
+            contextMenu: PacketMenu);
         Grid.SetRow(packetTable, 1);
         middle.Children.Add(packetTable);
 
+        var splitter = Ui.DockSplitter();
         var root = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,274"),
+            ColumnDefinitions = new ColumnDefinitions($"Auto,*,Auto,{UiLayout.DockWidth:0}"),
             ColumnSpacing = 10,
             Margin = new Thickness(12, 10, 12, 10),
         };
         root.Children.Add(leftScroll);
         Grid.SetColumn(middle, 1);
         root.Children.Add(middle);
-        Grid.SetColumn(_dock.Root, 2);
+        Grid.SetColumn(splitter, 2);
+        root.Children.Add(splitter);
+        Grid.SetColumn(_dock.Root, 3);
         root.Children.Add(_dock.Root);
         Root = root;
 
@@ -135,9 +151,10 @@ internal sealed class LibraryPage
         var importRow = Ui.HStack(6);
         var importBox = Ui.Input(watermark: "pcap / pcapng / har 路径");
         importBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.ImportPath)) { Source = _vm, Mode = BindingMode.TwoWay });
-        importBox.Width = 214;
+        importBox.Width = 160;
         importRow.Children.Add(importBox);
-        importRow.Children.Add(SmallButton("导入", () => _vm.ImportAsync(), primary: true));
+        importRow.Children.Add(SmallButton("浏览", () => BrowseAsync("选择抓包文件", CaptureExtensions, save: false, path => _vm.ImportPath = path), primary: false));
+        importRow.Children.Add(SmallButton("导入", () => TrackedAsync("导入抓包文件", () => _vm.ImportAsync()), primary: true));
         panel.Children.Add(importRow);
 
         panel.Children.Add(SectionTitle("导出"));
@@ -173,9 +190,10 @@ internal sealed class LibraryPage
         var exportRow = Ui.HStack(6);
         var exportBox = Ui.Input(watermark: "输出路径（留空导出到临时目录）");
         exportBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.ExportPath)) { Source = _vm, Mode = BindingMode.TwoWay });
-        exportBox.Width = 214;
+        exportBox.Width = 160;
         exportRow.Children.Add(exportBox);
-        exportRow.Children.Add(SmallButton("导出", () => _vm.ExportAsync(), primary: false));
+        exportRow.Children.Add(SmallButton("浏览", () => BrowseAsync("导出会话", [$".{_vm.Format}"], save: true, path => _vm.ExportPath = path), primary: false));
+        exportRow.Children.Add(SmallButton("导出", () => TrackedAsync("导出会话", () => _vm.ExportAsync()), primary: false));
         panel.Children.Add(exportRow);
 
         var sessionHeader = Ui.HStack(6);
@@ -243,6 +261,63 @@ internal sealed class LibraryPage
             border: primary ? null : palette.Border,
             radius: 4,
             padding: new Thickness(10, 4, 10, 4));
+    }
+
+    /// <summary>可导入的抓包文件扩展名。</summary>
+    private static readonly string[] CaptureExtensions = [".pcap", ".pcapng", ".har"];
+
+    /// <summary>包行右键菜单（§24）：复制包号 / 复制五元组 / 查看详情 / 追踪流。</summary>
+    private IReadOnlyList<(string Text, Action Invoke)> PacketMenu(PacketRowDto row)
+    {
+        var items = new List<(string Text, Action Invoke)>
+        {
+            ("复制包号", () => { _ = _host.CopyAsync(row.Sequence.ToString(CultureInfo.InvariantCulture)); }),
+            ("查看详情", () => SelectPacket(row)),
+        };
+        if (!string.IsNullOrEmpty(row.Flow))
+        {
+            items.Insert(1, ("复制五元组", () => { _ = _host.CopyAsync(row.Flow); }));
+        }
+
+        if (_vm.CurrentSessionId is { } sessionId)
+        {
+            items.Add(("在追踪流中查看", () => _host.OpenFollow(sessionId)));
+        }
+
+        return items;
+    }
+
+    /// <summary>文件选择（§30.3 IFilePickerService）：取消返回空、不覆盖已有路径。</summary>
+    private async Task BrowseAsync(string title, IReadOnlyList<string> extensions, bool save, Action<string> accept)
+    {
+        var options = new UiFilePickerOptions(title, extensions);
+        string? path;
+        if (save)
+        {
+            path = await _ui.Files.PickSaveAsync(options).ConfigureAwait(true);
+        }
+        else
+        {
+            var picked = await _ui.Files.PickOpenAsync(options).ConfigureAwait(true);
+            path = picked.Count == 0 ? null : picked[0];
+        }
+
+        if (!string.IsNullOrEmpty(path))
+        {
+            accept(path);
+        }
+    }
+
+    /// <summary>长任务包装：进入全局忙碌区间（§30.3 IShellBusyService），结束后按结果发通知（同码同文案去重）。</summary>
+    private async Task TrackedAsync(string title, Func<Task> action)
+    {
+        using var lease = _ui.Busy.Begin(title);
+        await action().ConfigureAwait(true);
+        var failed = _vm.StatusText.StartsWith("失败", StringComparison.Ordinal);
+        _ui.Notifications.Show(
+            failed ? UiNotificationLevel.Error : UiNotificationLevel.Success,
+            failed ? "LIB-2001" : "LIB-1001",
+            _vm.StatusText);
     }
 
     private void UpdateFormatChips()
