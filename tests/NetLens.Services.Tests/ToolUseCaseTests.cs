@@ -31,10 +31,10 @@ public sealed class ToolUseCaseTests : IDisposable
 
         Assert.True(tools.IsSuccess);
         Assert.Equal(37, tools.Value!.Count);
-        Assert.Equal(30, tools.Value.Count(tool => tool.Implemented));
+        Assert.Equal(37, tools.Value.Count(tool => tool.Implemented));
         Assert.Contains(tools.Value, tool => tool.Id == "checksum" && tool.Implemented);
         Assert.Contains(tools.Value, tool => tool.Id == "sni" && tool.Implemented);
-        Assert.Contains(tools.Value, tool => tool.Id == "doh" && !tool.Implemented);
+        Assert.Contains(tools.Value, tool => tool.Id == "doh" && tool.Implemented);
     }
 
     [Fact]
@@ -50,14 +50,14 @@ public sealed class ToolUseCaseTests : IDisposable
     }
 
     [Fact]
-    public async Task RunTool_PlannedTool_ExplainsItIsNotImplemented()
+    public async Task RunTool_UnknownTool_ReturnsValidationWithChineseReason()
     {
         using var host = new TestHost();
-        var result = await host.RunToolUseCase().ExecuteAsync("doh", "example.com", CancellationToken.None);
+        var result = await host.RunToolUseCase().ExecuteAsync("nope", "x", CancellationToken.None);
 
         Assert.False(result.IsSuccess);
         Assert.Equal(ErrorKind.Validation, result.Error!.Kind);
-        Assert.Contains("规划中", result.Error.Message, StringComparison.Ordinal);
+        Assert.Contains("未知工具", result.Error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

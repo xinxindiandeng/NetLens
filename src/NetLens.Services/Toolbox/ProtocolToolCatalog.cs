@@ -37,14 +37,14 @@ public static class ProtocolToolCatalog
         new("wsmask", "ws", "掩码还原", "输入 4 B 掩码 + 载荷 Hex 还原明文", true),
         new("jsonrpc", "rpc", "JSON-RPC 校验", "输入 JSON-RPC 报文校验 method/id/params 或 error", true),
 
-        // —— 规划中：仅在清单中占位，界面灰显，调用返回明确原因 ——
-        new("doh", "dns", "DoH 请求构造", "生成 RFC 8484 示例（不发起请求）", false),
-        new("seq", "tcpudp", "序列号分析", "输入相对序号与窗口判断重传/乱序", false),
-        new("stream", "tcpudp", "流重组视图", "按 5 元组重组当前流（只读）", false),
-        new("cid", "quic", "连接 ID 解析", "输入 CID Hex 拆长度与方向", false),
-        new("pb", "rpc", "Protobuf 裸解码", "输入 message Hex 按 varint/length 解码", false),
-        new("grpc", "rpc", "gRPC 帧解析", "输入 5 字节前缀 + 载荷 Hex", false),
-        new("script", "custom", "脚本解码草稿", "粘贴字段偏移表生成只读解码草稿", false),
+        // —— 分析类（本地纯计算，不上传、不联网） ——
+        new("doh", "dns", "DoH 请求构造", "输入域名 [类型]（如 example.com AAAA），生成 RFC 8484 查询报文与 URL（不联网）", true),
+        new("seq", "tcpudp", "序列号分析", "输入 seq len expect [window]（空格分隔），判断重传/乱序/重叠", true),
+        new("stream", "tcpudp", "流重组视图", "每行一个分段「序号 Hex」（如 100 48656c6c6f），排序重组并标出缺口/重传", true),
+        new("cid", "quic", "连接 ID 解析", "输入 CID Hex、DCID SCID 或 QUIC 长包头报文 Hex", true),
+        new("pb", "rpc", "Protobuf 裸解码", "输入 Protobuf 报文 Hex，按 varint/定长/长度分隔解析字段", true),
+        new("grpc", "rpc", "gRPC 帧解析", "输入 gRPC 帧 Hex（1 B 压缩标志 + 4 B 长度 + 载荷），支持多帧", true),
+        new("script", "custom", "脚本解码草稿", "粘贴字段偏移表（每行：偏移 长度 类型 [名称]），生成只读解码草稿", true),
     ];
 
     /// <summary>全部工具声明（顺序即界面展示顺序）。</summary>

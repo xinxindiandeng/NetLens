@@ -45,18 +45,21 @@ public sealed class ShellViewModel : ObservableObject
         MainViewModel library,
         ToolboxViewModel toolbox,
         FollowStreamViewModel follow,
-        PanelWorkbenchViewModel panels)
+        PanelWorkbenchViewModel panels,
+        DecoderViewModel decoder)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(library);
         ArgumentNullException.ThrowIfNull(toolbox);
         ArgumentNullException.ThrowIfNull(follow);
         ArgumentNullException.ThrowIfNull(panels);
+        ArgumentNullException.ThrowIfNull(decoder);
         Capture = capture;
         Library = library;
         Toolbox = toolbox;
         Follow = follow;
         Panels = panels;
+        Decoder = decoder;
         Capture.PropertyChanged += OnChildChanged;
         Library.PropertyChanged += OnChildChanged;
         Toolbox.PropertyChanged += OnChildChanged;
@@ -76,6 +79,9 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>面板工作台视图模型（§26.3：清单 / 门控 / 布局 / 日志）。</summary>
     public PanelWorkbenchViewModel Panels { get; }
+
+    /// <summary>解码器视图模型（§26.4.12：内置可逆编解码器与测试区）。</summary>
+    public DecoderViewModel Decoder { get; }
 
     /// <summary>当前导航页面。</summary>
     public ShellPage Page

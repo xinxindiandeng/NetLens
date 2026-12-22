@@ -21,6 +21,8 @@ internal static class WorkspacePanelCatalog
         "compare",
         "log",
         "home",
+        "decoder",
+        "values",
     ];
 
     /// <summary>当前已加载模块 Id（与各 <c>*Module</c> 描述符一致）。</summary>

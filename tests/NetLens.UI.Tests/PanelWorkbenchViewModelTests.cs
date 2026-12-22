@@ -53,9 +53,10 @@ public sealed class PanelWorkbenchViewModelTests
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("compare", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("log", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("toolbox", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("decoder", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("home", hasSelection: false));
 
-        Assert.Equal(WorkspacePanelAvailability.RequiresCapability, harness.Vm.Resolve("decoder", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.RequiresCapability, harness.Vm.Resolve("composer", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.RequiresModule, harness.Vm.Resolve("intercept", hasSelection: true));
         Assert.Equal(WorkspacePanelAvailability.RequiresModule, harness.Vm.Resolve("api", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.RequiresModule, harness.Vm.Resolve("mcp", hasSelection: false));
@@ -122,10 +123,10 @@ public sealed class PanelWorkbenchViewModelTests
     {
         var harness = new Harness();
         var stats = harness.Vm.Find("stats")!;
-        var decoder = harness.Vm.Find("decoder")!;
+        var composer = harness.Vm.Find("composer")!;
 
         harness.Vm.ReportPanelSwitched(stats, harness.Vm.Resolve(stats.Id, hasSelection: false));
-        harness.Vm.ReportPanelUnavailable(decoder, harness.Vm.Resolve(decoder.Id, hasSelection: false));
+        harness.Vm.ReportPanelUnavailable(composer, harness.Vm.Resolve(composer.Id, hasSelection: false));
 
         Assert.Equal(2, harness.Vm.LogCount);
 
@@ -144,7 +145,7 @@ public sealed class PanelWorkbenchViewModelTests
             {
                 Assert.Equal(LogEvents.WorkspacePanelUnavailable, entry.EventId);
                 Assert.Equal(LogLevel.Warn, entry.Level);
-                Assert.Contains("decoder", entry.Message, StringComparison.Ordinal);
+                Assert.Contains("composer", entry.Message, StringComparison.Ordinal);
                 Assert.Contains("能力未启用", entry.Message, StringComparison.Ordinal);
             });
 
@@ -158,7 +159,7 @@ public sealed class PanelWorkbenchViewModelTests
         Assert.Equal(2, byCategory.Count);
         Assert.Empty(harness.Vm.SnapshotLogs(source: "CAP"));
 
-        var byKeyword = harness.Vm.SnapshotLogs(search: "decoder");
+        var byKeyword = harness.Vm.SnapshotLogs(search: "composer");
         Assert.Single(byKeyword);
         var byKeywordCaseInsensitive = harness.Vm.SnapshotLogs(search: "WKS-1001");
         Assert.Single(byKeywordCaseInsensitive);

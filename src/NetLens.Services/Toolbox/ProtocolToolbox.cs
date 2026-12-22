@@ -55,6 +55,13 @@ public static partial class ProtocolToolbox
             "wsframe" => WsFrame(text),
             "wsmask" => WsMask(text),
             "jsonrpc" => JsonRpc(text),
+            "doh" => Doh(text),
+            "seq" => Seq(text),
+            "stream" => Stream(text),
+            "cid" => Cid(text),
+            "pb" => Pb(text),
+            "grpc" => Grpc(text),
+            "script" => Script(text),
             _ => throw new FormatException($"工具「{definition.Name}」缺少实现，请补充。"),
         };
     }

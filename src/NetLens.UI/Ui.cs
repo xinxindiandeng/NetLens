@@ -651,6 +651,13 @@ internal static class Ui
         where T : class
     {
         var palette = P;
+
+        // 列表 Clear / Reset 时 Avalonia 会用 null 内容重建行容器（回收路径），这里给空行，避免单元格取值器 NRE
+        if (item is null)
+        {
+            return new Border { Height = rowHeight, Background = palette.Transparent };
+        }
+
         var grid = new Grid { ColumnDefinitions = BuildColumns(columns), Height = rowHeight };
         for (var i = 0; i < columns.Count; i++)
         {

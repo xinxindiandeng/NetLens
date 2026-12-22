@@ -206,6 +206,8 @@ public static class AppComposition
             ctx.Get<ApplicationCatalogService>()));
         registry.AddSingleton<ListProtocolToolsUseCase>(ctx => new ListProtocolToolsUseCase(ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<RunProtocolToolUseCase>(ctx => new RunProtocolToolUseCase(ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ListDecodersUseCase>(ctx => new ListDecodersUseCase(ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<RunDecoderUseCase>(ctx => new RunDecoderUseCase(ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<GetPacketHexUseCase>(ctx => new GetPacketHexUseCase(ctx.Get<PacketInspectionService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ManagePacketNotesUseCase>(ctx => new ManagePacketNotesUseCase(
             ctx.Get<INoteStore>(),
@@ -250,16 +252,20 @@ public static class AppComposition
             ctx.Get<RingBufferLogSink>(),
             ctx.Get<ILogSink>(),
             ctx.Get<IClock>()));
+        registry.AddSingleton<DecoderViewModel>(ctx => new DecoderViewModel(
+            ctx.Get<ListDecodersUseCase>(),
+            ctx.Get<RunDecoderUseCase>()));
         registry.AddSingleton<ShellViewModel>(ctx => new ShellViewModel(
             ctx.Get<CaptureViewModel>(),
             ctx.Get<MainViewModel>(),
             ctx.Get<ToolboxViewModel>(),
             ctx.Get<FollowStreamViewModel>(),
-            ctx.Get<PanelWorkbenchViewModel>()));
+            ctx.Get<PanelWorkbenchViewModel>(),
+            ctx.Get<DecoderViewModel>()));
     }
 
     /// <summary>
-    /// 工作区面板注册表与布局状态（UI 规范 §26.3）：显式注册 19 个面板（W1），
+    /// 工作区面板注册表与布局状态（UI 规范 §26.3）：显式注册 20 个面板（W1），
     /// 布局落盘到会话库同目录的 <c>config/workspace.json</c>（去抖 500 ms、原子写，坏文件回退默认并记 <c>WKS-2001</c>）。
     /// </summary>
     private static void RegisterWorkspace(ComponentRegistry registry, string databasePath)

@@ -17,8 +17,8 @@ using NetLens.UI.Services;
 
 /// <summary>
 /// 面板工作台页（UI 规范 §26.3 / §26.4）：左侧 7 组面板清单（折叠与显隐按布局记忆），
-/// 右侧当前面板内容（三态：loading / empty / error）。已具备能力的 7 个面板落真实内容
-/// （详情 / 封包 / 主页 / 流量统计 / 封包比对 / 工具箱 / 日志），其余面板按能力门控显示原因与下一步。
+/// 右侧当前面板内容（三态：loading / empty / error）。已具备能力的 8 个面板落真实内容
+/// （详情 / 封包 / 主页 / 流量统计 / 封包比对 / 工具箱 / 解码器 / 日志），其余面板按能力门控显示原因与下一步。
 /// </summary>
 internal sealed class PanelWorkbenchPage
 {
@@ -58,6 +58,9 @@ internal sealed class PanelWorkbenchPage
     private readonly ComparePanel _comparePanel;
     private readonly LogPanel _logPanel;
     private readonly ToolboxPage _toolboxPage;
+    private readonly DecoderPanel _decoderPanel;
+    private readonly ValuesPanel _valuesPanel;
+    private readonly Dictionary<string, RuleShellPanel> _ruleShells = [];
     private readonly Grid _unavailablePanel;
     private readonly TextBlock _unavailableReason;
     private readonly TextBlock _unavailableMeta;
@@ -217,6 +220,8 @@ internal sealed class PanelWorkbenchPage
         _comparePanel = new ComparePanel(host, ui, () => _currentPacket, LoadPacketHexAsync);
         _logPanel = new LogPanel(vm, host, ui);
         _toolboxPage = new ToolboxPage(shell, host);
+        _decoderPanel = new DecoderPanel(host, shell.Decoder);
+        _valuesPanel = new ValuesPanel(host, ui, LoadCurrentPacketHexTextAsync);
 
         // 不可用面板（empty / error 三态：原因 + 下一步动作 + 重试）
         _unavailableReason = new TextBlock
@@ -294,6 +299,8 @@ internal sealed class PanelWorkbenchPage
         _contentHost.Children.Add(_comparePanel.Root);
         _contentHost.Children.Add(_logPanel.Root);
         _contentHost.Children.Add(_toolboxPage.Root);
+        _contentHost.Children.Add(_decoderPanel.Root);
+        _contentHost.Children.Add(_valuesPanel.Root);
         _contentHost.Children.Add(_unavailablePanel);
         _contentHost.Children.Add(_errorPanel);
         _contentHost.Children.Add(_loadingPanel);
@@ -423,6 +430,32 @@ internal sealed class PanelWorkbenchPage
     private Task<PacketHexDto?> LoadPacketHexAsync(PacketRowDto packet) => _origin == PacketOrigin.Library
         ? _shell.Library.LoadPacketHexAsync(packet.Id)
         : _shell.Capture.LoadPacketHexAsync(packet.Id);
+
+    /// <summary>取值器 / 比对等面板取「当前封包」的字节：优先面板内选择，其次实时抓包当前包，最后会话库当前包。</summary>
+    private async Task<string?> LoadCurrentPacketHexTextAsync()
+    {
+        if (_currentPacket is null && _shell.Capture.SelectedPacket is { } live)
+        {
+            _currentPacket = live;
+            _origin = PacketOrigin.Capture;
+        }
+
+        if (_currentPacket is null
+            && _shell.Library.CurrentPacketId is { } libraryPacketId
+            && _shell.Library.PacketRows.FirstOrDefault(packet => packet.Id == libraryPacketId) is { } libraryPacket)
+        {
+            _currentPacket = libraryPacket;
+            _origin = PacketOrigin.Library;
+        }
+
+        if (_currentPacket is not { } packet)
+        {
+            return null;
+        }
+
+        var hex = await LoadPacketHexAsync(packet).ConfigureAwait(true);
+        return hex is { Unavailable: false, Hex.Length: > 0 } ? hex.Hex : null;
+    }
 
     private void OnLayoutChanged()
     {
@@ -655,6 +688,21 @@ internal sealed class PanelWorkbenchPage
             return;
         }
 
+        // 规则类面板（拦截 / 修改 / 回复 / 重定向）在引擎未接线时仍给可操作的规则表壳
+        if (RuleShellSpec.For(panel.Id) is { } spec)
+        {
+            if (!_ruleShells.TryGetValue(panel.Id, out var shell))
+            {
+                shell = new RuleShellPanel(spec, () => ActivatePanel(panel.Id));
+                _ruleShells[panel.Id] = shell;
+                _contentHost.Children.Add(shell.Root);
+            }
+
+            shell.SetReason(PanelWorkbenchViewModel.DescribeUnavailable(panel, availability));
+            ShowOnly(shell.Root);
+            return;
+        }
+
         if (availability == WorkspacePanelAvailability.Available)
         {
             switch (panel.Id)
@@ -677,6 +725,13 @@ internal sealed class PanelWorkbenchPage
                     return;
                 case "toolbox":
                     ShowOnly(_toolboxPage.Root);
+                    return;
+                case "decoder":
+                    _decoderPanel.Activate();
+                    ShowOnly(_decoderPanel.Root);
+                    return;
+                case "values":
+                    ShowOnly(_valuesPanel.Root);
                     return;
             }
         }

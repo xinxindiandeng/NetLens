@@ -52,7 +52,7 @@ public sealed class ToolboxViewModelTests
     }
 
     [Fact]
-    public async Task Toolbox_PlannedTool_IsNotRunnable()
+    public async Task Toolbox_AllToolsImplemented_AndInvalidInputIsReadable()
     {
         var ct = TestContext.Current.CancellationToken;
         var temp = CreateTempDirectory();
@@ -62,10 +62,14 @@ public sealed class ToolboxViewModelTests
             var toolbox = graph.Get<ToolboxViewModel>();
             await toolbox.LoadAsync(ct);
 
-            toolbox.SelectedTool = toolbox.Tools.First(tool => !tool.Implemented);
-            Assert.False(toolbox.CanRun);
+            Assert.Equal(37, toolbox.Tools.Count);
+            Assert.All(toolbox.Tools, tool => Assert.True(tool.Implemented));
+
+            // 新增分析类工具（DoH 构造）经视图模型可执行
+            toolbox.SelectedTool = toolbox.Tools.First(tool => tool.Id == "doh");
+            toolbox.Input = "example.com";
             await toolbox.RunAsync(ct);
-            Assert.Contains("规划中", toolbox.StatusText, StringComparison.Ordinal);
+            Assert.Contains("dns-query?dns=", toolbox.Output, StringComparison.Ordinal);
 
             // 没有选中工具 / 非法输入都要给出中文原因
             toolbox.SelectedTool = null;
