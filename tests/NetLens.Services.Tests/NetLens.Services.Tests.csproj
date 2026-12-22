@@ -18,5 +18,7 @@
     <ProjectReference Include="..\..\src\NetLens.Modules.Storage\NetLens.Modules.Storage.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Proxy\NetLens.Modules.Proxy.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Rules\NetLens.Modules.Rules.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Realtime\NetLens.Modules.Realtime.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Update\NetLens.Modules.Update.csproj" />
   </ItemGroup>
 </Project>

@@ -22,4 +22,13 @@ public interface IUpdateStateStore
     /// <summary>启动时恢复未完成 journal 后的状态。</summary>
     /// <param name="ct">取消令牌。</param>
     Task<UpdateStateSnapshot> RecoverAsync(CancellationToken ct);
+
+    /// <summary>加载更新设置（不存在返回默认设置）。</summary>
+    /// <param name="ct">取消令牌。</param>
+    Task<UpdateSettings> LoadSettingsAsync(CancellationToken ct);
+
+    /// <summary>保存更新设置。</summary>
+    /// <param name="settings">更新设置。</param>
+    /// <param name="ct">取消令牌。</param>
+    Task SaveSettingsAsync(UpdateSettings settings, CancellationToken ct);
 }

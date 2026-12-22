@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Realtime</RootNamespace>
+    <AssemblyName>NetLens.Modules.Realtime</AssemblyName>
+    <Description>实时媒体模块（最小骨架）：WebRTC 会话/流统计内存存储与 SRTP 密钥来源（NSS Key Log 文本/手工导入；不派生密钥、不落日志；仅依赖 Kernel）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

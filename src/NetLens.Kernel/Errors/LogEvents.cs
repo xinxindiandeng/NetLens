@@ -182,4 +182,121 @@ public static class LogEvents
 
     /// <summary>RUL-2007：序号补偿表溢出（Error；拒绝该变长改包）。</summary>
     public const string RuleSequenceOverflow = "RUL-2007";
+
+    /// <summary>SCH-1001：模块租约获取/加载审计（Info）。</summary>
+    public const string SchedulerModuleLease = "SCH-1001";
+
+    /// <summary>SCH-1002：延迟资源加载审计（Debug/Info）。</summary>
+    public const string SchedulerLazyResourceAudit = "SCH-1002";
+
+    /// <summary>SCH-1003：预热计划/预热结果（Info）。</summary>
+    public const string SchedulerWarmupPlanned = "SCH-1003";
+
+    /// <summary>SCH-2001：任务队列满/排队或执行超时（Warn）。</summary>
+    public const string SchedulerQueueFull = "SCH-2001";
+
+    /// <summary>SCH-2003：通道饱和（并发与队列同时打满，Warn）。</summary>
+    public const string SchedulerLaneSaturated = "SCH-2003";
+
+    /// <summary>SCH-3001：调度内部异常（Error）。</summary>
+    public const string SchedulerInternalError = "SCH-3001";
+
+    /// <summary>MEM-1001：内存压力级别变化（Info）。</summary>
+    public const string MemoryPressureChanged = "MEM-1001";
+
+    /// <summary>MEM-1002：内存回缩触发/完成（Info）。</summary>
+    public const string MemoryTrimRequested = "MEM-1002";
+
+    /// <summary>MEM-1003：内存/池快照采样（Debug）。</summary>
+    public const string MemoryPoolSnapshot = "MEM-1003";
+
+    /// <summary>MEM-2001：内存租约被拒绝或回缩失败（Warn）。</summary>
+    public const string MemoryLeaseRejected = "MEM-2001";
+
+    /// <summary>MEM-2002：临界/紧急压力下的降级动作（Warn）。</summary>
+    public const string MemoryCriticalDegraded = "MEM-2002";
+
+    /// <summary>MEM-2003：疑似池泄漏/长时间打满（Warn）。</summary>
+    public const string MemoryPoolLeakSuspected = "MEM-2003";
+
+    /// <summary>MEM-3001：内存记账内部异常（Error）。</summary>
+    public const string MemoryAccountingError = "MEM-3001";
+
+    /// <summary>MEM-3002：池契约违规（双归还等，Error）。</summary>
+    public const string MemoryPoolContractViolation = "MEM-3002";
+
+    /// <summary>PRC-1001：受管子进程启动/退出（Info）。</summary>
+    public const string ProcessLifecycle = "PRC-1001";
+
+    /// <summary>PRC-2001：子进程异常退出/重启失败（Warn）。</summary>
+    public const string ProcessRestartFailed = "PRC-2001";
+
+    /// <summary>PRC-2002：进程槽位满或熔断（Warn）。</summary>
+    public const string ProcessSlotFull = "PRC-2002";
+
+    /// <summary>PRC-3001：子进程清理失败（Error）。</summary>
+    public const string ProcessCleanupFailed = "PRC-3001";
+
+    /// <summary>RTC-1001：WebRTC 会话更新（Debug）。</summary>
+    public const string RealtimeSessionUpdated = "RTC-1001";
+
+    /// <summary>RTC-1002：SRTP 密钥加载/清空完成（Info；仅计数，不含密钥）。</summary>
+    public const string RealtimeKeysLoaded = "RTC-1002";
+
+    /// <summary>RTC-2001：流未解密（无密钥，Warn 聚合）。</summary>
+    public const string RealtimeStreamUndecrypted = "RTC-2001";
+
+    /// <summary>RTC-2002：SRTP 认证失败（Warn）。</summary>
+    public const string RealtimeAuthFailed = "RTC-2002";
+
+    /// <summary>RTC-2003：重放保护拒绝（Warn）。</summary>
+    public const string RealtimeReplayError = "RTC-2003";
+
+    /// <summary>RTC-2004：会话关联歧义（Warn）。</summary>
+    public const string RealtimeCorrelationAmbiguous = "RTC-2004";
+
+    /// <summary>RTC-3001：密钥文件/材料加载失败（Error；不含密钥内容）。</summary>
+    public const string RealtimeKeyLoadFailed = "RTC-3001";
+
+    /// <summary>UPD-1001：更新检查/离线包校验完成（Info）。</summary>
+    public const string UpdateCheckCompleted = "UPD-1001";
+
+    /// <summary>UPD-1002：下载/校验/暂存完成（Info）。</summary>
+    public const string UpdateDownloadCompleted = "UPD-1002";
+
+    /// <summary>UPD-1003：更新计划生成/干跑应用（Info）。</summary>
+    public const string UpdatePlanCreated = "UPD-1003";
+
+    /// <summary>UPD-1004：更新应用/热插拔提交完成（Info）。</summary>
+    public const string UpdateApplied = "UPD-1004";
+
+    /// <summary>UPD-1005：回滚完成（Info）。</summary>
+    public const string UpdateRollbackCompleted = "UPD-1005";
+
+    /// <summary>UPD-2001：限流/离线回退（Warn）。</summary>
+    public const string UpdateRateLimited = "UPD-2001";
+
+    /// <summary>UPD-2002：环境阻塞/延迟（Warn）。</summary>
+    public const string UpdateEnvironmentBlocked = "UPD-2002";
+
+    /// <summary>UPD-2003：热插拔排空/等待超时（Warn）。</summary>
+    public const string UpdateDrainTimedOut = "UPD-2003";
+
+    /// <summary>UPD-2004：跳过/固定/渠道拒绝（Info/Warn）。</summary>
+    public const string UpdateVersionRejected = "UPD-2004";
+
+    /// <summary>UPD-3001：验签/哈希/清单/暂存失败（Error）。</summary>
+    public const string UpdateVerifyFailed = "UPD-3001";
+
+    /// <summary>UPD-3002：更新应用失败（已回滚，Error）。</summary>
+    public const string UpdateApplyFailed = "UPD-3002";
+
+    /// <summary>UPD-3003：热插拔失败（已回滚或状态保存失败，Error）。</summary>
+    public const string UpdateHotSwapFailed = "UPD-3003";
+
+    /// <summary>UPD-3004：回滚失败（Error）。</summary>
+    public const string UpdateRollbackFailed = "UPD-3004";
+
+    /// <summary>UPD-3005：版本/插件 API/降级不兼容（Error）。</summary>
+    public const string UpdateIncompatible = "UPD-3005";
 }

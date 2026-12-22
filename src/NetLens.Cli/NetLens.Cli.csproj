@@ -17,5 +17,7 @@
     <ProjectReference Include="..\NetLens.Modules.TShark\NetLens.Modules.TShark.csproj" />
     <ProjectReference Include="..\NetLens.Modules.Proxy\NetLens.Modules.Proxy.csproj" />
     <ProjectReference Include="..\NetLens.Modules.Rules\NetLens.Modules.Rules.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Realtime\NetLens.Modules.Realtime.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Update\NetLens.Modules.Update.csproj" />
   </ItemGroup>
 </Project>

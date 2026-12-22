@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Update</RootNamespace>
+    <AssemblyName>NetLens.Modules.Update</AssemblyName>
+    <Description>更新与热插拔模块（最小骨架）：版本策略/计划/安全门禁、状态与清单 JSON 存储、回滚点登记；GitHub 版本源、签名/下载/暂存/文件事务与热插拔切换尚未实现并如实回报（仅依赖 Kernel）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

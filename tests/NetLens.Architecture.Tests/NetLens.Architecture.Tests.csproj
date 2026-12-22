@@ -18,6 +18,8 @@
     <ProjectReference Include="..\..\src\NetLens.Modules.TShark\NetLens.Modules.TShark.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Proxy\NetLens.Modules.Proxy.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Rules\NetLens.Modules.Rules.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Realtime\NetLens.Modules.Realtime.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Update\NetLens.Modules.Update.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Services\NetLens.Services.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Application\NetLens.Application.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Cli\NetLens.Cli.csproj" />

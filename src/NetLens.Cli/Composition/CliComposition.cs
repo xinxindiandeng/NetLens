@@ -3,20 +3,26 @@ namespace NetLens.Cli.Composition;
 using NetLens.Application.Common;
 using NetLens.Application.UseCases;
 using NetLens.Cli.Logging;
+using NetLens.Kernel.Boundary;
 using NetLens.Kernel.Capabilities;
 using NetLens.Kernel.Composition;
 using NetLens.Kernel.Contracts;
+using NetLens.Kernel.Diagnostics;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
+using NetLens.Kernel.Scheduling;
 using NetLens.Modules.Capture;
 using NetLens.Modules.Classification;
 using NetLens.Modules.Dissection;
+using NetLens.Modules.Filtering;
 using NetLens.Modules.Flows;
 using NetLens.Modules.Proxy;
+using NetLens.Modules.Realtime;
 using NetLens.Modules.Rules;
 using NetLens.Modules.Storage;
 using NetLens.Modules.Storage.Sqlite;
 using NetLens.Modules.TShark;
+using NetLens.Modules.Update;
 using NetLens.Services.Applications;
 using NetLens.Services.Capture;
 using NetLens.Services.Classification;
@@ -25,9 +31,12 @@ using NetLens.Services.Filtering;
 using NetLens.Services.Follow;
 using NetLens.Services.Proxy;
 using NetLens.Services.Query;
+using NetLens.Services.Realtime;
 using NetLens.Services.Replay;
 using NetLens.Services.Rules;
+using NetLens.Services.Scheduling;
 using NetLens.Services.Session;
+using NetLens.Services.Update;
 
 /// <summary>CLI 组合根：显式工厂装配全部单例（无反射），并声明宿主形态。</summary>
 public static class CliComposition
@@ -69,8 +78,17 @@ public static class CliComposition
         RegisterPipeline(registry, networkInterfaces, applicationCatalog, connectionOwners, captureSourceFactories, etwOwners, tSharkFallback);
         RegisterProxyAndRules(registry);
         RegisterServices(registry);
+        RegisterSchedulingAndUpdate(registry, dbPath);
         RegisterUseCases(registry);
-        return registry.Build();
+        var graph = registry.Build();
+        graph.Get<InMemoryModuleRegistry>().Attach(new ModuleContext(
+            graph,
+            graph.Get<IModuleRegistry>(),
+            new Dictionary<string, object>(),
+            graph.Get<ILogSink>(),
+            graph.Get<IEventBus>(),
+            HostProfile.Cli));
+        return graph;
     }
 
     private static string ResolveDatabasePath(string? databasePath)
@@ -201,6 +219,97 @@ public static class CliComposition
             ctx.Get<TrafficQueryService>(),
             ctx.Get<IProxyServer>(),
             ctx.Get<IClock>()));
+    }
+
+    private static void RegisterSchedulingAndUpdate(ComponentRegistry registry, string databasePath)
+    {
+        registry.AddSingleton<IFaultReporter>(_ => new InMemoryFaultReporter());
+        registry.AddSingleton<IComponentHostRegistry>(_ => new InMemoryComponentHostRegistry());
+        registry.AddSingleton<IWorkScheduler>(ctx => new WorkScheduler(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
+        registry.AddSingleton<IMemoryGovernor>(ctx => new MemoryGovernor(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
+        registry.AddSingleton<IProcessSupervisor>(ctx => new ProcessSupervisor(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
+        registry.AddSingleton<InMemoryModuleRegistry>(ctx => new InMemoryModuleRegistry(
+        [
+            new CaptureModule(),
+            new ClassificationModule(),
+            new DissectionModule(),
+            new FilteringModule(),
+            new FlowsModule(),
+            new StorageModule(),
+            new ProxyModule(),
+            new RulesModule(),
+            new RealtimeModule(),
+            new UpdateModule(),
+        ], ctx.Get<ILogSink>()));
+        registry.AddSingleton<IModuleRegistry>(ctx => ctx.Get<InMemoryModuleRegistry>());
+        var stateDirectory = UpdateStateDirectory(databasePath);
+        registry.AddSingleton<IUpdateStateStore>(ctx => new FileUpdateStateStore(stateDirectory, ctx.Get<IClock>()));
+        registry.AddSingleton<IInstalledManifestStore>(ctx => new FileInstalledManifestStore(stateDirectory, ctx.Get<IClock>()));
+        registry.AddSingleton<IUpdatePlanner>(ctx => new BasicUpdatePlanner(ctx.Get<IClock>()));
+        registry.AddSingleton<IUpdateSafetyEvaluator>(_ => new EnvironmentUpdateSafetyEvaluator());
+        registry.AddSingleton<IReleaseFeed>(_ => new UnsupportedReleaseFeed());
+        registry.AddSingleton<IUpdateDownloader>(_ => new FileUpdateDownloader());
+        registry.AddSingleton<IUpdateManifestVerifier>(_ => new FileUpdateManifestVerifier());
+        registry.AddSingleton<IUpdatePackageReader>(_ => new FileUpdatePackageReader());
+        registry.AddSingleton<IUpdateStager>(_ => new UnsupportedUpdateStager());
+        registry.AddSingleton<IUpdateApplier>(ctx => new UnsupportedUpdateApplier(ctx.Get<IClock>()));
+        registry.AddSingleton<IUpdaterLauncher>(_ => new UnsupportedUpdaterLauncher());
+        registry.AddSingleton<IRollbackManager>(ctx => new InMemoryRollbackManager(ctx.Get<IClock>()));
+        registry.AddSingleton<ISecretStore>(_ => new InMemorySecretStore());
+        registry.AddSingleton<IHotSwapCoordinator>(ctx => new BasicHotSwapCoordinator(
+            ctx.Get<IComponentHostRegistry>(),
+            ctx.Get<IModuleRegistry>(),
+            ctx.Get<IClock>()));
+        registry.AddSingleton<IRealtimeSessionStore>(ctx => new InMemoryRealtimeSessionStore(ctx.Get<IClock>()));
+        registry.AddSingleton<ISrtpKeyProvider>(_ => new InMemorySrtpKeyProvider());
+        registry.AddSingleton<RuntimeSchedulerService>(ctx => new RuntimeSchedulerService(
+            ctx.Get<IWorkScheduler>(),
+            ctx.Get<IMemoryGovernor>(),
+            ctx.Get<IProcessSupervisor>(),
+            ctx.Get<IModuleRegistry>(),
+            ctx.Get<IFaultReporter>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>()));
+        registry.AddSingleton<RealtimeService>(ctx => new RealtimeService(
+            ctx.Get<ISrtpKeyProvider>(),
+            ctx.Get<IRealtimeSessionStore>(),
+            ctx.Get<IEventBus>(),
+            ctx.Get<IClock>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IFaultReporter>()));
+        registry.AddSingleton<UpdateService>(ctx => new UpdateService(
+            ctx.Get<IReleaseFeed>(),
+            ctx.Get<IUpdateDownloader>(),
+            ctx.Get<IUpdatePackageReader>(),
+            ctx.Get<IUpdateManifestVerifier>(),
+            ctx.Get<IUpdatePlanner>(),
+            ctx.Get<IUpdateSafetyEvaluator>(),
+            ctx.Get<IUpdateStager>(),
+            ctx.Get<IUpdateApplier>(),
+            ctx.Get<IUpdaterLauncher>(),
+            ctx.Get<IRollbackManager>(),
+            ctx.Get<IUpdateStateStore>(),
+            ctx.Get<IInstalledManifestStore>(),
+            ctx.Get<ISecretStore>(),
+            ctx.Get<IWorkScheduler>(),
+            ctx.Get<IClock>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IFaultReporter>(),
+            ctx.Get<IModuleRegistry>()));
+        registry.AddSingleton<HotSwapService>(ctx => new HotSwapService(
+            ctx.Get<IHotSwapCoordinator>(),
+            ctx.Get<IComponentHostRegistry>(),
+            ctx.Get<IModuleRegistry>(),
+            ctx.Get<IUpdateStateStore>(),
+            ctx.Get<IClock>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IFaultReporter>()));
+    }
+
+    private static string UpdateStateDirectory(string databasePath)
+    {
+        var root = Path.GetDirectoryName(Path.GetFullPath(databasePath));
+        return Path.Combine(string.IsNullOrEmpty(root) ? AppContext.BaseDirectory : root, "updates");
     }
 
     private static void RegisterUseCases(ComponentRegistry registry)
