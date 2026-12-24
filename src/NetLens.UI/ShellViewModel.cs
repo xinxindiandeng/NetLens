@@ -47,7 +47,8 @@ public sealed class ShellViewModel : ObservableObject
         FollowStreamViewModel follow,
         PanelWorkbenchViewModel panels,
         DecoderViewModel decoder,
-        WeChatViewModel weChat)
+        WeChatViewModel weChat,
+        CaptureTargetsBarViewModel targetsBar)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(library);
@@ -56,6 +57,7 @@ public sealed class ShellViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(panels);
         ArgumentNullException.ThrowIfNull(decoder);
         ArgumentNullException.ThrowIfNull(weChat);
+        ArgumentNullException.ThrowIfNull(targetsBar);
         Capture = capture;
         Library = library;
         Toolbox = toolbox;
@@ -63,6 +65,7 @@ public sealed class ShellViewModel : ObservableObject
         Panels = panels;
         Decoder = decoder;
         WeChat = weChat;
+        TargetsBar = targetsBar;
         Capture.PropertyChanged += OnChildChanged;
         Library.PropertyChanged += OnChildChanged;
         Toolbox.PropertyChanged += OnChildChanged;
@@ -89,6 +92,9 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>微信与小程序工作台视图模型（§32：合规门控、包管理、只读源码查看）。</summary>
     public WeChatViewModel WeChat { get; }
+
+    /// <summary>抓包目标条视图模型（§21.7.2：已选应用 chips / 包含子进程开关 / 归属统计与警告）。</summary>
+    public CaptureTargetsBarViewModel TargetsBar { get; }
 
     /// <summary>当前导航页面。</summary>
     public ShellPage Page

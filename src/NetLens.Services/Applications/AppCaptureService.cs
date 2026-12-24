@@ -2,6 +2,7 @@ namespace NetLens.Services.Applications;
 
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
+using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 using NetLens.Services.Query;
@@ -19,6 +20,7 @@ public sealed class AppCaptureService
     private readonly IClock _clock;
     private readonly ILogSink _log;
     private readonly ICaptureScopeController? _scopes;
+    private readonly IAppEventBus? _events;
     private readonly string? _windowsDirectory;
 
     /// <summary>构造应用抓包服务。</summary>
@@ -27,12 +29,14 @@ public sealed class AppCaptureService
     /// <param name="clock">时钟（可空；日志时间戳用）。</param>
     /// <param name="log">日志接收器（可空）。</param>
     /// <param name="scopes">应用范围控制器（会话中目标热更新用；<c>null</c> 表示宿主未提供，热更新返回结构化不可用错误）。</param>
+    /// <param name="events">应用事件总线（可空；目标热更新成功后发布 <see cref="CaptureScopeChanged"/> 供目标条即时刷新）。</param>
     public AppCaptureService(
         ApplicationCatalogService catalog,
         TrafficQueryService query,
         IClock? clock = null,
         ILogSink? log = null,
-        ICaptureScopeController? scopes = null)
+        ICaptureScopeController? scopes = null,
+        IAppEventBus? events = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(query);
@@ -41,6 +45,7 @@ public sealed class AppCaptureService
         _clock = clock ?? SystemClock.Instance;
         _log = log ?? NullLogSink.Instance;
         _scopes = scopes;
+        _events = events;
         _windowsDirectory = ResolveWindowsDirectory();
     }
 
@@ -137,36 +142,36 @@ public sealed class AppCaptureService
     /// <param name="sessionId">会话 ID（须为正整数）。</param>
     /// <param name="selection">新的包含/排除选择（至少一个选择器或 AppId）。</param>
     /// <param name="ct">取消令牌。</param>
-    public Task<Result<AppCaptureScopeUpdate>> UpdateTargetsAsync(long sessionId, AppCaptureSelection? selection, CancellationToken ct)
+    public async Task<Result<AppCaptureScopeUpdate>> UpdateTargetsAsync(long sessionId, AppCaptureSelection? selection, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if (sessionId <= 0)
         {
-            return Task.FromResult(Result<AppCaptureScopeUpdate>.Failure(new ErrorInfo(
+            return Result<AppCaptureScopeUpdate>.Failure(new ErrorInfo(
                 ErrorKind.Validation,
                 "capture.app.invalid_session",
-                $"会话 ID 非法：{sessionId}。")));
+                $"会话 ID 非法：{sessionId}。"));
         }
 
         var built = BuildScopeCore(selection);
         if (!built.IsSuccess)
         {
-            return Task.FromResult(Result<AppCaptureScopeUpdate>.Failure(built.Error!));
+            return Result<AppCaptureScopeUpdate>.Failure(built.Error!);
         }
 
         if (_scopes is null)
         {
-            return Task.FromResult(Result<AppCaptureScopeUpdate>.Failure(new ErrorInfo(
+            return Result<AppCaptureScopeUpdate>.Failure(new ErrorInfo(
                 ErrorKind.Unsupported,
                 "capture.app.scope_unavailable",
                 "当前宿主未配置应用范围控制器，无法动态更新抓包目标。",
-                Hint: "请使用完整 CLI 或桌面组合根启动。")));
+                Hint: "请使用完整 CLI 或桌面组合根启动。"));
         }
 
         var updated = _scopes.UpdateScope(sessionId, built.Value!);
         if (!updated.IsSuccess)
         {
-            return Task.FromResult(Result<AppCaptureScopeUpdate>.Failure(updated.Error!));
+            return Result<AppCaptureScopeUpdate>.Failure(updated.Error!);
         }
 
         var scope = updated.Value!;
@@ -178,7 +183,14 @@ public sealed class AppCaptureService
             LogEvents.AttributionScopeEstablished,
             $"应用范围更新：会话 {sessionId}，目标 {scope.Targets.Count} 个，排除 {scope.Excludes?.Count ?? 0} 个，含子进程 {scope.IncludeChildren}。",
             SessionId: sessionId));
-        return Task.FromResult(Result<AppCaptureScopeUpdate>.Success(new AppCaptureScopeUpdate(sessionId, scope, now)));
+
+        // 通知界面投影（目标条等）：范围已原子替换成功，事件只带新范围，不参与判定。
+        if (_events is not null)
+        {
+            await _events.PublishAsync(new CaptureScopeChanged(sessionId, scope, now), CancellationToken.None).ConfigureAwait(false);
+        }
+
+        return Result<AppCaptureScopeUpdate>.Success(new AppCaptureScopeUpdate(sessionId, scope, now));
     }
 
     private Result<AppCaptureScope> BuildScopeCore(AppCaptureSelection? selection)

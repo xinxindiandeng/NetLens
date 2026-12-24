@@ -3,6 +3,7 @@ namespace NetLens.Services.Capture;
 using System.Diagnostics;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
+using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 using NetLens.Modules.Capture;
@@ -24,6 +25,7 @@ public sealed class CaptureService
     private readonly IConnectionOwnerProvider? _connectionOwners;
     private readonly IEtwNetworkOwnerSource? _etwOwners;
     private readonly CaptureScopeController _scopes;
+    private readonly IAppEventBus? _events;
 
     /// <summary>构造抓包服务。</summary>
     /// <param name="store">会话存储。</param>
@@ -37,6 +39,7 @@ public sealed class CaptureService
     /// <param name="connectionOwners">系统连接表读取器（按应用抓包时必填；可空表示宿主未提供）。</param>
     /// <param name="etwOwners">可选的 ETW 归属事件源（按应用抓包时作为短连接兜底；不可用/启动失败自动降级并记 ATR-2001）。</param>
     /// <param name="scopes">应用抓包范围控制器（会话中目标热更新用；<c>null</c> 使用独立默认实例，仅本服务可见）。</param>
+    /// <param name="events">应用事件总线（可空；抓包起止发布 <see cref="CaptureStateChanged"/>，应用范围建立发布 <see cref="CaptureScopeChanged"/> 供目标条等界面投影）。</param>
     public CaptureService(
         ISessionStore store,
         CaptureSourceRegistry registry,
@@ -48,7 +51,8 @@ public sealed class CaptureService
         IApplicationCatalog? applications = null,
         IConnectionOwnerProvider? connectionOwners = null,
         IEtwNetworkOwnerSource? etwOwners = null,
-        CaptureScopeController? scopes = null)
+        CaptureScopeController? scopes = null,
+        IAppEventBus? events = null)
     {
         _store = store;
         _registry = registry;
@@ -61,6 +65,7 @@ public sealed class CaptureService
         _connectionOwners = connectionOwners;
         _etwOwners = etwOwners;
         _scopes = scopes ?? new CaptureScopeController();
+        _events = events;
     }
 
     /// <summary>读取会话当前生效的应用抓包范围（未启用应用范围或会话不活动返回 <c>null</c>）。</summary>
@@ -134,6 +139,11 @@ public sealed class CaptureService
             sessionId = await _store.CreateSessionAsync(plan.SessionName, plan.Mode, plan.SourceKind, plan.SourceFile, ct).ConfigureAwait(false);
             // 会话创建即登记为“抓包中”：应用模式挂接过滤器供目标热更新原子替换，网卡模式登记空占位以区分“非应用模式”与“未在抓包”。
             _scopes.Register(sessionId, appFilter);
+            await PublishAsync(new CaptureStateChanged(sessionId, Capturing: true)).ConfigureAwait(false);
+            if (appFilter is not null && plan.AppScope is { } startedScope)
+            {
+                await PublishAsync(new CaptureScopeChanged(sessionId, startedScope, _clock.UtcNow)).ConfigureAwait(false);
+            }
             _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Info, "NetLens.Services.Capture.CaptureService", LogEvents.CaptureSourceOpened, $"抓包源打开成功：{plan.SourceKind}，会话 {sessionId}。", SessionId: sessionId));
             _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Info, "NetLens.Services.Capture.CaptureService", LogEvents.SessionLifecycle, $"会话创建：{sessionId}", SessionId: sessionId));
             if (appFilter is not null && plan.AppScope is { } scope)
@@ -193,6 +203,10 @@ public sealed class CaptureService
         finally
         {
             _scopes.Unregister(sessionId);
+            if (sessionId > 0)
+            {
+                await PublishAsync(new CaptureStateChanged(sessionId, Capturing: false)).ConfigureAwait(false);
+            }
             if (etwStarted)
             {
                 try
@@ -213,6 +227,10 @@ public sealed class CaptureService
             }
         }
     }
+
+    /// <summary>发布应用事件（总线可选；订阅者异常由总线隔离，不阻断抓包主流程）。</summary>
+    private ValueTask PublishAsync<TAppEvent>(TAppEvent evt) =>
+        _events is null ? ValueTask.CompletedTask : _events.PublishAsync(evt, CancellationToken.None);
 
     private AppScopeFilter CreateAppFilter(AppCaptureScope scope)
     {

@@ -139,6 +139,7 @@ public sealed class MainWindow : Window
         _shell.Library.SessionItems.CollectionChanged += OnSessionsChanged;
         _shell.Capture.Interfaces.CollectionChanged += OnInterfacesChanged;
         _shell.Capture.RunningApps.CollectionChanged += OnAppsChanged;
+        _shell.TargetsBar.PropertyChanged += OnTargetsBarChanged;
 
         // 状态栏右侧一栏复用为「通知 / 忙碌」提示（§30.3 INotificationService / IShellBusyService）
         _noticeTimer.Tick += (_, _) =>
@@ -166,6 +167,7 @@ public sealed class MainWindow : Window
             // 服务是单例：窗口重建（外观切换）后旧窗必须退订，否则事件会留住已关闭窗口。
             _ui.Notifications.Notified -= OnNotified;
             _ui.Busy.Changed -= OnBusyChanged;
+            _shell.TargetsBar.PropertyChanged -= OnTargetsBarChanged;
         };
     }
 
@@ -786,46 +788,96 @@ public sealed class MainWindow : Window
     private Grid BuildAppBar()
     {
         var palette = Ui.P;
+        var bar = _shell.TargetsBar;
         var chips = Ui.HStack(6);
-        foreach (var app in _shell.Capture.RunningApps)
+        if (bar.IsActive)
         {
-            var on = _shell.Capture.SelectedApp?.Pid == app.Pid;
-            var content = Ui.HStack(5);
-            content.Children.Add(Ui.Text(app.Name, 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
-            if (on)
+            // 抓包中：目标条展示当前生效范围（按 AppId 聚合的 chips）；点击 × 移除即热更新后续判定范围。
+            foreach (var chip in bar.Chips)
             {
+                var content = Ui.HStack(5);
+                var label = chip.IsPinned
+                    ? (chip.InstanceCount > 1
+                        ? $"{chip.Name} ×{chip.InstanceCount.ToString(CultureInfo.InvariantCulture)}"
+                        : chip.Name)
+                    : $"{chip.Name} · 含未来实例";
+                content.Children.Add(Ui.Text(label, 11.5, palette.AccentText, FontWeight.SemiBold, ellipsis: true));
                 content.Children.Add(Ui.Icon("x", 9, palette.AccentText));
+                var capturedChip = chip;
+                chips.Children.Add(MakeChip(content, selected: true, () => _ = RunSafeAsync(() => bar.RemoveAppAsync(capturedChip.AppId))));
             }
 
-            var captured = app;
-            chips.Children.Add(MakeChip(content, on, () =>
+            // 运行中但尚未纳入目标的应用：虚线 chip，点击追加为固定实例目标（同样只热更新，不中断抓包）。
+            foreach (var app in _shell.Capture.RunningApps)
             {
-                // 抓包进行中且处于应用模式：切换选中应用即热更新有效目标（不中断抓包、不改已有包序号）。
-                if (on && _shell.Capture.IsCapturing)
+                if (bar.Chips.Any(chip => chip.Pids.Contains(app.Pid)))
                 {
-                    return;
+                    continue;
                 }
 
-                _shell.Capture.SelectedApp = on ? null : captured;
-                if (_shell.Capture.IsCapturing && _shell.Capture.IsAppMode)
-                {
-                    _ = RunSafeAsync(() => _shell.Capture.UpdateTargetsToSelectedAppAsync());
-                }
-            }));
+                var capturedApp = app;
+                var content = Ui.HStack(4);
+                content.Children.Add(Ui.Text($"+ {app.Name}", 11, palette.Muted, ellipsis: true));
+                chips.Children.Add(MakeChip(content, selected: false, () => _ = RunSafeAsync(() => bar.AddAppAsync(capturedApp.Pid)), dashed: true));
+            }
+
+            if (bar.Chips.Count == 0)
+            {
+                chips.Children.Add(Ui.Text("等待首个目标…", 11, palette.Muted));
+            }
         }
-
-        if (_shell.Capture.RunningApps.Count == 0)
+        else
         {
-            chips.Children.Add(Ui.Text("未发现运行中应用（可在「配置中心」刷新环境）", 11, palette.Muted));
+            // 未抓包：沿用运行中应用 chips 选择启动目标（选中即固定到该 PID 实例）。
+            foreach (var app in _shell.Capture.RunningApps)
+            {
+                var on = _shell.Capture.SelectedApp?.Pid == app.Pid;
+                var content = Ui.HStack(5);
+                content.Children.Add(Ui.Text(app.Name, 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
+                if (on)
+                {
+                    content.Children.Add(Ui.Icon("x", 9, palette.AccentText));
+                }
+
+                var captured = app;
+                chips.Children.Add(MakeChip(content, on, () => _shell.Capture.SelectedApp = on ? null : captured));
+            }
+
+            if (_shell.Capture.RunningApps.Count == 0)
+            {
+                chips.Children.Add(Ui.Text("未发现运行中应用（可在「配置中心」刷新环境）", 11, palette.Muted));
+            }
         }
 
-        var selected = _shell.Capture.SelectedApp;
-        var stat = selected is null
-            ? "未选择目标应用：点击应用后启动抓包"
-            : $"已选 {selected.Name}（PID {selected.Pid.ToString(CultureInfo.InvariantCulture)}）· 归属 推断（按目标应用）";
         var right = Ui.HStack(8);
-        right.Children.Add(Ui.Text($"运行中应用 {_shell.Capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个", 11, palette.Muted));
-        right.Children.Add(Ui.Text(stat, 11, palette.Muted, ellipsis: true));
+        if (bar.IsActive)
+        {
+            var childrenOn = bar.IncludeChildren;
+            var toggleContent = Ui.HStack(4);
+            toggleContent.Children.Add(Ui.Text($"含子进程：{(childrenOn ? "开" : "关")}", 10.5, childrenOn ? palette.AccentText : palette.Muted));
+            right.Children.Add(MakeChip(toggleContent, selected: childrenOn, () => _ = RunSafeAsync(() => bar.ToggleChildrenAsync())));
+
+            var summary = bar.StatusText.StartsWith("失败：", StringComparison.Ordinal)
+                ? bar.StatusText
+                : bar.IsUpdating ? "目标更新中…" : bar.AttributionSummaryText;
+            right.Children.Add(Ui.Text(summary, 11, palette.Muted, ellipsis: true));
+            if (bar.Warning is { Length: > 0 } warning)
+            {
+                var warningText = Ui.Text($"警告：{warning}", 10.5, palette.InfFg, ellipsis: true);
+                warningText.MaxWidth = 280;
+                right.Children.Add(warningText);
+            }
+        }
+        else
+        {
+            var selected = _shell.Capture.SelectedApp;
+            var stat = selected is null
+                ? "未选择目标应用：点击应用后启动抓包"
+                : $"已选 {selected.Name}（PID {selected.Pid.ToString(CultureInfo.InvariantCulture)}）· 归属 推断（按目标应用）";
+            right.Children.Add(Ui.Text($"运行中应用 {_shell.Capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个", 11, palette.Muted));
+            right.Children.Add(Ui.Text(stat, 11, palette.Muted, ellipsis: true));
+        }
+
         return BuildTargetRow("目标应用", chips, right);
     }
 
@@ -1359,6 +1411,17 @@ public sealed class MainWindow : Window
         }
     }
 
+    private void OnTargetsBarChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_shell.Page != ShellPage.App)
+        {
+            return;
+        }
+
+        // 范围事件可能来自抓包线程、统计刷新来自 UI 轮询：统一投递到 UI 线程重建目标条。
+        _ui.Dispatcher.Post(UpdateTargetBar);
+    }
+
     private void OnCaptureChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(CaptureViewModel.IsCapturing) or nameof(CaptureViewModel.SessionId) or nameof(CaptureViewModel.StatisticsText))
@@ -1422,6 +1485,8 @@ public sealed class MainWindow : Window
         if (_shell.Capture.IsCapturing)
         {
             await RunSafeAsync(() => _shell.Capture.PollAsync());
+            // 目标条归属统计随轮询刷新（未归属率过高时给出警告）；失败只写 Warning，不影响抓包。
+            await RunSafeAsync(() => _shell.TargetsBar.RefreshStatsAsync());
         }
     }
 

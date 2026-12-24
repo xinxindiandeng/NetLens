@@ -28,3 +28,15 @@ public sealed record PacketsAppended(long SessionId, int Count);
 /// <param name="Capturing">当前是否在抓包。</param>
 /// <param name="Message">状态说明（可空）。</param>
 public sealed record CaptureStateChanged(long SessionId, bool Capturing, string? Message = null);
+
+/// <summary>
+/// 应用抓包范围变更事件（v3.54）：抓包启动时由抓包服务发布初始范围，会话中目标热更新成功后由应用抓包服务发布新范围。
+/// 目标条据此即时刷新 chips，不重启抓包、不改变已有包与序号。
+/// </summary>
+/// <param name="SessionId">所属会话 Id。</param>
+/// <param name="Scope">新的不可变应用抓包范围（目标 / 排除项 / 包含子进程）。</param>
+/// <param name="UpdatedAtUtc">生效时间（UTC）。</param>
+public sealed record CaptureScopeChanged(
+    long SessionId,
+    AppCaptureScope Scope,
+    DateTimeOffset UpdatedAtUtc);

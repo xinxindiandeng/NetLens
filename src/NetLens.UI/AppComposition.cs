@@ -213,7 +213,8 @@ public static class AppComposition
             ctx.Get<IApplicationCatalog>(),
             ctx.Get<IConnectionOwnerProvider>(),
             ctx.Get<IEtwNetworkOwnerSource>(),
-            ctx.Get<CaptureScopeController>()));
+            ctx.Get<CaptureScopeController>(),
+            ctx.Get<IAppEventBus>()));
         registry.AddSingleton<TrafficQueryService>(ctx => new TrafficQueryService(ctx.Get<ISessionStore>(), ctx.Get<DissectorPipeline>()));
         registry.AddSingleton<SessionService>(ctx => new SessionService(
             ctx.Get<ISessionStore>(),
@@ -259,7 +260,8 @@ public static class AppComposition
             ctx.Get<TrafficQueryService>(),
             ctx.Get<IClock>(),
             ctx.Get<ILogSink>(),
-            ctx.Get<ICaptureScopeController>()));
+            ctx.Get<ICaptureScopeController>(),
+            ctx.Get<IAppEventBus>()));
         registry.AddSingleton<StatisticsService>(ctx => new StatisticsService(ctx.Get<ISessionStore>()));
         registry.AddSingleton<PacketDataService>(ctx => new PacketDataService(ctx.Get<ISessionStore>(), ctx.Get<TrafficQueryService>(), ctx.Get<IClock>()));
         registry.AddSingleton<TrafficCorrelationService>(_ => new TrafficCorrelationService());
@@ -519,6 +521,10 @@ public static class AppComposition
             ctx.Get<DeleteMiniProgramPackageUseCase>(),
             ctx.Get<ListMiniProgramFilesUseCase>(),
             ctx.Get<ReadMiniProgramFileUseCase>()));
+        registry.AddSingleton<CaptureTargetsBarViewModel>(ctx => new CaptureTargetsBarViewModel(
+            ctx.Get<UpdateCaptureTargetsUseCase>(),
+            ctx.Get<GetAppCaptureSummaryUseCase>(),
+            ctx.Get<IAppEventBus>()));
         registry.AddSingleton<ShellViewModel>(ctx => new ShellViewModel(
             ctx.Get<CaptureViewModel>(),
             ctx.Get<MainViewModel>(),
@@ -526,7 +532,8 @@ public static class AppComposition
             ctx.Get<FollowStreamViewModel>(),
             ctx.Get<PanelWorkbenchViewModel>(),
             ctx.Get<DecoderViewModel>(),
-            ctx.Get<WeChatViewModel>()));
+            ctx.Get<WeChatViewModel>(),
+            ctx.Get<CaptureTargetsBarViewModel>()));
     }
 
     /// <summary>

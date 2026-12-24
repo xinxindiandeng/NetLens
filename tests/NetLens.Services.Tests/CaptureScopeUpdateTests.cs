@@ -7,6 +7,7 @@ using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
+using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 using NetLens.Modules.Capture;
@@ -297,6 +298,75 @@ public sealed class CaptureScopeUpdateTests
         Assert.Equal(AppIdentityFactory.Create(Worker.Name, Worker.Path), packets[1].Ownership!.AppId);
         var session = await host.Store.GetSessionAsync(sessionId, CancellationToken.None);
         Assert.Equal(2, session!.PacketCount);
+    }
+
+    [Fact]
+    public async Task CaptureEvents_PublishedOnUpdateAndCaptureLifecycle()
+    {
+        var catalog = new FakeApplicationsCatalog { Processes = { Chrome, Worker, Helper, Notepad } };
+        var owners = new FakeOwners { Entries = { ChromeTcp, WorkerTcp, HelperTcp, NotepadTcp } };
+        var bus = new TypedAppEventBus();
+        var scopeChanges = new List<CaptureScopeChanged>();
+        var stateChanges = new List<CaptureStateChanged>();
+        using var scopeSub = bus.Subscribe<CaptureScopeChanged>((change, _) =>
+        {
+            scopeChanges.Add(change);
+            return ValueTask.CompletedTask;
+        });
+        using var stateSub = bus.Subscribe<CaptureStateChanged>((change, _) =>
+        {
+            stateChanges.Add(change);
+            return ValueTask.CompletedTask;
+        });
+
+        // 1) 会话中热更新成功：发布 CaptureScopeChanged（会话、范围、生效时间与返回结果一致）。
+        var initial = new AppCaptureScope([new AppCaptureTarget(AppIdentityFactory.CreateForName("chrome"), Name: "chrome")]);
+        var filter = new AppScopeFilter(initial, catalog, owners, TimeSpan.Zero, TimeSpan.Zero);
+        var controller = new CaptureScopeController();
+        controller.Register(1, filter);
+        var query = new TrafficQueryService(new InMemorySessionStore(), new DissectorPipeline(DissectionModule.CreateDefaultRegistry()));
+        var service = new AppCaptureService(
+            new ApplicationCatalogService(catalog),
+            query,
+            clock: new FixedClock(T0),
+            scopes: controller,
+            events: bus);
+        var updated = await service.UpdateTargetsAsync(1, new AppCaptureSelection(Selectors: ["worker"], IncludeChildren: true), CancellationToken.None);
+        Assert.True(updated.IsSuccess, updated.Error?.Message);
+        var single = Assert.Single(scopeChanges);
+        Assert.Equal(1, single.SessionId);
+        Assert.Same(updated.Value!.Scope, single.Scope);
+        Assert.Equal(T0, single.UpdatedAtUtc);
+        Assert.True(single.Scope.IncludeChildren);
+
+        // 2) 抓包生命周期：启动后发 CaptureStateChanged(true) 与初始范围，结束（含取消收尾）发 CaptureStateChanged(false)。
+        scopeChanges.Clear();
+        var source = new GatedSource([Frame(PcapFixture.HttpGetFrame(), 0), Frame(PcapFixture.TcpFrame([10, 0, 0, 1], [10, 0, 0, 9], 15000, 9000, 1000, 0, 0x18, []), 1)]);
+        using var host = new TestHost(
+            extraFactory: new DelegateSourceFactory(CaptureSourceKind.Pcap, () => source),
+            applications: catalog,
+            connectionOwners: owners,
+            events: bus);
+        var plan = new CaptureSessionPlan(
+            CaptureMode.Application,
+            CaptureSourceKind.Pcap,
+            new CaptureOpenOptions(),
+            "event-scope",
+            BatchMax: 1,
+            AppScope: initial);
+        var captureTask = host.Capture.StartAsync(plan, CancellationToken.None);
+        await source.ReachedGate.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var started = Assert.Single(scopeChanges);
+        Assert.Same(initial, started.Scope);
+        Assert.Contains(stateChanges, change => change.Capturing && change.SessionId == started.SessionId);
+        Assert.DoesNotContain(stateChanges, change => !change.Capturing);
+
+        source.Release();
+        var handle = await captureTask.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        Assert.Equal(started.SessionId, handle.SessionId);
+        var stopped = Assert.Single(stateChanges, change => !change.Capturing);
+        Assert.Equal(handle.SessionId, stopped.SessionId);
     }
 
     private static RawPacket ChromeFrame(int index) => Frame(PcapFixture.HttpGetFrame(), index);

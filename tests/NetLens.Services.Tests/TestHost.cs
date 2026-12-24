@@ -29,7 +29,8 @@ internal sealed class TestHost : IDisposable
         string? databasePath = null,
         IApplicationCatalog? applications = null,
         IConnectionOwnerProvider? connectionOwners = null,
-        IEtwNetworkOwnerSource? etwOwners = null)
+        IEtwNetworkOwnerSource? etwOwners = null,
+        IAppEventBus? events = null)
     {
         Pool = new PacketBufferPool();
         if (databasePath is null)
@@ -55,7 +56,7 @@ internal sealed class TestHost : IDisposable
         var registry = new CaptureSourceRegistry(factories);
         Flows = new FlowTable();
         Scopes = new CaptureScopeController();
-        Capture = new CaptureService(Store, registry, Pool, Pipeline, Flows, applications: applications, connectionOwners: connectionOwners, etwOwners: etwOwners, scopes: Scopes);
+        Capture = new CaptureService(Store, registry, Pool, Pipeline, Flows, applications: applications, connectionOwners: connectionOwners, etwOwners: etwOwners, scopes: Scopes, events: events);
         var exporter = new PcapngWriter(Store);
         Query = new TrafficQueryService(Store, Pipeline);
         Sessions = new SessionService(Store, Capture, exporter, query: Query);
