@@ -529,7 +529,8 @@ public static class AppComposition
         registry.AddSingleton<CaptureTargetsBarViewModel>(ctx => new CaptureTargetsBarViewModel(
             ctx.Get<UpdateCaptureTargetsUseCase>(),
             ctx.Get<GetAppCaptureSummaryUseCase>(),
-            ctx.Get<IAppEventBus>()));
+            ctx.Get<IAppEventBus>(),
+            capturableApps: ctx.Get<ListCapturableAppsUseCase>()));
         registry.AddSingleton<AttributionDiagnosticsViewModel>(ctx => new AttributionDiagnosticsViewModel(
             ctx.Get<GetAttributionDiagnosticsUseCase>(),
             ctx.Get<DiagnosticsService>(),

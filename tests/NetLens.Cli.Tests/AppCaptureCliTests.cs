@@ -3,6 +3,7 @@ namespace NetLens.Cli.Tests;
 using System.Buffers.Binary;
 using System.Net;
 using System.Runtime.CompilerServices;
+using NetLens.Cli.Commands;
 using NetLens.Cli.Composition;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Models;
@@ -320,6 +321,69 @@ public sealed class AppCaptureCliTests
         Assert.Contains("Excluded apps: worker", en.Out);
         Assert.DoesNotContain("worker.exe(150)", en.Out);
         Assert.Contains("App attribution: session 1 · 1 app(s) · 1/1 packets attributed (0% unattributed)", en.Out);
+    }
+
+    [Fact]
+    public async Task Capture_ByAppId_UsesIdentityScope_AndValidatesOptions()
+    {
+        using var harness = new AppCliHarness();
+        var chromeId = AppIdentityFactory.Create(Chrome.Name, Chrome.Path);
+        var fixture = new Fixture
+        {
+            Applications = { Chrome, Notepad },
+            Owners = { ChromeTcp, NotepadTcp },
+            Frames =
+            [
+                Frame(HttpGetFrame(), 0),
+                Frame(TcpFrame([10, 0, 0, 1], [10, 0, 0, 3], 22222, 443, []), 1),
+            ],
+        };
+
+        // 按身份抓包：自动包含该应用未来新实例（与 --app 选择器等价），标签体现「应用身份」。
+        var zh = await harness.RunAsync(
+            ["capture", "--db", harness.DbPath, "--iface", "1", "--app-id", chromeId],
+            fixture);
+        Assert.Equal(0, zh.Exit);
+        Assert.Equal(string.Empty, zh.Err);
+        Assert.Contains($"目标应用：应用身份：{chromeId}", zh.Out);
+        Assert.Contains("chrome.exe(100)", zh.Out);
+        Assert.DoesNotContain("notepad.exe", zh.Out);
+        Assert.Contains("包 1", zh.Out);
+
+        // 排除身份必须与目标身份一起使用。
+        var excludeOnly = await harness.RunAsync(["capture", "--exclude-app-id", chromeId], new Fixture());
+        Assert.Equal(2, excludeOnly.Exit);
+        Assert.Contains("「--exclude-app-id」需要与 --app-id 一起使用。", excludeOnly.Err);
+
+        // 未知 AppId：抓包启动前失败（应用身份无效）。
+        var unknown = await harness.RunAsync(["capture", "--db", harness.DbPath, "--app-id", "win:name:nosuch"], fixture);
+        Assert.Equal(1, unknown.Exit);
+        Assert.Equal(string.Empty, unknown.Out);
+        Assert.Contains("capture.app.not_found", unknown.Err);
+
+        // 热更新入口需要应用目标；帮助列出身份与热更新选项。
+        var scopeOnly = await harness.RunAsync(["capture", "--scope-file", "scope.txt"], new Fixture());
+        Assert.Equal(2, scopeOnly.Exit);
+        Assert.Contains("「--scope-file」需要与 --app 一起使用。", scopeOnly.Err);
+
+        var help = await harness.RunAsync(["help", "capture", "--lang", "en"], new Fixture());
+        Assert.Equal(0, help.Exit);
+        Assert.Contains("--app-id <AppId>", help.Out);
+        Assert.Contains("--exclude-app-id <AppId>", help.Out);
+        Assert.Contains("--scope-file <file>", help.Out);
+    }
+
+    [Fact]
+    public void ScopeFileTokenizer_SkipsCommentsAndKeepsQuotedPaths()
+    {
+        var tokens = CaptureCommand.TokenizeScopeFile(
+            "# 会话中目标：每次整文件替换\r\n" +
+            "--app chrome\r\n" +
+            "\r\n" +
+            "--exclude-app \"C:\\Program Files\\Worker\\worker.exe\" --children\r\n");
+
+        Assert.Equal(["--app", "chrome", "--exclude-app", @"C:\Program Files\Worker\worker.exe", "--children"], tokens);
+        Assert.Empty(CaptureCommand.TokenizeScopeFile("# 只有注释\n\n   "));
     }
 
     private static RawPacket Frame(byte[] frame, int index) =>

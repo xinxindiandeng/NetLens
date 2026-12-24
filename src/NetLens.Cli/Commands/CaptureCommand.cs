@@ -1,11 +1,13 @@
 namespace NetLens.Cli.Commands;
 
 using System.Globalization;
+using System.Text;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
 using NetLens.Cli.Formatting;
 using NetLens.Cli.Parsing;
 using NetLens.Kernel.Models;
+using NetLens.Kernel.Primitives;
 
 /// <summary>
 /// 命令 <c>capture</c>：控制台实时抓包。
@@ -21,15 +23,21 @@ internal sealed class CaptureCommand
     private readonly StartCaptureUseCase _start;
     private readonly ListNetworkInterfacesUseCase _list;
     private readonly GetAppCaptureSummaryUseCase? _appSummary;
+    private readonly UpdateCaptureTargetsUseCase? _updateTargets;
+    private readonly ListSessionsUseCase? _listSessions;
 
     public CaptureCommand(
         StartCaptureUseCase start,
         ListNetworkInterfacesUseCase list,
-        GetAppCaptureSummaryUseCase? appSummary = null)
+        GetAppCaptureSummaryUseCase? appSummary = null,
+        UpdateCaptureTargetsUseCase? updateTargets = null,
+        ListSessionsUseCase? listSessions = null)
     {
         _start = start;
         _list = list;
         _appSummary = appSummary;
+        _updateTargets = updateTargets;
+        _listSessions = listSessions;
     }
 
     public Task<int> RunAsync(CliInvocation invocation, CliContext ctx, CancellationToken ct) =>
@@ -103,15 +111,29 @@ internal sealed class CaptureCommand
 
         var appSelectors = invocation.GetAll("--app").Where(value => value is not null).Select(value => value!).ToList();
         var excludeSelectors = invocation.GetAll("--exclude-app").Where(value => value is not null).Select(value => value!).ToList();
+        var appIds = NormalizeIds(invocation.GetAll("--app-id"));
+        var excludeAppIds = NormalizeIds(invocation.GetAll("--exclude-app-id"));
         var includeChildren = invocation.Flag("--children");
-        if (appSelectors.Count == 0 && excludeSelectors.Count > 0)
+        var hasTargets = appSelectors.Count > 0 || appIds.Count > 0;
+        if (excludeSelectors.Count > 0 && !hasTargets)
         {
             return CliOutput.Usage(ctx, ctx.F("Validation.RequiresOption", "--exclude-app", "--app"));
         }
 
-        if (includeChildren && appSelectors.Count == 0)
+        if (excludeAppIds.Count > 0 && !hasTargets)
         {
-            return CliOutput.Usage(ctx, ctx.F("Validation.RequiresOption", "--children", "--app"));
+            return CliOutput.Usage(ctx, ctx.F("Validation.RequiresOption", "--exclude-app-id", "--app-id"));
+        }
+
+        if (includeChildren && !hasTargets)
+        {
+            return CliOutput.Usage(ctx, ctx.F("Validation.RequiresOption", "--children", appIds.Count > 0 ? "--app-id" : "--app"));
+        }
+
+        var scopeFile = invocation.GetOption("--scope-file");
+        if (scopeFile is { Length: > 0 } && !hasTargets)
+        {
+            return CliOutput.Usage(ctx, ctx.F("Validation.RequiresOption", "--scope-file", appIds.Count > 0 ? "--app-id" : "--app"));
         }
 
         double? seconds = null;
@@ -196,7 +218,9 @@ internal sealed class CaptureCommand
             ExcludeApps: excludeSelectors.Count == 0 ? null : excludeSelectors,
             IncludeChildren: includeChildren,
             Proxy: proxy,
-            EnableSystemProxy: systemProxy);
+            EnableSystemProxy: systemProxy,
+            AppIds: appIds.Count == 0 ? null : appIds,
+            ExcludeAppIds: excludeAppIds.Count == 0 ? null : excludeAppIds);
 
         var quiet = invocation.Flag("--quiet");
         if (proxy is not null && !quiet)
@@ -208,14 +232,20 @@ internal sealed class CaptureCommand
                 systemProxy ? ctx.T("Out.Capture.SystemProxyOn") : ctx.T("Out.Capture.SystemProxyOff")));
         }
         var headerPrinted = false;
-        var hasApps = appSelectors.Count > 0;
+        var hasApps = hasTargets;
         var interfaceLabel = invocation.GetOption("--iface") ?? "auto";
         var filterLabel = invocation.GetOption("--bpf") ?? "*";
         var appsLabel = hasApps
             ? string.Join(", ", appSelectors) +
+              (appIds.Count > 0
+                  ? (appSelectors.Count > 0 ? " " : string.Empty) + ctx.F("Out.Capture.AppIds", string.Join(", ", appIds))
+                  : string.Empty) +
               (includeChildren ? ctx.T("Out.Capture.IncludeChildren") : string.Empty) +
               (excludeSelectors.Count > 0
                   ? " " + ctx.F("Out.Capture.ExcludeApps", string.Join(", ", excludeSelectors))
+                  : string.Empty) +
+              (excludeAppIds.Count > 0
+                  ? " " + ctx.F("Out.Capture.ExcludeAppIds", string.Join(", ", excludeAppIds))
                   : string.Empty)
             : string.Empty;
         void OnPacket(PacketRecord record)
@@ -244,7 +274,38 @@ internal sealed class CaptureCommand
         // Ctrl+C 时在 stderr 给出一次收尾提示（不打断 stdout 的逐包输出）。
         using var registration = ct.Register(() => ctx.Error.WriteLine(ctx.T("Out.Capture.Interrupted")));
 
-        var result = await _start.ExecuteAsync(request, OnPacket, ct).ConfigureAwait(false);
+        // --scope-file：抓包进程内轮询目标文件，内容变化即热更新后续判定范围（不重启抓包、不改已有包与序号）。
+        CancellationTokenSource? watchCts = null;
+        Task? watcher = null;
+        if (scopeFile is { Length: > 0 })
+        {
+            watchCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            watcher = WatchScopeFileAsync(ctx, scopeFile, watchCts.Token);
+        }
+
+        Result<CaptureResultDto> captureResult;
+        try
+        {
+            captureResult = await _start.ExecuteAsync(request, OnPacket, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (watcher is not null && watchCts is not null)
+            {
+                await watchCts.CancelAsync().ConfigureAwait(false);
+                try
+                {
+                    await watcher.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+
+                watchCts.Dispose();
+            }
+        }
+
+        var result = captureResult;
         if (!result.IsSuccess)
         {
             return CliOutput.Fail(ctx, result.Error!);
@@ -296,6 +357,197 @@ internal sealed class CaptureCommand
         }
 
         return 0;
+    }
+
+    /// <summary>去空白并按顺序去重的身份/选择器列表。</summary>
+    private static List<string> NormalizeIds(IReadOnlyList<string?> values)
+    {
+        var ids = new List<string>();
+        foreach (var value in values)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                continue;
+            }
+
+            var trimmed = value.Trim();
+            if (!ids.Contains(trimmed, StringComparer.Ordinal))
+            {
+                ids.Add(trimmed);
+            }
+        }
+
+        return ids;
+    }
+
+    /// <summary>
+    /// 轮询目标文件（1 秒间隔）：内容变化时按 capture 应用选项热更新目标集合；
+    /// 文件缺失/解析失败/更新失败只写 stderr 并保留当前范围，不影响抓包主流程。
+    /// </summary>
+    private async Task WatchScopeFileAsync(CliContext ctx, string path, CancellationToken ct)
+    {
+        var last = string.Empty;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1), ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            string content;
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    continue;
+                }
+
+                content = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                ctx.Error.WriteLine(ctx.F("Out.Capture.ScopeFileReadFailed", ex.Message));
+                continue;
+            }
+
+            if (string.Equals(content, last, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            last = content;
+            await ApplyScopeFileAsync(ctx, content, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>把目标文件内容按 capture 选项解析并提交热更新（只读取应用相关选项，其余忽略）。</summary>
+    private async Task ApplyScopeFileAsync(CliContext ctx, string content, CancellationToken ct)
+    {
+        if (_updateTargets is null)
+        {
+            ctx.Error.WriteLine(ctx.T("Out.Capture.ScopeUpdateUnavailable"));
+            return;
+        }
+
+        var tokens = TokenizeScopeFile(content);
+        if (tokens.Count == 0)
+        {
+            ctx.Error.WriteLine(ctx.T("Out.Capture.ScopeFileEmpty"));
+            return;
+        }
+
+        var outcome = CliParser.Parse(["capture", .. tokens], CliCatalog.Commands, CliCatalog.GlobalOptions);
+        if (outcome.Invocation is not { } scope)
+        {
+            ctx.Error.WriteLine(ctx.T("Out.Capture.ScopeFileInvalid"));
+            return;
+        }
+
+        var apps = scope.GetAll("--app").Where(value => value is not null).Select(value => value!).ToList();
+        var appIds = NormalizeIds(scope.GetAll("--app-id"));
+        if (apps.Count == 0 && appIds.Count == 0)
+        {
+            ctx.Error.WriteLine(ctx.T("Out.Capture.ScopeFileInvalid"));
+            return;
+        }
+
+        var excludes = scope.GetAll("--exclude-app").Where(value => value is not null).Select(value => value!).ToList();
+        var excludeIds = NormalizeIds(scope.GetAll("--exclude-app-id"));
+        if (await LatestSessionIdAsync(ct).ConfigureAwait(false) is not { } sessionId)
+        {
+            ctx.Error.WriteLine(ctx.T("Out.Capture.ScopeSessionUnknown"));
+            return;
+        }
+
+        var update = await _updateTargets.ExecuteAsync(
+            new UpdateCaptureTargetsCommand(
+                SessionId: sessionId,
+                Selectors: apps.Count == 0 ? null : apps,
+                AppIds: appIds.Count == 0 ? null : appIds,
+                ExcludeSelectors: excludes.Count == 0 ? null : excludes,
+                ExcludeAppIds: excludeIds.Count == 0 ? null : excludeIds,
+                IncludeChildren: scope.Flag("--children")),
+            ct).ConfigureAwait(false);
+        if (!update.IsSuccess || update.Value is null)
+        {
+            ctx.Error.WriteLine(ctx.F("Out.Capture.ScopeUpdateFailed", update.Error?.Message ?? string.Empty));
+            return;
+        }
+
+        ctx.Error.WriteLine(ctx.F("Out.Capture.ScopeUpdated", update.Value.Scope.Targets.Count));
+    }
+
+    /// <summary>抓包进程内没有会话 ID：从会话列表取最新一条（抓包开始即已建会话）。</summary>
+    private async Task<long?> LatestSessionIdAsync(CancellationToken ct)
+    {
+        if (_listSessions is null)
+        {
+            return null;
+        }
+
+        var sessions = await _listSessions.ExecuteAsync(ct).ConfigureAwait(false);
+        return sessions.IsSuccess && sessions.Value is { Count: > 0 } list ? list.Max(session => session.Id) : null;
+    }
+
+    /// <summary>目标文件词法：忽略空行与整行 <c>#</c> 注释，双引号内保留空白（含空格的路径）。</summary>
+    internal static List<string> TokenizeScopeFile(string content)
+    {
+        var text = new StringBuilder(content.Length);
+        foreach (var rawLine in content.Split('\n'))
+        {
+            var line = rawLine.Trim().TrimEnd('\r');
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            if (text.Length > 0)
+            {
+                text.Append(' ');
+            }
+
+            text.Append(line);
+        }
+
+        var tokens = new List<string>();
+        var current = new StringBuilder();
+        var quoted = false;
+        foreach (var ch in text.ToString())
+        {
+            if (ch == '"')
+            {
+                quoted = !quoted;
+                continue;
+            }
+
+            if (!quoted && char.IsWhiteSpace(ch))
+            {
+                if (current.Length > 0)
+                {
+                    tokens.Add(current.ToString());
+                    current.Clear();
+                }
+
+                continue;
+            }
+
+            current.Append(ch);
+        }
+
+        if (current.Length > 0)
+        {
+            tokens.Add(current.ToString());
+        }
+
+        return tokens;
     }
 
     private async Task PrintAppSummaryAsync(CliContext ctx, long sessionId, CancellationToken ct)

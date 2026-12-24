@@ -881,6 +881,12 @@ public sealed class MainWindow : Window
             toggleContent.Children.Add(Ui.Text($"含子进程：{(childrenOn ? "开" : "关")}", 10.5, childrenOn ? palette.AccentText : palette.Muted));
             right.Children.Add(MakeChip(toggleContent, selected: childrenOn, () => _ = RunSafeAsync(() => bar.ToggleChildrenAsync())));
 
+            // 独立「含未来实例」开关：关闭固定为当前运行实例，开启还原为应用身份（会话中热更新）。
+            var futureOn = bar.IncludeFutureInstances;
+            var futureContent = Ui.HStack(4);
+            futureContent.Children.Add(Ui.Text(bar.FutureInstancesToggleText, 10.5, futureOn ? palette.AccentText : palette.Muted));
+            right.Children.Add(MakeChip(futureContent, selected: futureOn, () => _ = RunSafeAsync(() => bar.ToggleFutureInstancesAsync())));
+
             var summary = bar.StatusText.StartsWith("失败：", StringComparison.Ordinal)
                 ? bar.StatusText
                 : bar.IsUpdating ? "目标更新中…" : bar.AttributionSummaryText;

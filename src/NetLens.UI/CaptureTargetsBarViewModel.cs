@@ -44,6 +44,7 @@ public sealed class CaptureTargetsBarViewModel : ObservableObject
 
     private readonly UpdateCaptureTargetsUseCase? _updateTargets;
     private readonly GetAppCaptureSummaryUseCase? _summary;
+    private readonly ListCapturableAppsUseCase? _capturableApps;
     private Func<CancellationToken, Task<AppCaptureSelection?>>? _pickApps;
     private Action? _openDiagnostics;
     private IReadOnlyList<AppChipVm> _chips = [];
@@ -62,18 +63,22 @@ public sealed class CaptureTargetsBarViewModel : ObservableObject
     /// <param name="events">应用事件总线（可空；订阅范围变更与抓包状态变化即时刷新）。</param>
     /// <param name="pickApps">应用选择器打开委托（可空；宿主以 <see cref="AttachPicker"/> 注入，返回 <c>null</c> 表示取消）。</param>
     /// <param name="openDiagnostics">归属诊断页打开委托（可空；宿主以 <see cref="AttachDiagnosticsOpener"/> 注入）。</param>
+    /// <param name="capturableApps">应用候选查询用例（可空；缺失时「含未来实例」关闭操作返回可读失败提示）。</param>
     public CaptureTargetsBarViewModel(
         UpdateCaptureTargetsUseCase? updateTargets = null,
         GetAppCaptureSummaryUseCase? summary = null,
         IAppEventBus? events = null,
         Func<CancellationToken, Task<AppCaptureSelection?>>? pickApps = null,
-        Action? openDiagnostics = null)
+        Action? openDiagnostics = null,
+        ListCapturableAppsUseCase? capturableApps = null)
     {
         _updateTargets = updateTargets;
         _summary = summary;
+        _capturableApps = capturableApps;
         _pickApps = pickApps;
         _openDiagnostics = openDiagnostics;
         ToggleChildrenCommand = new AsyncCommand(ToggleChildrenAsync);
+        ToggleFutureInstancesCommand = new AsyncCommand(ToggleFutureInstancesAsync);
         PickAppsCommand = new AsyncCommand(PickAppsAsync);
         OpenAttributionDiagnosticsCommand = new RelayCommand(OpenAttributionDiagnostics);
         if (events is not null)
@@ -94,6 +99,7 @@ public sealed class CaptureTargetsBarViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(HasChips));
                 OnPropertyChanged(nameof(IncludeFutureInstances));
+                OnPropertyChanged(nameof(FutureInstancesToggleText));
             }
         }
     }
@@ -124,6 +130,9 @@ public sealed class CaptureTargetsBarViewModel : ObservableObject
 
     /// <summary>当前范围是否含按身份匹配的目标（即包含未来新实例）。</summary>
     public bool IncludeFutureInstances => Chips.Any(chip => chip.IncludesFutureInstances);
+
+    /// <summary>「含未来实例」开关展示文本（目标条右侧 chip）。</summary>
+    public string FutureInstancesToggleText => IncludeFutureInstances ? "含未来实例：开" : "含未来实例：关";
 
     /// <summary>最近一次归属统计快照（未刷新或会话切换后为 <c>null</c>）。</summary>
     public AttributionStatsDto? Stats
@@ -177,6 +186,9 @@ public sealed class CaptureTargetsBarViewModel : ObservableObject
 
     /// <summary>切换包含子进程开关（保留目标与排除项，原子替换后续判定范围）。</summary>
     public AsyncCommand ToggleChildrenCommand { get; }
+
+    /// <summary>切换「含未来实例」全局开关：关闭把身份目标固定为当前运行实例，开启把固定实例还原为应用身份。</summary>
+    public AsyncCommand ToggleFutureInstancesCommand { get; }
 
     /// <summary>打开应用选择器重新选择目标集合（选择结果整体原子替换目标 / 排除项 / 子进程开关）。</summary>
     public AsyncCommand PickAppsCommand { get; }
@@ -362,6 +374,110 @@ public sealed class CaptureTargetsBarViewModel : ObservableObject
         var next = !_scope.IncludeChildren;
         var prefix = next ? "已开启包含子进程" : "已关闭包含子进程";
         await SubmitUpdateAsync(BuildSelection(_scope.Targets, _scope.Excludes, next), prefix).ConfigureAwait(true);
+    }
+
+    /// <summary>
+    /// 切换「含未来实例」全局开关（§21.7.2）：关闭时把身份目标固定为当前运行实例（保留已有固定实例 / 排除项 / 子进程开关），
+    /// 开启时把固定实例目标还原为应用身份（同 AppId 多实例合并）。任一身份目标当前没有运行实例时整体拒绝，不改变范围。
+    /// </summary>
+    public async Task ToggleFutureInstancesAsync()
+    {
+        if (!IsActive || _scope is null)
+        {
+            StatusText = "失败：当前没有进行中的按应用抓包会话，无法切换含未来实例。";
+            return;
+        }
+
+        if (IsUpdating)
+        {
+            StatusText = "目标更新进行中，请稍候。";
+            return;
+        }
+
+        if (IncludeFutureInstances)
+        {
+            await PinIdentityTargetsAsync().ConfigureAwait(true);
+            return;
+        }
+
+        // 关闭 → 开启：固定实例还原为身份目标（同 AppId 的多个实例合并为一个身份目标）。
+        var targets = new List<AppTargetDto>(_scope.Targets.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var target in _scope.Targets)
+        {
+            var identity = target.IsPinned
+                ? target with { Pid = null, StartTimeUtcTicks = null, IsPinned = false }
+                : target;
+            if (seen.Add(identity.AppId))
+            {
+                targets.Add(identity);
+            }
+        }
+
+        await SubmitUpdateAsync(BuildSelection(targets, _scope.Excludes, _scope.IncludeChildren), "已开启含未来实例").ConfigureAwait(true);
+    }
+
+    /// <summary>开启 → 关闭：按当前进程目录把身份目标固定为运行实例；无实例或目录不可用时整体拒绝。</summary>
+    private async Task PinIdentityTargetsAsync()
+    {
+        var scope = _scope;
+        if (scope is null)
+        {
+            StatusText = "失败：当前没有进行中的按应用抓包会话，无法切换含未来实例。";
+            return;
+        }
+
+        if (_capturableApps is null)
+        {
+            StatusText = "失败：当前宿主未接入应用目录，无法把身份目标固定为当前实例。";
+            return;
+        }
+
+        Result<AppCandidateListDto> listing;
+        try
+        {
+            listing = await _capturableApps.ExecuteAsync(new ListCapturableAppsQuery(IncludeSystem: true), CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：读取运行实例异常：{ex.Message}";
+            return;
+        }
+
+        if (!listing.IsSuccess || listing.Value is null)
+        {
+            StatusText = $"失败：读取运行实例：{listing.Error?.Message ?? "未知错误"}";
+            return;
+        }
+
+        var instances = new Dictionary<string, IReadOnlyList<AppCandidateInstanceDto>>(StringComparer.Ordinal);
+        foreach (var candidate in listing.Value.Items)
+        {
+            instances[candidate.AppId] = candidate.Instances;
+        }
+
+        var targets = new List<AppTargetDto>(scope.Targets.Count);
+        foreach (var target in scope.Targets)
+        {
+            if (target.IsPinned)
+            {
+                targets.Add(target);
+                continue;
+            }
+
+            if (!instances.TryGetValue(target.AppId, out var running) || running.Count == 0)
+            {
+                StatusText = $"失败：应用「{DisplayNameOf(target)}」当前没有运行实例，无法固定为当前实例（可保持含未来实例或移除该目标）。";
+                return;
+            }
+
+            foreach (var instance in running)
+            {
+                targets.Add(target with { Pid = instance.Pid, StartTimeUtcTicks = null, IsPinned = true });
+            }
+        }
+
+        await SubmitUpdateAsync(BuildSelection(targets, scope.Excludes, scope.IncludeChildren), "已关闭含未来实例").ConfigureAwait(true);
     }
 
     /// <summary>

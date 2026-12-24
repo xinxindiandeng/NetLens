@@ -1,10 +1,13 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <RootNamespace>NetLens.Cli</RootNamespace>
     <AssemblyName>netlens</AssemblyName>
     <Description>NetLens 命令行宿主：组合根装配与离线导入/查询/导出命令。</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="NetLens.Cli.Tests" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
     <ProjectReference Include="..\NetLens.Application\NetLens.Application.csproj" />

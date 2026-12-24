@@ -334,6 +334,79 @@ public sealed class CaptureTargetsBarViewModelTests
         Assert.False(bar.IncludeFutureInstances);
     }
 
+    [Fact]
+    public async Task FutureInstancesToggle_PinsCurrentInstancesAndRestoresIdentity_WithHotUpdate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chromeCopy = new RunningProcessInfo(101, "chrome.exe", Chrome.Path, T0, 1);
+        var catalog = new FakeApplicationsCatalog { Processes = { Chrome, chromeCopy, Worker, Helper } };
+        var owners = new FakeOwners();
+        var bus = new TypedAppEventBus();
+        var controller = new CaptureScopeController();
+        var chromeId = AppIdentityFactory.Create(Chrome.Name, Chrome.Path);
+        var helperId = AppIdentityFactory.Create(Helper.Name, Helper.Path);
+        var initial = new AppCaptureScope(
+            [new AppCaptureTarget(chromeId, Chrome.Name, Chrome.Path, Label: "chrome")],
+            IncludeChildren: true,
+            Excludes: [new AppCaptureTarget(helperId, Name: "helper")]);
+        var filter = new AppScopeFilter(initial, catalog, owners, TimeSpan.Zero, TimeSpan.Zero);
+        controller.Register(1, filter);
+        var query = new TrafficQueryService(new InMemorySessionStore(), new DissectorPipeline(DissectionModule.CreateDefaultRegistry()));
+        var appCapture = new AppCaptureService(
+            new ApplicationCatalogService(catalog),
+            query,
+            clock: new FixedClock(T0),
+            scopes: controller,
+            events: bus);
+        var bar = new CaptureTargetsBarViewModel(
+            new UpdateCaptureTargetsUseCase(appCapture, new UseCaseRunner()),
+            new GetAppCaptureSummaryUseCase(appCapture, new UseCaseRunner()),
+            bus,
+            capturableApps: new ListCapturableAppsUseCase(appCapture, new UseCaseRunner()));
+
+        await bus.PublishAsync(new CaptureStateChanged(1, Capturing: true), ct);
+        await bus.PublishAsync(new CaptureScopeChanged(1, initial, T0), ct);
+        Assert.True(bar.IncludeFutureInstances);
+        Assert.Equal("含未来实例：开", bar.FutureInstancesToggleText);
+
+        // 关闭：身份目标按当前两个运行实例固定（PID 100/101），排除项与子进程开关保留。
+        await bar.ToggleFutureInstancesAsync();
+        Assert.Contains("已关闭含未来实例", bar.StatusText);
+        Assert.False(bar.IncludeFutureInstances);
+        Assert.Equal("含未来实例：关", bar.FutureInstancesToggleText);
+        var pinned = Assert.Single(bar.Chips);
+        Assert.True(pinned.IsPinned);
+        Assert.Equal([100, 101], pinned.Pids);
+        Assert.True(bar.IncludeChildren);
+        var live = controller.CurrentScope(1)!;
+        Assert.Same(live, filter.Scope);
+        Assert.Equal([100, 101], live.Targets.Select(target => target.Pid!.Value).OrderBy(pid => pid));
+        Assert.Equal(helperId, Assert.Single(live.Excludes!).AppId);
+        Assert.True(live.IncludeChildren);
+
+        // 开启：多个固定实例合并还原为单个身份目标（含未来新实例），排除项与子进程开关不变。
+        await bar.ToggleFutureInstancesAsync();
+        Assert.Contains("已开启含未来实例", bar.StatusText);
+        Assert.True(bar.IncludeFutureInstances);
+        var identity = Assert.Single(bar.Chips);
+        Assert.False(identity.IsPinned);
+        Assert.Empty(identity.Pids);
+        var restored = controller.CurrentScope(1)!;
+        Assert.Equal(chromeId, Assert.Single(restored.Targets).AppId);
+        Assert.Null(Assert.Single(restored.Targets).Pid);
+        Assert.Equal(helperId, Assert.Single(restored.Excludes!).AppId);
+        Assert.True(restored.IncludeChildren);
+
+        // chrome 实例全部退出：关闭开关整体拒绝，范围保持身份目标不变。
+        catalog.Processes.RemoveAll(process => string.Equals(process.Name, "chrome.exe", StringComparison.Ordinal));
+        await bar.ToggleFutureInstancesAsync();
+        Assert.StartsWith("失败：", bar.StatusText, StringComparison.Ordinal);
+        Assert.Contains("没有运行实例", bar.StatusText);
+        Assert.True(bar.IncludeFutureInstances);
+        Assert.Null(Assert.Single(controller.CurrentScope(1)!.Targets).Pid);
+        Assert.False(bar.IsUpdating);
+    }
+
     private sealed class FixedClock(DateTimeOffset now) : IClock
     {
         public DateTimeOffset UtcNow => now;
