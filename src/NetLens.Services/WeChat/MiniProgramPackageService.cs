@@ -24,24 +24,31 @@ public sealed class MiniProgramPackageService
     private readonly IPackageFormatHandler _handler;
     private readonly IWeChatPackageStore _store;
     private readonly IWeChatComplianceGate? _gate;
+    private readonly MiniProgramContentCache _cache;
 
     /// <summary>构造服务。</summary>
     /// <param name="dataRoot">微信数据根目录（<c>data/wechat</c>）。</param>
     /// <param name="handler">包格式处理器（缺省使用 M23 内置实现）。</param>
     /// <param name="store">包记录存储（缺省为该目录下的 JSON 存储）。</param>
     /// <param name="gate">合规门禁（可空，供无 UI 场景使用）。</param>
+    /// <param name="cache">文件读取缓存（可空；缺省 32 MB LRU）。</param>
     public MiniProgramPackageService(
         string dataRoot,
         IPackageFormatHandler? handler = null,
         IWeChatPackageStore? store = null,
-        IWeChatComplianceGate? gate = null)
+        IWeChatComplianceGate? gate = null,
+        MiniProgramContentCache? cache = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(dataRoot);
         _dataRoot = dataRoot;
         _handler = handler ?? new NetLens.Modules.WeChat.WxapkgFormatHandler();
         _store = store ?? new NetLens.Modules.WeChat.FileWeChatPackageStore(dataRoot);
         _gate = gate;
+        _cache = cache ?? new MiniProgramContentCache();
     }
+
+    /// <summary>文件读取缓存（命中 / 占用统计与清理入口，F332）。</summary>
+    public MiniProgramContentCache Cache => _cache;
 
     /// <summary>列出全部已导入的包（未确认授权时返回 <c>WX-2005</c>）。</summary>
     /// <param name="ct">取消令牌。</param>
@@ -103,6 +110,7 @@ public sealed class MiniProgramPackageService
         try
         {
             var result = await _handler.UnpackAsync(package.SourcePath, outputDir, packageId, effective, profile: null, ct).ConfigureAwait(false);
+            _cache.Clear();
             await _store.UpsertAsync(
                 package with
                 {
@@ -137,6 +145,7 @@ public sealed class MiniProgramPackageService
         }
 
         await _store.DeleteAsync(packageId, ct).ConfigureAwait(false);
+        _cache.Clear();
     }
 
     /// <summary>读取已解包产物的清单（<c>manifest.json</c>）；未解包或记录/清单缺失抛 <c>WX-2003</c>。</summary>
@@ -192,6 +201,12 @@ public sealed class MiniProgramPackageService
         }
 
         var limit = maxBytes <= 0 ? DefaultMaxReadBytes : Math.Min(maxBytes, MaxReadBytes);
+        var cacheKey = $"{packageId}|{normalized}|{entry.Sha256}|{limit}";
+        if (_cache.TryGet(cacheKey, out var cached) && cached is not null)
+        {
+            return cached;
+        }
+
         var length = (int)Math.Min(entry.Size, limit);
         var buffer = new byte[length];
         var read = 0;
@@ -212,7 +227,56 @@ public sealed class MiniProgramPackageService
         var truncated = entry.Size > read;
         var isText = TryDecodeUtf8(buffer.AsSpan(0, read), truncated, out var text);
         var kind = NetLens.Modules.WeChat.WxapkgReader.ClassifyKind(normalized);
-        return new MiniProgramFileContent(normalized, kind, isText, text, truncated, entry.Size, entry.Sha256);
+        var content = new MiniProgramFileContent(normalized, kind, isText, text, truncated, entry.Size, entry.Sha256);
+        _cache.Set(cacheKey, content, read);
+        return content;
+    }
+
+    /// <summary>读取并解码包内文本文件（F322）：JSON / SourceMap 缩进、WXML 标签缩进、WXSS 块缩进，JS / WXS 原样返回。</summary>
+    /// <param name="packageId">包标识。</param>
+    /// <param name="relativePath">包内相对路径。</param>
+    /// <param name="maxBytes">最大读取字节数（≤0 用默认 1 MB；上限 4 MB）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<MiniProgramDecodedText> ReadDecodedAsync(string packageId, string relativePath, int maxBytes, CancellationToken ct)
+    {
+        var content = await ReadFileAsync(packageId, relativePath, maxBytes, ct).ConfigureAwait(false);
+        return NetLens.Modules.WeChat.MiniProgramDecoder.Decode(content);
+    }
+
+    /// <summary>
+    /// 按保留策略清理旧包（F329）：包列表已按修改时间倒序，保留最新的 <see cref="MiniProgramRetentionPolicy.MaxPackages"/> 个，
+    /// 其余或早于 <see cref="MiniProgramRetentionPolicy.MaxAgeDays"/> 的一并删除（只清 <c>data/wechat</c> 内产物）；返回被删包标识。
+    /// </summary>
+    /// <param name="policy">保留策略。</param>
+    /// <param name="ct">取消令牌。</param>
+    /// <param name="now">判定「超龄」的基准时间（可空 = 当前 UTC 时间；仅供自检/测试注入）。</param>
+    public async Task<IReadOnlyList<string>> ApplyRetentionAsync(
+        MiniProgramRetentionPolicy policy,
+        CancellationToken ct,
+        DateTimeOffset? now = null)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        EnsureAccepted();
+        var packages = await _store.ListAsync(ct).ConfigureAwait(false);
+        var cutoff = policy.MaxAgeDays > 0
+            ? (now ?? DateTimeOffset.UtcNow).AddDays(-policy.MaxAgeDays)
+            : (DateTimeOffset?)null;
+        var deleted = new List<string>();
+        for (var index = 0; index < packages.Count; index++)
+        {
+            var package = packages[index];
+            var expired = cutoff is { } threshold && package.ModifiedAt < threshold;
+            var overflow = policy.MaxPackages > 0 && index >= policy.MaxPackages;
+            if (!expired && !overflow)
+            {
+                continue;
+            }
+
+            await DeleteAsync(package.Id, ct).ConfigureAwait(false);
+            deleted.Add(package.Id);
+        }
+
+        return deleted;
     }
 
     private static bool TryDecodeUtf8(ReadOnlySpan<byte> bytes, bool truncated, out string text)

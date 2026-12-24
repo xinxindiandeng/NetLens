@@ -5,6 +5,9 @@ using NetLens.Kernel.Errors;
 using NetLens.Kernel.Primitives;
 using NetLens.Kernel.Workspaces;
 using NetLens.Services.Diagnostics;
+using NetLens.Services.Query;
+using NetLens.Services.Replay;
+using NetLens.Services.Rules;
 
 /// <summary>
 /// 面板工作台视图模型（UI 规范 §26.3 / §26.4）：面板清单、能力门控解析、布局记忆（激活 / 折叠 / 显隐）与日志快照。
@@ -27,13 +30,21 @@ public sealed class PanelWorkbenchViewModel
     /// <param name="logSink">日志落点（写面板切换 / 不可用事件）。</param>
     /// <param name="clock">时钟。</param>
     /// <param name="diagnostics">诊断服务（可选；提供时日志快照经其查询，筛选语义一致）。</param>
+    /// <param name="rules">规则服务（可选；提供时改写类面板读写真实规则存储并支持试跑）。</param>
+    /// <param name="query">会话查询服务（可选；提供时规则试跑可读取当前会话的 HTTP 事务）。</param>
+    /// <param name="sender">发送器（可选；提供时发送器面板可真实发送 TCP / UDP）。</param>
+    /// <param name="replay">重放服务（可选；提供时 HTTP 发送器面板可真实发送明文 http 请求）。</param>
     public PanelWorkbenchViewModel(
         IWorkspacePanelRegistry registry,
         WorkspaceLayoutService layout,
         RingBufferLogSink logs,
         ILogSink logSink,
         IClock clock,
-        DiagnosticsService? diagnostics = null)
+        DiagnosticsService? diagnostics = null,
+        RuleService? rules = null,
+        TrafficQueryService? query = null,
+        IPacketSender? sender = null,
+        ReplayService? replay = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(layout);
@@ -46,9 +57,25 @@ public sealed class PanelWorkbenchViewModel
         _logSink = logSink;
         _clock = clock;
         _diagnostics = diagnostics;
+        Rules = rules;
+        Query = query;
+        Sender = sender;
+        Replay = replay;
         _capabilities = WorkspacePanelCatalog.CreateCapabilities();
         _layout.Track(_registry.All.Select(static panel => panel.Id));
     }
+
+    /// <summary>规则服务（改写类面板的真实存储与试跑入口；未装配时为 <c>null</c>）。</summary>
+    public RuleService? Rules { get; }
+
+    /// <summary>会话查询服务（规则试跑读取当前会话事务；未装配时为 <c>null</c>）。</summary>
+    public TrafficQueryService? Query { get; }
+
+    /// <summary>发送器（发送器面板的真实发送入口；未装配时为 <c>null</c>）。</summary>
+    public IPacketSender? Sender { get; }
+
+    /// <summary>重放服务（HTTP 发送器面板的发送入口；未装配时为 <c>null</c>）。</summary>
+    public ReplayService? Replay { get; }
 
     /// <summary>全部面板（按分组 → 顺序 → Id 排序）。</summary>
     public IReadOnlyList<WorkspacePanelDescriptor> Panels => _registry.All;

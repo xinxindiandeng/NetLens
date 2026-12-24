@@ -40,6 +40,26 @@ public sealed class MiniProgramPackageServiceTests
     }
 
     [Fact]
+    public async Task ReadDecodedAsync_BeautifiesJson()
+    {
+        using var root = new TempRoot();
+        var dataRoot = Path.Combine(root.Path, "data");
+        var gate = new FileWeChatComplianceGate(dataRoot);
+        await gate.AcceptAsync(CancellationToken.None);
+        var service = new MiniProgramPackageService(dataRoot, gate: gate);
+        var source = root.File("pkg.wxapkg");
+        File.WriteAllBytes(source, WxapkgFixture.BuildPlain(("app.json", "{\"pages\":[\"a\"]}"u8.ToArray())));
+        var imported = await service.ImportAsync(source, appId: null, CancellationToken.None);
+        _ = await service.UnpackAsync(imported.Id, new UnpackOptions(), CancellationToken.None);
+
+        var decoded = await service.ReadDecodedAsync(imported.Id, "app.json", 0, CancellationToken.None);
+
+        Assert.True(decoded.Formatted);
+        Assert.Contains("\"pages\": [", decoded.Text, StringComparison.Ordinal);
+        Assert.Null(decoded.Notice);
+    }
+
+    [Fact]
     public async Task UnpackWithoutConsent_RejectedWithWx2005()
     {
         using var root = new TempRoot();

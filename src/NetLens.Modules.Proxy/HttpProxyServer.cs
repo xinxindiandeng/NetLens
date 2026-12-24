@@ -31,6 +31,7 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
     private readonly ICertificateAuthority? _certificates;
     private readonly IProxyPlaintextSink? _plaintext;
     private readonly IProxyExchangeSink? _exchanges;
+    private readonly IRewriteEngine? _rewrite;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<long, Task> _connections = new();
@@ -54,12 +55,14 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
     /// <param name="certificates">证书颁发机构（可选；为空时 HTTPS 解密不可用，CONNECT 仅透传）。</param>
     /// <param name="plaintext">明文观测接收器（可选；为空时不记录转发/解密后的明文，仅转发）。</param>
     /// <param name="exchanges">事务观测接收器（可选；与 MITM 内 HTTP/2 帧解析配合，为空时不实时解析 HTTP/2 帧）。</param>
+    /// <param name="rewrite">重写引擎（可选；非空时明文 HTTP 转发请求先按已启用规则改写请求头）。</param>
     public HttpProxyServer(
         ILogSink? log = null,
         IClock? clock = null,
         ICertificateAuthority? certificates = null,
         IProxyPlaintextSink? plaintext = null,
-        IProxyExchangeSink? exchanges = null)
+        IProxyExchangeSink? exchanges = null,
+        IRewriteEngine? rewrite = null)
     {
         _log = log ?? NullLogSink.Instance;
         _clock = clock ?? SystemClock.Instance;
@@ -67,6 +70,7 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         _certificates = certificates;
         _plaintext = plaintext;
         _exchanges = exchanges;
+        _rewrite = rewrite;
     }
 
     /// <inheritdoc />
@@ -741,42 +745,91 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
             return;
         }
 
+        // P4 规则在转发侧生效：仅明文 HTTP、同主机、不改正文（跨主机或改正文会让已建立的连接与流式正文不一致，直接跳过）。
+        if (_rewrite is not null)
+        {
+            var rewritten = await ProxyRewriteBridge.TryRewriteAsync(
+                _rewrite,
+                buffer.AsMemory(0, headerLength),
+                buffer.AsMemory(headerLength, totalLength - headerLength),
+                reason => WriteLog(LogLevel.Debug, LogEvents.ProxyRuleRewriteSkipped, $"转发侧规则改写已跳过：{reason}"),
+                ct).ConfigureAwait(false);
+            if (rewritten is not null)
+            {
+                buffer = rewritten;
+                totalLength = rewritten.Length;
+            }
+        }
+
         var upstreamStream = upstream.GetStream();
-        if (_plaintext is null)
-        {
-            await upstreamStream.WriteAsync(buffer.AsMemory(0, totalLength), ct).ConfigureAwait(false);
-            await upstreamStream.FlushAsync(ct).ConfigureAwait(false);
-            await RelayBothAsync(client, upstream, options.IdleTimeout, ct).ConfigureAwait(false);
-            return;
-        }
-
-        var connection = new ProxyPlaintextConnection(connectionId, host, port, Decrypted: false, _clock.UtcNow);
-        if (!await NotifyOpenedAsync(connection, ct).ConfigureAwait(false))
-        {
-            await upstreamStream.WriteAsync(buffer.AsMemory(0, totalLength), ct).ConfigureAwait(false);
-            await upstreamStream.FlushAsync(ct).ConfigureAwait(false);
-            await RelayBothAsync(client, upstream, options.IdleTimeout, ct).ConfigureAwait(false);
-            return;
-        }
-
+        var plaintextConnection = _plaintext is null ? null : new ProxyPlaintextConnection(connectionId, host, port, Decrypted: false, _clock.UtcNow);
+        var observed = plaintextConnection is not null && await NotifyOpenedAsync(plaintextConnection, ct).ConfigureAwait(false);
         try
         {
-            await ProxyPlaintextTap.ReportAsync(_plaintext, connectionId, PacketDirection.Outbound, buffer.AsMemory(0, totalLength), null, ct).ConfigureAwait(false);
+            if (observed)
+            {
+                await ProxyPlaintextTap.ReportAsync(_plaintext!, connectionId, PacketDirection.Outbound, buffer.AsMemory(0, totalLength), null, ct).ConfigureAwait(false);
+            }
+
             await upstreamStream.WriteAsync(buffer.AsMemory(0, totalLength), ct).ConfigureAwait(false);
             await upstreamStream.FlushAsync(ct).ConfigureAwait(false);
+            await RelayForwardedResponseAsync(client, upstream, buffer.AsMemory(0, totalLength), observed, options, connectionId, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (observed)
+            {
+                await NotifyClosedAsync(connectionId).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>转发响应：先按响应阶段规则改写响应头（fail-open），写下游后继续双向中继。</summary>
+    private async Task RelayForwardedResponseAsync(
+        TcpClient client,
+        TcpClient upstream,
+        ReadOnlyMemory<byte> requestBytes,
+        bool observed,
+        ProxyOptions options,
+        long connectionId,
+        CancellationToken ct)
+    {
+        if (_rewrite is not null)
+        {
+            var prefix = await ProxyRewriteBridge.ReadAndRewriteResponseAsync(
+                _rewrite,
+                requestBytes,
+                upstream.GetStream(),
+                options.IdleTimeout,
+                reason => WriteLog(LogLevel.Debug, LogEvents.ProxyRuleRewriteSkipped, $"响应侧规则改写已跳过：{reason}"),
+                ct).ConfigureAwait(false);
+            if (prefix.Length > 0)
+            {
+                if (observed)
+                {
+                    await ProxyPlaintextTap.ReportAsync(_plaintext!, connectionId, PacketDirection.Inbound, prefix, null, ct).ConfigureAwait(false);
+                }
+
+                var clientStream = client.GetStream();
+                await clientStream.WriteAsync(prefix, ct).ConfigureAwait(false);
+                await clientStream.FlushAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        if (observed)
+        {
             await ProxyPlaintextTap.RelayTcpAsync(
                 client,
                 upstream,
-                _plaintext,
+                _plaintext!,
                 connectionId,
                 options.IdleTimeout,
                 ex => WriteLog(LogLevel.Warn, LogEvents.ProxyConnectionAborted, $"明文观测回调失败（连接 {connectionId}）：{ex.GetType().Name}"),
                 ct).ConfigureAwait(false);
+            return;
         }
-        finally
-        {
-            await NotifyClosedAsync(connectionId).ConfigureAwait(false);
-        }
+
+        await RelayBothAsync(client, upstream, options.IdleTimeout, ct).ConfigureAwait(false);
     }
 
     /// <summary>手机配对页：<c>http://netlens.lan/</c> 返回下载引导，<c>/ca.pem</c> 返回根证书。</summary>

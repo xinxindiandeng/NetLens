@@ -56,8 +56,12 @@ public sealed class PanelWorkbenchViewModelTests
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("decoder", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("home", hasSelection: false));
 
-        Assert.Equal(WorkspacePanelAvailability.RequiresCapability, harness.Vm.Resolve("composer", hasSelection: false));
-        Assert.Equal(WorkspacePanelAvailability.RequiresModule, harness.Vm.Resolve("intercept", hasSelection: true));
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("composer", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("http-composer", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("intercept", hasSelection: true));
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("modifier", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("responder", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("redirect", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.RequiresModule, harness.Vm.Resolve("api", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.RequiresModule, harness.Vm.Resolve("mcp", hasSelection: false));
 
@@ -123,10 +127,10 @@ public sealed class PanelWorkbenchViewModelTests
     {
         var harness = new Harness();
         var stats = harness.Vm.Find("stats")!;
-        var composer = harness.Vm.Find("composer")!;
+        var api = harness.Vm.Find("api")!;
 
         harness.Vm.ReportPanelSwitched(stats, harness.Vm.Resolve(stats.Id, hasSelection: false));
-        harness.Vm.ReportPanelUnavailable(composer, harness.Vm.Resolve(composer.Id, hasSelection: false));
+        harness.Vm.ReportPanelUnavailable(api, harness.Vm.Resolve(api.Id, hasSelection: false));
 
         Assert.Equal(2, harness.Vm.LogCount);
 
@@ -145,8 +149,8 @@ public sealed class PanelWorkbenchViewModelTests
             {
                 Assert.Equal(LogEvents.WorkspacePanelUnavailable, entry.EventId);
                 Assert.Equal(LogLevel.Warn, entry.Level);
-                Assert.Contains("composer", entry.Message, StringComparison.Ordinal);
-                Assert.Contains("能力未启用", entry.Message, StringComparison.Ordinal);
+                Assert.Contains("api", entry.Message, StringComparison.Ordinal);
+                Assert.Contains("模块未加载", entry.Message, StringComparison.Ordinal);
             });
 
         var warnings = harness.Vm.SnapshotLogs(minLevel: LogLevel.Warn);
@@ -159,7 +163,7 @@ public sealed class PanelWorkbenchViewModelTests
         Assert.Equal(2, byCategory.Count);
         Assert.Empty(harness.Vm.SnapshotLogs(source: "CAP"));
 
-        var byKeyword = harness.Vm.SnapshotLogs(search: "composer");
+        var byKeyword = harness.Vm.SnapshotLogs(search: "api");
         Assert.Single(byKeyword);
         var byKeywordCaseInsensitive = harness.Vm.SnapshotLogs(search: "WKS-1001");
         Assert.Single(byKeywordCaseInsensitive);

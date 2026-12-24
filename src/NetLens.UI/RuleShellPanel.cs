@@ -7,8 +7,10 @@ using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
+using NetLens.Kernel.Models;
+using NetLens.Services.Rules;
 
-/// <summary>规则壳的一个编辑字段（如 匹配条件 / 目标字段 / 重定向至）。</summary>
+/// <summary>规则面板的一个编辑字段（如 匹配条件 / 目标字段 / 重定向至）。</summary>
 /// <param name="Label">字段名（用于按钮与失败原因）。</param>
 /// <param name="Watermark">输入框占位提示（含示例）。</param>
 internal sealed record RuleFieldSpec(string Label, string Watermark);
@@ -19,78 +21,88 @@ internal sealed record RuleFieldSpec(string Label, string Watermark);
 internal sealed record RuleAddSpec(string Label, string Preset = "");
 
 /// <summary>
-/// 规则面板壳定义（UI 规范 §26.4.3 拦截器 / §26.4.4 修改器 / §26.4.7 回复器 / §26.4.9 重定向）：
-/// 规则引擎未接线时，规则仍可增删 / 编辑 / 启停 / 排序，只是不生效。
+/// 规则面板定义（UI 规范 §26.4.3 拦截器 / §26.4.4 修改器 / §26.4.7 回复器 / §26.4.9 重定向）：
+/// 规则经 <see cref="RuleService"/> 落到 <c>IRuleStore</c>（保存 / 启停 / 排序 / 删除 / 热加载），
+/// 并可在当前会话上试跑累计命中；转发侧改写管线尚未接线，试跑不改真实流量。
 /// </summary>
 /// <param name="Adds">添加入口。</param>
 /// <param name="TargetLabel">条件列的列名。</param>
 /// <param name="Fields">编辑字段（名称另占一个输入框）。</param>
-/// <param name="Pending">未接线的依赖说明（中文）。</param>
+/// <param name="Pending">未接线部分的说明（中文）。</param>
 internal sealed record RuleShellSpec(
     IReadOnlyList<RuleAddSpec> Adds,
     string TargetLabel,
     IReadOnlyList<RuleFieldSpec> Fields,
     string Pending)
 {
-    /// <summary>按面板 Id 取壳定义；未登记的面板返回 <c>null</c>（仍走纯不可用页）。</summary>
+    /// <summary>按面板 Id 取定义；未登记的面板返回 <c>null</c>（仍走纯不可用页）。</summary>
     /// <param name="panelId">面板 Id。</param>
     public static RuleShellSpec? For(string panelId) => panelId switch
     {
         "intercept" => new RuleShellSpec(
             [new RuleAddSpec("添加规则")],
             "匹配条件",
-            [new RuleFieldSpec("匹配条件", "如 tcp.port == 443")],
-            "断点规则与队列（M21 Automation：`ManageInterceptRulesUseCase` / `IBreakpointController`）未接线，规则停在本地草稿，不会真的拦包。"),
+            [new RuleFieldSpec("匹配条件", "请求路径正则，如 ^/api/")],
+            "转发侧断点尚未接入：规则已保存，但代理不会在转发前暂停（不会真的拦包）。"),
         "modifier" => new RuleShellSpec(
             [new RuleAddSpec("添加规则")],
             "修改内容",
             [
-                new RuleFieldSpec("目标字段", "如 http.host / payload"),
-                new RuleFieldSpec("操作", "替换 / 插入 / 删除 / 正则"),
-                new RuleFieldSpec("值", "替换或插入的内容"),
+                new RuleFieldSpec("目标字段", "url / path / body / header:名称"),
+                new RuleFieldSpec("操作", "替换 / 删除"),
+                new RuleFieldSpec("值", "替换后的内容"),
             ],
-            "改写引擎（`ManageModifierRulesUseCase` / `ModificationEngine`）未接线，规则不会作用于转发流量，也无法干跑预览。"),
+            "转发侧改写尚未接入：规则已保存并可试跑，但不会改真实流量。"),
         "responder" => new RuleShellSpec(
             [new RuleAddSpec("添加规则")],
             "回发内容",
             [
-                new RuleFieldSpec("匹配条件", "如 http.request.uri == \"/api\""),
-                new RuleFieldSpec("回发内容", "响应体或引用包"),
+                new RuleFieldSpec("匹配条件", "请求路径正则，如 ^/api/mock"),
+                new RuleFieldSpec("回发内容", "回发的响应体"),
             ],
-            "回复器（`ResponderRuleStore` / `ResponderEngine`）未接线，规则不会自动回发，频率限制也不生效。"),
+            "自动应答尚未接入：规则已保存，但代理不会在转发前注入响应（不会真的回发）。"),
         "redirect" => new RuleShellSpec(
             [new RuleAddSpec("添加 TCP 重定向", "TCP"), new RuleAddSpec("添加 HTTP 重定向", "HTTP")],
             "重定向至",
             [
                 new RuleFieldSpec("协议", "TCP / HTTP"),
-                new RuleFieldSpec("原地址", "支持 * 通配，如 *.example.com:80"),
+                new RuleFieldSpec("原地址", "如 *.example.com:80"),
                 new RuleFieldSpec("重定向至", "host:port 或 URL"),
             ],
-            "重定向阶段（`RedirectRuleStore` / `RedirectStage`）未接线，规则不会改写目标地址，命中计数也不可用。"),
+            "连接目标改写尚未接入：规则已保存，但代理不会改目标地址。"),
         _ => null,
     };
 }
 
-/// <summary>规则壳里的一行：序号 / 勾选 / 名称 / 字段值 / 启用 / 说明。</summary>
+/// <summary>规则面板里的一行：序号 / 勾选 / 名称 / 字段值 / 启用 / 命中 / 说明。</summary>
 internal sealed class RuleRow : ObservableObject
 {
     private int _number;
     private bool _selected;
     private bool _enabled;
-    private string _name;
-    private string[] _values;
+    private long _hits;
     private string _note;
 
-    /// <summary>用名称与字段值构造一行。</summary>
+    /// <summary>用规则 Id 与表单内容构造一行。</summary>
+    /// <param name="id">规则 Id（<see cref="Guid.Empty"/> 表示尚未保存的草稿）。</param>
     /// <param name="name">规则名（可为空 = 空规则）。</param>
     /// <param name="values">字段值（顺序同 <see cref="RuleShellSpec.Fields"/>）。</param>
     /// <param name="note">说明列文本。</param>
-    public RuleRow(string name, string[] values, string note)
+    /// <param name="priority">优先级（数值越大越先评估）。</param>
+    public RuleRow(Guid id, string name, string[] values, string note, int priority = 0)
     {
-        _name = name;
-        _values = values;
+        Id = id;
+        Name = name;
+        Values = values;
         _note = note;
+        Priority = priority;
     }
+
+    /// <summary>规则 Id（草稿为 <see cref="Guid.Empty"/>）。</summary>
+    public Guid Id { get; private set; }
+
+    /// <summary>优先级（数值越大越先评估）。</summary>
+    public int Priority { get; private set; }
 
     /// <summary>序号（从 1 开始，随排序重排）。</summary>
     public int Number
@@ -125,13 +137,13 @@ internal sealed class RuleRow : ObservableObject
     public string SelectedMark => _selected ? "✓" : "·";
 
     /// <summary>规则名。</summary>
-    public string Name => _name;
+    public string Name { get; private set; }
 
     /// <summary>字段值。</summary>
-    public IReadOnlyList<string> Values => _values;
+    public IReadOnlyList<string> Values { get; private set; }
 
     /// <summary>条件列文本（字段值用「 · 」拼接）。</summary>
-    public string Target => string.Join(" · ", _values.Where(value => value.Length > 0));
+    public string Target => string.Join(" · ", Values.Where(value => value.Length > 0));
 
     /// <summary>是否启用（空规则不可启用）。</summary>
     public bool Enabled
@@ -149,8 +161,24 @@ internal sealed class RuleRow : ObservableObject
     /// <summary>启用列文本。</summary>
     public string EnabledText => _enabled ? "启用" : "停用";
 
+    /// <summary>累计命中次数（来自试跑）。</summary>
+    public long Hits
+    {
+        get => _hits;
+        set
+        {
+            if (SetProperty(ref _hits, value))
+            {
+                OnPropertyChanged(nameof(HitsText));
+            }
+        }
+    }
+
+    /// <summary>命中列文本。</summary>
+    public string HitsText => _hits.ToString(CultureInfo.InvariantCulture);
+
     /// <summary>是否满足启用条件：名称与每个字段都非空（空规则不可启用）。</summary>
-    public bool CanEnable => _name.Length > 0 && _values.All(value => value.Length > 0);
+    public bool CanEnable => Name.Length > 0 && Values.All(value => value.Length > 0);
 
     /// <summary>说明列文本。</summary>
     public string Note
@@ -159,27 +187,46 @@ internal sealed class RuleRow : ObservableObject
         private set => SetProperty(ref _note, value);
     }
 
-    /// <summary>用表单内容更新本行。</summary>
+    /// <summary>用表单内容更新本行（保留 Id 与优先级）。</summary>
     /// <param name="name">规则名。</param>
     /// <param name="values">字段值。</param>
     public void Update(string name, string[] values)
     {
-        _name = name;
-        _values = values;
-        Note = "本地草稿 · 未接线";
+        Name = name;
+        Values = values;
+        Note = "已保存";
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(Target));
+        OnPropertyChanged(nameof(CanEnable));
     }
+
+    /// <summary>保存成功后回填服务分配的 Id 并标记为已保存。</summary>
+    /// <param name="id">规则 Id。</param>
+    /// <param name="priority">优先级。</param>
+    public void MarkSaved(Guid id, int priority)
+    {
+        Id = id;
+        Priority = priority;
+        Note = "已保存";
+    }
+
+    /// <summary>调整优先级。</summary>
+    /// <param name="priority">新优先级。</param>
+    public void SetPriority(int priority) => Priority = priority;
 }
 
 /// <summary>
-/// 规则面板壳（§26.4.3 / §26.4.4 / §26.4.7 / §26.4.9）：规则引擎未接线时先把「可操作」的部分做出来——
-/// 增删、勾选、启用停用、上下移、字段填写与本地必填校验，全部只在内存里；
-/// 顶部保留不可用横幅说明缺什么（W6），不伪造已生效。
+/// 规则面板（§26.4.3 / §26.4.4 / §26.4.7 / §26.4.9）：规则经 <see cref="RuleService"/> 落到真实规则存储——
+/// 新增 / 编辑 / 勾选 / 启停 / 上下移 / 删除 / 热加载，另可在当前会话上试跑刷新命中列；
+/// 顶部横幅如实说明转发侧尚未接线，不伪造已生效。
 /// </summary>
 internal sealed class RuleShellPanel
 {
     private readonly RuleShellSpec _spec;
+    private readonly string _panelId;
+    private readonly RuleService _rules;
+    private readonly Func<long?> _sessionId;
+    private readonly Func<long, CancellationToken, Task<IReadOnlyList<Exchange>>> _loadExchanges;
     private readonly ObservableCollection<RuleRow> _rows = [];
     private readonly TextBox _name;
     private readonly List<TextBox> _fields = [];
@@ -187,14 +234,31 @@ internal sealed class RuleShellPanel
     private readonly TextBlock _status;
     private RuleRow? _editing;
 
-    /// <summary>构建规则壳。</summary>
-    /// <param name="spec">壳定义。</param>
+    /// <summary>构建规则面板。</summary>
+    /// <param name="spec">面板定义。</param>
+    /// <param name="panelId">面板 Id（同时作为规则标签）。</param>
+    /// <param name="rules">规则服务（真实存储与试跑）。</param>
+    /// <param name="sessionId">当前会话 Id（试跑用，可为空）。</param>
+    /// <param name="loadExchanges">按会话加载 HTTP 事务（试跑用）。</param>
     /// <param name="retry">「重试」动作（重新激活面板，门控可能已变）。</param>
-    public RuleShellPanel(RuleShellSpec spec, Action retry)
+    public RuleShellPanel(
+        RuleShellSpec spec,
+        string panelId,
+        RuleService rules,
+        Func<long?> sessionId,
+        Func<long, CancellationToken, Task<IReadOnlyList<Exchange>>> loadExchanges,
+        Action retry)
     {
         ArgumentNullException.ThrowIfNull(spec);
+        ArgumentNullException.ThrowIfNull(rules);
+        ArgumentNullException.ThrowIfNull(sessionId);
+        ArgumentNullException.ThrowIfNull(loadExchanges);
         ArgumentNullException.ThrowIfNull(retry);
         _spec = spec;
+        _panelId = panelId;
+        _rules = rules;
+        _sessionId = sessionId;
+        _loadExchanges = loadExchanges;
         var palette = Ui.P;
 
         _reason = Ui.Text(string.Empty, 10.5, palette.Muted);
@@ -216,57 +280,50 @@ internal sealed class RuleShellPanel
         };
 
         _name = Ui.Input(watermark: "规则名");
-        _name.Width = 170;
+        _name.Width = 150;
         var form = Ui.HStack(6);
         form.Children.Add(_name);
         foreach (var field in spec.Fields)
         {
             var box = Ui.Input(watermark: $"{field.Label}（{field.Watermark}）");
-            box.Width = 210;
+            box.Width = 190;
             _fields.Add(box);
             form.Children.Add(box);
         }
 
         var actions = Ui.HStack(6);
-        actions.Children.Add(Ui.Clickable(
-            Ui.Text("保存", 10.5, palette.AccentFg, FontWeight.SemiBold),
-            Save,
-            bg: palette.Accent,
-            hover: palette.Accent,
-            radius: 4,
-            padding: new Thickness(12, 4, 12, 4)));
-        actions.Children.Add(Ui.Clickable(
-            Ui.Text("清空表单", 10.5, palette.Muted),
-            ResetForm,
-            radius: 4,
-            padding: new Thickness(10, 4, 10, 4)));
+        actions.Children.Add(Button("保存", SaveAsync, accent: true));
+        actions.Children.Add(Button("清空表单", () =>
+        {
+            ResetForm();
+            return Task.CompletedTask;
+        }));
         foreach (var add in spec.Adds)
         {
-            actions.Children.Add(Ui.Clickable(
-                Ui.Text(add.Label, 10.5, palette.Text),
-                () => Add(add),
-                border: palette.Border,
-                radius: 4,
-                padding: new Thickness(10, 4, 10, 4)));
+            actions.Children.Add(Button(add.Label, () =>
+            {
+                Add(add);
+                return Task.CompletedTask;
+            }));
         }
 
-        foreach (var (label, action) in new (string, Action)[]
+        actions.Children.Add(Button("全选", () =>
         {
-            ("全选", () => SelectAll(true)),
-            ("全否", () => SelectAll(false)),
-            ("启用", () => Toggle(true)),
-            ("停用", () => Toggle(false)),
-            ("删除", DeleteSelected),
-            ("上移", () => Move(-1)),
-            ("下移", () => Move(1)),
-        })
+            SelectAll(true);
+            return Task.CompletedTask;
+        }));
+        actions.Children.Add(Button("全否", () =>
         {
-            actions.Children.Add(Ui.Clickable(
-                Ui.Text(label, 10.5, palette.Muted),
-                action,
-                radius: 4,
-                padding: new Thickness(10, 4, 10, 4)));
-        }
+            SelectAll(false);
+            return Task.CompletedTask;
+        }));
+        actions.Children.Add(Button("启用", () => ToggleAsync(true)));
+        actions.Children.Add(Button("停用", () => ToggleAsync(false)));
+        actions.Children.Add(Button("删除", DeleteSelectedAsync));
+        actions.Children.Add(Button("上移", () => MoveAsync(-1)));
+        actions.Children.Add(Button("下移", () => MoveAsync(1)));
+        actions.Children.Add(Button("热加载", ReloadAsync));
+        actions.Children.Add(Button("试跑当前会话", PreviewAsync));
 
         var table = Ui.TableList(
             BuildColumns(spec.TargetLabel),
@@ -276,7 +333,7 @@ internal sealed class RuleShellPanel
             $"点「{spec.Adds[0].Label}」新建一条（空规则不可启用），选中后在上方填字段并点「保存」。",
             28);
 
-        _status = Ui.Text($"规则引擎未接线：可以先把规则写在这里，不会生效。", 10.5, palette.Muted, ellipsis: true);
+        _status = Ui.Text("规则已接入规则存储；试跑只评估，不改真实流量。", 10.5, palette.Muted, ellipsis: true);
 
         var root = new Grid
         {
@@ -294,6 +351,8 @@ internal sealed class RuleShellPanel
         Grid.SetRow(_status, 4);
         root.Children.Add(_status);
         Root = root;
+
+        Load();
     }
 
     /// <summary>面板根控件。</summary>
@@ -301,7 +360,48 @@ internal sealed class RuleShellPanel
 
     /// <summary>写入当前门控原因（门控可能随选中 / 配置变化）。</summary>
     /// <param name="reason">不可用原因（中文）。</param>
-    public void SetReason(string reason) => _reason.Text = $"{reason} {_spec.Pending}";
+    public void SetReason(string reason) =>
+        _reason.Text = reason.Length == 0 ? _spec.Pending : $"{reason} {_spec.Pending}";
+
+    private Border Button(string label, Func<Task> action, bool accent = false)
+    {
+        var palette = Ui.P;
+        return Ui.Clickable(
+            Ui.Text(label, 10.5, accent ? palette.AccentFg : palette.Muted, accent ? FontWeight.SemiBold : FontWeight.Normal),
+            () => _ = RunAsync(action),
+            bg: accent ? palette.Accent : null,
+            hover: accent ? palette.Accent : null,
+            radius: 4,
+            padding: new Thickness(10, 4, 10, 4));
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        try
+        {
+            await action().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Status($"失败：{ex.Message}", failed: true);
+        }
+    }
+
+    private void Load()
+    {
+        _rows.Clear();
+        foreach (var rule in _rules.List().Where(rule => rule.Tags.Contains(_panelId, StringComparer.OrdinalIgnoreCase)))
+        {
+            var row = new RuleRow(rule.Id, rule.Name, RulePanelMapping.Describe(_panelId, rule), rule.Enabled ? "启用" : "停用", rule.Priority)
+            {
+                Enabled = rule.Enabled,
+                Hits = _rules.HitCount(rule.Id),
+            };
+            _rows.Add(row);
+        }
+
+        Renumber();
+    }
 
     private static IReadOnlyList<UiColumn<RuleRow>> BuildColumns(string targetLabel)
     {
@@ -313,7 +413,8 @@ internal sealed class RuleShellPanel
             new UiColumn<RuleRow>("名称", new GridLength(1, GridUnitType.Star), row => Bind(nameof(RuleRow.Name), row, palette.Text)),
             new UiColumn<RuleRow>(targetLabel, new GridLength(2, GridUnitType.Star), row => Bind(nameof(RuleRow.Target), row, palette.Muted)),
             new UiColumn<RuleRow>("启用", new GridLength(52), row => Bind(nameof(RuleRow.EnabledText), row, palette.Muted)),
-            new UiColumn<RuleRow>("说明", new GridLength(130), row => Bind(nameof(RuleRow.Note), row, palette.Muted)),
+            new UiColumn<RuleRow>("命中", new GridLength(46), row => Bind(nameof(RuleRow.HitsText), row, palette.Accent)),
+            new UiColumn<RuleRow>("说明", new GridLength(110), row => Bind(nameof(RuleRow.Note), row, palette.Muted)),
         ];
 
         static TextBlock Bind(string property, RuleRow row, IBrush brush)
@@ -332,11 +433,13 @@ internal sealed class RuleShellPanel
             values[0] = add.Preset;
         }
 
-        var row = new RuleRow(string.Empty, values, "空规则 · 未接线") { Number = _rows.Count + 1 };
+        var row = new RuleRow(Guid.Empty, string.Empty, values, "草稿", NextPriority()) { Number = _rows.Count + 1 };
         _rows.Add(row);
         Select(row);
-        Status($"已新增空白规则（{add.Label}）：填好名称与{_spec.TargetLabel}后点「保存」。");
+        Status($"已新增草稿：填好名称与{_spec.TargetLabel}后点「保存」（未保存不会进入规则存储）。");
     }
+
+    private int NextPriority() => _rows.Count == 0 ? 100 : _rows.Max(static row => row.Priority) + 10;
 
     private void Select(RuleRow row)
     {
@@ -348,38 +451,43 @@ internal sealed class RuleShellPanel
         }
     }
 
-    private void Save()
+    private async Task SaveAsync()
     {
         var name = _name.Text?.Trim() ?? string.Empty;
-        if (name.Length == 0)
+        var values = _fields.Select(box => box.Text?.Trim() ?? string.Empty).ToArray();
+        if (!RulePanelMapping.TryBuild(_panelId, _editing?.Id ?? Guid.Empty, name, values, _editing?.Priority ?? NextPriority(), out var rule, out var error))
         {
-            Status("失败：规则名不能为空。", failed: true);
+            Status($"失败：{error}", failed: true);
             return;
         }
 
-        var values = _fields.Select(box => box.Text?.Trim() ?? string.Empty).ToArray();
-        var missing = _spec.Fields
-            .Where((field, index) => values[index].Length == 0)
-            .Select(field => field.Label)
-            .ToList();
-        if (missing.Count > 0)
+        var result = await _rules.ValidateAndSaveAsync(rule!, CancellationToken.None).ConfigureAwait(true);
+        if (!result.IsSuccess)
         {
-            Status($"失败：{string.Join(" / ", missing)} 不能为空。", failed: true);
+            Status($"失败：{result.Error!.Message}", failed: true);
             return;
         }
 
         if (_editing is null)
         {
-            var row = new RuleRow(name, values, "已保存 · 未接线") { Number = _rows.Count + 1 };
+            var row = new RuleRow(rule!.Id, rule.Name, values, "已保存", rule.Priority) { Number = _rows.Count + 1 };
             _rows.Add(row);
             _editing = row;
         }
         else
         {
-            _editing.Update(name, values);
+            var index = _rows.IndexOf(_editing);
+            var saved = new RuleRow(rule!.Id, rule.Name, values, "已保存", rule.Priority)
+            {
+                Number = _editing.Number,
+                Enabled = _editing.Enabled,
+                Hits = _editing.Hits,
+            };
+            _rows[index] = saved;
+            _editing = saved;
         }
 
-        Status($"已保存「{name}」：规则引擎未接线，暂不会生效。");
+        Status($"已保存「{rule!.Name}」到规则存储：启停与排序立即生效，转发侧改写尚未接线。");
     }
 
     private void ResetForm()
@@ -410,7 +518,7 @@ internal sealed class RuleShellPanel
         Status(selected ? $"已勾选 {_rows.Count.ToString(CultureInfo.InvariantCulture)} 条规则" : "已取消全部勾选");
     }
 
-    private void Toggle(bool enabled)
+    private async Task ToggleAsync(bool enabled)
     {
         var targets = _rows.Where(row => row.Selected).ToList();
         if (targets.Count == 0)
@@ -420,6 +528,7 @@ internal sealed class RuleShellPanel
         }
 
         var blocked = 0;
+        var failed = 0;
         foreach (var row in targets)
         {
             // 空规则不可启用（§26.4.3 / §26.4.9）：名称或任一字段为空即拒绝，启用态保持不变
@@ -429,18 +538,29 @@ internal sealed class RuleShellPanel
                 continue;
             }
 
-            row.Enabled = enabled;
+            if (row.Id == Guid.Empty)
+            {
+                blocked++;
+                continue;
+            }
+
+            var result = await _rules.SetEnabledAsync(row.Id, enabled, CancellationToken.None).ConfigureAwait(true);
+            if (result.IsSuccess)
+            {
+                row.Enabled = enabled;
+            }
+            else
+            {
+                failed++;
+            }
         }
 
-        var done = targets.Count - blocked;
         Status(
-            blocked == 0
-                ? $"已{(enabled ? "启用" : "停用")} {done.ToString(CultureInfo.InvariantCulture)} 条规则（未接线，不影响流量）"
-                : $"已{(enabled ? "启用" : "停用")} {done.ToString(CultureInfo.InvariantCulture)} 条，{blocked.ToString(CultureInfo.InvariantCulture)} 条因名称或{_spec.TargetLabel}为空被拒绝",
-            failed: blocked > 0);
+            $"已{(enabled ? "启用" : "停用")} {targets.Count - blocked - failed} 条；{blocked} 条未保存或不完整被拒绝，{failed} 条保存失败。",
+            failed: blocked > 0 || failed > 0);
     }
 
-    private void DeleteSelected()
+    private async Task DeleteSelectedAsync()
     {
         var targets = _rows.Where(row => row.Selected).ToList();
         if (targets.Count == 0)
@@ -449,8 +569,15 @@ internal sealed class RuleShellPanel
             return;
         }
 
+        var failed = 0;
         foreach (var row in targets)
         {
+            if (row.Id != Guid.Empty)
+            {
+                var result = await _rules.DeleteAsync(row.Id, CancellationToken.None).ConfigureAwait(true);
+                failed += result.IsSuccess ? 0 : 1;
+            }
+
             _rows.Remove(row);
             if (ReferenceEquals(_editing, row))
             {
@@ -459,10 +586,10 @@ internal sealed class RuleShellPanel
         }
 
         Renumber();
-        Status($"已删除 {targets.Count.ToString(CultureInfo.InvariantCulture)} 条规则");
+        Status(failed == 0 ? $"已删除 {targets.Count.ToString(CultureInfo.InvariantCulture)} 条规则" : $"已删除，其中 {failed.ToString(CultureInfo.InvariantCulture)} 条服务端删除失败", failed: failed > 0);
     }
 
-    private void Move(int delta)
+    private async Task MoveAsync(int delta)
     {
         var row = _editing ?? _rows.FirstOrDefault(candidate => candidate.Selected);
         if (row is null)
@@ -481,7 +608,71 @@ internal sealed class RuleShellPanel
 
         _rows.Move(from, to);
         Renumber();
+
+        // 顺序即优先级：按当前行序重排（自上而下 1000、990…），已保存的规则逐条回写
+        for (var index = 0; index < _rows.Count; index++)
+        {
+            var item = _rows[index];
+            var priority = 1000 - (index * 10);
+            if (item.Priority == priority || item.Id == Guid.Empty)
+            {
+                item.SetPriority(priority);
+                continue;
+            }
+
+            if (!RulePanelMapping.TryBuild(_panelId, item.Id, item.Name, item.Values.ToArray(), priority, out var rule, out _))
+            {
+                continue;
+            }
+
+            var result = await _rules.ValidateAndSaveAsync(rule!, CancellationToken.None).ConfigureAwait(true);
+            if (result.IsSuccess)
+            {
+                item.SetPriority(priority);
+            }
+        }
+
         Status($"已{(delta < 0 ? "上移" : "下移")}「{row.Name}」到第 {(to + 1).ToString(CultureInfo.InvariantCulture)} 条");
+    }
+
+    private async Task ReloadAsync()
+    {
+        var result = await _rules.ReloadAsync(CancellationToken.None).ConfigureAwait(true);
+        if (!result.IsSuccess)
+        {
+            Status($"失败：热加载失败（{result.Error!.Message}）。", failed: true);
+            return;
+        }
+
+        Load();
+        Status("已热加载规则存储（内存实现为空操作，规则表已按存储快照刷新）。");
+    }
+
+    private async Task PreviewAsync()
+    {
+        if (_sessionId() is not { } sessionId)
+        {
+            Status("失败：先在会话管理里选中一条会话，再试跑。", failed: true);
+            return;
+        }
+
+        var exchanges = await _loadExchanges(sessionId, CancellationToken.None).ConfigureAwait(true);
+        if (exchanges.Count == 0)
+        {
+            Status($"失败：会话 {sessionId.ToString(CultureInfo.InvariantCulture)} 没有可试跑的 HTTP 事务。", failed: true);
+            return;
+        }
+
+        var contexts = exchanges
+            .Select(static exchange => new HttpExchangeContext(exchange.Id, null, null, exchange.Request, exchange.Response))
+            .ToList();
+        var report = await _rules.PreviewAsync(contexts, CancellationToken.None).ConfigureAwait(true);
+        foreach (var row in _rows.Where(row => row.Id != Guid.Empty))
+        {
+            row.Hits = _rules.HitCount(row.Id);
+        }
+
+        Status(RulePanelMapping.DescribeReport(report), failed: !report.IsAvailable);
     }
 
     private void Renumber()

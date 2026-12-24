@@ -13,6 +13,7 @@ using Avalonia.Media;
 using NetLens.Application.Dto;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Workspaces;
+using NetLens.Services.Query;
 using NetLens.UI.Services;
 
 /// <summary>
@@ -62,6 +63,7 @@ internal sealed class PanelWorkbenchPage
     private readonly DecoderPanel _decoderPanel;
     private readonly ValuesPanel _valuesPanel;
     private readonly Dictionary<string, RuleShellPanel> _ruleShells = [];
+    private readonly Dictionary<string, ComposerPanel> _composerPanels = [];
     private readonly Grid _unavailablePanel;
     private readonly TextBlock _unavailableReason;
     private readonly TextBlock _unavailableMeta;
@@ -689,12 +691,25 @@ internal sealed class PanelWorkbenchPage
             return;
         }
 
-        // 规则类面板（拦截 / 修改 / 回复 / 重定向）在引擎未接线时仍给可操作的规则表壳
+        // 规则类面板（拦截 / 修改 / 回复 / 重定向）：规则读写真实规则存储，可在当前会话上试跑累计命中
         if (RuleShellSpec.For(panel.Id) is { } spec)
         {
+            if (_vm.Rules is not { } rules)
+            {
+                ShowUnavailable(panel, WorkspacePanelAvailability.RequiresCapability);
+                return;
+            }
+
             if (!_ruleShells.TryGetValue(panel.Id, out var shell))
             {
-                shell = new RuleShellPanel(spec, () => ActivatePanel(panel.Id));
+                var query = _vm.Query;
+                shell = new RuleShellPanel(
+                    spec,
+                    panel.Id,
+                    rules,
+                    () => _shell.Library.CurrentSessionId,
+                    (sessionId, ct) => LoadRuleExchangesAsync(query, sessionId, ct),
+                    () => ActivatePanel(panel.Id));
                 _ruleShells[panel.Id] = shell;
                 _contentHost.Children.Add(shell.Root);
             }
@@ -734,10 +749,49 @@ internal sealed class PanelWorkbenchPage
                 case "values":
                     ShowOnly(_valuesPanel.Root);
                     return;
+                case "composer":
+                case "http-composer":
+                    ShowOnly(ComposerShell(panel.Id).Root);
+                    return;
             }
         }
 
         ShowUnavailable(panel, availability);
+    }
+
+    /// <summary>取（或惰性创建）发送器面板：同一面板复用实例，保留最后一次已填内容。</summary>
+    /// <param name="panelId">面板 Id（composer / http-composer）。</param>
+    private ComposerPanel ComposerShell(string panelId)
+    {
+        if (_composerPanels.TryGetValue(panelId, out var existing))
+        {
+            return existing;
+        }
+
+        var panel = new ComposerPanel(ComposerSpec.For(panelId)!, _vm.Sender, _vm.Replay);
+        _composerPanels[panelId] = panel;
+        _contentHost.Children.Add(panel.Root);
+        return panel;
+    }
+
+    /// <summary>规则试跑用的事务加载：把当前会话的 HTTP 事务（最多 500 条）读成内存列表。</summary>
+    /// <param name="query">会话查询服务（未装配时返回空列表）。</param>
+    /// <param name="sessionId">会话 Id。</param>
+    /// <param name="ct">取消令牌。</param>
+    private static async Task<IReadOnlyList<Exchange>> LoadRuleExchangesAsync(TrafficQueryService? query, long sessionId, CancellationToken ct)
+    {
+        if (query is null)
+        {
+            return [];
+        }
+
+        var exchanges = new List<Exchange>();
+        await foreach (var exchange in query.QueryExchangesAsync(new ExchangeQuery(sessionId, MaxLimit: 500), ct).ConfigureAwait(false))
+        {
+            exchanges.Add(exchange);
+        }
+
+        return exchanges;
     }
 
     private void SetStatusTag(WorkspacePanelAvailability availability)

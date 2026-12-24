@@ -22,6 +22,9 @@ public sealed class WeChatViewModel : ObservableObject
     private readonly DeleteMiniProgramPackageUseCase _delete;
     private readonly ListMiniProgramFilesUseCase _listFiles;
     private readonly ReadMiniProgramFileUseCase _readFile;
+    private readonly ReadDecodedMiniProgramFileUseCase _readDecoded;
+    private readonly ScanMiniProgramRisksUseCase _scanRisks;
+    private readonly ApplyMiniProgramRetentionUseCase _retention;
 
     private bool _loaded;
     private bool _isConsentAccepted;
@@ -32,6 +35,8 @@ public sealed class WeChatViewModel : ObservableObject
     private string _fileContent = string.Empty;
     private bool _isFileBinary;
     private bool _isFileTruncated;
+    private bool _isBeautified;
+    private string _previewNotice = string.Empty;
 
     /// <summary>构造微信工作台视图模型。</summary>
     public WeChatViewModel(
@@ -41,7 +46,10 @@ public sealed class WeChatViewModel : ObservableObject
         UnpackMiniProgramPackageUseCase unpack,
         DeleteMiniProgramPackageUseCase delete,
         ListMiniProgramFilesUseCase listFiles,
-        ReadMiniProgramFileUseCase readFile)
+        ReadMiniProgramFileUseCase readFile,
+        ReadDecodedMiniProgramFileUseCase readDecoded,
+        ScanMiniProgramRisksUseCase scanRisks,
+        ApplyMiniProgramRetentionUseCase retention)
     {
         ArgumentNullException.ThrowIfNull(consent);
         ArgumentNullException.ThrowIfNull(list);
@@ -50,6 +58,9 @@ public sealed class WeChatViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(delete);
         ArgumentNullException.ThrowIfNull(listFiles);
         ArgumentNullException.ThrowIfNull(readFile);
+        ArgumentNullException.ThrowIfNull(readDecoded);
+        ArgumentNullException.ThrowIfNull(scanRisks);
+        ArgumentNullException.ThrowIfNull(retention);
         _consent = consent;
         _list = list;
         _import = import;
@@ -57,6 +68,9 @@ public sealed class WeChatViewModel : ObservableObject
         _delete = delete;
         _listFiles = listFiles;
         _readFile = readFile;
+        _readDecoded = readDecoded;
+        _scanRisks = scanRisks;
+        _retention = retention;
     }
 
     /// <summary>已导入的小程序包。</summary>
@@ -64,6 +78,9 @@ public sealed class WeChatViewModel : ObservableObject
 
     /// <summary>当前选中包的产物文件（仅已解包时加载）。</summary>
     public ObservableCollection<MiniProgramFileDto> Files { get; } = [];
+
+    /// <summary>当前选中包的静态风险命中（仅「风险扫描」后填充）。</summary>
+    public ObservableCollection<MiniProgramRiskDto> Risks { get; } = [];
 
     /// <summary>是否已确认合规授权（未授权时不渲染任何包/文件数据）。</summary>
     public bool IsConsentAccepted
@@ -110,6 +127,7 @@ public sealed class WeChatViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(HasSelectedPackage));
                 OnPropertyChanged(nameof(CanUnpackSelected));
+                OnPropertyChanged(nameof(CanScanRisks));
             }
         }
     }
@@ -168,6 +186,34 @@ public sealed class WeChatViewModel : ObservableObject
     public string FilePreviewText => IsFileBinary
         ? SelectedFile is { } file ? $"二进制文件（{file.Size} 字节），暂不按文本展示。" : string.Empty
         : FileContent;
+
+    /// <summary>当前预览是否为美化视图（JSON / WXML / WXSS 排版后）。</summary>
+    public bool IsBeautified
+    {
+        get => _isBeautified;
+        private set => SetProperty(ref _isBeautified, value);
+    }
+
+    /// <summary>美化说明（未做排版的类型给出原因；空串表示无说明）。</summary>
+    public string PreviewNotice
+    {
+        get => _previewNotice;
+        private set => SetProperty(ref _previewNotice, value);
+    }
+
+    /// <summary>是否已扫描出静态风险条目。</summary>
+    public bool HasRisks => Risks.Count > 0;
+
+    /// <summary>风险摘要（等级计数）。</summary>
+    public string RiskSummary =>
+        Risks.Count == 0
+            ? "尚未扫描"
+            : $"命中 {Risks.Count} 条 · 高 {Risks.Count(risk => risk.Level == "High")} / 中 {Risks.Count(risk => risk.Level == "Medium")} / 其余 {Risks.Count(risk => risk.Level is not ("High" or "Medium"))}";
+
+    /// <summary>是否可对当前包做风险扫描（已授权、已选中且已解包）。</summary>
+    public bool CanScanRisks => IsConsentAccepted
+        && SelectedPackage is { } package
+        && string.Equals(package.Status, MiniProgramPackageStatus.Unpacked, StringComparison.Ordinal);
 
     /// <summary>首次进入页面加载（幂等）。</summary>
     /// <param name="ct">取消令牌。</param>
@@ -426,6 +472,8 @@ public sealed class WeChatViewModel : ObservableObject
             var content = result.Value;
             IsFileBinary = !content.IsText;
             IsFileTruncated = content.Truncated;
+            IsBeautified = false;
+            PreviewNotice = string.Empty;
             FileContent = content.IsText ? content.Text : string.Empty;
             StatusText = content.IsText
                 ? $"已打开：{content.Path}（{content.SizeBytes} 字节{(content.Truncated ? "，已截断" : string.Empty)}）"
@@ -436,6 +484,117 @@ public sealed class WeChatViewModel : ObservableObject
         {
             StatusText = $"失败：读取文件异常：{ex.Message}";
             return false;
+        }
+    }
+
+    /// <summary>打开当前文件的「美化视图」（JSON / WXML / WXSS 排版；JS / WXS 原样并说明原因）。</summary>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<bool> BeautifyAsync(CancellationToken ct = default)
+    {
+        if (SelectedPackage is not { } package || SelectedFile is not { } file)
+        {
+            StatusText = "失败：请先选择要查看的产物文件。";
+            return false;
+        }
+
+        try
+        {
+            var result = await _readDecoded.ExecuteAsync(package.Id, file.Path, MaxFileReadBytes, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = $"失败：排版 {file.Path}：{FormatError(result.Error)}";
+                return false;
+            }
+
+            var decoded = result.Value;
+            IsFileBinary = false;
+            IsFileTruncated = decoded.Truncated;
+            IsBeautified = true;
+            FileContent = decoded.Text;
+            PreviewNotice = decoded.Notice ?? string.Empty;
+            StatusText = decoded.Formatted
+                ? $"已排版：{decoded.Path}（{decoded.Kind}）"
+                : $"未排版：{decoded.Path}（{decoded.Kind}）：{decoded.Notice}";
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：排版异常：{ex.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>对当前包做静态风险扫描（只读文本类文件，不执行任何包内代码）。</summary>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<bool> ScanRisksAsync(CancellationToken ct = default)
+    {
+        if (SelectedPackage is not { } package)
+        {
+            StatusText = "失败：请先选择要扫描的小程序包。";
+            return false;
+        }
+
+        if (!string.Equals(package.Status, MiniProgramPackageStatus.Unpacked, StringComparison.Ordinal))
+        {
+            StatusText = "失败：请先解包该小程序包再扫描。";
+            return false;
+        }
+
+        try
+        {
+            var result = await _scanRisks.ExecuteAsync(package.Id, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = $"失败：风险扫描 {package.DisplayName}：{FormatError(result.Error)}";
+                return false;
+            }
+
+            Risks.Clear();
+            foreach (var risk in result.Value)
+            {
+                Risks.Add(risk);
+            }
+
+            OnPropertyChanged(nameof(HasRisks));
+            OnPropertyChanged(nameof(RiskSummary));
+            StatusText = Risks.Count == 0
+                ? $"已扫描：{package.DisplayName} 未命中规则（仅静态提示，不等于安全结论）。"
+                : $"已扫描：{package.DisplayName} {RiskSummary}（仅静态提示，不等于安全结论）。";
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：风险扫描异常：{ex.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>按保留策略清理旧包（默认保留最新 20 个，不按时间清理）。</summary>
+    /// <param name="maxPackages">保留包数量。</param>
+    /// <param name="maxAgeDays">最大保留天数（≤0 表示不按时间清理）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<int> ApplyRetentionAsync(int maxPackages = 20, int maxAgeDays = 0, CancellationToken ct = default)
+    {
+        try
+        {
+            var result = await _retention.ExecuteAsync(maxPackages, maxAgeDays, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = $"失败：清理旧包：{FormatError(result.Error)}";
+                return 0;
+            }
+
+            var deleted = result.Value.Count;
+            await LoadPackagesAsync(SelectedPackage?.Id, updateStatus: false, ct).ConfigureAwait(true);
+            StatusText = deleted == 0
+                ? $"无需清理：当前包数未超过保留上限（{maxPackages} 个{(maxAgeDays > 0 ? $"，保留 {maxAgeDays} 天" : string.Empty)}）。"
+                : $"已清理 {deleted} 个旧包（保留上限 {maxPackages} 个{(maxAgeDays > 0 ? $"，保留 {maxAgeDays} 天" : string.Empty)}）。";
+            return deleted;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：清理旧包异常：{ex.Message}";
+            return 0;
         }
     }
 
@@ -519,6 +678,11 @@ public sealed class WeChatViewModel : ObservableObject
         FileContent = string.Empty;
         IsFileBinary = false;
         IsFileTruncated = false;
+        IsBeautified = false;
+        PreviewNotice = string.Empty;
+        Risks.Clear();
+        OnPropertyChanged(nameof(HasRisks));
+        OnPropertyChanged(nameof(RiskSummary));
     }
 
     private void ClearData()

@@ -1,0 +1,566 @@
+namespace NetLens.UI;
+
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
+using NetLens.Kernel.Contracts;
+using NetLens.Kernel.Models;
+using NetLens.Kernel.Primitives;
+using NetLens.Services.Replay;
+
+/// <summary>发送器面板的一个输入字段。</summary>
+/// <param name="Label">字段名。</param>
+/// <param name="Watermark">占位提示（含示例）。</param>
+/// <param name="Multiline">是否多行输入。</param>
+internal sealed record ComposerField(string Label, string Watermark, bool Multiline = false);
+
+/// <summary>
+/// 发送器面板定义（UI 规范 §26.4.5 发送器 / §26.4.6 HTTP 发送器）：TCP/UDP 走 <see cref="IPacketSender"/>，
+/// HTTP 走 <see cref="ReplayService"/> 以明文 http 新建连接发送；均不回抓响应、不修改规则。
+/// </summary>
+/// <param name="Id">面板 Id。</param>
+/// <param name="Title">面板标题。</param>
+/// <param name="Http">是否 HTTP 发送器。</param>
+/// <param name="Fields">输入字段（顺序固定）。</param>
+/// <param name="Hint">顶部说明（如实标注未实现部分）。</param>
+internal sealed record ComposerSpec(string Id, string Title, bool Http, IReadOnlyList<ComposerField> Fields, string Hint)
+{
+    /// <summary>发送器（TCP/UDP）。</summary>
+    public static readonly ComposerSpec Send = new(
+        "composer",
+        "发送器",
+        Http: false,
+        [
+            new ComposerField("传输", "TCP 或 UDP"),
+            new ComposerField("目标", "127.0.0.1:9000"),
+            new ComposerField("载荷", "Hex，如 48 65 6c 6c 6f", Multiline: true),
+            new ComposerField("次数", "1–1000，缺省 1"),
+            new ComposerField("间隔毫秒", "0–600000，缺省 0"),
+        ],
+        "按 IPacketSender 真实发送 TCP / UDP（原始帧 Raw 未实现）；发送后不等待回包、不改规则。");
+
+    /// <summary>HTTP 发送器。</summary>
+    public static readonly ComposerSpec HttpSend = new(
+        "http-composer",
+        "HTTP 发送器",
+        Http: true,
+        [
+            new ComposerField("方法", "GET"),
+            new ComposerField("URL", "http://example.com/path"),
+            new ComposerField("头", "每行一条 Name: Value", Multiline: true),
+            new ComposerField("体", "请求体（UTF-8）", Multiline: true),
+        ],
+        "按 ReplayService 以明文 http 新建连接发送（无 TLS 客户端、不回抓响应）；https 请走代理抓包。");
+
+    /// <summary>按面板 Id 取定义；未登记的面板返回 <c>null</c>（仍走纯不可用页）。</summary>
+    /// <param name="panelId">面板 Id。</param>
+    public static ComposerSpec? For(string panelId) => panelId switch
+    {
+        "composer" => Send,
+        "http-composer" => HttpSend,
+        _ => null,
+    };
+}
+
+/// <summary>发送计划草稿（目标主机未解析，DNS 由面板在发送时完成）。</summary>
+/// <param name="Transport">传输方式。</param>
+/// <param name="Host">目标主机（IP 或域名）。</param>
+/// <param name="Port">目标端口。</param>
+/// <param name="Payload">载荷字节。</param>
+/// <param name="RepeatCount">发送次数。</param>
+/// <param name="Interval">发送间隔。</param>
+internal sealed record ComposerDraft(
+    SendTransport Transport,
+    string Host,
+    int Port,
+    byte[] Payload,
+    int RepeatCount,
+    TimeSpan Interval);
+
+/// <summary>发送器表单校验与构造（纯函数，供面板与测试共用）。</summary>
+internal static class ComposerInput
+{
+    /// <summary>由表单构造 HTTP 请求（仅明文 http）。</summary>
+    /// <param name="method">方法（空 = GET）。</param>
+    /// <param name="url">完整 URL。</param>
+    /// <param name="headersText">头文本（每行 <c>Name: Value</c>）。</param>
+    /// <param name="bodyText">请求体（UTF-8，空 = 无体）。</param>
+    /// <param name="request">构造结果。</param>
+    /// <param name="error">失败原因（中文）。</param>
+    public static bool TryBuildHttp(
+        string? method,
+        string? url,
+        string? headersText,
+        string? bodyText,
+        out HttpRequestData? request,
+        out string? error)
+    {
+        request = null;
+        error = null;
+        var trimmedMethod = string.IsNullOrWhiteSpace(method) ? "GET" : method.Trim().ToUpperInvariant();
+        if (trimmedMethod.Contains(' '))
+        {
+            error = "方法非法：不能包含空格。";
+            return false;
+        }
+
+        if (!Uri.TryCreate((url ?? string.Empty).Trim(), UriKind.Absolute, out var uri))
+        {
+            error = "URL 非法：需要完整地址，如 http://example.com/path。";
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+        {
+            error = $"仅支持明文 http（当前 {uri.Scheme}）：未实现 TLS 客户端。";
+            return false;
+        }
+
+        var headers = new HttpHeaders();
+        foreach (var line in (headersText ?? string.Empty).Split('\n'))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            var colon = trimmed.IndexOf(':');
+            if (colon <= 0)
+            {
+                error = $"头非法：{trimmed}（需要 Name: Value）。";
+                return false;
+            }
+
+            headers.Add(trimmed[..colon].Trim(), trimmed[(colon + 1)..].Trim());
+        }
+
+        var body = string.IsNullOrEmpty(bodyText)
+            ? BodyPayload.Empty
+            : new BodyPayload(Encoding.UTF8.GetBytes(bodyText), headers.Get("Content-Type"));
+        request = new HttpRequestData(
+            trimmedMethod,
+            Uri.UriSchemeHttp,
+            uri.Authority,
+            uri.AbsolutePath.Length == 0 ? "/" : uri.AbsolutePath,
+            uri.Query,
+            "HTTP/1.1",
+            headers,
+            body,
+            DateTimeOffset.UtcNow);
+        return true;
+    }
+
+    /// <summary>由表单构造 TCP/UDP 发送草稿。</summary>
+    /// <param name="transportText">传输文本（TCP / UDP，空 = TCP）。</param>
+    /// <param name="targetText">目标（host:port）。</param>
+    /// <param name="payloadText">载荷 Hex（空白与 <c>-</c> 忽略）。</param>
+    /// <param name="repeatText">次数（空 = 1）。</param>
+    /// <param name="intervalText">间隔毫秒（空 = 0）。</param>
+    /// <param name="draft">构造结果。</param>
+    /// <param name="error">失败原因（中文）。</param>
+    public static bool TryBuildDraft(
+        string? transportText,
+        string? targetText,
+        string? payloadText,
+        string? repeatText,
+        string? intervalText,
+        out ComposerDraft? draft,
+        out string? error)
+    {
+        draft = null;
+        error = null;
+        var transportLabel = (transportText ?? string.Empty).Trim();
+        SendTransport transport;
+        if (transportLabel.Length == 0 || transportLabel.Equals("TCP", StringComparison.OrdinalIgnoreCase))
+        {
+            transport = SendTransport.Tcp;
+        }
+        else if (transportLabel.Equals("UDP", StringComparison.OrdinalIgnoreCase))
+        {
+            transport = SendTransport.Udp;
+        }
+        else
+        {
+            error = $"传输非法：{transportLabel}（只支持 TCP / UDP）。";
+            return false;
+        }
+
+        if (!TryParseTarget(targetText, out var host, out var port, out error))
+        {
+            return false;
+        }
+
+        if (!TryParseHex(payloadText, out var payload, out error))
+        {
+            return false;
+        }
+
+        var repeat = 1;
+        if (!string.IsNullOrWhiteSpace(repeatText) && !int.TryParse(repeatText.Trim(), out repeat))
+        {
+            error = $"次数非法：{repeatText}（需要整数）。";
+            return false;
+        }
+
+        if (repeat is < 1 or > 1000)
+        {
+            error = $"次数非法：{repeat}（应在 1–1000）。";
+            return false;
+        }
+
+        var interval = 0;
+        if (!string.IsNullOrWhiteSpace(intervalText) && !int.TryParse(intervalText.Trim(), out interval))
+        {
+            error = $"间隔非法：{intervalText}（需要整数毫秒）。";
+            return false;
+        }
+
+        if (interval is < 0 or > 600_000)
+        {
+            error = $"间隔非法：{interval}（应在 0–600000 毫秒）。";
+            return false;
+        }
+
+        draft = new ComposerDraft(transport, host, port, payload, repeat, TimeSpan.FromMilliseconds(interval));
+        return true;
+    }
+
+    /// <summary>解析 <c>host:port</c>（IPv6 写 <c>[::1]:80</c>）。</summary>
+    /// <param name="text">目标文本。</param>
+    /// <param name="host">主机。</param>
+    /// <param name="port">端口。</param>
+    /// <param name="error">失败原因（中文）。</param>
+    public static bool TryParseTarget(string? text, out string host, out int port, out string? error)
+    {
+        host = string.Empty;
+        port = 0;
+        error = null;
+        var trimmed = (text ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            error = "目标不能为空：填写 host:port，如 127.0.0.1:9000。";
+            return false;
+        }
+
+        string portText;
+        if (trimmed.StartsWith('['))
+        {
+            var closing = trimmed.IndexOf(']');
+            if (closing <= 1 || closing == trimmed.Length - 1 || trimmed[closing + 1] != ':')
+            {
+                error = $"目标非法：{trimmed}（IPv6 请写 [::1]:80）。";
+                return false;
+            }
+
+            host = trimmed[1..closing];
+            portText = trimmed[(closing + 2)..];
+        }
+        else
+        {
+            var colon = trimmed.LastIndexOf(':');
+            if (colon <= 0 || colon == trimmed.Length - 1)
+            {
+                error = $"目标非法：{trimmed}（需要 host:port）。";
+                return false;
+            }
+
+            host = trimmed[..colon];
+            portText = trimmed[(colon + 1)..];
+        }
+
+        if (!int.TryParse(portText.Trim(), out port) || port is < 1 or > 65535)
+        {
+            error = $"端口非法：{portText}（应在 1–65535）。";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>解析 Hex 载荷（忽略空白与 <c>-</c>）。</summary>
+    /// <param name="text">Hex 文本。</param>
+    /// <param name="bytes">解析结果。</param>
+    /// <param name="error">失败原因（中文）。</param>
+    public static bool TryParseHex(string? text, out byte[] bytes, out string? error)
+    {
+        bytes = [];
+        error = null;
+        var compact = new StringBuilder();
+        foreach (var ch in text ?? string.Empty)
+        {
+            if (char.IsWhiteSpace(ch) || ch == '-')
+            {
+                continue;
+            }
+
+            compact.Append(ch);
+        }
+
+        if (compact.Length == 0)
+        {
+            error = "载荷不能为空：填写 Hex，如 48 65 6c 6c 6f。";
+            return false;
+        }
+
+        try
+        {
+            bytes = Convert.FromHexString(compact.ToString());
+            return true;
+        }
+        catch (FormatException)
+        {
+            error = "载荷不是合法 Hex：只能包含 0-9 / a-f，且长度为偶数。";
+            return false;
+        }
+    }
+}
+
+/// <summary>
+/// 发送器面板（§26.4.5 / §26.4.6）：表单校验后真实发送一次（可循环），结果只显示发送回执；
+/// 未接入的服务在状态行如实说明，不伪造成功。
+/// </summary>
+internal sealed class ComposerPanel
+{
+    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(30);
+    private static readonly Endpoint DefaultSource = new(IPAddress.Any, 0);
+
+    private readonly ComposerSpec _spec;
+    private readonly IPacketSender? _sender;
+    private readonly ReplayService? _replay;
+    private readonly TextBlock _status;
+    private readonly List<TextBox> _inputs = [];
+
+    /// <summary>构建发送器面板。</summary>
+    /// <param name="spec">面板定义。</param>
+    /// <param name="sender">发送器（TCP/UDP；未装配为 <c>null</c>）。</param>
+    /// <param name="replay">重放服务（HTTP；未装配为 <c>null</c>）。</param>
+    public ComposerPanel(ComposerSpec spec, IPacketSender? sender, ReplayService? replay)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        _spec = spec;
+        _sender = sender;
+        _replay = replay;
+        var palette = Ui.P;
+
+        var hint = Ui.Text(spec.Hint, 10.5, palette.Muted);
+        hint.TextWrapping = TextWrapping.Wrap;
+        var banner = new Border
+        {
+            Background = palette.Surface,
+            BorderBrush = palette.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 7, 10, 7),
+            Child = hint,
+        };
+
+        var form = new StackPanel { Spacing = 8 };
+        foreach (var field in spec.Fields)
+        {
+            var box = Ui.Input(
+                watermark: field.Watermark,
+                mono: true,
+                height: field.Multiline ? 88 : 26,
+                multiline: field.Multiline);
+            _inputs.Add(box);
+            form.Children.Add(new StackPanel
+            {
+                Spacing = 3,
+                Children =
+                {
+                    Ui.Text(field.Label, 10.5, palette.Muted),
+                    box,
+                },
+            });
+        }
+
+        var actions = Ui.HStack(6);
+        _status = Ui.Text(ReadyText(), 10.5, palette.Muted, ellipsis: true, mono: true);
+        _status.TextWrapping = TextWrapping.Wrap;
+        actions.Children.Add(Button("发送", SendAsync, accent: true));
+        actions.Children.Add(Button("清空", () =>
+        {
+            foreach (var box in _inputs)
+            {
+                box.Text = string.Empty;
+            }
+
+            _status.Text = "已清空表单。";
+            return Task.CompletedTask;
+        }));
+
+        var body = new StackPanel
+        {
+            Spacing = 10,
+            Margin = new Thickness(12, 10, 12, 10),
+            Children =
+            {
+                Ui.Text(spec.Title, 13, palette.Text, FontWeight.SemiBold),
+                banner,
+                form,
+                actions,
+                _status,
+            },
+        };
+
+        Root = new ScrollViewer
+        {
+            Content = body,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+    }
+
+    /// <summary>面板根控件。</summary>
+    public Control Root { get; }
+
+    private string ReadyText() => _spec.Http
+        ? "填好请求后点「发送」（明文 http，按 Host 解析目标）。"
+        : "填好目标与 Hex 载荷后点「发送」（TCP / UDP，按 次数 × 间隔 循环）。";
+
+    private Border Button(string label, Func<Task> action, bool accent = false)
+    {
+        var palette = Ui.P;
+        return Ui.Clickable(
+            Ui.Text(label, 10.5, accent ? palette.AccentFg : palette.Muted, accent ? FontWeight.SemiBold : FontWeight.Normal),
+            () => _ = RunAsync(action),
+            bg: accent ? palette.Accent : null,
+            hover: accent ? palette.Accent : null,
+            radius: 4,
+            padding: new Thickness(10, 4, 10, 4));
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        try
+        {
+            await action().ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Status($"失败：{ex.Message}", failed: true);
+        }
+    }
+
+    private void Status(string text, bool failed = false) =>
+        _status.Text = (failed ? "⚠ " : string.Empty) + text;
+
+    private Task SendAsync() => _spec.Http ? SendHttpAsync() : SendPacketAsync();
+
+    private async Task SendPacketAsync()
+    {
+        if (_sender is not { } sender)
+        {
+            Status("发送器未接入：当前宿主没有 IPacketSender。", failed: true);
+            return;
+        }
+
+        if (!ComposerInput.TryBuildDraft(
+                Value(0),
+                Value(1),
+                Value(2),
+                Value(3),
+                Value(4),
+                out var draft,
+                out var error))
+        {
+            Status(error!, failed: true);
+            return;
+        }
+
+        Status($"正在解析 {draft!.Host} …");
+        IPAddress? address;
+        try
+        {
+            if (IPAddress.TryParse(draft.Host, out var parsed))
+            {
+                address = parsed;
+            }
+            else
+            {
+                var addresses = await Dns.GetHostAddressesAsync(draft.Host).ConfigureAwait(true);
+                address = addresses.FirstOrDefault(item => item.AddressFamily == AddressFamily.InterNetwork)
+                    ?? addresses.FirstOrDefault();
+            }
+        }
+        catch (SocketException ex)
+        {
+            Status($"解析失败：{draft.Host}（{ex.Message}）", failed: true);
+            return;
+        }
+
+        if (address is null)
+        {
+            Status($"解析失败：{draft.Host} 没有可用地址。", failed: true);
+            return;
+        }
+
+        var plan = new SendPlan(
+            $"composer-{Guid.NewGuid():N}",
+            draft.Transport,
+            DefaultSource,
+            new Endpoint(address, draft.Port),
+            draft.Payload,
+            draft.RepeatCount,
+            draft.Interval,
+            Id: Guid.NewGuid());
+        using var cts = new CancellationTokenSource(SendTimeout);
+        var result = await sender.SendAsync(plan, cts.Token).ConfigureAwait(true);
+        if (!result.IsSuccess)
+        {
+            Status($"发送失败：{result.Error!.Message}", failed: true);
+            return;
+        }
+
+        var receipt = result.Value!;
+        var text = $"已发送 {receipt.SentCount} 次 / {receipt.BytesSent} 字节 / {receipt.Elapsed.TotalMilliseconds:F0} ms → {draft.Host}:{draft.Port}";
+        if (receipt.FailedCount > 0)
+        {
+            Status($"{text}；失败 {receipt.FailedCount} 次：{receipt.Error?.Message}", failed: true);
+            return;
+        }
+
+        Status(text);
+    }
+
+    private async Task SendHttpAsync()
+    {
+        if (_replay is not { } replay)
+        {
+            Status("重放服务未接入：当前宿主没有 ReplayService。", failed: true);
+            return;
+        }
+
+        if (!ComposerInput.TryBuildHttp(Value(0), Value(1), Value(2), Value(3), out var request, out var error))
+        {
+            Status(error!, failed: true);
+            return;
+        }
+
+        Status("正在发送（明文 http，单次）…");
+        using var cts = new CancellationTokenSource(SendTimeout);
+        var result = await replay.ResendRequestAsync(new ReplayResendRequest(request!), cts.Token).ConfigureAwait(true);
+        if (!result.IsSuccess || result.Send is not { } receipt)
+        {
+            Status($"发送失败：{result.Error?.Message ?? result.Summary?.Warning ?? "未知原因"}", failed: true);
+            return;
+        }
+
+        var text = $"已发送 {receipt.SentCount} 次 / {receipt.BytesSent} 字节 / {receipt.Elapsed.TotalMilliseconds:F0} ms → {result.Target}（未回抓响应）";
+        if (receipt.FailedCount > 0)
+        {
+            Status($"{text}；失败 {receipt.FailedCount} 次：{receipt.Error?.Message}", failed: true);
+            return;
+        }
+
+        Status(text);
+    }
+
+    private string? Value(int index) => index < _inputs.Count ? _inputs[index].Text : null;
+}

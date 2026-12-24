@@ -55,6 +55,7 @@ internal sealed class WeChatPage
 
         stack.Children.Add(BuildConsentCard());
         stack.Children.Add(BuildWorkspace());
+        stack.Children.Add(BuildRisksCard());
 
         var status = Ui.Text(string.Empty, 10.5, palette.Muted, ellipsis: true);
         status.Bind(TextBlock.TextProperty, new Binding(nameof(WeChatViewModel.StatusText)) { Source = _vm });
@@ -151,6 +152,18 @@ internal sealed class WeChatPage
             radius: 4,
             padding: new Thickness(12, 4, 12, 4)));
         toolbar.Children.Add(Ui.Clickable(
+            Ui.Text("风险扫描", 10.5, palette.Text),
+            () => _ = _host.RunSafeAsync(() => _vm.ScanRisksAsync()),
+            bg: palette.Surface,
+            border: palette.Border,
+            radius: 4,
+            padding: new Thickness(12, 4, 12, 4)));
+        toolbar.Children.Add(Ui.Clickable(
+            Ui.Text("清理旧包", 10.5, palette.Muted),
+            () => _ = _host.RunSafeAsync(CleanupAsync),
+            radius: 4,
+            padding: new Thickness(10, 4, 10, 4)));
+        toolbar.Children.Add(Ui.Clickable(
             Ui.Text("删除", 10.5, palette.Muted),
             () => _ = _host.RunSafeAsync(DeleteSelectedAsync),
             radius: 4,
@@ -222,6 +235,16 @@ internal sealed class WeChatPage
         var previewHeader = Ui.HStack(8);
         previewHeader.Children.Add(Ui.Text("文件内容（只读）", 11.5, palette.Text, FontWeight.SemiBold));
         previewHeader.Children.Add(Ui.Text("文本按严格 UTF-8 解码；二进制与超大文件给出说明", 10, palette.Muted));
+        previewHeader.Children.Add(Ui.Clickable(
+            Ui.Text("美化", 10.5, palette.Text),
+            () => _ = _host.RunSafeAsync(() => _vm.BeautifyAsync()),
+            bg: palette.Surface,
+            border: palette.Border,
+            radius: 4,
+            padding: new Thickness(10, 3, 10, 3)));
+        var notice = Ui.Text(string.Empty, 10, palette.Muted, ellipsis: true);
+        notice.Bind(TextBlock.TextProperty, new Binding(nameof(WeChatViewModel.PreviewNotice)) { Source = _vm });
+        previewHeader.Children.Add(notice);
         Grid.SetRow(previewHeader, 2);
         grid.Children.Add(previewHeader);
 
@@ -268,6 +291,58 @@ internal sealed class WeChatPage
             MiniProgramPackageStatus.Unsupported => Ui.Tag(status, palette.TagAmberBg, palette.TagAmberFg, 10, 18, 3),
             _ => Ui.Tag(status, palette.TagSlateBg, palette.TagSlateFg, 10, 18, 3),
         };
+    }
+
+    /// <summary>静态风险卡片（F324）：仅「风险扫描」后出现，条目只做提示，不是安全结论。</summary>
+    private Border BuildRisksCard()
+    {
+        var palette = Ui.P;
+        var body = Ui.VStack(8);
+        var header = Ui.HStack(8);
+        header.Children.Add(Ui.Text("静态风险", 11.5, palette.Text, FontWeight.SemiBold));
+        header.Children.Add(Ui.Text("只读文本类文件命中规则；仅提示，不等于安全结论", 10, palette.Muted));
+        var summary = Ui.Text(string.Empty, 10, palette.Muted);
+        summary.Bind(TextBlock.TextProperty, new Binding(nameof(WeChatViewModel.RiskSummary)) { Source = _vm });
+        header.Children.Add(summary);
+        body.Children.Add(header);
+
+        IReadOnlyList<UiColumn<MiniProgramRiskDto>> columns =
+        [
+            new UiColumn<MiniProgramRiskDto>("等级", new GridLength(58), risk => RiskLevelTag(risk.Level)),
+            new UiColumn<MiniProgramRiskDto>("文件", new GridLength(1.2, GridUnitType.Star), risk => Ui.Text(risk.File, 10.5, palette.Text, mono: true, ellipsis: true)),
+            new UiColumn<MiniProgramRiskDto>("规则", new GridLength(150), risk => Ui.Text(risk.RuleId, 10, palette.Muted, mono: true, ellipsis: true)),
+            new UiColumn<MiniProgramRiskDto>("说明", new GridLength(1.4, GridUnitType.Star), risk => Ui.Text(risk.Summary, 10.5, palette.Text, ellipsis: true)),
+            new UiColumn<MiniProgramRiskDto>("证据", new GridLength(1.2, GridUnitType.Star), risk => Ui.Text(risk.Evidence ?? "-", 10, palette.Muted, mono: true, ellipsis: true)),
+        ];
+        body.Children.Add(Ui.TableList(columns, _vm.Risks, null, "未发现风险条目", "点击工具条「风险扫描」对当前包做静态检查。", 28));
+
+        var card = Ui.Card(body);
+        card.Bind(Visual.IsVisibleProperty, new Binding(nameof(WeChatViewModel.HasRisks)) { Source = _vm });
+        return card;
+    }
+
+    private static Border RiskLevelTag(string level)
+    {
+        var palette = Ui.P;
+        return level switch
+        {
+            "High" => Ui.Tag(level, palette.BadBg, palette.BadFg, 10, 18, 3),
+            "Medium" => Ui.Tag(level, palette.TagAmberBg, palette.TagAmberFg, 10, 18, 3),
+            _ => Ui.Tag(level, palette.TagSlateBg, palette.TagSlateFg, 10, 18, 3),
+        };
+    }
+
+    private async Task CleanupAsync()
+    {
+        var confirmed = await _ui.Dialogs.ConfirmAsync(
+            "清理旧包",
+            "将保留最新的 20 个小程序包，其余包记录与解包产物会被删除（不可恢复）。继续吗？",
+            "清理",
+            "取消").ConfigureAwait(true);
+        if (confirmed)
+        {
+            await _vm.ApplyRetentionAsync(ct: CancellationToken.None).ConfigureAwait(true);
+        }
     }
 
     private void OnVmChanged(object? sender, PropertyChangedEventArgs e)

@@ -1,11 +1,11 @@
-# NetLens UI 设计与交互规范 v3.59（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.61（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
 > 不在本文范围：内核契约、模块、服务、应用层、日志与异常、许可证、依赖选型 → 见《架构设计-v2-内核模块服务应用UI.md》**§0–§22、§30**。
 > 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，零构建，`node docs/ui-prototype/tests/channels.check.js` 与 `node docs/ui-prototype/tests/wechat.check.js` 自检）。
 
-> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.59 跨层条目已回填主文档版本记录，细节以主文档为准）
+> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.61 跨层条目已回填主文档版本记录，细节以主文档为准）
 > - **v2.8**：多平台支持与跨端 UI 规范（§23）。
 > - **v2.9 / v2.9.1**：上下文菜单与包二进制 / 文本查看、行号标尺 / 查找 / 选区备注（§24）。
 > - **v3.0**：参考 Fatbeans Creater 的工作台信息架构与 18 面板（§26）。
@@ -62,6 +62,8 @@
 > - **v3.57**：**桌面归属诊断页落地（`AttributionDiagnosticsViewModel` + `DiagPage` 服务诊断 + 目标条「归属诊断」）**：① 新增归属诊断视图模型（`NetLens.UI`）：`RefreshCommand` 经 `GetAttributionDiagnosticsUseCase` 只读刷新平台 / 抓包路径 / 组件可用性 / Flow 过滤模式 / 计数 / TopFlows 快照与建议；`ExportDiagnosticsCommand` 经 `DiagnosticsService` 导出脱敏诊断包（JSON，先写临时文件再原子替换，取消/异常/写入失败均写可读状态）；`OpenComponentGuideCommand` 输出组件指南文本；`AttachExportPathPicker` / `AttachComponentGuide` 由宿主注入对话框；订阅 `CaptureScopeChanged` / `CaptureStateChanged` 只跟踪活动/最近会话并提示「点击刷新」，不自动扫描会话数据。② 目标条增 `OpenAttributionDiagnosticsCommand` / `OpenAttributionDiagnostics()`（经 `AttachDiagnosticsOpener` 打开或刷新诊断页；未接入/成功/异常均有可读状态）。③ `DiagPage` 重写：顶部工具栏（刷新诊断 / 导出诊断包 / 组件指南 + 状态文本）、服务诊断区（6 组件状态标签、未归属率/流归属表/范围外丢弃/未解析丢弃/ETW 兜底/保留与 Pending 溢出 6 计数格、建议列表）与流归属表快照表（`FlowKey` / PID / 实例 / 来源 / 置信度 / 更新）；未接入或未刷新时给出空态引导。④ `MainWindow` 接线：进入诊断页自动刷新、刷新按钮先刷新诊断再刷新库、导出保存对话框（`.json`）、组件指南提示弹窗、目标条右侧「归属诊断」chip、关窗卸载委托；`AppComposition` 注册视图模型并注入 `ShellViewModel.AttributionDiagnostics`。
 > - **v3.58**：**应用选择器候选字段落地（发布者 / 可见窗口 / 管理员提升）与真实过滤**：① 选择器条目 `AppCandidateVm` 增 `Publisher` / `HasWindow` / `IsElevated` 与展示文案 `PublisherText`（读不到为“发布者未知”）/ `WindowLabel`（有窗口·无窗口）/ `ElevationLabel`（管理员）；② `AppPickerViewModel` 保留最近查询结果：`OnlyWithWindow` 经 `ListCapturableAppsQuery.OnlyWithWindow` 过滤（刷新后生效），`IncludeBackground=false` 本地按 `HasWindow` 过滤并保留勾选与目标生成，`FilterNote` 改为如实说明“按是否有可见顶层窗口近似前台/后台、不读取窗口标题与前台焦点”；`SelectWindowCommand` 仍为“仅选该应用”；③ `AppPickerDialog` 切换「仅前台窗口」即刷新，候选条目改为两行（首行名称/实例/系统·管理员·有窗口标签，次行发布者/路径）。
 > - **v3.59**：**目标条独立「含未来实例」chip · 版本对齐**：① 应用抓包目标条在「含子进程」右侧新增独立 chip，文案「含未来实例：开/关」（`FutureInstancesToggleText`，选中态高亮），点击 `ToggleFutureInstancesCommand` → `ToggleFutureInstancesAsync`：开 = 全部目标按应用身份归一（固定实例转身份、同 AppId 去重），关 = 身份目标按当前运行实例固定为 `pid:<PID>`（多实例全保留）；任一身份目标无运行实例则整体拒绝并提示，排除项与含子进程开关保留；开关不持久化。② 文档地图与版本对齐架构主文档 v3.59；CLI 侧 `capture --app-id` / `--exclude-app-id` / `--scope-file` 属边界能力，界面无新增页面。
+> - **v3.60**：**规则面板接入真实规则存储与试跑**：① 拦截器 / 修改器 / 回复器 / 重定向 4 面板改为经 `RuleService` 读写真实规则存储（保存 / 启停 / 上下移 / 删除 / 热加载），新规则当场分配 Id，失败与拒绝原因以中文写入状态栏；② 表单与规则双向映射收进 `RulePanelMapping`（拦截器 → `breakpoint`、修改器 → `rewrite-request`、回复器 → `mock-response`、重定向 → `redirect`）；③ 新增「试跑当前会话」：经 `TrafficQueryService` 读取当前会话事务（最多 500 条）评估启用规则，刷新「命中」列并给出去重摘要，只评估不改真实流量；④ 顶部横幅保留「转发侧断点 / 改写 / 自动应答 / 连接目标改写尚未接入」，不伪造已生效；⑤ 4 个规则面板的门控键统一为 `rules`（`Features` / `Modules` 同步），不再显示「需要模块 automation」。
+> - **v3.61**：**发送器 / HTTP 发送器面板落地真实发送**：① `composer` 组两个面板不再是「能力未启用」空页——`ComposerPanel` 注入 `IPacketSender`（TCP / UDP）与 `ReplayService`（明文 http），表单校验收进 `ComposerInput`（方法 / URL / 头 / 体；传输 / 目标 / Hex 载荷 / 次数 / 间隔），失败原因中文写在状态行；② 发送后显示 成功次数 / 失败次数 / 字节数 / 耗时 / 目标端点，域名走 DNS 解析（优先 IPv4），超时 30 秒；③ 状态行如实标注「不回抓响应」「https 请走代理抓包」「原始帧 Raw 未实现」；④ `Features` 增 `composer` / `http-composer`，组合根注入 `IPacketSender` 与 `ReplayService`，面板按 Id 惰性创建并保留上次输入；⑤ 循环次数与间隔仅对 TCP / UDP 开放，HTTP 发送器固定单次。
 
 ---
 
@@ -71,9 +73,9 @@
 
 | 文档 | 内容 | 版本 |
 |---|---|---|
-| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.59（文件名保留 v3.8） |
-| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.59 |
-| 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F334 归属 / 事件码前缀与码段 | v3.15（内容冻结于 v3.12） |
+| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.61（文件名保留 v3.8） |
+| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.61 |
+| 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F345 归属 / 事件码前缀与码段 | v3.59（内容冻结于 v3.59） |
 | 《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》 | 微信/小程序：事实基础 · 格式 · 解密画像 · 工作流 · 解码矩阵 · 安全 · 测试 · 来源 | v1.3 |
 | 《[编程与架构规范.md](./编程与架构规范.md)》 | 编码 · 契约 · 日志 · 测试 · CI 门禁 · 文档关系 | v1.6 |
 | 《[架构审计报告-v3.9.md](./架构审计报告-v3.9.md)》 | 审计发现 · 文档去重盘点 · 优化执行记录 | v6.8 |
@@ -884,7 +886,7 @@ public interface IWorkspacePanelStateStore
 
 #### 26.4.3 拦截器（Modify · `intercept`）
 
-> **落地现状（`v3.48`）**：规则引擎未接线，按 W6 保留顶部不可用横幅（原因 + 缺什么），横幅下方是**可操作壳** `RuleShellPanel`——规则可新增 / 编辑 / 勾选 / 启用停用 / 上下移 / 删除，字段必填与「空规则不可启用」在本地校验并给中文原因，状态栏明示「规则引擎未接线，暂不会生效」，不伪造断点队列。队列区（放行 / 丢弃 / 改后放行）与命中统计仍需 `IBreakpointController`。
+> **落地现状（`v3.60`）**：按 W6 保留顶部横幅（原因 + 缺什么 + 重试），横幅下方是 `RuleShellPanel`——规则经 `RuleService` 落到真实规则存储（新增 / 编辑 / 勾选 / 启停 / 上下移 / 删除 / 热加载），表单映射为 `breakpoint` 规则（`PathRegex` 条件、`Phase=Request`），「空规则不可启用」在面板与服务两处校验；「试跑当前会话」由启用规则在真实事务上累计命中并刷新「命中」列。转发侧断点队列（放行 / 丢弃 / 改后放行 / 批量放行）仍需 `IBreakpointController` 接入代理转发路径，横幅如实标注未接线。
 
 | 控件/按钮 | 行为 | 归属与失败 |
 |---|---|---|
@@ -899,7 +901,7 @@ public interface IWorkspacePanelStateStore
 
 #### 26.4.4 修改器（Modify · `modifier`）
 
-> **落地现状（`v3.48`）**：同 §26.4.3，用 `RuleShellPanel`——字段为「目标字段 / 操作 / 值」，条件列显示三者拼接；干跑预览与真正改写仍需 `ModificationEngine`。「添加 HTTP 规则」快捷入口与规则导入 / 导出本轮未做。
+> **落地现状（`v3.60`）**：字段为「目标字段 / 操作 / 值」，条件列显示三者拼接；保存映射为 `rewrite-request` 规则（目标 `url` / `path` / `body` / `header:名称`，操作「替换 / 删除」，`url|body` 拒绝删除），规则读写真实存储并可试跑累计命中；真正改写转发流量仍需代理侧 HTTP 重序列化管线（横幅如实标注）。「添加 HTTP 规则」快捷入口与规则导入 / 导出本轮未做。
 
 | 控件/按钮 | 行为 | 归属与失败 |
 |---|---|---|
@@ -924,6 +926,8 @@ public interface IWorkspacePanelStateStore
 | 工具栏：全选/全否、导入/导出 | 方案批量操作 | 同存储 |
 | 发送进度 | 已发/失败/剩余计数与当前包高亮 | UI；失败可重试单条 |
 
+> **落地现状（`v3.61`）**：落地为最小发送器表单——「传输 / 目标 / Hex 载荷 / 次数 / 间隔」经 `IPacketSender` 真实发送，状态行显示成功次数、失败次数、字节数、耗时与目标端点；域名走 DNS（优先 IPv4）、超时 30 秒。方案管理与导入导出、添加封包 / 明文封包、列表循环 / 逐个循环、进度高亮与单条重试仍按规范为规划，未落地。
+
 #### 26.4.6 HTTP 发送器（Send · `http-composer`）
 
 | 控件/按钮 | 行为 | 归属与失败 |
@@ -936,9 +940,11 @@ public interface IWorkspacePanelStateStore
 | 导入/导出 | 方案 JSON | 版本校验 |
 | 响应查看 | 展示状态码/头/体，可“回抓关联” | `RecaptureCorrelationService` |
 
+> **落地现状（`v3.61`）**：落地为「方法 / URL / 头 / 体」单次发送——经 `ComposerInput` 校验后由 `ReplayService.ResendRequestAsync` 以明文 http 新建连接发送（`Host`、`Content-Length`、`Connection: close` 由重放层补齐），状态行如实标注「未回抓响应」「https 请走代理抓包」。方案管理、多请求列表编辑、循环模式 / 次数 / 间隔、导入导出与响应查看（含回抓关联）仍按规范为规划。
+
 #### 26.4.7 回复器（Modify · `responder`）
 
-> **落地现状（`v3.48`）**：同 §26.4.3，用 `RuleShellPanel`——字段为「匹配条件 / 回发内容」，条件列显示回发内容；自动回发、频率限制与命中记录仍需 `ResponderEngine`。
+> **落地现状（`v3.60`）**：字段为「匹配条件 / 回发内容」，条件列显示回发内容；保存映射为 `mock-response` 规则（`statusCode=200` + 回发内容），规则读写真实存储并可试跑累计命中；自动回发与频率限制仍需代理侧注入阶段（横幅如实标注）。
 
 | 控件/按钮 | 行为 | 归属与失败 |
 |---|---|---|
@@ -964,7 +970,7 @@ public interface IWorkspacePanelStateStore
 
 #### 26.4.9 重定向（Modify · `redirect`）
 
-> **落地现状（`v3.48`）**：同 §26.4.3，用 `RuleShellPanel`——两个添加入口（`添加 TCP 重定向` / `添加 HTTP 重定向`，后者预填协议 `HTTP`），字段为「协议 / 原地址 / 重定向至」；命中计数与真正改写目标地址仍需 `RedirectStage`。
+> **落地现状（`v3.60`）**：两个添加入口（`添加 TCP 重定向` / `添加 HTTP 重定向`，后者预填协议 `HTTP`），字段为「协议 / 原地址 / 重定向至」；保存映射为 `redirect` 规则（`protocol` / `from` / `to`），规则读写真实存储并可试跑累计命中；真正改写连接目标仍需代理侧 CONNECT 目标改写（横幅如实标注）。
 
 | 控件/按钮 | 行为 | 归属与失败 |
 |---|---|---|

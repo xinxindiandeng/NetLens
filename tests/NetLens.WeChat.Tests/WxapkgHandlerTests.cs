@@ -192,6 +192,51 @@ public sealed class WxapkgHandlerTests
         Assert.Equal("WX-3004", error.Code);
     }
 
+    [Fact]
+    public void Profiles_BuiltInPassValidation()
+    {
+        Assert.Empty(WxapkgFormatProfiles.Validate(WxapkgFormatProfiles.V1Mmwx));
+        Assert.Empty(WxapkgFormatProfiles.Validate(WxapkgFormatProfiles.Plain));
+        Assert.NotEmpty(WxapkgFormatProfiles.Validate(WxapkgFormatProfiles.V1Mmwx with { Iv = "short" }));
+    }
+
+    [Fact]
+    public async Task Unpack_UnknownProfileId_RejectedWithWx3003()
+    {
+        using var root = new TempRoot();
+        var source = Write(root.File("pkg.wxapkg"), WxapkgFixture.BuildPlain(Files));
+        var handler = new WxapkgFormatHandler();
+
+        var error = await Assert.ThrowsAsync<WxapkgException>(() => handler.UnpackAsync(
+            source,
+            root.File("out"),
+            "pkg",
+            new UnpackOptions(ProfileId: "v9-unknown"),
+            profile: null,
+            CancellationToken.None));
+
+        Assert.Equal("WX-3003", error.Code);
+    }
+
+    [Fact]
+    public async Task Unpack_WithExplicitPlainProfile_Succeeds()
+    {
+        using var root = new TempRoot();
+        var source = Write(root.File("pkg.wxapkg"), WxapkgFixture.BuildPlain(Files));
+        var handler = new WxapkgFormatHandler();
+
+        var result = await handler.UnpackAsync(
+            source,
+            root.File("out"),
+            "pkg",
+            new UnpackOptions(ProfileId: "plain-wxapkg-v1"),
+            profile: null,
+            CancellationToken.None);
+
+        Assert.Equal(Files.Length, result.FileCount);
+        Assert.False(result.Decrypted);
+    }
+
     private static string Write(string path, byte[] bytes)
     {
         File.WriteAllBytes(path, bytes);

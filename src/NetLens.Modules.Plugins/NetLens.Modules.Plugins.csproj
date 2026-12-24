@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Plugins</RootNamespace>
+    <AssemblyName>NetLens.Modules.Plugins</AssemblyName>
+    <Description>插件模块（M15）骨架上：发现 plugins/&lt;id&gt;/plugin.json、校验清单（版本/形态/入口/能力）、按宿主版本判定兼容性。仅做清单层门禁，不加载程序集、不执行插件代码。纯 BCL，仅依赖 Kernel。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

@@ -151,6 +151,7 @@ public sealed record MiniProgramPackage(
 /// <param name="MaxTotalBytes">解包总字节上限。</param>
 /// <param name="MaxCompressionRatio">压缩比上限（本格式无压缩，仅作配置保留）。</param>
 /// <param name="Overwrite">产物目录已存在时是否覆盖。</param>
+/// <param name="ProfileId">格式画像标识（可空 = 用内置 <c>v1mmwx-v1</c>；未知标识按 <c>WX-3003</c> 拒绝）。</param>
 public sealed record UnpackOptions(
     bool AutoDecrypt = true,
     string? AppId = null,
@@ -158,7 +159,8 @@ public sealed record UnpackOptions(
     long MaxFileBytes = 64L * 1024 * 1024,
     long MaxTotalBytes = 512L * 1024 * 1024,
     double MaxCompressionRatio = 100,
-    bool Overwrite = false);
+    bool Overwrite = false,
+    string? ProfileId = null);
 
 /// <summary>解包产物清单（<c>manifest.json</c>，由 <c>WxapkgExtractor</c> 写入，只读解析）。</summary>
 /// <param name="PackageId">包标识。</param>
@@ -197,6 +199,26 @@ public sealed record MiniProgramFileContent(
     bool Truncated,
     long SizeBytes,
     string Sha256);
+
+/// <summary>代码解码结果（F322：只做文本级格式化，不执行、不反编译、不改语义）。</summary>
+/// <param name="RelativePath">相对路径。</param>
+/// <param name="Kind">文件类型。</param>
+/// <param name="Text">解码后的文本（二进制为空串）。</param>
+/// <param name="Formatted">是否实际做了格式化（未格式化时等于原文）。</param>
+/// <param name="Truncated">是否因输出上限被截断。</param>
+/// <param name="Notice">降级/说明（可空，中文）。</param>
+public sealed record MiniProgramDecodedText(
+    string RelativePath,
+    MiniProgramFileKind Kind,
+    string Text,
+    bool Formatted,
+    bool Truncated,
+    string? Notice);
+
+/// <summary>包保留策略（F329）：按修改时间从新到旧保留，超出数量或超龄的包被清理。</summary>
+/// <param name="MaxPackages">最大保留数量（≤0 不按数量限制）。</param>
+/// <param name="MaxAgeDays">最大保留天数（≤0 不按时间限制）。</param>
+public sealed record MiniProgramRetentionPolicy(int MaxPackages = 20, int MaxAgeDays = 0);
 
 /// <summary>按扩展名判定包内文件类型（展示/解码选择用；不依赖模块实现）。</summary>
 public static class MiniProgramFileKinds

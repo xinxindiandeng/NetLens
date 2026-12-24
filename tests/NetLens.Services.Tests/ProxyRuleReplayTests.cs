@@ -5,6 +5,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using NetLens.Application.Common;
 using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
@@ -233,6 +234,150 @@ public sealed class HttpProxyServerTests
         await proxy.StopAsync(ct);
         Assert.Equal(ProxyState.Stopped, proxy.State);
         Assert.False(proxy.Snapshot().Running);
+    }
+
+    [Fact]
+    public async Task HttpForward_AppliesResponseRewriteRuleBeforeSendingDownstream()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var upstream = new TcpListener(IPAddress.Loopback, 0);
+        upstream.Start();
+        var upstreamPort = ((IPEndPoint)upstream.LocalEndpoint).Port;
+        var upstreamTask = Task.Run(async () =>
+        {
+            using var accepted = await upstream.AcceptTcpClientAsync(ct);
+            var stream = accepted.GetStream();
+            var buffer = new byte[4096];
+            var read = await stream.ReadAsync(buffer, ct);
+            Assert.True(read > 0);
+            var response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            await stream.WriteAsync(response, ct);
+            await stream.FlushAsync(ct);
+        }, ct);
+
+        var store = new InMemoryRuleStore();
+        await store.UpsertAsync(
+            new RuleDefinition
+            {
+                Id = Guid.NewGuid(),
+                Name = "响应加标记头",
+                Enabled = true,
+                Priority = 10,
+                Scope = RuleScope.AppPlane,
+                Phase = RulePhase.Response,
+                Actions =
+                [
+                    new ActionDescriptor(
+                        "rewrite-response",
+                        JsonSerializer.SerializeToElement(new { headers = new Dictionary<string, string> { ["X-NetLens-Rewritten"] = "1" } })),
+                ],
+            },
+            ct);
+
+        using var proxy = new HttpProxyServer(rewrite: new RewriteEngine(store));
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                ConnectTimeout = TimeSpan.FromSeconds(5),
+                IdleTimeout = TimeSpan.FromSeconds(5),
+            },
+            ct);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var clientStream = client.GetStream();
+        var request = $"GET http://127.0.0.1:{upstreamPort}/hello HTTP/1.1\r\nHost: 127.0.0.1:{upstreamPort}\r\n\r\n";
+        await clientStream.WriteAsync(Encoding.ASCII.GetBytes(request), ct);
+        await clientStream.FlushAsync(ct);
+        var responseText = Encoding.ASCII.GetString(await ReadToEndAsync(clientStream, ct));
+
+        await upstreamTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Contains("200 OK", responseText, StringComparison.Ordinal);
+        Assert.Contains("X-NetLens-Rewritten: 1", responseText, StringComparison.Ordinal);
+        // 响应头改写后正文与长度必须保持原样，否则下游会解析错乱。
+        Assert.EndsWith("ok", responseText, StringComparison.Ordinal);
+        await proxy.StopAsync(ct);
+    }
+
+    [Fact]
+    public async Task HttpForward_AppliesRewriteRuleBeforeSendingUpstream()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var upstream = new TcpListener(IPAddress.Loopback, 0);
+        upstream.Start();
+        var upstreamPort = ((IPEndPoint)upstream.LocalEndpoint).Port;
+        var upstreamTask = Task.Run(async () =>
+        {
+            using var accepted = await upstream.AcceptTcpClientAsync(ct);
+            var stream = accepted.GetStream();
+            var buffer = new byte[4096];
+            var total = 0;
+            while (total < buffer.Length)
+            {
+                var read = await stream.ReadAsync(buffer.AsMemory(total), ct);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                total += read;
+                if (Encoding.ASCII.GetString(buffer, 0, total).Contains("\r\n\r\n", StringComparison.Ordinal))
+                {
+                    break;
+                }
+            }
+
+            var response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            await stream.WriteAsync(response, ct);
+            await stream.FlushAsync(ct);
+            return Encoding.ASCII.GetString(buffer, 0, total);
+        }, ct);
+
+        var store = new InMemoryRuleStore();
+        await store.UpsertAsync(
+            new RuleDefinition
+            {
+                Id = Guid.NewGuid(),
+                Name = "改成 POST /rewritten",
+                Enabled = true,
+                Priority = 10,
+                Scope = RuleScope.AppPlane,
+                Phase = RulePhase.Request,
+                Actions =
+                [
+                    new ActionDescriptor(
+                        "rewrite-request",
+                        JsonSerializer.SerializeToElement(new { method = "POST", url = "/rewritten?x=1" })),
+                ],
+            },
+            ct);
+
+        using var proxy = new HttpProxyServer(rewrite: new RewriteEngine(store));
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                ConnectTimeout = TimeSpan.FromSeconds(5),
+                IdleTimeout = TimeSpan.FromSeconds(5),
+            },
+            ct);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var clientStream = client.GetStream();
+        var request = $"GET http://127.0.0.1:{upstreamPort}/hello HTTP/1.1\r\nHost: 127.0.0.1:{upstreamPort}\r\n\r\n";
+        await clientStream.WriteAsync(Encoding.ASCII.GetBytes(request), ct);
+        await clientStream.FlushAsync(ct);
+        var responseText = Encoding.ASCII.GetString(await ReadToEndAsync(clientStream, ct));
+
+        Assert.Contains("200 OK", responseText, StringComparison.Ordinal);
+        var seen = await upstreamTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Contains("POST /rewritten?x=1 HTTP/1.1", seen, StringComparison.Ordinal);
+        Assert.Contains($"Host: 127.0.0.1:{upstreamPort}", seen, StringComparison.Ordinal);
+        await proxy.StopAsync(ct);
     }
 
     [Fact]

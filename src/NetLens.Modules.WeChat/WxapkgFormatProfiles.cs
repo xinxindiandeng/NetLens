@@ -31,4 +31,64 @@ public static class WxapkgFormatProfiles
         "v1mmwx-v1" => V1Mmwx,
         _ => null,
     };
+
+    /// <summary>
+    /// 校验画像参数（F331：格式参数改为可配置后必须校验，否则按错参数解密只会得到「格式不支持」的误导结论）。
+    /// 返回中文错误列表，空列表表示可用。
+    /// </summary>
+    /// <param name="profile">待校验画像。</param>
+    public static IReadOnlyList<string> Validate(WxapkgFormatProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        var errors = new List<string>();
+        if (string.IsNullOrWhiteSpace(profile.ProfileId))
+        {
+            errors.Add("画像标识不能为空");
+        }
+
+        if (profile.HeaderBytes <= 0)
+        {
+            errors.Add("文件头长度必须为正数");
+        }
+
+        if (profile.Kind is not (WxapkgFormatKind.PlainWxapkg or WxapkgFormatKind.V1Mmwx))
+        {
+            errors.Add("画像只适用于明文 wxapkg 与 V1MMWX");
+        }
+
+        if (profile.Kind == WxapkgFormatKind.V1Mmwx)
+        {
+            if (string.IsNullOrEmpty(profile.Salt))
+            {
+                errors.Add("PBKDF2 盐不能为空");
+            }
+
+            if (profile.Iterations <= 0)
+            {
+                errors.Add("PBKDF2 迭代次数必须为正数");
+            }
+
+            if (profile.KeyBytes < 16)
+            {
+                errors.Add("PBKDF2 输出至少 16 字节（AES-128 取前 16 字节）");
+            }
+
+            if (profile.Iv is not { Length: 16 })
+            {
+                errors.Add("AES-CBC 的 IV 必须是 16 个 ASCII 字符");
+            }
+
+            if (profile.AesBytes <= 0 || profile.AesBytes % 16 != 0)
+            {
+                errors.Add("AES 头部长必须是 16 的正整数倍");
+            }
+
+            if (profile.XorKeyChar is null)
+            {
+                errors.Add("XOR 备用键字符不能为空");
+            }
+        }
+
+        return errors;
+    }
 }

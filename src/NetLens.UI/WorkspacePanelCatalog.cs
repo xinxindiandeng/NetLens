@@ -23,6 +23,9 @@ internal static class WorkspacePanelCatalog
         "home",
         "decoder",
         "values",
+        "rules",
+        "composer",
+        "http-composer",
     ];
 
     /// <summary>当前已加载模块 Id（与各 <c>*Module</c> 描述符一致）。</summary>
@@ -35,6 +38,7 @@ internal static class WorkspacePanelCatalog
         "flows",
         "storage",
         "tshark",
+        "rules",
     ];
 
     /// <summary>全部面板描述符（§26.4：7 组 20 面板）。</summary>
@@ -45,10 +49,10 @@ internal static class WorkspacePanelCatalog
         new("packet", "封包", "cube", 20, WorkspacePanelGroup.Inspect, null, "hex", WorkspacePanelPlacement.Dock, MobileAvailable: true) { NeedsSelection = true },
 
         // 改写（Modify）
-        new("intercept", "拦截器", "sliders", 10, WorkspacePanelGroup.Modify, "automation", "breakpoint", WorkspacePanelPlacement.Dock, MobileAvailable: false),
-        new("modifier", "修改器", "sliders", 20, WorkspacePanelGroup.Modify, "automation", "modifier", WorkspacePanelPlacement.Dock, MobileAvailable: false),
-        new("responder", "回复器", "send", 30, WorkspacePanelGroup.Modify, "automation", "responder", WorkspacePanelPlacement.Dock, MobileAvailable: false),
-        new("redirect", "重定向", "share", 40, WorkspacePanelGroup.Modify, "automation", "redirect", WorkspacePanelPlacement.Dock, MobileAvailable: false),
+        new("intercept", "拦截器", "sliders", 10, WorkspacePanelGroup.Modify, "rules", "rules", WorkspacePanelPlacement.Dock, MobileAvailable: false),
+        new("modifier", "修改器", "sliders", 20, WorkspacePanelGroup.Modify, "rules", "rules", WorkspacePanelPlacement.Dock, MobileAvailable: false),
+        new("responder", "回复器", "send", 30, WorkspacePanelGroup.Modify, "rules", "rules", WorkspacePanelPlacement.Dock, MobileAvailable: false),
+        new("redirect", "重定向", "share", 40, WorkspacePanelGroup.Modify, "rules", "rules", WorkspacePanelPlacement.Dock, MobileAvailable: false),
 
         // 发送（Send）
         new("composer", "发送器", "send", 10, WorkspacePanelGroup.Send, null, "composer", WorkspacePanelPlacement.Dock, MobileAvailable: false),

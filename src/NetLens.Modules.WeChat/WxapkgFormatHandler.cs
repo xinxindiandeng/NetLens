@@ -50,6 +50,7 @@ public sealed class WxapkgFormatHandler : IPackageFormatHandler
         }
 
         var bytes = await File.ReadAllBytesAsync(sourcePath, ct).ConfigureAwait(false);
+        var effectiveProfile = ResolveProfile(options.ProfileId, profile);
         var kind = Detect(bytes, sourcePath);
         if (kind == WxapkgFormatKind.Unknown)
         {
@@ -66,7 +67,7 @@ public sealed class WxapkgFormatHandler : IPackageFormatHandler
             }
 
             var appId = string.IsNullOrWhiteSpace(options.AppId) ? InferAppId(sourcePath) : options.AppId;
-            plain = V1MmwxDecryptor.Decrypt(bytes, appId, profile);
+            plain = V1MmwxDecryptor.Decrypt(bytes, appId, effectiveProfile);
             decrypted = true;
             options = options with { AppId = appId };
         }
@@ -77,6 +78,28 @@ public sealed class WxapkgFormatHandler : IPackageFormatHandler
 
         var archive = WxapkgReader.Read(plain, options);
         return WxapkgExtractor.Extract(packageId, archive, outputDir, decrypted, options.AppId, options, ct);
+    }
+
+    /// <summary>解析并校验画像：<see cref="UnpackOptions.ProfileId"/> 优先于入参；未知标识或参数不合法抛 <c>WX-3003</c>。</summary>
+    /// <param name="profileId">选项里的画像标识。</param>
+    /// <param name="profile">调用方显式传入的画像（可空 = 内置默认）。</param>
+    private static WxapkgFormatProfile? ResolveProfile(string? profileId, WxapkgFormatProfile? profile)
+    {
+        var effective = string.IsNullOrWhiteSpace(profileId)
+            ? profile
+            : WxapkgFormatProfiles.Find(profileId) ?? throw new WxapkgException("WX-3003", $"未知格式画像：{profileId}");
+        if (effective is null)
+        {
+            return null;
+        }
+
+        var errors = WxapkgFormatProfiles.Validate(effective);
+        if (errors.Count > 0)
+        {
+            throw new WxapkgException("WX-3003", $"格式画像 {effective.ProfileId} 参数不合法：{string.Join("；", errors)}");
+        }
+
+        return effective;
     }
 
     /// <summary>从 <c>.../packages/{appid}/{n}/...</c> 形态的路径推断 appid；不符合形态返回 <c>null</c>（要求手输）。</summary>

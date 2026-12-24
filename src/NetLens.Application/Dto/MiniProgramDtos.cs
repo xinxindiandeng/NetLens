@@ -50,3 +50,31 @@ public sealed record MiniProgramFileContentDto(
     bool Truncated,
     long SizeBytes,
     string Sha256);
+
+/// <summary>包内文件的美化视图（只排版，不改语义；<see cref="Notice"/> 说明未做或不支持的部分）。</summary>
+/// <param name="Path">相对路径。</param>
+/// <param name="Kind">文件类型名称。</param>
+/// <param name="Text">美化后的文本。</param>
+/// <param name="Formatted">是否真的做了排版（JS / WXS 原样返回时为 <c>false</c>）。</param>
+/// <param name="Truncated">是否因上限被截断。</param>
+/// <param name="Notice">说明（可空）。</param>
+public sealed record MiniProgramDecodedTextDto(
+    string Path,
+    string Kind,
+    string Text,
+    bool Formatted,
+    bool Truncated,
+    string? Notice);
+
+/// <summary>静态风险条目（只做提示，不是结论）。</summary>
+/// <param name="RuleId">规则标识（稳定，可作过滤键）。</param>
+/// <param name="Level">等级名称（Info / Low / Medium / High）。</param>
+/// <param name="File">命中文件（包内相对路径）。</param>
+/// <param name="Summary">说明。</param>
+/// <param name="Evidence">证据片段（已截断，仅本地展示）。</param>
+public sealed record MiniProgramRiskDto(
+    string RuleId,
+    string Level,
+    string File,
+    string Summary,
+    string? Evidence = null);

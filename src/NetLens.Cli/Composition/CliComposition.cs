@@ -160,7 +160,8 @@ public static class CliComposition
             ctx.Get<IClock>(),
             ctx.Get<ICertificateAuthority>(),
             ctx.Get<ProxySessionRecorder>(),
-            ctx.Get<ExchangeBatchPump>()));
+            ctx.Get<ExchangeBatchPump>(),
+            ctx.Get<IRewriteEngine>()));
         registry.AddSingleton<ProxySessionRecorder>(ctx => new ProxySessionRecorder(
             ctx.Get<ISessionStore>(),
             ctx.Get<PacketBufferPool>(),

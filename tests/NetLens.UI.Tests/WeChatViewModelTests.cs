@@ -274,6 +274,62 @@ public sealed class WeChatViewModelTests
         });
     }
 
+    [Fact]
+    public async Task WeChat_BeautifyRisksAndRetention()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await RunAsync(async (shell, temp) =>
+        {
+            var vm = shell.WeChat;
+            Assert.True(await vm.AcceptConsentAsync(ct));
+
+            var appJson = "{\"pages\":[\"pages/index/index\"],\"window\":{\"navigationBarTitleText\":\"演示\"}}"u8.ToArray();
+            var appJs = "wx.request({ url: 'http://example.com/api' }); eval('1');"u8.ToArray();
+            var packagePath = Path.Combine(temp, "insight.wxapkg");
+            await File.WriteAllBytesAsync(packagePath, BuildPlain(("app.json", appJson), ("app.js", appJs)), ct);
+            Assert.NotNull(await vm.ImportAsync(packagePath, null, ct));
+            Assert.True(await vm.UnpackSelectedAsync(overwrite: false, ct));
+
+            // 美化：JSON 按缩进重排；打开文件时先回到原始视图。
+            var json = Assert.Single(vm.Files, file => file.Path == "app.json");
+            Assert.True(await vm.OpenFileAsync(json, ct));
+            Assert.False(vm.IsBeautified);
+            Assert.True(await vm.BeautifyAsync(ct));
+            Assert.True(vm.IsBeautified);
+            Assert.Contains("\n  \"pages\": [", vm.FilePreviewText, StringComparison.Ordinal);
+            Assert.Equal(string.Empty, vm.PreviewNotice);
+
+            // JS 不做美化：原样返回并给出说明。
+            var js = Assert.Single(vm.Files, file => file.Path == "app.js");
+            Assert.True(await vm.OpenFileAsync(js, ct));
+            Assert.False(vm.IsBeautified);
+            Assert.True(await vm.BeautifyAsync(ct));
+            Assert.Contains("eval", vm.FilePreviewText, StringComparison.Ordinal);
+            Assert.False(string.IsNullOrEmpty(vm.PreviewNotice));
+
+            // 风险扫描：明文 HTTP 与动态执行各命中一条，摘要按等级计数。
+            Assert.False(vm.HasRisks);
+            Assert.True(vm.CanScanRisks);
+            Assert.True(await vm.ScanRisksAsync(ct));
+            Assert.True(vm.HasRisks);
+            Assert.Contains(vm.Risks, risk => risk.RuleId == "wx.risk.plain-http");
+            Assert.Contains(vm.Risks, risk => risk.RuleId == "wx.risk.dynamic-exec");
+            Assert.Contains("命中", vm.RiskSummary, StringComparison.Ordinal);
+
+            // 保留清理：未超上限不删；上限设为 1 时删掉较旧的那个包并同步列表与风险。
+            var secondPath = Path.Combine(temp, "insight2.wxapkg");
+            await File.WriteAllBytesAsync(secondPath, BuildPlain(("app.js", "console.log(2);"u8.ToArray())), ct);
+            Assert.NotNull(await vm.ImportAsync(secondPath, null, ct));
+            Assert.Equal(0, await vm.ApplyRetentionAsync(20, 0, ct));
+            Assert.Contains("无需清理", vm.StatusText, StringComparison.Ordinal);
+            Assert.Equal(2, vm.Packages.Count);
+            Assert.Equal(1, await vm.ApplyRetentionAsync(1, 0, ct));
+            Assert.Single(vm.Packages);
+            Assert.False(vm.HasRisks);
+            Assert.Contains("已清理 1 个旧包", vm.StatusText, StringComparison.Ordinal);
+        });
+    }
+
     private static async Task RunAsync(Func<ShellViewModel, string, Task> body)
     {
         var temp = Path.Combine(Path.GetTempPath(), $"netlens-ui-wx-{Guid.NewGuid():N}");

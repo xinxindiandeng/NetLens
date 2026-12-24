@@ -1,0 +1,327 @@
+namespace NetLens.Modules.Proxy;
+
+using System.Globalization;
+using System.Text;
+using NetLens.Kernel.Contracts;
+using NetLens.Kernel.Models;
+
+/// <summary>
+/// 转发侧规则应用：把 HTTP/1 明文转发请求接入 <see cref="IRewriteEngine"/>（P4 规则真正生效于代理链路）。
+/// <para>
+/// 只处理「头部已完整读到、同主机、改写后不引入请求体」的场景：连接已按原主机建立，跨主机改写会让请求发到错误上游；
+/// 请求正文按流式转发，改写正文需要缓冲全部正文，当前不支持（跳过并记日志，保留原请求继续转发 = fail-open）。
+/// </para>
+/// </summary>
+internal static class ProxyRewriteBridge
+{
+    private const int MaxHeaderBytes = 16 * 1024;
+
+    /// <summary>尝试按规则改写请求头；无命中/不可改写返回 <c>null</c>（调用方原样转发）。</summary>
+    /// <param name="engine">重写引擎。</param>
+    /// <param name="head">请求头字节（含结尾空行）。</param>
+    /// <param name="tail">请求头之后已读到的正文前缀（原样保留）。</param>
+    /// <param name="warn">跳过原因回调（可空）。</param>
+    /// <param name="ct">取消令牌。</param>
+    internal static async ValueTask<byte[]?> TryRewriteAsync(
+        IRewriteEngine engine,
+        ReadOnlyMemory<byte> head,
+        ReadOnlyMemory<byte> tail,
+        Action<string>? warn,
+        CancellationToken ct)
+    {
+        var request = TryParse(head);
+        if (request is null)
+        {
+            return null;
+        }
+
+        var outcome = await engine.ApplyRequestAsync(new HttpExchangeContext(null, null, null, request), ct).ConfigureAwait(false);
+        if (!outcome.IsModified || outcome.Request is not { } rewritten)
+        {
+            return null;
+        }
+
+        if (!string.Equals(rewritten.Host, request.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            warn?.Invoke($"跨主机改写未支持（连接已按 {request.Host} 建立），已跳过：{rewritten.Host}");
+            return null;
+        }
+
+        if (rewritten.Body.RawLength > 0)
+        {
+            warn?.Invoke("请求体重写未支持（正文按流式转发），已跳过。");
+            return null;
+        }
+
+        var head2 = Serialize(rewritten);
+        if (head2.Length > MaxHeaderBytes)
+        {
+            warn?.Invoke($"改写后请求头超过 {MaxHeaderBytes} 字节上限，已跳过。");
+            return null;
+        }
+
+        var result = new byte[head2.Length + tail.Length];
+        head2.CopyTo(result, 0);
+        tail.CopyTo(result.AsMemory(head2.Length));
+        return result;
+    }
+
+    /// <summary>
+    /// 读上游响应头并按响应阶段规则改写，返回「应写给客户端的字节」（改写后的头 + 已读到的正文前缀）。
+    /// 读不到数据返回空数组；头不完整、解析失败或改写条件不满足时返回已读字节原样转发（fail-open）。
+    /// </summary>
+    /// <param name="engine">重写引擎。</param>
+    /// <param name="requestBytes">已发出的请求字节（含头，可能已改写）。</param>
+    /// <param name="upstream">上游流。</param>
+    /// <param name="idleTimeout">读响应头的等待上限。</param>
+    /// <param name="warn">跳过原因回调（可空）。</param>
+    /// <param name="ct">取消令牌。</param>
+    internal static async ValueTask<byte[]> ReadAndRewriteResponseAsync(
+        IRewriteEngine engine,
+        ReadOnlyMemory<byte> requestBytes,
+        Stream upstream,
+        TimeSpan idleTimeout,
+        Action<string>? warn,
+        CancellationToken ct)
+    {
+        var (head, body) = await ReadHeadAsync(upstream, idleTimeout, warn, ct).ConfigureAwait(false);
+        if (head.Length == 0)
+        {
+            return [];
+        }
+
+        var request = TryParse(requestBytes);
+        var response = TryParseResponse(head);
+        if (request is null || response is null)
+        {
+            return Concat(head, body);
+        }
+
+        RewriteOutcome outcome;
+        try
+        {
+            outcome = await engine.ApplyResponseAsync(new HttpExchangeContext(null, null, null, request, response), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            warn?.Invoke($"响应阶段规则执行失败（{ex.GetType().Name}），已原样转发。");
+            return Concat(head, body);
+        }
+
+        if (!outcome.IsModified || outcome.Response is not { } rewritten)
+        {
+            return Concat(head, body);
+        }
+
+        // 正文按流式转发：改正文或改正文长度都会让下游收到不一致的响应，直接跳过。
+        if (rewritten.Body.RawLength > 0)
+        {
+            warn?.Invoke("响应正文重写未支持（正文按流式转发），已跳过。");
+            return Concat(head, body);
+        }
+
+        if (!SameHeader(rewritten, response, "Content-Length") || !SameHeader(rewritten, response, "Transfer-Encoding"))
+        {
+            warn?.Invoke("响应正文长度/分块方式被修改（正文未改），已跳过以免下游解析错乱。");
+            return Concat(head, body);
+        }
+
+        var head2 = Serialize(rewritten);
+        if (head2.Length > MaxHeaderBytes)
+        {
+            warn?.Invoke($"改写后响应头超过 {MaxHeaderBytes} 字节上限，已跳过。");
+            return Concat(head, body);
+        }
+
+        return Concat(head2, body);
+    }
+
+    private static bool SameHeader(HttpResponseData left, HttpResponseData right, string name) =>
+        string.Equals(left.Headers.Get(name), right.Headers.Get(name), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>读到响应头结束（含空行）为止；超上限或超时返回已读字节与无正文前缀。</summary>
+    private static async ValueTask<(byte[] Head, byte[] Body)> ReadHeadAsync(
+        Stream upstream,
+        TimeSpan idleTimeout,
+        Action<string>? warn,
+        CancellationToken ct)
+    {
+        var buffer = new byte[MaxHeaderBytes];
+        var read = 0;
+        while (read < buffer.Length)
+        {
+            int count;
+            using (var idle = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                idle.CancelAfter(idleTimeout);
+                try
+                {
+                    count = await upstream.ReadAsync(buffer.AsMemory(read), idle.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    break;
+                }
+            }
+
+            if (count == 0)
+            {
+                break;
+            }
+
+            read += count;
+            var end = IndexOfHeaderEnd(buffer.AsSpan(0, read));
+            if (end >= 0)
+            {
+                return (buffer[..end], buffer[end..read]);
+            }
+        }
+
+        if (read == buffer.Length)
+        {
+            warn?.Invoke($"响应头超过 {MaxHeaderBytes} 字节上限，已原样转发。");
+        }
+
+        return (buffer[..read], []);
+    }
+
+    /// <summary>返回头结束位置（含结尾 <c>\r\n\r\n</c> 的下一字节），未结束返回 -1。</summary>
+    private static int IndexOfHeaderEnd(ReadOnlySpan<byte> buffer)
+    {
+        for (var i = 3; i < buffer.Length; i++)
+        {
+            if (buffer[i] == (byte)'\n' && buffer[i - 1] == (byte)'\r' && buffer[i - 2] == (byte)'\n' && buffer[i - 3] == (byte)'\r')
+            {
+                return i + 1;
+            }
+        }
+
+        return -1;
+    }
+
+    private static HttpResponseData? TryParseResponse(ReadOnlyMemory<byte> head)
+    {
+        var text = Encoding.UTF8.GetString(head.Span);
+        var end = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        if (end < 0)
+        {
+            return null;
+        }
+
+        var lines = text[..end].Split("\r\n");
+        var parts = lines[0].Split(' ', 3);
+        if (parts.Length < 2
+            || !parts[0].StartsWith("HTTP/", StringComparison.OrdinalIgnoreCase)
+            || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var status))
+        {
+            return null;
+        }
+
+        var headers = new HttpHeaders();
+        foreach (var line in lines.Skip(1))
+        {
+            var colon = line.IndexOf(':', StringComparison.Ordinal);
+            if (colon <= 0)
+            {
+                continue;
+            }
+
+            headers.Add(line[..colon].Trim(), line[(colon + 1)..].Trim());
+        }
+
+        return new HttpResponseData(
+            status,
+            parts.Length > 2 ? parts[2] : string.Empty,
+            parts[0],
+            headers,
+            BodyPayload.Empty,
+            DateTimeOffset.UtcNow,
+            IsComplete: false);
+    }
+
+    private static byte[] Serialize(HttpResponseData response)
+    {
+        var builder = new StringBuilder(512);
+        builder.Append(response.HttpVersion).Append(' ').Append(response.StatusCode);
+        if (!string.IsNullOrEmpty(response.ReasonPhrase))
+        {
+            builder.Append(' ').Append(response.ReasonPhrase);
+        }
+
+        builder.Append("\r\n");
+        foreach (var header in response.Headers)
+        {
+            builder.Append(header.Key).Append(": ").Append(header.Value).Append("\r\n");
+        }
+
+        builder.Append("\r\n");
+        return Encoding.UTF8.GetBytes(builder.ToString());
+    }
+
+    private static byte[] Concat(ReadOnlySpan<byte> first, ReadOnlySpan<byte> second)
+    {
+        var result = new byte[first.Length + second.Length];
+        first.CopyTo(result);
+        second.CopyTo(result.AsSpan(first.Length));
+        return result;
+    }
+
+    private static HttpRequestData? TryParse(ReadOnlyMemory<byte> head)
+    {
+        var text = Encoding.UTF8.GetString(head.Span);
+        var end = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        if (end < 0)
+        {
+            return null;
+        }
+
+        var lines = text[..end].Split("\r\n");
+        var parts = lines[0].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 3
+            || !Uri.TryCreate(parts[1], UriKind.Absolute, out var uri)
+            || !string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var headers = new HttpHeaders();
+        foreach (var line in lines.Skip(1))
+        {
+            var colon = line.IndexOf(':', StringComparison.Ordinal);
+            if (colon <= 0)
+            {
+                continue;
+            }
+
+            headers.Add(line[..colon].Trim(), line[(colon + 1)..].Trim());
+        }
+
+        return new HttpRequestData(
+            parts[0],
+            "http",
+            uri.Authority,
+            uri.AbsolutePath.Length == 0 ? "/" : uri.AbsolutePath,
+            uri.Query,
+            parts[2],
+            headers,
+            BodyPayload.Empty,
+            DateTimeOffset.UtcNow);
+    }
+
+    private static byte[] Serialize(HttpRequestData request)
+    {
+        // QueryString 可能带或不带前导 '?'（内核模型允许两种写法），序列化时统一补齐。
+        var query = string.IsNullOrEmpty(request.QueryString)
+            ? string.Empty
+            : request.QueryString.StartsWith('?') ? request.QueryString : "?" + request.QueryString;
+        var builder = new StringBuilder(512);
+        builder.Append(request.Method).Append(' ').Append(request.Path).Append(query).Append(' ').Append(request.HttpVersion).Append("\r\n");
+        foreach (var header in request.Headers)
+        {
+            builder.Append(header.Key).Append(": ").Append(header.Value).Append("\r\n");
+        }
+
+        builder.Append("\r\n");
+        return Encoding.UTF8.GetBytes(builder.ToString());
+    }
+}

@@ -159,6 +159,9 @@ public static class LogEvents
     /// <summary>PRX-2003：代理协议错误（Debug）。</summary>
     public const string ProxyProtocolError = "PRX-2003";
 
+    /// <summary>PRX-2004：转发侧规则改写跳过（Debug；跨主机或改正文等不支持场景）。</summary>
+    public const string ProxyRuleRewriteSkipped = "PRX-2004";
+
     /// <summary>PRX-4001：代理连接异常断开（Warn）。</summary>
     public const string ProxyConnectionAborted = "PRX-4001";
 
@@ -344,4 +347,7 @@ public static class LogEvents
 
     /// <summary>LIN-2005：回抓验证结论完成（Info）。</summary>
     public const string RecaptureVerified = "LIN-2005";
+
+    /// <summary>AI-2001：AI Provider 超时 / 鉴权失败 / 未配置，降级为离线回退（Warn）。</summary>
+    public const string AiProviderDegraded = "AI-2001";
 }
