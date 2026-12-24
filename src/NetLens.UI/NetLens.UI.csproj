@@ -1,33 +1,33 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <OutputType>WinExe</OutputType>
-    <RootNamespace>NetLens.UI</RootNamespace>
-    <AssemblyName>NetLens.UI</AssemblyName>
-    <Description>NetLens Avalonia 桌面宿主：设置/引用/会话/包列表/详情/搜索/导出（MVVM 手写视图模型，见 ADR-0001）。</Description>
-  </PropertyGroup>
-  <ItemGroup>
-    <InternalsVisibleTo Include="NetLens.UI.Tests" />
-  </ItemGroup>
-  <ItemGroup>
-    <PackageReference Include="Avalonia" />
-    <PackageReference Include="Avalonia.Desktop" />
-    <PackageReference Include="Avalonia.Themes.Fluent" />
-    <PackageReference Include="TKCode.Arc" />
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
-    <ProjectReference Include="..\NetLens.Application\NetLens.Application.csproj" />
-    <ProjectReference Include="..\NetLens.Services\NetLens.Services.csproj" />
-    <ProjectReference Include="..\NetLens.Modules.Capture\NetLens.Modules.Capture.csproj" />
-    <ProjectReference Include="..\NetLens.Modules.Classification\NetLens.Modules.Classification.csproj" />
-    <ProjectReference Include="..\NetLens.Modules.Dissection\NetLens.Modules.Dissection.csproj" />
-    <ProjectReference Include="..\NetLens.Modules.Filtering\NetLens.Modules.Filtering.csproj" />
-    <ProjectReference Include="..\NetLens.Modules.Flows\NetLens.Modules.Flows.csproj" />
-    <ProjectReference Include="..\NetLens.Modules.Storage\NetLens.Modules.Storage.csproj" />
-    <ProjectReference Include="..\NetLens.Modules.TShark\NetLens.Modules.TShark.csproj" />
-    <ProjectReference Include="..\NetLens.Modules.Proxy\NetLens.Modules.Proxy.csproj" />
-    <ProjectReference Include="..\NetLens.Modules.Rules\NetLens.Modules.Rules.csproj" />
-    <ProjectReference Include="..\NetLens.Modules.Realtime\NetLens.Modules.Realtime.csproj" />
-    <ProjectReference Include="..\NetLens.Modules.Update\NetLens.Modules.Update.csproj" />
-  </ItemGroup>
-</Project>
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>NetLens.UI</RootNamespace>
+    <AssemblyName>NetLens.UI</AssemblyName>
+    <Description>NetLens Avalonia 桌面宿主：设置/引用/会话/包列表/详情/搜索/导出（MVVM 手写视图模型，见 ADR-0001）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="NetLens.UI.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="TKCode.Arc" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+    <ProjectReference Include="..\NetLens.Application\NetLens.Application.csproj" />
+    <ProjectReference Include="..\NetLens.Services\NetLens.Services.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Capture\NetLens.Modules.Capture.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Classification\NetLens.Modules.Classification.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Dissection\NetLens.Modules.Dissection.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Filtering\NetLens.Modules.Filtering.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Flows\NetLens.Modules.Flows.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Storage\NetLens.Modules.Storage.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.TShark\NetLens.Modules.TShark.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Proxy\NetLens.Modules.Proxy.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Rules\NetLens.Modules.Rules.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Realtime\NetLens.Modules.Realtime.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Update\NetLens.Modules.Update.csproj" />
+  </ItemGroup>
+</Project>

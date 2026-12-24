@@ -10,6 +10,7 @@ using NetLens.Kernel.Diagnostics;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Scheduling;
+using NetLens.Kernel.WeChat;
 using NetLens.Kernel.Workspaces;
 using NetLens.Modules.Capture;
 using NetLens.Modules.Classification;
@@ -23,6 +24,7 @@ using NetLens.Modules.Storage;
 using NetLens.Modules.Storage.Sqlite;
 using NetLens.Modules.TShark;
 using NetLens.Modules.Update;
+using NetLens.Modules.WeChat;
 using NetLens.Services.Applications;
 using NetLens.Services.Binary;
 using NetLens.Services.Capture;
@@ -47,6 +49,7 @@ using NetLens.Services.Scheduling;
 using NetLens.Services.Session;
 using NetLens.Services.Statistics;
 using NetLens.Services.Update;
+using NetLens.Services.WeChat;
 using NetLens.UI.Services;
 
 /// <summary>
@@ -116,6 +119,7 @@ public static class AppComposition
         RegisterServices(registry);
         RegisterSchedulingAndUpdate(registry, dbPath);
         RegisterUseCases(registry);
+        RegisterWeChat(registry, dbPath);
         RegisterViewModels(registry);
         RegisterWorkspace(registry, dbPath);
         RegisterUiServices(registry);
@@ -289,6 +293,7 @@ public static class AppComposition
             new RulesModule(),
             new RealtimeModule(),
             new UpdateModule(),
+            new WeChatModule(),
         ], ctx.Get<ILogSink>()));
         registry.AddSingleton<IModuleRegistry>(ctx => ctx.Get<InMemoryModuleRegistry>());
         var stateDirectory = UpdateStateDirectory(databasePath);
@@ -432,6 +437,21 @@ public static class AppComposition
         registry.AddSingleton<ManagePacketNotesUseCase>(ctx => new ManagePacketNotesUseCase(ctx.Get<PacketNoteService>(), ctx.Get<UseCaseRunner>()));
     }
 
+    /// <summary>微信与小程序（M23）：合规门禁、包门面服务与用例；数据根目录为会话库同目录下 <c>data/wechat</c>。</summary>
+    private static void RegisterWeChat(ComponentRegistry registry, string databasePath)
+    {
+        var dataRoot = WeChatDataDirectory.ForDatabase(databasePath);
+        registry.AddSingleton<IWeChatComplianceGate>(_ => new FileWeChatComplianceGate(dataRoot));
+        registry.AddSingleton<MiniProgramPackageService>(ctx => new MiniProgramPackageService(dataRoot, gate: ctx.Get<IWeChatComplianceGate>()));
+        registry.AddSingleton<ImportMiniProgramPackageUseCase>(ctx => new ImportMiniProgramPackageUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<UnpackMiniProgramPackageUseCase>(ctx => new UnpackMiniProgramPackageUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<ListMiniProgramPackagesUseCase>(ctx => new ListMiniProgramPackagesUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<DeleteMiniProgramPackageUseCase>(ctx => new DeleteMiniProgramPackageUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<ListMiniProgramFilesUseCase>(ctx => new ListMiniProgramFilesUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<ReadMiniProgramFileUseCase>(ctx => new ReadMiniProgramFileUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<ManageWeChatConsentUseCase>(ctx => new ManageWeChatConsentUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<IWeChatComplianceGate>()));
+    }
+
     private static void RegisterViewModels(ComponentRegistry registry)
     {
         // UI 领域界面服务（UI 规范 §26.5）：工具箱/解码器/展示投影；统计与比对按页实例化（无状态或页内历史）
@@ -476,13 +496,22 @@ public static class AppComposition
             ctx.Get<IClock>(),
             ctx.Get<DiagnosticsService>()));
         registry.AddSingleton<DecoderViewModel>(ctx => new DecoderViewModel(ctx.Get<DecoderCatalogService>()));
+        registry.AddSingleton<WeChatViewModel>(ctx => new WeChatViewModel(
+            ctx.Get<ManageWeChatConsentUseCase>(),
+            ctx.Get<ListMiniProgramPackagesUseCase>(),
+            ctx.Get<ImportMiniProgramPackageUseCase>(),
+            ctx.Get<UnpackMiniProgramPackageUseCase>(),
+            ctx.Get<DeleteMiniProgramPackageUseCase>(),
+            ctx.Get<ListMiniProgramFilesUseCase>(),
+            ctx.Get<ReadMiniProgramFileUseCase>()));
         registry.AddSingleton<ShellViewModel>(ctx => new ShellViewModel(
             ctx.Get<CaptureViewModel>(),
             ctx.Get<MainViewModel>(),
             ctx.Get<ToolboxViewModel>(),
             ctx.Get<FollowStreamViewModel>(),
             ctx.Get<PanelWorkbenchViewModel>(),
-            ctx.Get<DecoderViewModel>()));
+            ctx.Get<DecoderViewModel>(),
+            ctx.Get<WeChatViewModel>()));
     }
 
     /// <summary>

@@ -11,6 +11,7 @@ using NetLens.Kernel.Diagnostics;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Scheduling;
+using NetLens.Kernel.WeChat;
 using NetLens.Modules.Capture;
 using NetLens.Modules.Classification;
 using NetLens.Modules.Dissection;
@@ -23,6 +24,7 @@ using NetLens.Modules.Storage;
 using NetLens.Modules.Storage.Sqlite;
 using NetLens.Modules.TShark;
 using NetLens.Modules.Update;
+using NetLens.Modules.WeChat;
 using NetLens.Services.Applications;
 using NetLens.Services.Binary;
 using NetLens.Services.Capture;
@@ -41,6 +43,7 @@ using NetLens.Services.Rules;
 using NetLens.Services.Scheduling;
 using NetLens.Services.Session;
 using NetLens.Services.Update;
+using NetLens.Services.WeChat;
 
 /// <summary>CLI 组合根：显式工厂装配全部单例（无反射），并声明宿主形态。</summary>
 public static class CliComposition
@@ -84,6 +87,7 @@ public static class CliComposition
         RegisterServices(registry);
         RegisterSchedulingAndUpdate(registry, dbPath);
         RegisterUseCases(registry);
+        RegisterWeChat(registry, dbPath);
         var graph = registry.Build();
         graph.Get<InMemoryModuleRegistry>().Attach(new ModuleContext(
             graph,
@@ -266,6 +270,7 @@ public static class CliComposition
             new RulesModule(),
             new RealtimeModule(),
             new UpdateModule(),
+            new WeChatModule(),
         ], ctx.Get<ILogSink>()));
         registry.AddSingleton<IModuleRegistry>(ctx => ctx.Get<InMemoryModuleRegistry>());
         var stateDirectory = UpdateStateDirectory(databasePath);
@@ -398,5 +403,20 @@ public static class CliComposition
             ctx.Get<ApplicationCatalogService>(),
             ctx.Get<ProxyService>()));
         registry.AddSingleton<EnsureCertificateUseCase>(ctx => new EnsureCertificateUseCase(ctx.Get<ProxyService>(), ctx.Get<UseCaseRunner>()));
+    }
+
+    /// <summary>微信与小程序（M23）：合规门禁、包门面服务与用例；数据根目录为会话库同目录下 <c>data/wechat</c>。</summary>
+    private static void RegisterWeChat(ComponentRegistry registry, string databasePath)
+    {
+        var dataRoot = WeChatDataDirectory.ForDatabase(databasePath);
+        registry.AddSingleton<IWeChatComplianceGate>(_ => new FileWeChatComplianceGate(dataRoot));
+        registry.AddSingleton<MiniProgramPackageService>(ctx => new MiniProgramPackageService(dataRoot, gate: ctx.Get<IWeChatComplianceGate>()));
+        registry.AddSingleton<ImportMiniProgramPackageUseCase>(ctx => new ImportMiniProgramPackageUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<UnpackMiniProgramPackageUseCase>(ctx => new UnpackMiniProgramPackageUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<ListMiniProgramPackagesUseCase>(ctx => new ListMiniProgramPackagesUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<DeleteMiniProgramPackageUseCase>(ctx => new DeleteMiniProgramPackageUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<ListMiniProgramFilesUseCase>(ctx => new ListMiniProgramFilesUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<ReadMiniProgramFileUseCase>(ctx => new ReadMiniProgramFileUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<ManageWeChatConsentUseCase>(ctx => new ManageWeChatConsentUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<IWeChatComplianceGate>()));
     }
 }

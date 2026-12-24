@@ -1,6 +1,7 @@
 namespace NetLens.Services.WeChat;
 
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using NetLens.Kernel.WeChat;
 
@@ -10,6 +11,15 @@ using NetLens.Kernel.WeChat;
 /// </summary>
 public sealed class MiniProgramPackageService
 {
+    /// <summary>读取包内文件的默认上限（1 MB，源码查看场景）。</summary>
+    public const int DefaultMaxReadBytes = 1024 * 1024;
+
+    /// <summary>读取包内文件的硬上限（4 MB，防止大文件整块载入内存）。</summary>
+    public const int MaxReadBytes = 4 * 1024 * 1024;
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly JsonSerializerOptions ManifestJsonOptions = new() { PropertyNameCaseInsensitive = true };
+
     private readonly string _dataRoot;
     private readonly IPackageFormatHandler _handler;
     private readonly IWeChatPackageStore _store;
@@ -33,9 +43,13 @@ public sealed class MiniProgramPackageService
         _gate = gate;
     }
 
-    /// <summary>列出全部已导入的包。</summary>
+    /// <summary>列出全部已导入的包（未确认授权时返回 <c>WX-2005</c>）。</summary>
     /// <param name="ct">取消令牌。</param>
-    public Task<IReadOnlyList<MiniProgramPackage>> ListAsync(CancellationToken ct) => _store.ListAsync(ct);
+    public Task<IReadOnlyList<MiniProgramPackage>> ListAsync(CancellationToken ct)
+    {
+        EnsureAccepted();
+        return _store.ListAsync(ct);
+    }
 
     /// <summary>导入（只探测格式，不解包）。</summary>
     /// <param name="path">源包路径。</param>
@@ -82,16 +96,18 @@ public sealed class MiniProgramPackageService
         EnsureAccepted();
         var package = await _store.GetAsync(packageId, ct).ConfigureAwait(false)
             ?? throw new WxapkgException("WX-2003", $"包记录不存在：{packageId}");
+        // 导入时已登记的 appid 作为解密默认值（调用方显式传入优先），避免重复输入。
+        var effective = options with { AppId = string.IsNullOrWhiteSpace(options.AppId) ? package.AppId : options.AppId };
         var outputDir = Path.Combine(_dataRoot, "packages", packageId);
         await _store.UpsertAsync(package with { Status = MiniProgramPackageStatus.Decrypting, ErrorCode = null }, ct).ConfigureAwait(false);
         try
         {
-            var result = await _handler.UnpackAsync(package.SourcePath, outputDir, packageId, options, profile: null, ct).ConfigureAwait(false);
+            var result = await _handler.UnpackAsync(package.SourcePath, outputDir, packageId, effective, profile: null, ct).ConfigureAwait(false);
             await _store.UpsertAsync(
                 package with
                 {
                     Status = MiniProgramPackageStatus.Unpacked,
-                    AppId = options.AppId ?? package.AppId,
+                    AppId = effective.AppId ?? package.AppId,
                     OutputDir = result.OutputDir,
                     FileCount = result.FileCount,
                     ErrorCode = null,
@@ -106,12 +122,14 @@ public sealed class MiniProgramPackageService
         }
     }
 
-    /// <summary>删除包记录与解包产物（只清 <c>data/wechat</c> 内）。</summary>
+    /// <summary>删除包记录与解包产物（只清 <c>data/wechat</c> 内；包记录不存在抛 <c>WX-2003</c>）。</summary>
     /// <param name="packageId">包标识。</param>
     /// <param name="ct">取消令牌。</param>
     public async Task DeleteAsync(string packageId, CancellationToken ct)
     {
         EnsureAccepted();
+        _ = await _store.GetAsync(packageId, ct).ConfigureAwait(false)
+            ?? throw new WxapkgException("WX-2003", $"包记录不存在：{packageId}");
         var directory = Path.Combine(_dataRoot, "packages", packageId);
         if (Directory.Exists(directory))
         {
@@ -119,6 +137,103 @@ public sealed class MiniProgramPackageService
         }
 
         await _store.DeleteAsync(packageId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>读取已解包产物的清单（<c>manifest.json</c>）；未解包或记录/清单缺失抛 <c>WX-2003</c>。</summary>
+    /// <param name="packageId">包标识。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<MiniProgramManifest> GetManifestAsync(string packageId, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packageId);
+        EnsureAccepted();
+        _ = await _store.GetAsync(packageId, ct).ConfigureAwait(false)
+            ?? throw new WxapkgException("WX-2003", $"包记录不存在：{packageId}");
+        var manifestPath = Path.Combine(_dataRoot, "packages", packageId, "manifest.json");
+        if (!File.Exists(manifestPath))
+        {
+            throw new WxapkgException("WX-2003", $"包尚未解包或产物清单不存在：{packageId}");
+        }
+
+        var json = await File.ReadAllTextAsync(manifestPath, ct).ConfigureAwait(false);
+        try
+        {
+            return JsonSerializer.Deserialize<MiniProgramManifest>(json, ManifestJsonOptions)
+                ?? throw new JsonException("清单为空。");
+        }
+        catch (JsonException)
+        {
+            throw new WxapkgException("WX-3003", $"产物清单损坏：{packageId}");
+        }
+    }
+
+    /// <summary>
+    /// 读取包内文件内容（只读；仅允许清单中登记的相对路径，越界/穿越按 <c>WX-3004</c> 拒绝）。
+    /// 文本按严格 UTF-8 解码；超过上限时截断并置 <see cref="MiniProgramFileContent.Truncated"/>；
+    /// 非法 UTF-8 视为二进制（<see cref="MiniProgramFileContent.IsText"/> 为 <c>false</c>）。
+    /// </summary>
+    /// <param name="packageId">包标识。</param>
+    /// <param name="relativePath">包内相对路径。</param>
+    /// <param name="maxBytes">最大读取字节数（≤0 用默认 1 MB；上限 4 MB）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<MiniProgramFileContent> ReadFileAsync(string packageId, string relativePath, int maxBytes, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packageId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(relativePath);
+        EnsureAccepted();
+        var manifest = await GetManifestAsync(packageId, ct).ConfigureAwait(false);
+        var normalized = NetLens.Modules.WeChat.PackagePathGuard.Normalize(relativePath);
+        var entry = manifest.Files.Find(item => string.Equals(item.Path, normalized, StringComparison.Ordinal))
+            ?? throw new WxapkgException("WX-2003", $"包内文件不存在：{normalized}");
+        var outputDir = Path.Combine(_dataRoot, "packages", packageId);
+        var fullPath = NetLens.Modules.WeChat.PackagePathGuard.ResolveUnder(outputDir, normalized);
+        if (!File.Exists(fullPath))
+        {
+            throw new WxapkgException("WX-2003", $"产物文件缺失：{normalized}");
+        }
+
+        var limit = maxBytes <= 0 ? DefaultMaxReadBytes : Math.Min(maxBytes, MaxReadBytes);
+        var length = (int)Math.Min(entry.Size, limit);
+        var buffer = new byte[length];
+        var read = 0;
+        await using (var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            while (read < length)
+            {
+                var count = await stream.ReadAsync(buffer.AsMemory(read, length - read), ct).ConfigureAwait(false);
+                if (count == 0)
+                {
+                    break;
+                }
+
+                read += count;
+            }
+        }
+
+        var truncated = entry.Size > read;
+        var isText = TryDecodeUtf8(buffer.AsSpan(0, read), truncated, out var text);
+        var kind = NetLens.Modules.WeChat.WxapkgReader.ClassifyKind(normalized);
+        return new MiniProgramFileContent(normalized, kind, isText, text, truncated, entry.Size, entry.Sha256);
+    }
+
+    private static bool TryDecodeUtf8(ReadOnlySpan<byte> bytes, bool truncated, out string text)
+    {
+        // 截断可能切在多字节字符中间：最多回退 3 字节再尝试严格解码，避免把文本误判成二进制。
+        var maxTrim = truncated ? Math.Min(3, bytes.Length) : 0;
+        for (var trim = 0; trim <= maxTrim; trim++)
+        {
+            try
+            {
+                text = StrictUtf8.GetString(bytes[..(bytes.Length - trim)]);
+                return true;
+            }
+            catch (DecoderFallbackException)
+            {
+                // 继续尝试更短的前缀。
+            }
+        }
+
+        text = string.Empty;
+        return false;
     }
 
     private void EnsureAccepted()

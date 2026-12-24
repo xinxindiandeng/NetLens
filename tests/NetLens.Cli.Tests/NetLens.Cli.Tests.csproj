@@ -11,6 +11,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\NetLens.Cli\NetLens.Cli.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Kernel\NetLens.Kernel.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.WeChat\NetLens.Modules.WeChat.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Application\NetLens.Application.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Services\NetLens.Services.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Capture\NetLens.Modules.Capture.csproj" />

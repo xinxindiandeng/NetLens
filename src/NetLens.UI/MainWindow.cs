@@ -35,6 +35,7 @@ public sealed class MainWindow : Window
     private readonly TxnWorkbenchPage _webPage;
     private readonly LibraryPage _libraryPage;
     private readonly PanelWorkbenchPage _panelsPage;
+    private readonly WeChatPage _weChatPage;
     private readonly Border _sessBar;
     private readonly Grid _targetHost;
     private readonly Border _nicBar;
@@ -90,7 +91,7 @@ public sealed class MainWindow : Window
         _appPage = new TxnWorkbenchPage("app", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
         _webPage = new TxnWorkbenchPage("web", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
         var diagPage = new DiagPage(shell.Capture, shell.Library, ui.Dispatcher);
-        var weChatPage = new WeChatPage();
+        _weChatPage = new WeChatPage(shell.WeChat, this, ui);
         _libraryPage = new LibraryPage(shell.Library, this, ui);
         var toolboxPage = new ToolboxPage(shell, this);
         // 面板工作台先于配置中心构造：把工作区 20 面板登记进 ui.Panels，配置中心才能统一开关显隐
@@ -101,7 +102,7 @@ public sealed class MainWindow : Window
         _pageRoots[ShellPage.App] = _appPage.Root;
         _pageRoots[ShellPage.Web] = _webPage.Root;
         _pageRoots[ShellPage.Diag] = diagPage.Root;
-        _pageRoots[ShellPage.WeChat] = weChatPage.Root;
+        _pageRoots[ShellPage.WeChat] = _weChatPage.Root;
         _pageRoots[ShellPage.Sessions] = _libraryPage.Root;
         _pageRoots[ShellPage.Toolbox] = toolboxPage.Root;
         _pageRoots[ShellPage.Config] = configPage.Root;
@@ -253,7 +254,7 @@ public sealed class MainWindow : Window
         AddNav(stack, ShellPage.Diag, "归属诊断", "diag");
         stack.Children.Add(SideSeparator());
         stack.Children.Add(Cap("专项"));
-        AddNav(stack, ShellPage.WeChat, "微信与小程序", "cube", "关");
+        AddNav(stack, ShellPage.WeChat, "微信与小程序", "cube");
         AddNav(stack, ShellPage.Toolbox, "协议工具箱", "sliders");
         AddNav(stack, ShellPage.Panels, "面板工作台", "apps");
 
@@ -679,6 +680,11 @@ public sealed class MainWindow : Window
         if (page == ShellPage.Panels)
         {
             _panelsPage.OnShown();
+        }
+
+        if (page == ShellPage.WeChat)
+        {
+            _ = RunSafeAsync(_weChatPage.ActivateAsync);
         }
     }
 
@@ -1234,6 +1240,12 @@ public sealed class MainWindow : Window
         if (_shell.Page == ShellPage.Panels)
         {
             await _panelsPage.RefreshAsync().ConfigureAwait(true);
+            return;
+        }
+
+        if (_shell.Page == ShellPage.WeChat)
+        {
+            await _shell.WeChat.RefreshAsync().ConfigureAwait(true);
             return;
         }
 

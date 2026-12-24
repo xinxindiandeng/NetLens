@@ -185,7 +185,7 @@ public sealed class ParsingTests
     public void Catalog_ContainsAllExpectedCommandsAndGlobals()
     {
         Assert.Equal(
-            ["import", "list", "show", "search", "packet", "export", "flows", "follow", "exchanges", "exchange", "apps", "capture", "cert", "help"],
+            ["import", "list", "show", "search", "packet", "export", "flows", "follow", "exchanges", "exchange", "apps", "capture", "cert", "wx", "help"],
             CliCatalog.Commands.Select(command => command.Name));
         Assert.Equal(["--db", "--lang", "--encoding", "--help"], CliCatalog.GlobalOptions.Select(option => option.Name));
 

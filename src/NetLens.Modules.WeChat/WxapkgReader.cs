@@ -116,24 +116,7 @@ public static class WxapkgReader
         return new WxapkgArchive(header, entries, plain.Slice(dataStart, dataSize));
     }
 
-    /// <summary>按扩展名判定文件类型（仅用于展示/解码选择）。</summary>
+    /// <summary>按扩展名判定文件类型（仅用于展示/解码选择，委托 <see cref="MiniProgramFileKinds.Classify"/>）。</summary>
     /// <param name="path">条目相对路径。</param>
-    public static MiniProgramFileKind ClassifyKind(string path)
-    {
-        var extension = Path.GetExtension(path).ToLowerInvariant();
-        return extension switch
-        {
-            ".js" => MiniProgramFileKind.JavaScript,
-            ".json" => MiniProgramFileKind.Json,
-            ".wxml" => MiniProgramFileKind.Wxml,
-            ".wxss" => MiniProgramFileKind.Wxss,
-            ".wxs" => MiniProgramFileKind.Wxs,
-            ".map" => MiniProgramFileKind.SourceMap,
-            ".wasm" => MiniProgramFileKind.Wasm,
-            ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".svg" or ".ico" => MiniProgramFileKind.Image,
-            ".mp3" or ".mp4" or ".wav" or ".m4a" or ".aac" or ".ogg" => MiniProgramFileKind.Media,
-            ".ttf" or ".otf" or ".woff" or ".woff2" => MiniProgramFileKind.Font,
-            _ => MiniProgramFileKind.Other,
-        };
-    }
+    public static MiniProgramFileKind ClassifyKind(string path) => MiniProgramFileKinds.Classify(path);
 }

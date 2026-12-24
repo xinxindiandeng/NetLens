@@ -146,6 +146,14 @@ public static class CliRunner
             "capture" => new CaptureCommand(
                 graph.Get<StartCaptureUseCase>(),
                 graph.Get<ListNetworkInterfacesUseCase>()).RunAsync(invocation, ctx, ct),
+            "wx" => new WeChatCommand(
+                graph.Get<ManageWeChatConsentUseCase>(),
+                graph.Get<ListMiniProgramPackagesUseCase>(),
+                graph.Get<ImportMiniProgramPackageUseCase>(),
+                graph.Get<UnpackMiniProgramPackageUseCase>(),
+                graph.Get<DeleteMiniProgramPackageUseCase>(),
+                graph.Get<ListMiniProgramFilesUseCase>(),
+                graph.Get<ReadMiniProgramFileUseCase>()).RunAsync(invocation, ctx, ct),
             _ => Task.FromResult(CliOutput.Fail(ctx, new NetLens.Kernel.Primitives.ErrorInfo(
                 NetLens.Kernel.Primitives.ErrorKind.NotFound,
                 "app.cli.unknown_command",

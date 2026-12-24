@@ -1,11 +1,11 @@
-# NetLens UI 设计与交互规范 v3.49（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.51（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
 > 不在本文范围：内核契约、模块、服务、应用层、日志与异常、许可证、依赖选型 → 见《架构设计-v2-内核模块服务应用UI.md》**§0–§22、§30**。
 > 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，零构建，`node docs/ui-prototype/tests/channels.check.js` 与 `node docs/ui-prototype/tests/wechat.check.js` 自检）。
 
-> **版本索引**（UI 相关版本；逐条细节以架构主文档顶部版本记录为准）
+> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.51 跨层条目已回填主文档版本记录，细节以主文档为准）
 > - **v2.8**：多平台支持与跨端 UI 规范（§23）。
 > - **v2.9 / v2.9.1**：上下文菜单与包二进制 / 文本查看、行号标尺 / 查找 / 选区备注（§24）。
 > - **v3.0**：参考 Fatbeans Creater 的工作台信息架构与 18 面板（§26）。
@@ -53,6 +53,7 @@
 > - **v3.48**：**规则面板可操作壳（拦截器 / 修改器 / 回复器 / 重定向）**：此前这 4 个面板在引擎未接线时只有一页「不可用 + 原因」，什么也做不了；本轮按「先把能操作的做出来、缺什么写在横幅里」拆开——新增 `RuleShellPanel` + `RuleShellSpec`（`NetLens.UI`），一个壳覆盖 4 个面板：顶部保留 `W6` 不可用横幅（门控原因 + `Pending` 缺什么 + 「重试」）、下方规则表可新增 / 编辑 / 勾选 / 启用停用 / 上下移 / 删除，全部只在内存里，状态栏每次明示「规则引擎未接线，暂不会生效」，不伪造已生效。① **表单**：规则名 + 面板自定义字段（拦截器 1 个「匹配条件」、修改器 3 个「目标字段 / 操作 / 值」、回复器 2 个「匹配条件 / 回发内容」、重定向 3 个「协议 / 原地址 / 重定向至」），`保存` 做必填校验并给中文原因；空表单保存则新增一条。② **表格**：`#` / `✓`（批量勾选标记）/ 名称 / 条件（字段值用「 · 」拼接，空字段略过）/ 启用 / 说明；单元格用 `Binding` 绑到 `RuleRow` 的派生属性，勾选与启停即时刷新。③ **批量动作**：`全选` / `全否` / `启用` / `停用` / `删除` / `上移` / `下移`；`RuleRow.CanEnable` 守住「名称与每个字段都非空才可启用」（§26.4.3 / §26.4.9 的空条件不可启用），被拒条数在状态栏回显。④ **未做**：队列区（放行 / 丢弃 / 改后放行）、命中计数、干跑预览、规则导入 / 导出、修改器的「添加 HTTP 规则」快捷入口——都等对应模块。⑤ **测试与实机**：新增 `RuleShellTests`（3 条：空规则不可启用 / 条件列只拼非空字段且保存后说明变「本地草稿 · 未接线」/ 4 个面板都有壳定义且 `home` 无），`NetLens.Services.Tests` 177、`NetLens.Architecture.Tests` 16、`NetLens.UI.Tests` 93 全绿；实机验证拦截器（添加规则 → 填 `拦截 443` / `tcp.port == 443` → 保存 → 全选 → 启用，状态栏「已启用 1 条规则（未接线，不影响流量）」→ 删除）与重定向（双添加入口 + 三字段 + 条件列名「重定向至」）；过程中修掉两处布局问题：壳根控件必须显式加入 `_contentHost`（`ShowOnly` 只切可见性），以及表单行末尾按钮被挤出面板——`保存` / `清空表单` 移到动作行行首。
 > - **v3.49**：**代理与 HTTP/2 观测落到界面 · 会话模式筛选**（代码：`NetLens.UI` / `NetLens.Cli`）。① **抓包页**：工具栏增「代理端口」输入框（`CaptureViewModel.ProxyPortText`，默认 8888，启动前校验 1–65535），菜单栏增「代理：开/关」「系统代理：开/关」chips 与「安装根证书」入口（`ProxyEnabled`/`SystemProxyEnabled`/`InstallCertificateAsync`），抓包结束状态追加代理提示与明文落库摘要（会话/连接/解密/HTTP/2 连接/包/字节/HTTP 事务/HTTP/2 事务）；② **会话管理页**：增「全部 / 抓包 / 代理」模式 chips（`MainViewModel.SessionModeFilter`/`SessionModeCounts`）与会话表「模式」列（`LibraryPage`）；③ 文档地图对齐架构主文档 v3.28。
 > - **v3.50**：**代理摘要补 WS 消息计数**：抓包结束状态栏的代理明文摘要括号内增「WS 消息 N」（`ProxyRecordingSummary.WebSocketMessages`，经 `IExchangeSink.SubmitWebSocketMessagesAsync` 计数；批提交由 `ExchangeBatchPump` 攒批，界面无其他变化）；文档地图对齐架构主文档 v3.30。
+> - **v3.51**：**微信与小程序工作台落地（替换占位页）**：`WeChatPage` + `WeChatViewModel` 实现合规授权门控（未授权仅显示「使用前确认」，不渲染任何包/文件数据）、导入/解包/删除/刷新/撤回授权、包列表与状态徽标、产物文件列表与只读内容预览（严格 UTF-8 文本、二进制占位、截断提示）；`ShellViewModel` 状态栏与 `MainWindow` 导航接线（`ShellPage.WeChat` 不再关闭）；落地范围为「合规确认 → 包导入/解包 → 产物文件只读预览/删除」子集，§32 中四页签流量/源码、解码侧栏、手动画像/对比/存储入口仍为规划。
 
 ---
 
@@ -62,12 +63,12 @@
 
 | 文档 | 内容 | 版本 |
 |---|---|---|
-| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.50（文件名保留 v3.8） |
-| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.37 |
+| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.51（文件名保留 v3.8） |
+| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.51 |
 | 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F334 归属 / 事件码前缀与码段 | v3.15（内容冻结于 v3.12） |
 | 《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》 | 微信/小程序：事实基础 · 格式 · 解密画像 · 工作流 · 解码矩阵 · 安全 · 测试 · 来源 | v1.3 |
 | 《[编程与架构规范.md](./编程与架构规范.md)》 | 编码 · 契约 · 日志 · 测试 · CI 门禁 · 文档关系 | v1.6 |
-| 《[架构审计报告-v3.9.md](./架构审计报告-v3.9.md)》 | 审计发现 · 文档去重盘点 · 优化执行记录 | v5.1 |
+| 《[架构审计报告-v3.9.md](./架构审计报告-v3.9.md)》 | 审计发现 · 文档去重盘点 · 优化执行记录 | v6.0 |
 
 - **平台与设计系统**：§23 多平台支持与跨端 UI 规范（形态 · 能力矩阵 · 抽象契约 · 设计令牌 · 分发与测试）
 - **交互基础**：§24 上下文菜单与包二进制/文本查看（四类触发 · 命令目录 · Hex/文本双栏 · 查找与选区备注）
@@ -2141,7 +2142,7 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 | 版本 | `TKCode.Arc` **1.1.0**（Avalonia 12.1.6） | 与 §31 目标 1.3.x 不同：本机缓存仅有 1.1.0，且 1.3.x 要求 Avalonia ≥12.2.1；偏差见 ADR-0002 |
 | 已用控件 | v3.22 初版：`Button`/`Input`/`Textarea`/`Combobox`/`Tabs`/`Table`+`DataTableColumn`/`Badge`/`EmptyState`；v3.23 重写后：原生 Avalonia 控件 + `UseArc` 主题（见「控件现状」行） | 1.1.0 无 `Card`/`Toast`，`SegmentedItem` 为 internal，模式选择改用 `Combobox` |
 | 主题 | `UseArc(...WithTheme(Appearance=System))` + 保留 `FluentTheme` | 冒烟未发现双主题冲突；冲突时移除 Fluent 并回写 ADR-0002 |
-| 已落地页面（`v3.23`，`v3.43` 续记） | `ShellViewModel.ShellPage` 9 页 | 抓包工作台·网卡（`CapturePage` 四视图）/ 应用抓包、Web 抓包（`TxnWorkbenchPage` 四视图）/ 归属诊断（`DiagPage`）/ 微信与小程序（`WeChatPage` 占位）/ 会话管理（`LibraryPage`）/ 协议工具箱（`ToolboxPage`）/ 面板工作台（`PanelWorkbenchPage`，v3.43）/ 配置中心（`ConfigPage`）；外壳 `MainWindow` + `Ui`/`UiTheme` 控件工厂与令牌；分析层 `TrafficAnalysis` 纯函数（对齐 `nic-analysis.js`/`txn-analysis.js`） |
+| 已落地页面（`v3.23`，`v3.43` / `v3.51` 续记） | `ShellViewModel.ShellPage` 9 页 | 抓包工作台·网卡（`CapturePage` 四视图）/ 应用抓包、Web 抓包（`TxnWorkbenchPage` 四视图）/ 归属诊断（`DiagPage`）/ 微信与小程序（`WeChatPage` 工作台：授权门控 / 导入解包 / 产物文件只读预览）/ 会话管理（`LibraryPage`）/ 协议工具箱（`ToolboxPage`）/ 面板工作台（`PanelWorkbenchPage`，v3.43）/ 配置中心（`ConfigPage`）；外壳 `MainWindow` + `Ui`/`UiTheme` 控件工厂与令牌；分析层 `TrafficAnalysis` 纯函数（对齐 `nic-analysis.js`/`txn-analysis.js`） |
 | 控件现状（`v3.23`） | 原生 Avalonia 控件树 + Arc 主题初始化 | `Program.BuildAvaloniaApp` 调 `UseArc(...WithTheme(Appearance=System))`；视图全部用 C# 构建（`Ui.cs`），未使用 Arc 的 `Table`/`Tabs`/`Badge` 等控件；§31.4 需求→控件映射仍为规划 |
 | 字节查看器（`v3.27`，`v3.36` 续记） | 详情坞「协议树 / 字节」双页签 | `DetailDock` 重写：切到「字节」按需经 `GetPacketHexUseCase` 读取当前包（`HexDumpFormatter` 16 字节/行，偏移 + Hex + ASCII）；复制按钮按页签复制详情或字节；`v3.29` 起选区备注（`INoteStore` / `ManagePacketNotesUseCase` + 底部 chips 与编辑条），`v3.30` 起协议分区色带同时作用于 Hex 列与文本列，`v3.31` 起逐字节悬停提示（`TryByteAt` + `ToolTip`），`v3.32` 起填充区色带（按网络层声明长度切 `Padding`），`v3.34` 起行内备注下划线（`HexDumpFormatter.Marks` + 下划线画笔），`v3.35` 起备注删除（chip `×`，`BIN-1005`）与 `PacketNoteChanged` 增量刷新，`v3.36` 起按窗口分页（`offset` + 「◀ 窗 / 窗 ▶」，单窗仍 4096 B），`v3.39` 起跨窗备注跳转（锚点为绝对偏移，点 chip 自动翻到目标窗），`v3.43` 起自绘 `HexTextView` 按可见行真虚拟化渲染（`HexViewLayout` 纯函数负责可见行 / 命中 / 色带·备注·选区切分） |
 | 追踪流窗口（`v3.24`） | `FollowStreamWindow` + `FollowStreamViewModel` | 通道工具栏 / 菜单栏「追踪流」按当前会话打开（网卡 / 应用取抓包会话，Web 取库会话）；左侧流摘要列表（`ListFlowsUseCase`），右侧 `FollowFlowUseCase` 重组文本或「Hex 转储」切换、复制、刷新 |
@@ -2155,6 +2156,8 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 ---
 
 ## 32. 微信与小程序工作台（`v3.11` 新增）
+
+> **落地现状（v3.51）**：当前实现为「合规确认 → 包导入/解包 → 产物文件只读预览/删除」工作台子集（`WeChatPage` / `WeChatViewModel`，对应 CLI `wx`）；§32 中的环境探测、流量/源码/关联四页签、解码侧栏、手动画像/跨版本对比/存储面板仍按规范为规划，落地差异以本节与主文档 §4.20 / §6.1 为准。
 
 > 架构集成见主文档 §30，协议/格式/合规细节见《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》。本节只规定**界面结构、交互、状态与验收**；实现遵循 §30（MVVM + 13 个界面服务）与 §31（TKCode.Arc）。
 
@@ -2307,6 +2310,6 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 
 ## 25. 文档结束标记（UI 设计与交互）
 
-> 本文档为 NetLens **UI 与交互规范**（v3.15），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
+> 本文档为 NetLens **UI 与交互规范**（v3.51），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
 > 内核 / 模块 / 服务 / 应用层契约、日志与异常、许可证与依赖选型见《架构设计-v2-内核模块服务应用UI.md》§0–§22、§30；微信/小程序格式与合规细节见《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》；若与其他文档冲突，以两侧文档各自的不变量（§21 / §29 / §30）为准。
 > UI 参考原型：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，入口薄壳 + `css/` 8 个 + `js/` 28 个 + `tests/channels.check.js` 与 `tests/wechat.check.js`，零构建）；§32 微信工作台原型同步已补齐（验收第 15 项，`?page=wechat` 视图与 `tests/wechat.check.js`）。

@@ -160,6 +160,69 @@ public sealed record UnpackOptions(
     double MaxCompressionRatio = 100,
     bool Overwrite = false);
 
+/// <summary>解包产物清单（<c>manifest.json</c>，由 <c>WxapkgExtractor</c> 写入，只读解析）。</summary>
+/// <param name="PackageId">包标识。</param>
+/// <param name="AppId">appid（可空）。</param>
+/// <param name="Decrypted">是否经过解密。</param>
+/// <param name="FileCount">文件数。</param>
+/// <param name="TotalBytes">总字节数。</param>
+/// <param name="Files">文件条目。</param>
+public sealed record MiniProgramManifest(
+    string PackageId,
+    string? AppId,
+    bool Decrypted,
+    int FileCount,
+    long TotalBytes,
+    List<MiniProgramManifestFile> Files);
+
+/// <summary>产物清单条目（相对路径 + 字节数 + SHA-256）。</summary>
+/// <param name="Path">相对路径（已规范化，<c>/</c> 分隔）。</param>
+/// <param name="Size">字节数。</param>
+/// <param name="Sha256">SHA-256（小写十六进制）。</param>
+public sealed record MiniProgramManifestFile(string Path, long Size, string Sha256);
+
+/// <summary>包内文件内容读取结果（文本按严格 UTF-8 解码，非法 UTF-8 视为二进制）。</summary>
+/// <param name="RelativePath">相对路径。</param>
+/// <param name="Kind">文件类型。</param>
+/// <param name="IsText">是否可按文本呈现。</param>
+/// <param name="Text">文本内容（二进制时为空串）。</param>
+/// <param name="Truncated">是否因读取上限被截断。</param>
+/// <param name="SizeBytes">文件完整字节数。</param>
+/// <param name="Sha256">清单中的 SHA-256。</param>
+public sealed record MiniProgramFileContent(
+    string RelativePath,
+    MiniProgramFileKind Kind,
+    bool IsText,
+    string Text,
+    bool Truncated,
+    long SizeBytes,
+    string Sha256);
+
+/// <summary>按扩展名判定包内文件类型（展示/解码选择用；不依赖模块实现）。</summary>
+public static class MiniProgramFileKinds
+{
+    /// <summary>按扩展名判定文件类型。</summary>
+    /// <param name="path">条目相对路径。</param>
+    public static MiniProgramFileKind Classify(string path)
+    {
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        return extension switch
+        {
+            ".js" => MiniProgramFileKind.JavaScript,
+            ".json" => MiniProgramFileKind.Json,
+            ".wxml" => MiniProgramFileKind.Wxml,
+            ".wxss" => MiniProgramFileKind.Wxss,
+            ".wxs" => MiniProgramFileKind.Wxs,
+            ".map" => MiniProgramFileKind.SourceMap,
+            ".wasm" => MiniProgramFileKind.Wasm,
+            ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".svg" or ".ico" => MiniProgramFileKind.Image,
+            ".mp3" or ".mp4" or ".wav" or ".m4a" or ".aac" or ".ogg" => MiniProgramFileKind.Media,
+            ".ttf" or ".otf" or ".woff" or ".woff2" => MiniProgramFileKind.Font,
+            _ => MiniProgramFileKind.Other,
+        };
+    }
+}
+
 /// <summary>解包结果。</summary>
 /// <param name="PackageId">包标识。</param>
 /// <param name="OutputDir">产物目录。</param>

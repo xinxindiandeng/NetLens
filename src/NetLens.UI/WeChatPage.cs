@@ -1,87 +1,64 @@
 namespace NetLens.UI;
 
+using System.ComponentModel;
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
+using NetLens.Application.Dto;
+using NetLens.Kernel.WeChat;
+using NetLens.UI.Services;
 
 /// <summary>
-/// 微信与小程序页（UI 规范 §32）：M23 模块未加载时按 §32.4 显示占位说明（不报错、不显示重试）；
-/// 合规门控：未同意授权前不渲染任何环境 / 包 / 流量数据（§32.1）。
+/// 微信与小程序工作台页（UI 规范 §32）：合规授权门控 → 包列表（导入 / 解包 / 删除）→ 产物文件与只读内容预览。
+/// 视图零业务逻辑：所有读写经 <see cref="WeChatViewModel"/>（应用层用例），未授权时不渲染任何包/文件数据（§32.1）。
 /// </summary>
 internal sealed class WeChatPage
 {
-    /// <summary>构建微信与小程序占位页。</summary>
-    public WeChatPage()
+    private readonly WeChatViewModel _vm;
+    private readonly MainWindow _host;
+    private readonly UiServices _ui;
+    private readonly TextBlock _consentTag;
+    private readonly TextBlock _packageSummary = Ui.Text(string.Empty, 10.5, Ui.P.Muted);
+
+    /// <summary>构建微信与小程序工作台页。</summary>
+    /// <param name="vm">微信工作台视图模型。</param>
+    /// <param name="host">宿主窗口（异步安全执行与弹窗）。</param>
+    /// <param name="ui">界面服务聚合（文件选择 / 对话框）。</param>
+    public WeChatPage(WeChatViewModel vm, MainWindow host, UiServices ui)
     {
+        ArgumentNullException.ThrowIfNull(vm);
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(ui);
+        _vm = vm;
+        _host = host;
+        _ui = ui;
         var palette = Ui.P;
+
         var stack = Ui.VStack(12);
         stack.Margin = new Thickness(16);
 
+        // 顶部：标题 + 模块/合规/格式徽标
         var title = Ui.HStack(8);
         title.Children.Add(Ui.Icon("cube", 16, palette.Text));
         title.Children.Add(Ui.Text("微信与小程序", 16, palette.Text, FontWeight.SemiBold));
-        title.Children.Add(Ui.Tag("模块 M23 · 未启用", palette.TagSlateBg, palette.TagSlateFg, 10, 18, 3));
-        title.Children.Add(Ui.Tag("合规状态 · 未授权", palette.TagAmberBg, palette.TagAmberFg, 10, 18, 3));
+        title.Children.Add(Ui.Tag("M23 · 已启用", palette.TagGreenBg, palette.TagGreenFg, 10, 18, 3));
+        _consentTag = new TextBlock { FontSize = 10, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        title.Children.Add(_consentTag);
+        title.Children.Add(Ui.Tag("wxapkg", palette.TagSlateBg, palette.TagSlateFg, 10, 18, 3));
+        title.Children.Add(Ui.Tag("V1MMWX", palette.AccentSoft, palette.AccentText, 10, 18, 3));
+        title.Children.Add(Ui.Tag("只读解包 · 不重打包", palette.TagSlateBg, palette.TagSlateFg, 10, 18, 3));
         stack.Children.Add(title);
 
-        var env = Ui.HStack(6);
-        env.Children.Add(Ui.Tag("应用抓包 · 可用", palette.TagGreenBg, palette.TagGreenFg, 10, 18, 3));
-        env.Children.Add(Ui.Tag("TLS 解密 · 需 CA", palette.TagSlateBg, palette.TagSlateFg, 10, 18, 3));
-        env.Children.Add(Ui.Tag("MMTLS · 仅元数据", palette.TagSlateBg, palette.TagSlateFg, 10, 18, 3));
-        stack.Children.Add(env);
+        stack.Children.Add(BuildConsentCard());
+        stack.Children.Add(BuildWorkspace());
 
-        var tabs = Ui.HStack(4);
-        foreach (var label in new[] { "流量", "小程序包", "源码", "关联" })
-        {
-            var chip = Ui.Tag(label, palette.SurfaceAlt, palette.Muted, 10.5, 22, 999);
-            chip.Opacity = 0.55;
-            tabs.Children.Add(chip);
-        }
-
-        stack.Children.Add(tabs);
-
-        var body = Ui.VStack(8);
-        body.HorizontalAlignment = HorizontalAlignment.Center;
-        body.Margin = new Thickness(24, 36, 24, 36);
-        var iconCircle = new Border
-        {
-            Width = 46,
-            Height = 46,
-            CornerRadius = new CornerRadius(23),
-            Background = palette.SurfaceAlt,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Child = new Viewbox { Width = 24, Height = 24, Child = Ui.Icon("cube", 24, palette.Muted) },
-        };
-        body.Children.Add(iconCircle);
-        var heading = Ui.Text("微信与小程序模块未启用", 13, palette.Text, FontWeight.SemiBold);
-        heading.HorizontalAlignment = HorizontalAlignment.Center;
-        body.Children.Add(heading);
-        var hint = new TextBlock
-        {
-            Text = "M23（微信与小程序）模块尚未加载，当前版本仅提供占位说明；启用后可使用「流量 / 小程序包 / 源码 / 关联」四个页签，支持 wxapkg 解包、源码查看与载荷解码。",
-            FontSize = 11.5,
-            Foreground = palette.Muted,
-            TextWrapping = TextWrapping.Wrap,
-            TextAlignment = TextAlignment.Center,
-            MaxWidth = 520,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        body.Children.Add(hint);
-        var compliance = new TextBlock
-        {
-            Text = "合规门控（§32.1）：未同意授权前不渲染任何环境 / 包 / 流量数据；仅处理自有或已授权目标，本地处理，不破解 MMTLS、不绕过证书固定，只读解包、不重打包、不执行代码。",
-            FontSize = 10.5,
-            Foreground = palette.Muted,
-            TextWrapping = TextWrapping.Wrap,
-            TextAlignment = TextAlignment.Center,
-            MaxWidth = 560,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        body.Children.Add(compliance);
-
-        stack.Children.Add(Ui.Card(body));
+        var status = Ui.Text(string.Empty, 10.5, palette.Muted, ellipsis: true);
+        status.Bind(TextBlock.TextProperty, new Binding(nameof(WeChatViewModel.StatusText)) { Source = _vm });
+        stack.Children.Add(status);
 
         Root = new Border
         {
@@ -92,8 +69,270 @@ internal sealed class WeChatPage
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             },
         };
+
+        _vm.PropertyChanged += OnVmChanged;
+        UpdateChrome();
     }
 
     /// <summary>页面根控件。</summary>
     public Control Root { get; }
+
+    /// <summary>页面显示时调用：首次自动检查授权状态（已加载则跳过）。</summary>
+    public Task ActivateAsync() => _host.RunSafeAsync(() => _vm.ActivateAsync());
+
+    private Border BuildConsentCard()
+    {
+        var palette = Ui.P;
+        var body = Ui.VStack(10);
+        body.MaxWidth = 680;
+        body.HorizontalAlignment = HorizontalAlignment.Center;
+        body.Margin = new Thickness(24, 28, 24, 28);
+
+        var heading = Ui.Text("使用前确认", 14, palette.Text, FontWeight.SemiBold);
+        heading.HorizontalAlignment = HorizontalAlignment.Center;
+        body.Children.Add(heading);
+
+        var lines = new TextBlock
+        {
+            Text = "· 仅处理本人设备/账号或已获得明确授权的目标；\n"
+                + "· 所有解析、解密与解包均在本机完成，不上传任何数据；\n"
+                + "· 不破解 MMTLS、不绕过证书固定，只读解包、不重打包、不执行包内代码；\n"
+                + "· 产物只写入会话库同目录的 data/wechat，不写回微信目录。",
+            FontSize = 11.5,
+            Foreground = palette.Muted,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 21,
+            MaxWidth = 600,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        body.Children.Add(lines);
+
+        var actions = Ui.HStack(8);
+        actions.HorizontalAlignment = HorizontalAlignment.Center;
+        actions.Children.Add(Ui.Clickable(
+            Ui.Text("同意并继续", 11, palette.AccentFg, FontWeight.SemiBold),
+            () => _ = _host.RunSafeAsync(() => _vm.AcceptConsentAsync()),
+            bg: palette.Accent,
+            hover: palette.Accent,
+            radius: 4,
+            padding: new Thickness(14, 5, 14, 5)));
+        actions.Children.Add(Ui.Clickable(
+            Ui.Text("刷新授权状态", 11, palette.Muted),
+            () => _ = _host.RunSafeAsync(() => _vm.RefreshAsync()),
+            radius: 4,
+            padding: new Thickness(12, 5, 12, 5)));
+        body.Children.Add(actions);
+
+        var card = Ui.Card(body);
+        card.Bind(Visual.IsVisibleProperty, new Binding(nameof(WeChatViewModel.NeedsConsent)) { Source = _vm });
+        return card;
+    }
+
+    private Grid BuildWorkspace()
+    {
+        var palette = Ui.P;
+        var workspace = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 10 };
+        workspace.Bind(Visual.IsVisibleProperty, new Binding(nameof(WeChatViewModel.IsConsentAccepted)) { Source = _vm });
+
+        // 工具条：导入 / 解包 / 删除 / 刷新 / 撤回授权 + appid 输入
+        var toolbar = Ui.HStack(8);
+        toolbar.Children.Add(Ui.Clickable(
+            Ui.Text("导入…", 10.5, palette.AccentFg, FontWeight.SemiBold),
+            () => _ = _host.RunSafeAsync(ImportAsync),
+            bg: palette.Accent,
+            hover: palette.Accent,
+            radius: 4,
+            padding: new Thickness(12, 4, 12, 4)));
+        toolbar.Children.Add(Ui.Clickable(
+            Ui.Text("解包", 10.5, palette.Text),
+            () => _ = _host.RunSafeAsync(UnpackSelectedAsync),
+            bg: palette.Surface,
+            border: palette.Border,
+            radius: 4,
+            padding: new Thickness(12, 4, 12, 4)));
+        toolbar.Children.Add(Ui.Clickable(
+            Ui.Text("删除", 10.5, palette.Muted),
+            () => _ = _host.RunSafeAsync(DeleteSelectedAsync),
+            radius: 4,
+            padding: new Thickness(10, 4, 10, 4)));
+        toolbar.Children.Add(Ui.Clickable(
+            Ui.Text("刷新", 10.5, palette.Muted),
+            () => _ = _host.RunSafeAsync(() => _vm.RefreshAsync()),
+            radius: 4,
+            padding: new Thickness(10, 4, 10, 4)));
+        toolbar.Children.Add(Ui.Clickable(
+            Ui.Text("撤回授权", 10.5, palette.Muted),
+            () => _ = _host.RunSafeAsync(RevokeAsync),
+            radius: 4,
+            padding: new Thickness(10, 4, 10, 4)));
+        toolbar.Children.Add(Ui.Text("appid", 10.5, palette.Muted));
+        var appIdInput = Ui.Input(watermark: "wx0123456789abcdef（V1MMWX 解包用）", mono: true, height: 24);
+        appIdInput.Width = 240;
+        appIdInput.Bind(TextBox.TextProperty, new Binding(nameof(WeChatViewModel.AppIdInput)) { Source = _vm, Mode = BindingMode.TwoWay });
+        toolbar.Children.Add(appIdInput);
+        toolbar.Children.Add(_packageSummary);
+        workspace.Children.Add(toolbar);
+
+        // 主体：左包列表，右产物文件 + 只读内容预览
+        var body = new Grid { ColumnDefinitions = new ColumnDefinitions("1.05*,0.95*"), ColumnSpacing = 10 };
+
+        var packagesCard = Ui.Card(BuildPackagesArea(), padding: new Thickness(8));
+        body.Children.Add(packagesCard);
+
+        var right = BuildFilesArea();
+        Grid.SetColumn(right, 1);
+        body.Children.Add(right);
+
+        Grid.SetRow(body, 1);
+        workspace.Children.Add(body);
+        return workspace;
+    }
+
+    private Control BuildPackagesArea()
+    {
+        var list = Ui.TableList(
+            BuildPackageColumns(),
+            _vm.Packages,
+            package => _ = _host.RunSafeAsync(() => _vm.SelectPackageAsync(package)),
+            "尚未导入小程序包",
+            "点击「导入…」选择 wxapkg（明文）或 V1MMWX（加密）包；解包后可查看产物文件。",
+            30);
+        return list;
+    }
+
+    private Grid BuildFilesArea()
+    {
+        var palette = Ui.P;
+        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,*"), RowSpacing = 6 };
+        var filesHeader = Ui.HStack(8);
+        filesHeader.Children.Add(Ui.Text("产物文件", 11.5, palette.Text, FontWeight.SemiBold));
+        filesHeader.Children.Add(Ui.Text("仅已解包的包可用；点击文件查看只读内容", 10, palette.Muted));
+        grid.Children.Add(filesHeader);
+
+        var files = Ui.TableList(
+            BuildFileColumns(),
+            _vm.Files,
+            file => _ = _host.RunSafeAsync(() => _vm.OpenFileAsync(file)),
+            "尚无产物文件",
+            "选择已解包的包后自动加载产物清单。",
+            28);
+        Grid.SetRow(files, 1);
+        grid.Children.Add(files);
+
+        var previewHeader = Ui.HStack(8);
+        previewHeader.Children.Add(Ui.Text("文件内容（只读）", 11.5, palette.Text, FontWeight.SemiBold));
+        previewHeader.Children.Add(Ui.Text("文本按严格 UTF-8 解码；二进制与超大文件给出说明", 10, palette.Muted));
+        Grid.SetRow(previewHeader, 2);
+        grid.Children.Add(previewHeader);
+
+        var preview = Ui.TextArea("选择产物文件查看内容", readOnly: true);
+        preview.Bind(TextBox.TextProperty, new Binding(nameof(WeChatViewModel.FilePreviewText)) { Source = _vm, Mode = BindingMode.OneWay });
+        Grid.SetRow(preview, 3);
+        grid.Children.Add(preview);
+        return grid;
+    }
+
+    private static IReadOnlyList<UiColumn<MiniProgramPackageDto>> BuildPackageColumns()
+    {
+        var palette = Ui.P;
+        return
+        [
+            new UiColumn<MiniProgramPackageDto>("名称", new GridLength(1, GridUnitType.Star), package => Ui.Text(package.DisplayName, 11, palette.Text, ellipsis: true)),
+            new UiColumn<MiniProgramPackageDto>("格式", new GridLength(70), package => Ui.Text(package.Format, 10.5, palette.Muted)),
+            new UiColumn<MiniProgramPackageDto>("状态", new GridLength(86), package => PackageStatusTag(package.Status)),
+            new UiColumn<MiniProgramPackageDto>("AppID", new GridLength(130), package => Ui.Text(package.AppId ?? "-", 10.5, palette.Muted, mono: true, ellipsis: true)),
+            new UiColumn<MiniProgramPackageDto>("字节", new GridLength(64), package => Ui.Text(package.SizeBytes.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<MiniProgramPackageDto>("错误码", new GridLength(74), package => Ui.Text(package.ErrorCode ?? "-", 10.5, package.ErrorCode is null ? palette.Muted : palette.BadFg, mono: true)),
+        ];
+    }
+
+    private static IReadOnlyList<UiColumn<MiniProgramFileDto>> BuildFileColumns()
+    {
+        var palette = Ui.P;
+        return
+        [
+            new UiColumn<MiniProgramFileDto>("路径", new GridLength(1, GridUnitType.Star), file => Ui.Text(file.Path, 10.5, palette.Text, mono: true, ellipsis: true)),
+            new UiColumn<MiniProgramFileDto>("类型", new GridLength(74), file => Ui.Text(file.Kind, 10, palette.Muted)),
+            new UiColumn<MiniProgramFileDto>("字节", new GridLength(64), file => Ui.Text(file.Size.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+        ];
+    }
+
+    private static Border PackageStatusTag(string status)
+    {
+        var palette = Ui.P;
+        return status switch
+        {
+            MiniProgramPackageStatus.Unpacked => Ui.Tag(status, palette.OkBg, palette.OkFg, 10, 18, 3),
+            MiniProgramPackageStatus.Failed => Ui.Tag(status, palette.BadBg, palette.BadFg, 10, 18, 3),
+            MiniProgramPackageStatus.Decrypting => Ui.Tag(status, palette.HiBg, palette.HiFg, 10, 18, 3),
+            MiniProgramPackageStatus.Unsupported => Ui.Tag(status, palette.TagAmberBg, palette.TagAmberFg, 10, 18, 3),
+            _ => Ui.Tag(status, palette.TagSlateBg, palette.TagSlateFg, 10, 18, 3),
+        };
+    }
+
+    private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(WeChatViewModel.IsConsentAccepted) or nameof(WeChatViewModel.Packages))
+        {
+            UpdateChrome();
+        }
+    }
+
+    private void UpdateChrome()
+    {
+        var palette = Ui.P;
+        _consentTag.Text = _vm.IsConsentAccepted ? "合规状态 · 已授权" : "合规状态 · 未授权";
+        _consentTag.Foreground = _vm.IsConsentAccepted ? palette.OkFg : palette.TagAmberFg;
+        _packageSummary.Text = _vm.IsConsentAccepted
+            ? $"共 {_vm.Packages.Count} 个包 · 已解包 {_vm.Packages.Count(package => package.Status == MiniProgramPackageStatus.Unpacked)} 个"
+            : string.Empty;
+    }
+
+    private async Task ImportAsync()
+    {
+        var picked = await _ui.Files.PickOpenAsync(new UiFilePickerOptions("导入小程序包（wxapkg / V1MMWX）", ["*.wxapkg", "*.bin", "*.*"])).ConfigureAwait(true);
+        if (picked.Count == 0)
+        {
+            return;
+        }
+
+        await _vm.ImportAsync(picked[0], _vm.AppIdInput, CancellationToken.None).ConfigureAwait(true);
+    }
+
+    private async Task UnpackSelectedAsync()
+    {
+        var overwrite = string.Equals(_vm.SelectedPackage?.Status, MiniProgramPackageStatus.Unpacked, StringComparison.Ordinal);
+        await _vm.UnpackSelectedAsync(overwrite, CancellationToken.None).ConfigureAwait(true);
+    }
+
+    private async Task DeleteSelectedAsync()
+    {
+        if (_vm.SelectedPackage is not { } package)
+        {
+            return;
+        }
+
+        var confirmed = await _ui.Dialogs.ConfirmAsync(
+            "删除小程序包",
+            $"将删除「{package.DisplayName}」的包记录与解包产物（不可恢复）。继续吗？",
+            "删除",
+            "取消").ConfigureAwait(true);
+        if (confirmed)
+        {
+            await _vm.DeleteSelectedAsync(CancellationToken.None).ConfigureAwait(true);
+        }
+    }
+
+    private async Task RevokeAsync()
+    {
+        var confirmed = await _ui.Dialogs.ConfirmAsync(
+            "撤回授权",
+            "撤回后将立即清空并停用小程序包数据，再次使用需重新确认授权。继续吗？",
+            "撤回",
+            "取消").ConfigureAwait(true);
+        if (confirmed)
+        {
+            await _vm.RevokeConsentAsync(CancellationToken.None).ConfigureAwait(true);
+        }
+    }
 }

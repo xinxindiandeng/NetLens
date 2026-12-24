@@ -46,7 +46,8 @@ public sealed class ShellViewModel : ObservableObject
         ToolboxViewModel toolbox,
         FollowStreamViewModel follow,
         PanelWorkbenchViewModel panels,
-        DecoderViewModel decoder)
+        DecoderViewModel decoder,
+        WeChatViewModel weChat)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(library);
@@ -54,15 +55,18 @@ public sealed class ShellViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(follow);
         ArgumentNullException.ThrowIfNull(panels);
         ArgumentNullException.ThrowIfNull(decoder);
+        ArgumentNullException.ThrowIfNull(weChat);
         Capture = capture;
         Library = library;
         Toolbox = toolbox;
         Follow = follow;
         Panels = panels;
         Decoder = decoder;
+        WeChat = weChat;
         Capture.PropertyChanged += OnChildChanged;
         Library.PropertyChanged += OnChildChanged;
         Toolbox.PropertyChanged += OnChildChanged;
+        WeChat.PropertyChanged += OnChildChanged;
     }
 
     /// <summary>实时抓包页（网卡 / 应用两个通道共用同一采集状态）。</summary>
@@ -82,6 +86,9 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>解码器视图模型（§26.4.12：内置可逆编解码器与测试区）。</summary>
     public DecoderViewModel Decoder { get; }
+
+    /// <summary>微信与小程序工作台视图模型（§32：合规门控、包管理、只读源码查看）。</summary>
+    public WeChatViewModel WeChat { get; }
 
     /// <summary>当前导航页面。</summary>
     public ShellPage Page
@@ -121,7 +128,8 @@ public sealed class ShellViewModel : ObservableObject
         ShellPage.Toolbox => Toolbox.StatusText,
         ShellPage.Config => "配置中心：抓包环境与运行中应用",
         ShellPage.Panels => Panels.StatusText,
-        _ => "微信与小程序模块未启用（M23 未加载）",
+        ShellPage.WeChat => WeChat.StatusText,
+        _ => WeChat.StatusText,
     };
 
     /// <summary>导航到指定页面。</summary>
@@ -134,11 +142,12 @@ public sealed class ShellViewModel : ObservableObject
         await Capture.LoadAsync(ct).ConfigureAwait(true);
         await Library.RefreshAsync(ct).ConfigureAwait(true);
         await Toolbox.LoadAsync(ct).ConfigureAwait(true);
+        await WeChat.LoadAsync(ct).ConfigureAwait(true);
     }
 
     private void OnChildChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(CaptureViewModel.StatusText) or nameof(MainViewModel.StatusText) or nameof(ToolboxViewModel.StatusText))
+        if (e.PropertyName is nameof(CaptureViewModel.StatusText) or nameof(MainViewModel.StatusText) or nameof(ToolboxViewModel.StatusText) or nameof(WeChatViewModel.StatusText))
         {
             OnPropertyChanged(nameof(StatusText));
         }

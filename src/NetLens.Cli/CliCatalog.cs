@@ -220,6 +220,31 @@ public static class CliCatalog
                 "netlens cert --export ./netlens-ca.pem",
             ]),
         new CliCommandSpec(
+            "wx",
+            "Cmd.WeChat.Summary",
+            [
+                new CliArgumentSpec("action", Required: true, HelpKey: "Arg.WeChat.Action"),
+                new CliArgumentSpec("target", Required: false, HelpKey: "Arg.WeChat.Target"),
+            ],
+            [
+                new("--appid", ValueName: "<id>", HelpKey: "Opt.WeChat.AppId"),
+                new("--overwrite", IsFlag: true, HelpKey: "Opt.WeChat.Overwrite"),
+                new("--revoke", IsFlag: true, HelpKey: "Opt.WeChat.Revoke"),
+                new("--file", ValueName: "<path>", HelpKey: "Opt.WeChat.File"),
+                new("--max", ValueName: "<N>", HelpKey: "Opt.WeChat.Max"),
+            ],
+            [
+                "netlens wx status",
+                "netlens wx consent",
+                "netlens wx import pkg.wxapkg --appid wx0123456789abcdef",
+                "netlens wx list",
+                "netlens wx unpack <packageId> --appid wx0123456789abcdef --overwrite",
+                "netlens wx files <packageId>",
+                "netlens wx cat <packageId> --file app.js",
+                "netlens wx delete <packageId>",
+                "netlens wx consent --revoke",
+            ]),
+        new CliCommandSpec(
             "help",
             "Cmd.Help.Summary",
             [new CliArgumentSpec("command", Required: false, HelpKey: "Arg.Command")],

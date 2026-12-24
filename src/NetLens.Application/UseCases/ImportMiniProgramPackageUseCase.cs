@@ -2,6 +2,7 @@ namespace NetLens.Application.UseCases;
 
 using NetLens.Application.Common;
 using NetLens.Application.Dto;
+using NetLens.Application.Mapping;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Primitives;
 using NetLens.Kernel.WeChat;
@@ -42,7 +43,7 @@ public sealed class ImportMiniProgramPackageUseCase
                 try
                 {
                     var package = await _packages.ImportAsync(path, appId, token).ConfigureAwait(false);
-                    return Result<MiniProgramPackageDto>.Success(ToDto(package));
+                    return Result<MiniProgramPackageDto>.Success(MiniProgramMapper.ToDto(package));
                 }
                 catch (WxapkgException ex)
                 {
@@ -50,16 +51,4 @@ public sealed class ImportMiniProgramPackageUseCase
                 }
             },
             ct);
-
-    private static MiniProgramPackageDto ToDto(MiniProgramPackage package) => new(
-        package.Id,
-        package.DisplayName ?? package.Id,
-        package.SourcePath,
-        package.Format.ToString(),
-        package.Status,
-        package.SizeBytes,
-        package.FileCount,
-        package.AppId,
-        package.ErrorCode,
-        package.ModifiedAt);
 }

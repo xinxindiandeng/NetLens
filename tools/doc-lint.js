@@ -3,6 +3,7 @@
 // 用法：node tools/doc-lint.js
 // 校验：表格列数/断表 · F 编号连续性 · § 引用有效性（跨文档合并）· 事件码登记与已用码数 · 版本记录升序 · 行尾统一
 //       跨文档重复章节号（白名单放行）· 服务 / 用例跨文档唯一性与索引一致 · 事件码「已用码数」与码段展开一致
+//       · 文档声明存在性（§5 未标「规划」的服务类、§2.1 标「已落地」的模块工程必须在 src 中存在）
 const fs = require('fs');
 const path = require('path');
 
@@ -342,6 +343,49 @@ if (totM) {
   if (exp.some((x, i) => x !== act[i])) fail(MAIN, `§5.1 全量口径声明 ${exp.join(',')} ≠ 实际 ${act.join(',')}`);
 }
 console.log(`· 服务 ${coreSvc} + UI ${uiSvcN} = ${fullSvc}，用例 ${coreUc} + UI ${uiUcN} = ${fullUc}（跨文档唯一，索引一致）`);
+
+// ---------- 8. 文档声明存在性（v3.50 增强；规划项跳过） ----------
+const srcRoot = path.join(ROOT, 'src');
+const srcTypes = new Set();
+const srcProjects = new Set();
+(function walkSrc(dir) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (ent.name === 'obj' || ent.name === 'bin') continue;
+    const p = path.join(dir, ent.name);
+    if (ent.isDirectory()) { walkSrc(p); continue; }
+    if (ent.name.endsWith('.cs')) {
+      for (const m of fs.readFileSync(p, 'utf8').matchAll(/\b(?:class|record|interface|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b/g)) srcTypes.add(m[1]);
+    } else if (ent.name.endsWith('.csproj')) srcProjects.add(ent.name.slice(0, -'.csproj'.length));
+  }
+})(srcRoot);
+let svcChecked = 0, svcPlanned = 0, modDone = 0, modPartial = 0, modPlanned = 0, missingDecl = 0;
+const svcSec = sectionOf(MAIN, /^## 5\. /, /^### 5\.1 /);
+const modSec = sectionOf(MAIN, /^### 2\.1 /, /^## 3\. /);
+for (const t of tablesOf(MAIN)) {
+  if (inSec(t, svcSec) && t.header.some(h => h.includes('服务类'))) {
+    for (const r of t.rows) {
+      const m = (r.cells[0] || '').match(/^`([A-Z][A-Za-z0-9]*Service)`/);
+      if (!m) continue;
+      if (r.cells[0].includes('规划')) { svcPlanned++; continue; }
+      svcChecked++;
+      if (!srcTypes.has(m[1])) { missingDecl++; fail(MAIN, `L${r.line} §5 服务 ${m[1]} 未标「规划」但 src 无同名类型`); }
+    }
+  }
+  if (inSec(t, modSec) && t.header.some(h => h.includes('落地状态'))) {
+    const si = t.header.findIndex(h => h.includes('落地状态'));
+    for (const r of t.rows) {
+      if (!/^M\d\d$/.test((r.cells[0] || '').trim())) continue;
+      const st = (r.cells[si] || '').trim();
+      if (st.includes('规划')) { modPlanned++; continue; }
+      if (st.includes('部分')) { modPartial++; continue; }
+      modDone++;
+      const proj = (r.cells[1] || '').replace(/`/g, '').trim();
+      if (!srcProjects.has(proj)) { missingDecl++; fail(MAIN, `L${r.line} §2.1 模块 ${r.cells[0].trim()} 标「${st}」但 src 缺少 ${proj}.csproj`); }
+    }
+  }
+}
+if (!svcChecked && !modDone) fail('tools/doc-lint.js', '第 8 项未找到 §5 服务表或 §2.1 模块状态列');
+console.log(`· 声明存在性：服务 ${svcChecked}/${svcChecked + svcPlanned}（规划 ${svcPlanned}）· 模块工程 已落地 ${modDone} / 部分 ${modPartial} / 规划 ${modPlanned} · 缺失 ${missingDecl}`);
 
 // ---------- 汇总 ----------
 console.log(errors ? `\n✗ 共 ${errors} 个问题` : '\n✓ 文档校验通过');
