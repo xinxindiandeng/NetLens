@@ -240,7 +240,10 @@ public static class CliComposition
             ctx.Get<TrafficQueryService>(),
             ctx.Get<IClock>(),
             ctx.Get<ILogSink>(),
-            ctx.Get<ICaptureScopeController>()));
+            ctx.Get<ICaptureScopeController>(),
+            activeFilters: ctx.Get<CaptureScopeController>(),
+            connectionOwners: ctx.Get<IConnectionOwnerProvider>(),
+            etwOwners: ctx.Get<IEtwNetworkOwnerSource>()));
         registry.AddSingleton<ProxyService>(ctx => new ProxyService(
             ctx.Get<IProxyServer>(),
             ctx.Get<ICertificateAuthority>(),

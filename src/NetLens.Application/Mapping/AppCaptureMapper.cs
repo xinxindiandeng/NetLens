@@ -2,6 +2,7 @@ namespace NetLens.Application.Mapping;
 
 using NetLens.Application.Dto;
 using NetLens.Kernel.Models;
+using NetLens.Services.Applications;
 
 /// <summary>应用抓包领域模型 → DTO 的集中映射（服务与用例共用，保持字段口径一致）。</summary>
 internal static class AppCaptureMapper
@@ -97,5 +98,54 @@ internal static class AppCaptureMapper
     {
         ArgumentNullException.ThrowIfNull(update);
         return new CaptureScopeUpdateDto(update.SessionId, ToDto(update.Scope), update.UpdatedAtUtc);
+    }
+
+    /// <summary>映射归属诊断结果（诊断快照 + 流归属表快照）。</summary>
+    public static AttributionDiagnosticsReportDto ToDto(AppAttributionDiagnostics diagnostics)
+    {
+        ArgumentNullException.ThrowIfNull(diagnostics);
+        var topFlows = new List<FlowOwnerRowDto>(diagnostics.TopFlows?.Count ?? 0);
+        if (diagnostics.TopFlows is { Count: > 0 } snapshots)
+        {
+            foreach (var snapshot in snapshots)
+            {
+                topFlows.Add(ToDto(snapshot));
+            }
+        }
+
+        var dto = new AttributionDiagnosticsDto(
+            diagnostics.Platform,
+            diagnostics.CapturePath,
+            diagnostics.WinDivertAvailable,
+            diagnostics.WinDivertFlowAvailable,
+            diagnostics.NpcapAvailable,
+            diagnostics.EtwAvailable,
+            diagnostics.FlowFilterMode,
+            diagnostics.FlowTableSize,
+            diagnostics.UnknownRate,
+            diagnostics.DroppedByScope,
+            diagnostics.PendingOverflows,
+            diagnostics.Hints,
+            diagnostics.DroppedUnresolved,
+            diagnostics.EtwFallback,
+            diagnostics.KeptPackets,
+            diagnostics.IsCapturing,
+            diagnostics.SessionId,
+            diagnostics.ConnectionTableAvailable,
+            diagnostics.CatalogAvailable);
+        return new AttributionDiagnosticsReportDto(dto, topFlows);
+    }
+
+    /// <summary>映射单条流归属快照（流键转展示文本；来源/置信度保留枚举名）。</summary>
+    public static FlowOwnerRowDto ToDto(FlowOwnerSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        return new FlowOwnerRowDto(
+            snapshot.Key.ToString(),
+            snapshot.ProcessId,
+            snapshot.InstanceKey,
+            snapshot.Source.ToString(),
+            snapshot.Confidence.ToString(),
+            snapshot.UpdatedAt);
     }
 }

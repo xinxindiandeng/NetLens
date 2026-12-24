@@ -49,7 +49,8 @@ public sealed class ShellViewModel : ObservableObject
         DecoderViewModel decoder,
         WeChatViewModel weChat,
         CaptureTargetsBarViewModel targetsBar,
-        AppPickerViewModel? picker = null)
+        AppPickerViewModel? picker = null,
+        AttributionDiagnosticsViewModel? attributionDiagnostics = null)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(library);
@@ -68,6 +69,7 @@ public sealed class ShellViewModel : ObservableObject
         WeChat = weChat;
         TargetsBar = targetsBar;
         Picker = picker;
+        AttributionDiagnostics = attributionDiagnostics;
         Capture.PropertyChanged += OnChildChanged;
         Library.PropertyChanged += OnChildChanged;
         Toolbox.PropertyChanged += OnChildChanged;
@@ -100,6 +102,9 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>应用选择器视图模型（§21.7.1：候选多选 / 包含子进程 / 包含未来新实例 / 排除列表；可空表示宿主未接入）。</summary>
     public AppPickerViewModel? Picker { get; }
+
+    /// <summary>归属诊断视图模型（§5：组件可用性 / 过滤计数 / 未归属率 / 流归属表 / 组件指南与诊断包导出；可空表示宿主未接入）。</summary>
+    public AttributionDiagnosticsViewModel? AttributionDiagnostics { get; }
 
     /// <summary>当前导航页面。</summary>
     public ShellPage Page

@@ -1,11 +1,11 @@
-# NetLens UI 设计与交互规范 v3.56（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.57（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
 > 不在本文范围：内核契约、模块、服务、应用层、日志与异常、许可证、依赖选型 → 见《架构设计-v2-内核模块服务应用UI.md》**§0–§22、§30**。
 > 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，零构建，`node docs/ui-prototype/tests/channels.check.js` 与 `node docs/ui-prototype/tests/wechat.check.js` 自检）。
 
-> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.56 跨层条目已回填主文档版本记录，细节以主文档为准）
+> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.57 跨层条目已回填主文档版本记录，细节以主文档为准）
 > - **v2.8**：多平台支持与跨端 UI 规范（§23）。
 > - **v2.9 / v2.9.1**：上下文菜单与包二进制 / 文本查看、行号标尺 / 查找 / 选区备注（§24）。
 > - **v3.0**：参考 Fatbeans Creater 的工作台信息架构与 18 面板（§26）。
@@ -59,6 +59,7 @@
 > - **v3.54**：**抓包目标条 `CaptureTargetsBarViewModel` 落地 · 桌面多目标热更新**：① 新增目标条视图模型（`NetLens.UI`）：订阅 `CaptureScopeChanged` / `CaptureStateChanged`，把当前范围按 AppId 聚合为 `AppChipVm`（固定实例合并 PID 与实例数，身份目标标注含未来实例）；`RemoveAppAsync` / `AddAppAsync` / `ToggleChildrenAsync` 经 `UpdateCaptureTargetsUseCase` 真实热更新并保留排除项、固定实例/身份语义与子进程开关；最后一个目标拒绝移除（不静默退化为全量）；`RefreshStatsAsync` 经 `GetAppCaptureSummaryUseCase` 刷新归属统计，未归属率 >10% 或汇总提示写 `Warning`。② `ShellViewModel.TargetsBar` 与 `AppComposition` 注入；`MainWindow` 应用目标条抓包中显示范围 chips（× 移除、`+ 应用` 追加固定实例、`含子进程：开/关` 开关）、归属统计与警告，500ms 轮询同步刷新统计，属性变化投递 UI 线程重建。③ 桌面应用条在未抓包时保留运行中应用选择；抓包中切换为多目标热更新（不中断抓包、不改已有包序号）。
 > - **v3.55**：**应用选择器 `AppPickerViewModel` + `AppPickerDialog` 落地 · 目标条 `PickAppsCommand` 热更新**：① 新增选择器视图模型：经 `ListCapturableAppsUseCase` 列出运行中应用（按 AppId 聚合多开实例、含系统应用开关、搜索），勾选集合跨搜索/刷新保留；`SelectedTargets` 按 `IncludeFutureInstances` 生成身份目标或固定实例目标（`pid:<PID>`）；`TryConfirm` 校验空选择 / 无运行实例 / 排除列表与已选应用 AppId 冲突并生成 `AppCaptureSelection`（含 `ExcludeAppIds`/`ExcludeSelectors`/`IncludeChildren`）；候选 DTO 暂无窗口信息：`OnlyWithWindow`/`IncludeBackground=false` 只写 `FilterNote`、`SelectWindowCommand` 落地为“仅选该应用”。② 新增 `AppPickerDialog` 模态对话框（搜索 / 选项复选 / 排除列表输入 / 多选列表 / 状态与摘要 / 取消 / 确定），`AppComposition` 注册并注入 `ShellViewModel.Picker`。③ 目标条 `CaptureTargetsBarViewModel` 增 `PickAppsCommand` / `PickAppsAsync` / `ApplySelectionAsync` / `AttachPicker`：桌面应用条「选择应用…」打开对话框，确认后经 `UpdateCaptureTargetsUseCase` 整体原子替换目标 / 排除项 / 子进程开关（取消不改范围，不中断抓包、不改已有包与序号）。
 > - **v3.56**：**启动前多选：应用选择器接入开始抓包**：① `CaptureViewModel` 增 `AppSelection` / `HasAppSelection` / `AppSelectionText` 与 `ApplyAppSelection(AppCaptureSelection?)`：应用选择器确认的完整范围（身份目标 / 固定实例 / 排除项 / 含子进程）作为待启动范围保存；`BuildStartRequest` 在应用模式优先下发该范围（`Apps` / `AppIds` / `ExcludeApps` / `ExcludeAppIds` / `IncludeChildren`），未确认时回退为 `SelectedApp` 的 `pid:<PID>` 固定实例；`SelectedApp` 单选变更清空待启动范围、`ApplyAppSelection` 清空单选；两者皆空才提示先选择应用。② 未抓包时目标条右侧增「选择应用…」chip，打开 `AppPickerDialog` 确认后切到应用页/应用模式并保存待启动范围；未抓包摘要显示「已选 N 个目标 · 含子进程 · 排除 M 项」。③ 后端 `StartCaptureRequestDto` 增 `AppIds` / `ExcludeAppIds`，`StartCaptureUseCase` 合并 `Apps`/`AppIds` 与排除项交 `AppCaptureService.BuildScope` 解析，无 `AppCaptureService` 的 `AppIds` 返回结构化 `Unsupported`（不静默退化为全量）。
+> - **v3.57**：**桌面归属诊断页落地（`AttributionDiagnosticsViewModel` + `DiagPage` 服务诊断 + 目标条「归属诊断」）**：① 新增归属诊断视图模型（`NetLens.UI`）：`RefreshCommand` 经 `GetAttributionDiagnosticsUseCase` 只读刷新平台 / 抓包路径 / 组件可用性 / Flow 过滤模式 / 计数 / TopFlows 快照与建议；`ExportDiagnosticsCommand` 经 `DiagnosticsService` 导出脱敏诊断包（JSON，先写临时文件再原子替换，取消/异常/写入失败均写可读状态）；`OpenComponentGuideCommand` 输出组件指南文本；`AttachExportPathPicker` / `AttachComponentGuide` 由宿主注入对话框；订阅 `CaptureScopeChanged` / `CaptureStateChanged` 只跟踪活动/最近会话并提示「点击刷新」，不自动扫描会话数据。② 目标条增 `OpenAttributionDiagnosticsCommand` / `OpenAttributionDiagnostics()`（经 `AttachDiagnosticsOpener` 打开或刷新诊断页；未接入/成功/异常均有可读状态）。③ `DiagPage` 重写：顶部工具栏（刷新诊断 / 导出诊断包 / 组件指南 + 状态文本）、服务诊断区（6 组件状态标签、未归属率/流归属表/范围外丢弃/未解析丢弃/ETW 兜底/保留与 Pending 溢出 6 计数格、建议列表）与流归属表快照表（`FlowKey` / PID / 实例 / 来源 / 置信度 / 更新）；未接入或未刷新时给出空态引导。④ `MainWindow` 接线：进入诊断页自动刷新、刷新按钮先刷新诊断再刷新库、导出保存对话框（`.json`）、组件指南提示弹窗、目标条右侧「归属诊断」chip、关窗卸载委托；`AppComposition` 注册视图模型并注入 `ShellViewModel.AttributionDiagnostics`。
 
 ---
 
@@ -68,12 +69,12 @@
 
 | 文档 | 内容 | 版本 |
 |---|---|---|
-| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.52（文件名保留 v3.8） |
-| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.56 |
+| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.57（文件名保留 v3.8） |
+| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.57 |
 | 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F334 归属 / 事件码前缀与码段 | v3.15（内容冻结于 v3.12） |
 | 《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》 | 微信/小程序：事实基础 · 格式 · 解密画像 · 工作流 · 解码矩阵 · 安全 · 测试 · 来源 | v1.3 |
 | 《[编程与架构规范.md](./编程与架构规范.md)》 | 编码 · 契约 · 日志 · 测试 · CI 门禁 · 文档关系 | v1.6 |
-| 《[架构审计报告-v3.9.md](./架构审计报告-v3.9.md)》 | 审计发现 · 文档去重盘点 · 优化执行记录 | v6.6 |
+| 《[架构审计报告-v3.9.md](./架构审计报告-v3.9.md)》 | 审计发现 · 文档去重盘点 · 优化执行记录 | v6.7 |
 
 - **平台与设计系统**：§23 多平台支持与跨端 UI 规范（形态 · 能力矩阵 · 抽象契约 · 设计令牌 · 分发与测试）
 - **交互基础**：§24 上下文菜单与包二进制/文本查看（四类触发 · 命令目录 · Hex/文本双栏 · 查找与选区备注）
@@ -778,7 +779,7 @@ flowchart TD
 | 左侧栏 | 236 dp：品牌 + 3 页导航 + 19 面板分组导航 + 会话管理/配置中心 + 页脚 | 底部 Tabbar + 工具页 | `PanelDockViewModel` | v3.1 新增分组导航（§27.1 L1）；底部两项常驻（L5） |
 | 顶部菜单 | 「菜单」按钮 → 分组下拉（文件/编辑/代理/证书/视图/帮助） | 溢出菜单 | `WorkspaceMenuCatalog` | 菜单项等价于面板/用例命令，不重复实现逻辑 |
 | 主工具栏 | 44 dp：启动/停止、重新开始、清空、配置、断点、捕获数量、工具箱 | 状态卡按钮 + FAB | `WorkspaceShellViewModel` | 捕获中「启动」禁用、「停止」启用；断点显示枚举态 |
-| 目标条 | 46 dp：应用 chips（含子进程开关/归属统计/警告）+ 过滤入口 | 应用 chips 横滑 | `CaptureTargetsBarViewModel`（§21，v3.54 落地；v3.55 目标选择器；v3.56 启动前多选） | 抓包中 chips 为当前范围：× 移除、`+ 应用` 追加、`含子进程` 开关、`选择应用…`（打开 `AppPickerDialog` 整体替换目标集合），均经用例热更新；未抓包时为运行中应用选择 + `选择应用…`（v3.56：确认后保存为待启动范围，开始抓包下发多目标 / 排除项 / 含子进程） |
+| 目标条 | 46 dp：应用 chips（含子进程开关/归属统计/警告）+ 过滤入口；右侧「选择应用…」「归属诊断」入口 | 应用 chips 横滑 | `CaptureTargetsBarViewModel`（§21，v3.54 落地；v3.55 目标选择器；v3.56 启动前多选；v3.57 归属诊断入口） | 抓包中 chips 为当前范围：× 移除、`+ 应用` 追加、`含子进程` 开关、`选择应用…`（打开 `AppPickerDialog` 整体替换目标集合），均经用例热更新；未抓包时为运行中应用选择 + `选择应用…`（v3.56：确认后保存为待启动范围，开始抓包下发多目标 / 排除项 / 含子进程）；「归属诊断」chip（`OpenAttributionDiagnosticsCommand`）打开或刷新诊断页 |
 | 筛选栏 | 30 dp：方向/协议/方法/状态 chips + 快捷筛选 + 清空 | 分段控件 + 筛选 Sheet | `PacketListFilterViewModel` | 筛选只影响显示，不丢包、不改序号 |
 | 列表页签 | 28 dp：`封包列表` / `批量解码` | 顶部分段 | `PacketListViewModel` | 批量解码显示勾选包的解码结果 |
 | 包表格 | 行高 30 dp；列 8 列（可按能力隐藏） | 卡片列表 | `PacketListViewModel` | 默认按 `Sequence` 排序；迟到包标注不重排 |
@@ -2147,7 +2148,8 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 | 版本 | `TKCode.Arc` **1.1.0**（Avalonia 12.1.6） | 与 §31 目标 1.3.x 不同：本机缓存仅有 1.1.0，且 1.3.x 要求 Avalonia ≥12.2.1；偏差见 ADR-0002 |
 | 已用控件 | v3.22 初版：`Button`/`Input`/`Textarea`/`Combobox`/`Tabs`/`Table`+`DataTableColumn`/`Badge`/`EmptyState`；v3.23 重写后：原生 Avalonia 控件 + `UseArc` 主题（见「控件现状」行） | 1.1.0 无 `Card`/`Toast`，`SegmentedItem` 为 internal，模式选择改用 `Combobox` |
 | 主题 | `UseArc(...WithTheme(Appearance=System))` + 保留 `FluentTheme` | 冒烟未发现双主题冲突；冲突时移除 Fluent 并回写 ADR-0002 |
-| 已落地页面（`v3.23`，`v3.43` / `v3.51` 续记） | `ShellViewModel.ShellPage` 9 页 | 抓包工作台·网卡（`CapturePage` 四视图）/ 应用抓包、Web 抓包（`TxnWorkbenchPage` 四视图）/ 归属诊断（`DiagPage`）/ 微信与小程序（`WeChatPage` 工作台：授权门控 / 导入解包 / 产物文件只读预览）/ 会话管理（`LibraryPage`）/ 协议工具箱（`ToolboxPage`）/ 面板工作台（`PanelWorkbenchPage`，v3.43）/ 配置中心（`ConfigPage`）；外壳 `MainWindow` + `Ui`/`UiTheme` 控件工厂与令牌；分析层 `TrafficAnalysis` 纯函数（对齐 `nic-analysis.js`/`txn-analysis.js`） |
+| 已落地页面（`v3.23`，`v3.43` / `v3.51` / `v3.57` 续记） | `ShellViewModel.ShellPage` 9 页 | 抓包工作台·网卡（`CapturePage` 四视图）/ 应用抓包、Web 抓包（`TxnWorkbenchPage` 四视图）/ 归属诊断（`DiagPage`）/ 微信与小程序（`WeChatPage` 工作台：授权门控 / 导入解包 / 产物文件只读预览）/ 会话管理（`LibraryPage`）/ 协议工具箱（`ToolboxPage`）/ 面板工作台（`PanelWorkbenchPage`，v3.43）/ 配置中心（`ConfigPage`）；外壳 `MainWindow` + `Ui`/`UiTheme` 控件工厂与令牌；分析层 `TrafficAnalysis` 纯函数（对齐 `nic-analysis.js`/`txn-analysis.js`） |
+| 归属诊断页（`v3.57`） | `DiagPage` + `AttributionDiagnosticsViewModel` | 服务诊断区：6 组件状态标签（Npcap / ETW / WinDivert / 系统连接表 / 应用目录 / Flow 过滤模式）、未归属率 / 流归属表 / 范围外丢弃 / 未解析丢弃 / ETW 兜底 / 保留与 Pending 溢出 6 计数格、建议列表；流归属表 TopFlows 表（流键 / PID / 实例 / 来源 / 置信度 / 更新）；工具栏「刷新诊断 / 导出诊断包（.json 保存对话框）/ 组件指南（提示弹窗）」与状态文本；进入页面自动刷新，`CaptureScopeChanged` / `CaptureStateChanged` 只跟踪会话并提示刷新；WinDivert 未接入与 `PendingOverflows` 恒 0 如实呈现 |
 | 控件现状（`v3.23`） | 原生 Avalonia 控件树 + Arc 主题初始化 | `Program.BuildAvaloniaApp` 调 `UseArc(...WithTheme(Appearance=System))`；视图全部用 C# 构建（`Ui.cs`），未使用 Arc 的 `Table`/`Tabs`/`Badge` 等控件；§31.4 需求→控件映射仍为规划 |
 | 字节查看器（`v3.27`，`v3.36` 续记） | 详情坞「协议树 / 字节」双页签 | `DetailDock` 重写：切到「字节」按需经 `GetPacketHexUseCase` 读取当前包（`HexDumpFormatter` 16 字节/行，偏移 + Hex + ASCII）；复制按钮按页签复制详情或字节；`v3.29` 起选区备注（`INoteStore` / `ManagePacketNotesUseCase` + 底部 chips 与编辑条），`v3.30` 起协议分区色带同时作用于 Hex 列与文本列，`v3.31` 起逐字节悬停提示（`TryByteAt` + `ToolTip`），`v3.32` 起填充区色带（按网络层声明长度切 `Padding`），`v3.34` 起行内备注下划线（`HexDumpFormatter.Marks` + 下划线画笔），`v3.35` 起备注删除（chip `×`，`BIN-1005`）与 `PacketNoteChanged` 增量刷新，`v3.36` 起按窗口分页（`offset` + 「◀ 窗 / 窗 ▶」，单窗仍 4096 B），`v3.39` 起跨窗备注跳转（锚点为绝对偏移，点 chip 自动翻到目标窗），`v3.43` 起自绘 `HexTextView` 按可见行真虚拟化渲染（`HexViewLayout` 纯函数负责可见行 / 命中 / 色带·备注·选区切分） |
 | 追踪流窗口（`v3.24`） | `FollowStreamWindow` + `FollowStreamViewModel` | 通道工具栏 / 菜单栏「追踪流」按当前会话打开（网卡 / 应用取抓包会话，Web 取库会话）；左侧流摘要列表（`ListFlowsUseCase`），右侧 `FollowFlowUseCase` 重组文本或「Hex 转储」切换、复制、刷新 |
@@ -2315,6 +2317,6 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 
 ## 25. 文档结束标记（UI 设计与交互）
 
-> 本文档为 NetLens **UI 与交互规范**（v3.56），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
+> 本文档为 NetLens **UI 与交互规范**（v3.57），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
 > 内核 / 模块 / 服务 / 应用层契约、日志与异常、许可证与依赖选型见《架构设计-v2-内核模块服务应用UI.md》§0–§22、§30；微信/小程序格式与合规细节见《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》；若与其他文档冲突，以两侧文档各自的不变量（§21 / §29 / §30）为准。
 > UI 参考原型：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，入口薄壳 + `css/` 8 个 + `js/` 28 个 + `tests/channels.check.js` 与 `tests/wechat.check.js`，零构建）；§32 微信工作台原型同步已补齐（验收第 15 项，`?page=wechat` 视图与 `tests/wechat.check.js`）。

@@ -1,42 +1,59 @@
 namespace NetLens.Services.Applications;
 
+using System.Globalization;
+using System.Runtime.InteropServices;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
+using NetLens.Modules.Capture;
+using NetLens.Services.Capture;
 using NetLens.Services.Query;
 
 /// <summary>
 /// 应用抓包编排服务（§21）：把运行中进程按 AppIdentity 聚合为应用候选、把结构化选择解析为不可变
-/// <see cref="AppCaptureScope"/>（支持排除项与冲突校验）、从已持久化的包归属汇总应用维度统计。
+/// <see cref="AppCaptureScope"/>（支持排除项与冲突校验）、从已持久化的包归属汇总应用维度统计，
+/// 以及只读组装归属诊断（组件可用性 / 活动过滤计数 / 流归属表快照）。
 /// 不做进程枚举（<see cref="ApplicationCatalogService"/>）、5 元组解析或序号分配（均在模块内）。
 /// </summary>
 public sealed class AppCaptureService
 {
     private const string Category = "NetLens.Services.Applications";
+    private const int MaxDiagnosticFlows = 200;
+    private const double UnattributedWarnRatio = 0.10;
     private readonly ApplicationCatalogService _catalog;
     private readonly TrafficQueryService _query;
     private readonly IClock _clock;
     private readonly ILogSink _log;
     private readonly ICaptureScopeController? _scopes;
     private readonly IAppEventBus? _events;
+    private readonly CaptureScopeController? _activeFilters;
+    private readonly IAttributionEnvironmentProbe _probe;
     private readonly string? _windowsDirectory;
 
     /// <summary>构造应用抓包服务。</summary>
     /// <param name="catalog">应用目录与选择器解析服务（进程枚举与选择器归一）。</param>
     /// <param name="query">流量查询服务（只读；用于读取会话元数据与归属统计）。</param>
-    /// <param name="clock">时钟（可空；日志时间戳用）。</param>
+    /// <param name="clock">时钟（可空；日志时间戳与诊断快照时间用）。</param>
     /// <param name="log">日志接收器（可空）。</param>
     /// <param name="scopes">应用范围控制器（会话中目标热更新用；<c>null</c> 表示宿主未提供，热更新返回结构化不可用错误）。</param>
     /// <param name="events">应用事件总线（可空；目标热更新成功后发布 <see cref="CaptureScopeChanged"/> 供目标条即时刷新）。</param>
+    /// <param name="activeFilters">活动会话过滤器来源（只读诊断；<c>null</c> 表示不读取实时过滤计数与流归属表）。</param>
+    /// <param name="connectionOwners">系统连接表读取器（环境探测用；<c>null</c> 时默认探测报告连接表不可用）。</param>
+    /// <param name="etwOwners">ETW 归属事件源（环境探测用；<c>null</c> 时默认探测报告 ETW 不可用）。</param>
+    /// <param name="probe">环境探测（可空；默认由 <paramref name="catalog"/> / <paramref name="connectionOwners"/> / <paramref name="etwOwners"/> 构造）。</param>
     public AppCaptureService(
         ApplicationCatalogService catalog,
         TrafficQueryService query,
         IClock? clock = null,
         ILogSink? log = null,
         ICaptureScopeController? scopes = null,
-        IAppEventBus? events = null)
+        IAppEventBus? events = null,
+        CaptureScopeController? activeFilters = null,
+        IConnectionOwnerProvider? connectionOwners = null,
+        IEtwNetworkOwnerSource? etwOwners = null,
+        IAttributionEnvironmentProbe? probe = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(query);
@@ -46,6 +63,8 @@ public sealed class AppCaptureService
         _log = log ?? NullLogSink.Instance;
         _scopes = scopes;
         _events = events;
+        _activeFilters = activeFilters;
+        _probe = probe ?? new DefaultAttributionEnvironmentProbe(catalog, connectionOwners, etwOwners);
         _windowsDirectory = ResolveWindowsDirectory();
     }
 
@@ -361,6 +380,239 @@ public sealed class AppCaptureService
 
         var stats = new AttributionStats(total, attributed, total - attributed, highConfidence, inferredConfidence);
         return new AppCaptureSummary(sessionId, apps, stats, warnings);
+    }
+
+    /// <summary>
+    /// 归属诊断（只读）：探测组件可用性（Npcap / ETW / 系统连接表 / 应用目录）、读取活动会话过滤计数与流归属表快照，
+    /// 并在指定会话已落库时读取其归属汇总作为未归属率；不修改范围、抓包或会话数据。会话 ID 非法抛
+    /// <c>capture.app.invalid_session</c>；会话不存在不失败（回退实时计数并写入提示）。
+    /// </summary>
+    /// <param name="sessionId">会话 ID（可空；<c>null</c> 表示仅做静态环境诊断，不读取会话统计与活动过滤器）。</param>
+    /// <param name="topFlows">流归属表快照最多返回条数（0–200；超出被截断）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<AppAttributionDiagnostics> GetDiagnosticsAsync(long? sessionId, int topFlows, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (sessionId is <= 0)
+        {
+            var invalid = sessionId ?? 0;
+            throw new NetLensException(new ErrorInfo(
+                ErrorKind.Validation,
+                "capture.app.invalid_session",
+                $"会话 ID 非法：{invalid.ToString(CultureInfo.InvariantCulture)}。"));
+        }
+
+        var limit = Math.Clamp(topFlows, 0, MaxDiagnosticFlows);
+        var npcap = _probe.IsNpcapAvailable(out var npcapReason);
+        var etw = _probe.IsEtwAvailable(out var etwReason);
+        var owners = _probe.IsConnectionTableAvailable(out var ownersReason);
+        var catalog = _probe.IsCatalogAvailable(out var catalogReason);
+        var hints = new List<string>();
+        var sessionFound = false;
+        var unknownRate = 0d;
+        var isCapturing = false;
+        AppScopeFilter? filter = null;
+
+        if (sessionId is { } id)
+        {
+            filter = _activeFilters?.CurrentFilter(id);
+            isCapturing = _activeFilters?.IsCapturing(id) ?? false;
+            try
+            {
+                // 会话已落库（进行中或已结束）：归属汇总的未归属占比是权威口径；顺带带出汇总提示（如无归属数据）。
+                var summary = await SummarizeAsync(id, includeInstances: false, ct).ConfigureAwait(false);
+                sessionFound = true;
+                unknownRate = summary.Stats.UnattributedRatio;
+                foreach (var warning in summary.Warnings)
+                {
+                    if (!string.IsNullOrWhiteSpace(warning))
+                    {
+                        hints.Add(warning);
+                    }
+                }
+            }
+            catch (NetLensException ex) when (ex.Error.Kind == ErrorKind.NotFound)
+            {
+                // 会话不存在（已删除/尚未落库）不使诊断失败：回退实时计数并提示。
+                hints.Add($"找不到会话 {id.ToString(CultureInfo.InvariantCulture)}（可能已删除或尚未落库）：未归属率按实时过滤计数处理。");
+            }
+        }
+
+        long kept = 0, droppedByScope = 0, droppedUnresolved = 0, etwFallback = 0;
+        var flowTableSize = 0;
+        IReadOnlyList<FlowOwnerSnapshot> topFlowRows = Array.Empty<FlowOwnerSnapshot>();
+        if (filter is not null)
+        {
+            kept = filter.KeptCount;
+            droppedByScope = filter.DroppedScopeCount;
+            droppedUnresolved = filter.UnresolvedCount;
+            etwFallback = filter.EtwFallbackCount;
+            flowTableSize = filter.FlowOwnerCount;
+            topFlowRows = filter.SnapshotFlowOwners(limit, _clock.UtcNow);
+        }
+
+        if (!sessionFound && filter is not null)
+        {
+            // 未落库/找不到会话时用实时过滤计数估算：未解析 / 全部已判定（保留 + 范围外丢弃 + 未解析）。
+            var evaluated = kept + droppedByScope + droppedUnresolved;
+            unknownRate = evaluated > 0 ? (double)droppedUnresolved / evaluated : 0d;
+        }
+
+        string flowFilterMode;
+        if (filter is not null)
+        {
+            flowFilterMode = etw
+                ? "用户态后置过滤（系统连接表 High + ETW 时间窗 Inferred 兜底）"
+                : "用户态后置过滤（系统连接表 High；ETW 不可用）";
+        }
+        else if (isCapturing)
+        {
+            flowFilterMode = "未启用（当前会话未启用应用范围）";
+        }
+        else if (sessionId is not null)
+        {
+            flowFilterMode = sessionFound
+                ? "未启用（该会话不是按应用抓包或已结束）"
+                : "未启用（会话不存在）";
+        }
+        else
+        {
+            flowFilterMode = "未启用（当前没有进行中的按应用抓包）";
+        }
+
+        AddHints(
+            hints,
+            sessionId,
+            isCapturing,
+            filter is not null,
+            droppedByScope,
+            droppedUnresolved,
+            etwFallback,
+            npcap,
+            npcapReason,
+            etw,
+            etwReason,
+            owners,
+            ownersReason,
+            catalog,
+            catalogReason,
+            unknownRate);
+        return new AppAttributionDiagnostics(
+            Platform: BuildPlatform(),
+            CapturePath: BuildCapturePath(npcap),
+            WinDivertAvailable: false,
+            WinDivertFlowAvailable: false,
+            NpcapAvailable: npcap,
+            EtwAvailable: etw,
+            FlowFilterMode: flowFilterMode,
+            FlowTableSize: flowTableSize,
+            UnknownRate: unknownRate,
+            DroppedByScope: droppedByScope,
+            PendingOverflows: 0,
+            Hints: hints,
+            DroppedUnresolved: droppedUnresolved,
+            EtwFallback: etwFallback,
+            KeptPackets: kept,
+            IsCapturing: isCapturing,
+            SessionId: sessionId,
+            ConnectionTableAvailable: owners,
+            CatalogAvailable: catalog,
+            TopFlows: topFlowRows);
+    }
+
+    private static void AddHints(
+        List<string> hints,
+        long? sessionId,
+        bool isCapturing,
+        bool hasFilter,
+        long droppedByScope,
+        long droppedUnresolved,
+        long etwFallback,
+        bool npcap,
+        string? npcapReason,
+        bool etw,
+        string? etwReason,
+        bool owners,
+        string? ownersReason,
+        bool catalog,
+        string? catalogReason,
+        double unknownRate)
+    {
+        if (isCapturing && !hasFilter)
+        {
+            hints.Add("当前活动会话未启用应用范围（网卡模式）：流归属表与丢弃计数为空；按应用抓包后可查看。");
+        }
+        else if (sessionId is null)
+        {
+            hints.Add("当前未指定/没有活动抓包会话：以下为静态环境诊断；开始按应用抓包后可查看实时范围外丢弃、未解析丢弃与流归属表。");
+        }
+
+        hints.Add("应用归属实现路径：Npcap 捕获 + 用户态后置过滤（系统连接表 High，ETW 时间窗兜底 Inferred）；WinDivert NETWORK+FLOW 内核归属尚未启用。");
+        if (!npcap)
+        {
+            hints.Add($"未检测到 Npcap：{npcapReason ?? "wpcap.dll 不可用"}。实时抓包不可用；请安装 Npcap（勾选 WinPcap 兼容）后重启，或改用离线文件导入。");
+        }
+
+        if (!etw)
+        {
+            hints.Add($"ETW 归属兜底不可用：{etwReason ?? "原因未知"}。短连接仅依赖系统连接表快照，未归属率可能升高；建议以管理员身份运行。");
+        }
+
+        if (!owners)
+        {
+            hints.Add($"系统连接表不可用：{ownersReason ?? "原因未知"}，无法解析按应用归属。");
+        }
+
+        if (!catalog)
+        {
+            hints.Add($"应用目录不可用：{catalogReason ?? "原因未知"}，无法按应用选择目标。");
+        }
+
+        if (hasFilter)
+        {
+            if (droppedByScope > 0)
+            {
+                hints.Add(string.Create(CultureInfo.InvariantCulture, $"范围外丢弃 {droppedByScope} 包：归属到非目标应用，按当前范围过滤（属正常现象）。"));
+            }
+
+            if (droppedUnresolved > 0)
+            {
+                hints.Add(string.Create(CultureInfo.InvariantCulture, $"未解析丢弃 {droppedUnresolved} 包：端点无法解析或系统连接表/ETW 均未命中。"));
+            }
+
+            if (etwFallback > 0)
+            {
+                hints.Add(string.Create(CultureInfo.InvariantCulture, $"ETW 推断归属兜底 {etwFallback} 次（置信度 Inferred，低于连接表 High）。"));
+            }
+        }
+
+        if (unknownRate > UnattributedWarnRatio)
+        {
+            // 百分比用 InvariantCulture 的整数百分比拼接紧凑的“50%”（P0 在该区域性下会输出带空格的“50 %”）。
+            var percent = (unknownRate * 100).ToString("0", CultureInfo.InvariantCulture);
+            hints.Add($"未归属率偏高 {percent}%：建议以管理员身份运行，或检查 Npcap/ETW 权限与抓包路径。");
+        }
+    }
+
+    private static string BuildPlatform()
+    {
+        var architecture = Environment.Is64BitProcess ? "x64" : "x86";
+        var os = OperatingSystem.IsWindows()
+            ? $"Windows {Environment.OSVersion.Version}"
+            : RuntimeInformation.OSDescription;
+        return $"{os.Trim()} · {architecture}";
+    }
+
+    private static string BuildCapturePath(bool npcap)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return "非 Windows · 仅离线文件导入（实时抓包与应用归属仅支持 Windows）";
+        }
+
+        return npcap
+            ? "Windows · Npcap 捕获 + 用户态后置过滤（系统连接表 High + ETW 时间窗兜底）"
+            : "Windows · 离线文件导入（未检测到 Npcap，实时抓包不可用）";
     }
 
     private Result<List<AppCaptureTarget>> ResolveAppIds(IReadOnlyList<string> appIds)

@@ -1,5 +1,6 @@
 namespace NetLens.Modules.Capture;
 
+using System.Globalization;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Models;
 
@@ -42,6 +43,10 @@ public sealed class AppScopeFilter
 
     private ConnectionOwnerIndex _index = new(Array.Empty<ConnectionOwnerEntry>());
     private long _nextOwnerRefreshAt = long.MinValue;
+    private long _keptCount;
+    private long _droppedScopeCount;
+    private long _unresolvedCount;
+    private long _etwFallbackCount;
 
     /// <summary>构造应用范围过滤器。</summary>
     /// <param name="scope">不可变的应用目标范围。</param>
@@ -67,17 +72,20 @@ public sealed class AppScopeFilter
         _ownerIntervalMs = ToMilliseconds(ownerRefreshInterval ?? DefaultOwnerRefreshInterval);
     }
 
-    /// <summary>保留的目标包计数。</summary>
-    public long KeptCount { get; private set; }
+    /// <summary>保留的目标包计数（抓包线程写、诊断线程读，按原子读写访问）。</summary>
+    public long KeptCount => Interlocked.Read(ref _keptCount);
 
     /// <summary>归属命中但不在目标范围而丢弃的包计数（DroppedByScope）。</summary>
-    public long DroppedScopeCount { get; private set; }
+    public long DroppedScopeCount => Interlocked.Read(ref _droppedScopeCount);
 
     /// <summary>端点/归属无法解析而丢弃的包计数。</summary>
-    public long UnresolvedCount { get; private set; }
+    public long UnresolvedCount => Interlocked.Read(ref _unresolvedCount);
 
     /// <summary>通过 ETW 时间窗兜底解析出归属的端次数（诊断用：归属来源为 <see cref="AppAttributionSource.EtwKernelNetwork"/>）。</summary>
-    public long EtwFallbackCount { get; private set; }
+    public long EtwFallbackCount => Interlocked.Read(ref _etwFallbackCount);
+
+    /// <summary>当前连接归属历史缓存条目数（诊断用：流归属表大小）。</summary>
+    public int FlowOwnerCount => _flowOwners.Count;
 
     /// <summary>当前生效的目标 PID 集合（最近一次刷新结果；诊断/测试用）。</summary>
     public IReadOnlyCollection<int> TargetPids => _processes.TargetPids;
@@ -92,6 +100,47 @@ public sealed class AppScopeFilter
     /// <param name="scope">新的不可变应用抓包范围。</param>
     public void UpdateScope(AppCaptureScope scope) => _processes.UpdateScope(scope);
 
+    /// <summary>
+    /// 读取当前连接归属历史缓存快照（诊断/UI；不含包载荷）：按最近写入时间降序取前 <paramref name="limit"/> 条，
+    /// 并按 <paramref name="nowUtc"/> 换算为绝对更新时间（缓存内部以相对毫秒保存写入时刻）。
+    /// 可在抓包进行中从诊断线程调用（缓存内部有锁保护；快照不含未完成状态）。
+    /// </summary>
+    /// <param name="limit">最多返回条数（≤0 返回空）。</param>
+    /// <param name="nowUtc">当前 UTC 时间（换算条目更新时间）。</param>
+    public IReadOnlyList<FlowOwnerSnapshot> SnapshotFlowOwners(int limit, DateTimeOffset nowUtc)
+    {
+        if (limit <= 0)
+        {
+            return Array.Empty<FlowOwnerSnapshot>();
+        }
+
+        var entries = _flowOwners.Snapshot();
+        if (entries.Count == 0)
+        {
+            return Array.Empty<FlowOwnerSnapshot>();
+        }
+
+        var ordered = new List<FlowOwnerSnapshotEntry>(entries);
+        ordered.Sort(static (left, right) => right.AtMs.CompareTo(left.AtMs));
+        var nowMs = Environment.TickCount64;
+        var count = Math.Min(limit, ordered.Count);
+        var rows = new List<FlowOwnerSnapshot>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var entry = ordered[i];
+            var age = Math.Max(0, nowMs - entry.AtMs);
+            rows.Add(new FlowOwnerSnapshot(
+                new FlowKey(entry.Transport, entry.LocalAddress, entry.LocalPort, entry.RemoteAddress, entry.RemotePort),
+                entry.Pid,
+                $"pid:{entry.Pid.ToString(CultureInfo.InvariantCulture)}",
+                entry.Source,
+                entry.Confidence,
+                nowUtc.AddMilliseconds(-age)));
+        }
+
+        return rows;
+    }
+
     /// <summary>判定单个原始包是否属于目标应用；命中时输出进程归属。</summary>
     public AppFilterDecision Evaluate(RawPacket raw, out PacketOwnership? ownership)
     {
@@ -100,7 +149,7 @@ public sealed class AppScopeFilter
         if (!PacketEndpointReader.TryRead(raw.Data.Span, raw.LinkType, out var endpoints))
         {
             _processes.RefreshIfDue(now);
-            UnresolvedCount++;
+            Interlocked.Increment(ref _unresolvedCount);
             return AppFilterDecision.DropUnresolved;
         }
 
@@ -115,18 +164,18 @@ public sealed class AppScopeFilter
         RefreshOwnersIfDue(now);
         if (!resolved)
         {
-            UnresolvedCount++;
+            Interlocked.Increment(ref _unresolvedCount);
             return AppFilterDecision.DropUnresolved;
         }
 
         if (!matched)
         {
-            DroppedScopeCount++;
+            Interlocked.Increment(ref _droppedScopeCount);
             return AppFilterDecision.DropScope;
         }
 
         ownership = CreateOwnership(selected, process!);
-        KeptCount++;
+        Interlocked.Increment(ref _keptCount);
         return AppFilterDecision.Keep;
     }
 
@@ -143,20 +192,27 @@ public sealed class AppScopeFilter
         var missingSide = !owners.FromSource.IsResolved || !owners.FromDestination.IsResolved;
         if (missingSide && _ownerRetries.TryEnter(endpoints))
         {
+            var firstEtwSource = etwSource;
+            var firstEtwDestination = etwDestination;
             RefreshOwners(force: true);
             PullEtw(now);
             owners = ResolveBoth(endpoints, now, out etwSource, out etwDestination);
+
+            // 重试前首次解析已由 ETW 时间窗命中并写入归属历史缓存：第二遍会直接命中缓存而不再置 fresh 标记。
+            // 仅当重试后的最终归属仍为 ETW 推断时才承接首次命中（被连接表 High 纠正的尝试不计入兜底次数）。
+            etwSource = etwSource || (firstEtwSource && owners.FromSource.Source == AppAttributionSource.EtwKernelNetwork);
+            etwDestination = etwDestination || (firstEtwDestination && owners.FromDestination.Source == AppAttributionSource.EtwKernelNetwork);
         }
 
         // 只统计最终被采纳的 ETW 推断归属：刷新连接表后被 High 归属纠正的尝试不计入兜底次数。
         if (etwSource)
         {
-            EtwFallbackCount++;
+            Interlocked.Increment(ref _etwFallbackCount);
         }
 
         if (etwDestination)
         {
-            EtwFallbackCount++;
+            Interlocked.Increment(ref _etwFallbackCount);
         }
 
         return owners;

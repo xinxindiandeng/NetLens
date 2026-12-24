@@ -45,6 +45,7 @@ public sealed class CaptureTargetsBarViewModel : ObservableObject
     private readonly UpdateCaptureTargetsUseCase? _updateTargets;
     private readonly GetAppCaptureSummaryUseCase? _summary;
     private Func<CancellationToken, Task<AppCaptureSelection?>>? _pickApps;
+    private Action? _openDiagnostics;
     private IReadOnlyList<AppChipVm> _chips = [];
     private CaptureScopeDto? _scope;
     private long? _sessionId;
@@ -60,17 +61,21 @@ public sealed class CaptureTargetsBarViewModel : ObservableObject
     /// <param name="summary">应用抓包汇总用例（归属统计与提示；可空表示不展示统计）。</param>
     /// <param name="events">应用事件总线（可空；订阅范围变更与抓包状态变化即时刷新）。</param>
     /// <param name="pickApps">应用选择器打开委托（可空；宿主以 <see cref="AttachPicker"/> 注入，返回 <c>null</c> 表示取消）。</param>
+    /// <param name="openDiagnostics">归属诊断页打开委托（可空；宿主以 <see cref="AttachDiagnosticsOpener"/> 注入）。</param>
     public CaptureTargetsBarViewModel(
         UpdateCaptureTargetsUseCase? updateTargets = null,
         GetAppCaptureSummaryUseCase? summary = null,
         IAppEventBus? events = null,
-        Func<CancellationToken, Task<AppCaptureSelection?>>? pickApps = null)
+        Func<CancellationToken, Task<AppCaptureSelection?>>? pickApps = null,
+        Action? openDiagnostics = null)
     {
         _updateTargets = updateTargets;
         _summary = summary;
         _pickApps = pickApps;
+        _openDiagnostics = openDiagnostics;
         ToggleChildrenCommand = new AsyncCommand(ToggleChildrenAsync);
         PickAppsCommand = new AsyncCommand(PickAppsAsync);
+        OpenAttributionDiagnosticsCommand = new RelayCommand(OpenAttributionDiagnostics);
         if (events is not null)
         {
             // 范围变更（启动时初始范围 / 会话中热更新）与抓包起止都经事件总线投影到目标条。
@@ -176,12 +181,43 @@ public sealed class CaptureTargetsBarViewModel : ObservableObject
     /// <summary>打开应用选择器重新选择目标集合（选择结果整体原子替换目标 / 排除项 / 子进程开关）。</summary>
     public AsyncCommand PickAppsCommand { get; }
 
+    /// <summary>打开归属诊断页（查看组件可用性 / 过滤计数 / 未归属率 / 流归属表 / 建议）。</summary>
+    public RelayCommand OpenAttributionDiagnosticsCommand { get; }
+
     /// <summary>
     /// 注入应用选择器打开委托（由桌面主窗口接线到 <see cref="AppPickerViewModel"/> 对话框；
     /// 返回 <c>null</c> 表示用户取消，不修改当前目标）。
     /// </summary>
     /// <param name="pickApps">选择器委托；<c>null</c> 表示卸载选择器。</param>
     public void AttachPicker(Func<CancellationToken, Task<AppCaptureSelection?>>? pickApps) => _pickApps = pickApps;
+
+    /// <summary>
+    /// 注入归属诊断页打开委托（由桌面主窗口接线到导航到 <see cref="ShellPage.Diag"/>；<c>null</c> 表示卸载）。
+    /// </summary>
+    /// <param name="openDiagnostics">打开委托；<c>null</c> 表示卸载。</param>
+    public void AttachDiagnosticsOpener(Action? openDiagnostics) => _openDiagnostics = openDiagnostics;
+
+    /// <summary>
+    /// 打开归属诊断页：经宿主注入的委托导航；未注入时只写可读失败提示（不抛异常、不改变目标条状态）。
+    /// </summary>
+    public void OpenAttributionDiagnostics()
+    {
+        if (_openDiagnostics is null)
+        {
+            StatusText = "失败：当前宿主未接入归属诊断页。";
+            return;
+        }
+
+        try
+        {
+            _openDiagnostics();
+            StatusText = "已打开归属诊断页。";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：打开归属诊断页异常：{ex.Message}";
+        }
+    }
 
     /// <summary>
     /// 打开应用选择器并应用结果：仅按应用抓包进行中可执行；取消时不改变当前范围；

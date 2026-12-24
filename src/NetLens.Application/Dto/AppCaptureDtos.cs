@@ -115,3 +115,66 @@ public sealed record CaptureScopeUpdateDto(
     long SessionId,
     CaptureScopeDto Scope,
     DateTimeOffset UpdatedAtUtc);
+
+/// <summary>归属诊断 DTO（设置/诊断页；只读、不展示包载荷）。</summary>
+/// <param name="Platform">运行平台（OS 版本 + 进程位数）。</param>
+/// <param name="CapturePath">当前抓包/归属实现路径。</param>
+/// <param name="WinDivertAvailable">WinDivert 驱动是否可用（当前版本未接入，恒为 <c>false</c>）。</param>
+/// <param name="WinDivertFlowAvailable">WinDivert FLOW/SOCKET 每包归属是否可用（当前版本未接入，恒为 <c>false</c>）。</param>
+/// <param name="NpcapAvailable">Npcap（wpcap.dll）是否可用。</param>
+/// <param name="EtwAvailable">ETW 归属兜底是否可用。</param>
+/// <param name="FlowFilterMode">当前过滤模式描述。</param>
+/// <param name="FlowTableSize">活动会话流归属表（连接归属历史缓存）条目数。</param>
+/// <param name="UnknownRate">未归属率（0–1）。</param>
+/// <param name="DroppedByScope">活动会话范围外丢弃包数。</param>
+/// <param name="PendingOverflows">Pending 队列溢出数（当前同步判定无 Pending 队列，恒为 0）。</param>
+/// <param name="Hints">可操作建议（安装 Npcap / 提权启用 ETW / 检查未归属率等）。</param>
+/// <param name="DroppedUnresolved">活动会话未解析丢弃包数（v3.57 加性）。</param>
+/// <param name="EtwFallback">活动会话 ETW 推断兜底端次数（v3.57 加性）。</param>
+/// <param name="KeptPackets">活动会话保留的目标包数（v3.57 加性）。</param>
+/// <param name="IsCapturing">诊断针对的会话是否正在抓包（v3.57 加性）。</param>
+/// <param name="SessionId">诊断针对的会话 ID（未指定为 <c>null</c>；v3.57 加性）。</param>
+/// <param name="ConnectionTableAvailable">系统连接表是否可用（v3.57 加性）。</param>
+/// <param name="CatalogAvailable">应用目录是否可用（v3.57 加性）。</param>
+public sealed record AttributionDiagnosticsDto(
+    string Platform,
+    string CapturePath,
+    bool WinDivertAvailable,
+    bool WinDivertFlowAvailable,
+    bool NpcapAvailable,
+    bool EtwAvailable,
+    string FlowFilterMode,
+    int FlowTableSize,
+    double UnknownRate,
+    long DroppedByScope,
+    long PendingOverflows,
+    IReadOnlyList<string> Hints,
+    long DroppedUnresolved = 0,
+    long EtwFallback = 0,
+    long KeptPackets = 0,
+    bool IsCapturing = false,
+    long? SessionId = null,
+    bool ConnectionTableAvailable = false,
+    bool CatalogAvailable = false);
+
+/// <summary>流归属表快照行（诊断页 TopFlows；只读）。</summary>
+/// <param name="FlowKey">有向流键展示文本（如 <c>tcp 10.0.0.1:5000 -&gt; 10.0.0.2:443</c>）。</param>
+/// <param name="Pid">归属进程 PID。</param>
+/// <param name="InstanceKey">进程实例标识（当前为 <c>pid:&lt;PID&gt;</c>）。</param>
+/// <param name="Source">归属来源（<c>WindowsTcpTable</c> / <c>WindowsUdpTable</c> / <c>EtwKernelNetwork</c> 等）。</param>
+/// <param name="Confidence">归属置信度（<c>High</c> / <c>Inferred</c> 等）。</param>
+/// <param name="UpdatedAt">该归属最近一次命中/写入时间（UTC）。</param>
+public sealed record FlowOwnerRowDto(
+    string FlowKey,
+    int Pid,
+    string InstanceKey,
+    string Source,
+    string Confidence,
+    DateTimeOffset UpdatedAt);
+
+/// <summary>归属诊断结果 DTO：诊断快照 + 流归属表快照（TopFlows）。</summary>
+/// <param name="Diagnostics">诊断快照。</param>
+/// <param name="TopFlows">流归属表快照（按最近写入时间降序，最多请求条数）。</param>
+public sealed record AttributionDiagnosticsReportDto(
+    AttributionDiagnosticsDto Diagnostics,
+    IReadOnlyList<FlowOwnerRowDto> TopFlows);

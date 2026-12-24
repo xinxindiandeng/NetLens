@@ -31,6 +31,10 @@ public sealed class ApplicationCatalogService
         _catalog = catalog;
     }
 
+    /// <summary>进程枚举能力是否可用（转发底层目录探测；不可用时给出面向用户的原因）。</summary>
+    /// <param name="reason">不可用原因（可用时为 <c>null</c>）。</param>
+    public bool IsAvailable(out string? reason) => _catalog.IsAvailable(out reason);
+
     /// <summary>列出当前运行中的应用（排序稳定：名称忽略大小写升序，其次 PID 升序）。</summary>
     public ApplicationListing List()
     {

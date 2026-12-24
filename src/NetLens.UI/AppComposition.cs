@@ -261,7 +261,10 @@ public static class AppComposition
             ctx.Get<IClock>(),
             ctx.Get<ILogSink>(),
             ctx.Get<ICaptureScopeController>(),
-            ctx.Get<IAppEventBus>()));
+            ctx.Get<IAppEventBus>(),
+            activeFilters: ctx.Get<CaptureScopeController>(),
+            connectionOwners: ctx.Get<IConnectionOwnerProvider>(),
+            etwOwners: ctx.Get<IEtwNetworkOwnerSource>()));
         registry.AddSingleton<StatisticsService>(ctx => new StatisticsService(ctx.Get<ISessionStore>()));
         registry.AddSingleton<PacketDataService>(ctx => new PacketDataService(ctx.Get<ISessionStore>(), ctx.Get<TrafficQueryService>(), ctx.Get<IClock>()));
         registry.AddSingleton<TrafficCorrelationService>(_ => new TrafficCorrelationService());
@@ -429,6 +432,7 @@ public static class AppComposition
         registry.AddSingleton<ListRunningAppsUseCase>(ctx => new ListRunningAppsUseCase(ctx.Get<ApplicationCatalogService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListCapturableAppsUseCase>(ctx => new ListCapturableAppsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<GetAppCaptureSummaryUseCase>(ctx => new GetAppCaptureSummaryUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<GetAttributionDiagnosticsUseCase>(ctx => new GetAttributionDiagnosticsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<UpdateCaptureTargetsUseCase>(ctx => new UpdateCaptureTargetsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<StartCaptureUseCase>(ctx => new StartCaptureUseCase(
             ctx.Get<CaptureService>(),
@@ -526,6 +530,10 @@ public static class AppComposition
             ctx.Get<UpdateCaptureTargetsUseCase>(),
             ctx.Get<GetAppCaptureSummaryUseCase>(),
             ctx.Get<IAppEventBus>()));
+        registry.AddSingleton<AttributionDiagnosticsViewModel>(ctx => new AttributionDiagnosticsViewModel(
+            ctx.Get<GetAttributionDiagnosticsUseCase>(),
+            ctx.Get<DiagnosticsService>(),
+            ctx.Get<IAppEventBus>()));
         registry.AddSingleton<ShellViewModel>(ctx => new ShellViewModel(
             ctx.Get<CaptureViewModel>(),
             ctx.Get<MainViewModel>(),
@@ -535,7 +543,8 @@ public static class AppComposition
             ctx.Get<DecoderViewModel>(),
             ctx.Get<WeChatViewModel>(),
             ctx.Get<CaptureTargetsBarViewModel>(),
-            ctx.Get<AppPickerViewModel>()));
+            ctx.Get<AppPickerViewModel>(),
+            ctx.Get<AttributionDiagnosticsViewModel>()));
     }
 
     /// <summary>

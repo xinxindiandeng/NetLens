@@ -11,14 +11,16 @@ using NetLens.Application.Dto;
 using NetLens.UI.Services;
 
 /// <summary>
-/// 归属诊断页（原型 <c>renderDiagDesktop</c>）：指标卡 + 归属分布 + 归属组件 + 异常明细。
-/// 数据取实时抓包（优先）或当前导入会话的包；无进程归属证据时未归属显示 100%，不伪造 Exact/High 占比。
+/// 归属诊断页（原型 <c>renderDiagDesktop</c>）：服务诊断卡（组件可用性 / 过滤模式 / 计数 / 建议 / 流归属表快照，
+/// 来自 <see cref="AttributionDiagnosticsViewModel"/>，只读不展示载荷）+ 包数据指标卡 + 归属分布 + 异常明细。
+/// 包数据优先取实时抓包，其次取当前导入会话；无进程归属证据时未归属显示 100%，不伪造 Exact/High 占比。
 /// </summary>
 internal sealed class DiagPage
 {
     private readonly CaptureViewModel _capture;
     private readonly MainViewModel _library;
     private readonly IUiDispatcher _dispatcher;
+    private readonly AttributionDiagnosticsViewModel? _diagnostics;
     private readonly StackPanel _content = new() { Spacing = 12 };
     private bool _posted;
 
@@ -26,7 +28,12 @@ internal sealed class DiagPage
     /// <param name="capture">实时抓包视图模型。</param>
     /// <param name="library">会话与包视图模型。</param>
     /// <param name="dispatcher">UI 线程调度（服务契约，§30.3）。</param>
-    public DiagPage(CaptureViewModel capture, MainViewModel library, IUiDispatcher dispatcher)
+    /// <param name="diagnostics">归属诊断视图模型（可空；为空时服务诊断卡展示未接入提示）。</param>
+    public DiagPage(
+        CaptureViewModel capture,
+        MainViewModel library,
+        IUiDispatcher dispatcher,
+        AttributionDiagnosticsViewModel? diagnostics = null)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(library);
@@ -34,6 +41,7 @@ internal sealed class DiagPage
         _capture = capture;
         _library = library;
         _dispatcher = dispatcher;
+        _diagnostics = diagnostics;
         var palette = Ui.P;
         Root = new Border
         {
@@ -49,6 +57,11 @@ internal sealed class DiagPage
         _library.PacketRows.CollectionChanged += OnPacketsChanged;
         _capture.PropertyChanged += OnChanged;
         _library.PropertyChanged += OnChanged;
+        if (_diagnostics is not null)
+        {
+            _diagnostics.PropertyChanged += OnDiagnosticsChanged;
+        }
+
         Refresh();
     }
 
@@ -60,6 +73,18 @@ internal sealed class DiagPage
     private void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(CaptureViewModel.StatisticsText) or nameof(CaptureViewModel.DriverText) or nameof(MainViewModel.SelectedSession))
+        {
+            ScheduleRefresh();
+        }
+    }
+
+    private void OnDiagnosticsChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AttributionDiagnosticsViewModel.Diagnostics)
+            or nameof(AttributionDiagnosticsViewModel.TopFlows)
+            or nameof(AttributionDiagnosticsViewModel.StatusText)
+            or nameof(AttributionDiagnosticsViewModel.IsRefreshing)
+            or nameof(AttributionDiagnosticsViewModel.IsExporting))
         {
             ScheduleRefresh();
         }
@@ -96,6 +121,14 @@ internal sealed class DiagPage
         title.Children.Add(Ui.Tag("数据源 · " + source, palette.TagSlateBg, palette.TagSlateFg, 10, 18, 3));
         _content.Children.Add(title);
 
+        if (_diagnostics is not null)
+        {
+            _content.Children.Add(BuildDiagnosticsToolbar(_diagnostics));
+        }
+
+        // 服务诊断（只读）：平台/路径、组件可用性、过滤模式、计数、建议、流归属表快照。
+        _content.Children.Add(BuildServiceDiagnostics());
+
         // 指标卡
         var metrics = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*,*,*"), ColumnSpacing = 10 };
         var cards = new (string Key, string Value, string Sub, bool Good)[]
@@ -104,7 +137,7 @@ internal sealed class DiagPage
             ("会话 / 流", flows.ToString(CultureInfo.InvariantCulture), "按传输层 + 端点对聚合", false),
             ("专家告警", expertSum.ToString(CultureInfo.InvariantCulture), "解析专家条目总数", false),
             ("异常包", abnormal.ToString(CultureInfo.InvariantCulture), "含至少 1 条专家信息", abnormal == 0),
-            ("未归属", total == 0 ? "—" : "100%", "无进程归属证据", false),
+            ("未归属（包列表）", total == 0 ? "—" : "100%", "包 DTO 未携带逐包归属列", false),
             ("迟到包", "—", "当前 DTO 未携带迟到标记", false),
         };
         for (var i = 0; i < cards.Length; i++)
@@ -116,18 +149,194 @@ internal sealed class DiagPage
 
         _content.Children.Add(metrics);
 
-        // 归属分布 + 归属组件
-        var two = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 10 };
-        var dist = BuildDistribution(total);
-        Grid.SetColumn(dist, 0);
-        var comps = BuildComponents();
-        Grid.SetColumn(comps, 1);
-        two.Children.Add(dist);
-        two.Children.Add(comps);
-        _content.Children.Add(two);
+        // 流归属表快照 + 归属分布
+        _content.Children.Add(BuildTopFlows());
+        _content.Children.Add(BuildDistribution(total));
 
         // 异常明细
         _content.Children.Add(BuildAnomalies(packets));
+    }
+
+    private static Border BuildDiagnosticsToolbar(AttributionDiagnosticsViewModel diagnostics)
+    {
+        var palette = Ui.P;
+        var stack = Ui.VStack(6);
+        var row = Ui.HStack(8);
+        row.Children.Add(ToolbarButton("刷新诊断", () => diagnostics.RefreshCommand.Execute(null), !diagnostics.IsRefreshing));
+        row.Children.Add(ToolbarButton("导出诊断包", () => diagnostics.ExportDiagnosticsCommand.Execute(null), !diagnostics.IsExporting));
+        row.Children.Add(ToolbarButton("组件指南", () => diagnostics.OpenComponentGuideCommand.Execute(null), true));
+        if (diagnostics.IsRefreshing)
+        {
+            row.Children.Add(Ui.Tag("刷新中…", palette.TagAmberBg, palette.TagAmberFg, 10, 18, 3));
+        }
+
+        if (diagnostics.IsExporting)
+        {
+            row.Children.Add(Ui.Tag("导出中…", palette.TagAmberBg, palette.TagAmberFg, 10, 18, 3));
+        }
+
+        stack.Children.Add(row);
+        stack.Children.Add(Ui.Text(diagnostics.StatusText, 10.5, palette.Muted, ellipsis: true));
+        return Ui.Card(stack, new Thickness(12, 8, 12, 8));
+    }
+
+    private static Border ToolbarButton(string text, Action onClick, bool enabled)
+    {
+        var palette = Ui.P;
+        var label = Ui.Text(text, 11, enabled ? palette.Text : palette.Muted);
+        return Ui.Clickable(
+            label,
+            onClick,
+            bg: palette.Surface,
+            border: palette.Border,
+            radius: 4,
+            padding: new Thickness(10, 4, 10, 4),
+            enabled: enabled);
+    }
+
+    private Border BuildServiceDiagnostics()
+    {
+        var palette = Ui.P;
+        var stack = Ui.VStack(8);
+        stack.Children.Add(Ui.Text("归属诊断（服务只读）", 11, palette.Muted, FontWeight.SemiBold));
+        if (_diagnostics is null)
+        {
+            stack.Children.Add(Ui.Text("归属诊断视图模型未接入：无法读取组件可用性与活动过滤计数。", 10.5, palette.Muted, ellipsis: false));
+            return Ui.Card(stack);
+        }
+
+        if (_diagnostics.Diagnostics is not { } d)
+        {
+            stack.Children.Add(Ui.Text("尚未读取诊断快照：点击上方「刷新诊断」探测组件可用性与当前过滤计数。", 10.5, palette.Muted, ellipsis: false));
+            return Ui.Card(stack);
+        }
+
+        stack.Children.Add(KeyValueRow("平台", d.Platform));
+        stack.Children.Add(KeyValueRow("抓包路径", d.CapturePath));
+        stack.Children.Add(KeyValueRow("Flow 过滤模式", d.FlowFilterMode));
+        stack.Children.Add(KeyValueRow(
+            "关联会话",
+            d.SessionId is { } sessionId
+                ? $"#{sessionId.ToString(CultureInfo.InvariantCulture)}{(d.IsCapturing ? " · 抓包中" : " · 未在抓包")}"
+                : "无（静态环境诊断）"));
+
+        // 组件可用性标签
+        var badges = new WrapPanel { Orientation = Orientation.Horizontal };
+        badges.Children.Add(StatusTag("Npcap", d.NpcapAvailable));
+        badges.Children.Add(StatusTag("ETW 兜底", d.EtwAvailable));
+        badges.Children.Add(StatusTag("WinDivert NETWORK", d.WinDivertAvailable));
+        badges.Children.Add(StatusTag("WinDivert FLOW", d.WinDivertFlowAvailable));
+        badges.Children.Add(StatusTag("系统连接表", d.ConnectionTableAvailable));
+        badges.Children.Add(StatusTag("应用目录", d.CatalogAvailable));
+        stack.Children.Add(badges);
+
+        // 计数行
+        var counters = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*,*,*"), ColumnSpacing = 8 };
+        var items = new (string Key, string Value, IBrush Brush)[]
+        {
+            ("未归属率", d.UnknownRate.ToString("P1", CultureInfo.InvariantCulture), d.UnknownRate > 0.10 ? palette.BadFg : palette.Text),
+            ("流归属表", d.FlowTableSize.ToString(CultureInfo.InvariantCulture), palette.Text),
+            ("范围外丢弃", d.DroppedByScope.ToString(CultureInfo.InvariantCulture), palette.Text),
+            ("未解析丢弃", d.DroppedUnresolved.ToString(CultureInfo.InvariantCulture), d.DroppedUnresolved > 0 ? palette.InfFg : palette.Text),
+            ("ETW 兜底", d.EtwFallback.ToString(CultureInfo.InvariantCulture), palette.Text),
+            ("保留 / 溢出的 Pending", $"{d.KeptPackets.ToString(CultureInfo.InvariantCulture)} / {d.PendingOverflows.ToString(CultureInfo.InvariantCulture)}", palette.Text),
+        };
+        for (var i = 0; i < items.Length; i++)
+        {
+            var cell = Ui.VStack(1);
+            cell.Children.Add(Ui.Text(items[i].Key, 10, palette.Muted));
+            cell.Children.Add(Ui.Text(items[i].Value, 14, items[i].Brush, FontWeight.SemiBold, mono: true));
+            Grid.SetColumn(cell, i);
+            counters.Children.Add(cell);
+        }
+
+        stack.Children.Add(counters);
+
+        if (d.Hints.Count > 0)
+        {
+            var hints = Ui.VStack(4);
+            hints.Children.Add(Ui.Text("建议", 10.5, palette.Muted, FontWeight.SemiBold));
+            foreach (var hint in d.Hints)
+            {
+                if (!string.IsNullOrWhiteSpace(hint))
+                {
+                    hints.Children.Add(Ui.Text("· " + hint, 10.5, palette.Muted, ellipsis: false));
+                }
+            }
+
+            stack.Children.Add(hints);
+        }
+
+        return Ui.Card(stack);
+    }
+
+    private Border BuildTopFlows()
+    {
+        var palette = Ui.P;
+        var stack = Ui.VStack(8);
+        var limit = _diagnostics?.TopFlowsLimit ?? AttributionDiagnosticsViewModel.DefaultTopFlows;
+        stack.Children.Add(Ui.Text($"流归属表快照（TopFlows · 最多 {limit.ToString(CultureInfo.InvariantCulture)} 条）", 11, palette.Muted, FontWeight.SemiBold));
+        var rows = _diagnostics?.TopFlows ?? [];
+        if (rows.Count == 0)
+        {
+            stack.Children.Add(Ui.Text("当前没有流归属记录（未按应用抓包，或连接表 / ETW 尚未命中）。", 10.5, palette.Muted, ellipsis: false));
+            return Ui.Card(stack);
+        }
+
+        const string Columns = "*,52,104,132,72,78";
+        var headers = new[] { "流键（本地 → 远端）", "PID", "实例", "来源", "置信度", "更新" };
+        var headerRow = new Grid { ColumnDefinitions = new ColumnDefinitions(Columns), Height = 24 };
+        for (var i = 0; i < headers.Length; i++)
+        {
+            var block = Ui.Text(headers[i], 10.5, palette.Muted, FontWeight.SemiBold);
+            block.Margin = new Thickness(6, 0, 6, 0);
+            Grid.SetColumn(block, i);
+            headerRow.Children.Add(block);
+        }
+
+        stack.Children.Add(headerRow);
+        foreach (var row in rows)
+        {
+            var line = new Grid { ColumnDefinitions = new ColumnDefinitions(Columns), Height = 24 };
+            AddCell(line, 0, Ui.Text(row.FlowKey, 10.5, palette.Text, mono: true, ellipsis: true));
+            AddCell(line, 1, Ui.Text(row.Pid.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true));
+            AddCell(line, 2, Ui.Text(row.InstanceKey, 10.5, palette.Muted, mono: true, ellipsis: true));
+            AddCell(line, 3, Ui.Text(row.Source, 10.5, palette.Text, ellipsis: true));
+            AddCell(line, 4, Ui.Text(row.Confidence, 10.5, row.Confidence == nameof(NetLens.Kernel.Models.AttributionConfidence.Inferred) ? palette.InfFg : palette.Text));
+            AddCell(line, 5, Ui.Text(row.UpdatedAt.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture), 10.5, palette.Muted, mono: true));
+            stack.Children.Add(line);
+        }
+
+        return Ui.Card(stack);
+    }
+
+    private static void AddCell(Grid row, int column, Control control)
+    {
+        control.Margin = new Thickness(6, 0, 6, 0);
+        Grid.SetColumn(control, column);
+        row.Children.Add(control);
+    }
+
+    private static Grid KeyValueRow(string key, string value)
+    {
+        var palette = Ui.P;
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("108,*"), ColumnSpacing = 8 };
+        var label = Ui.Text(key, 10.5, palette.Muted);
+        var text = Ui.Text(value, 10.5, palette.Text, ellipsis: false);
+        Grid.SetColumn(label, 0);
+        Grid.SetColumn(text, 1);
+        row.Children.Add(label);
+        row.Children.Add(text);
+        return row;
+    }
+
+    private static Border StatusTag(string name, bool available)
+    {
+        var palette = Ui.P;
+        var text = $"{name}：{(available ? "可用" : "不可用")}";
+        var tag = Ui.Tag(text, available ? palette.OkBg : palette.BadBg, available ? palette.OkFg : palette.BadFg, 10, 18, 3);
+        tag.Margin = new Thickness(0, 0, 6, 4);
+        return tag;
     }
 
     private static Border MetricCard(string key, string value, string sub, bool good)
@@ -183,41 +392,10 @@ internal sealed class DiagPage
 
         stack.Children.Add(legend);
         stack.Children.Add(Ui.Text(
-            "进程归属证据（§21 PID / 套接字 / ETW）当前未随包持久化，因此全部流量按「未归属」统计；启用归属后此处按 Exact / High / Inferred / Unknown 分布。",
+            "包列表 DTO 未携带逐包归属列，因此本图按「未归属」展示；真实未归属率、置信度分布（高置信/推断）与流归属表见上方《归属诊断（服务只读）》。",
             10.5,
             palette.Muted,
             ellipsis: false));
-        return Ui.Card(stack);
-    }
-
-    private Border BuildComponents()
-    {
-        var palette = Ui.P;
-        var stack = Ui.VStack(8);
-        stack.Children.Add(Ui.Text("归属组件 · 桌面", 11, palette.Muted, FontWeight.SemiBold));
-        var rows = new (string Name, string Value, IBrush Dot)[]
-        {
-            ("进程归属（PID / 套接字）", "未启用", palette.TagSlateFg),
-            ("ETW 网络归属源", "未启用", palette.TagSlateFg),
-            ("应用目录", $"已加载 {_capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个运行中应用", palette.OkFg),
-            ("实时归属证据", "仅实时路径提供，不落库", palette.TagAmberFg),
-            ("离线地理库", "未安装（归属地按本地判定 + 未知）", palette.TagAmberFg),
-        };
-        foreach (var (name, value, dot) in rows)
-        {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
-            var circle = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = dot };
-            Grid.SetColumn(circle, 0);
-            var label = Ui.Text(name, 11, palette.Text);
-            Grid.SetColumn(label, 1);
-            var val = Ui.Text(value, 10.5, palette.Muted, ellipsis: true);
-            Grid.SetColumn(val, 2);
-            row.Children.Add(circle);
-            row.Children.Add(label);
-            row.Children.Add(val);
-            stack.Children.Add(row);
-        }
-
         return Ui.Card(stack);
     }
 

@@ -90,7 +90,7 @@ public sealed class MainWindow : Window
         _nicPage = new CapturePage(shell.Capture, this, ui.Dispatcher, ui.Panels);
         _appPage = new TxnWorkbenchPage("app", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
         _webPage = new TxnWorkbenchPage("web", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
-        var diagPage = new DiagPage(shell.Capture, shell.Library, ui.Dispatcher);
+        var diagPage = new DiagPage(shell.Capture, shell.Library, ui.Dispatcher, shell.AttributionDiagnostics);
         _weChatPage = new WeChatPage(shell.WeChat, this, ui);
         _libraryPage = new LibraryPage(shell.Library, this, ui);
         var toolboxPage = new ToolboxPage(shell, this);
@@ -142,6 +142,13 @@ public sealed class MainWindow : Window
         _shell.TargetsBar.PropertyChanged += OnTargetsBarChanged;
         // 目标条「选择应用…」/ PickAppsCommand：抓包中重新选择目标集合走应用选择器对话框（返回结果整体热更新）。
         _shell.TargetsBar.AttachPicker(PickAppsAsync);
+        // 目标条「归属诊断」/ OpenAttributionDiagnosticsCommand：切到归属诊断页并刷新诊断。
+        _shell.TargetsBar.AttachDiagnosticsOpener(OpenAttributionDiagnostics);
+        if (_shell.AttributionDiagnostics is { } attributionDiagnostics)
+        {
+            attributionDiagnostics.AttachExportPathPicker(_ => PickDiagnosticsPathAsync());
+            attributionDiagnostics.AttachComponentGuide(text => _ = _ui.Dialogs.AlertAsync("归属组件指南", text));
+        }
 
         // 状态栏右侧一栏复用为「通知 / 忙碌」提示（§30.3 INotificationService / IShellBusyService）
         _noticeTimer.Tick += (_, _) =>
@@ -170,6 +177,12 @@ public sealed class MainWindow : Window
             _ui.Notifications.Notified -= OnNotified;
             _ui.Busy.Changed -= OnBusyChanged;
             _shell.TargetsBar.PropertyChanged -= OnTargetsBarChanged;
+            _shell.TargetsBar.AttachDiagnosticsOpener(null);
+            if (_shell.AttributionDiagnostics is { } attributionDiagnostics)
+            {
+                attributionDiagnostics.AttachExportPathPicker(null);
+                attributionDiagnostics.AttachComponentGuide(null);
+            }
         };
     }
 
@@ -690,6 +703,11 @@ public sealed class MainWindow : Window
         {
             _ = RunSafeAsync(_weChatPage.ActivateAsync);
         }
+
+        if (page == ShellPage.Diag && _shell.AttributionDiagnostics is { } diagnostics)
+        {
+            _ = RunSafeAsync(() => diagnostics.RefreshAsync());
+        }
     }
 
     private void ApplyNav()
@@ -873,6 +891,8 @@ public sealed class MainWindow : Window
                 warningText.MaxWidth = 280;
                 right.Children.Add(warningText);
             }
+
+            right.Children.Add(DiagnosticsChip(bar));
         }
         else
         {
@@ -880,6 +900,7 @@ public sealed class MainWindow : Window
             var pickContent = Ui.HStack(4);
             pickContent.Children.Add(Ui.Text("选择应用…", 10.5, palette.AccentText));
             right.Children.Add(MakeChip(pickContent, selected: false, () => _ = RunSafeAsync(PickStartupAppsAsync)));
+            right.Children.Add(DiagnosticsChip(bar));
 
             var selected = _shell.Capture.SelectedApp;
             var stat = _shell.Capture.HasAppSelection
@@ -920,6 +941,38 @@ public sealed class MainWindow : Window
         picker.Reset();
         var dialog = new AppPickerDialog(picker);
         return await dialog.ShowDialog<AppCaptureSelection?>(this).ConfigureAwait(true);
+    }
+
+    /// <summary>目标条上的「归属诊断」chip（走目标条命令，未注入打开委托时只写可读提示）。</summary>
+    private static Border DiagnosticsChip(CaptureTargetsBarViewModel bar)
+    {
+        var palette = Ui.P;
+        var content = Ui.HStack(4);
+        content.Children.Add(Ui.Text("归属诊断", 10.5, palette.AccentText));
+        return MakeChip(content, selected: false, bar.OpenAttributionDiagnostics);
+    }
+
+    /// <summary>打开归属诊断页（目标条「归属诊断」）：未在当前页时导航触发刷新；已在该页则直接刷新诊断。</summary>
+    private void OpenAttributionDiagnostics()
+    {
+        if (_shell.Page == ShellPage.Diag)
+        {
+            if (_shell.AttributionDiagnostics is { } same)
+            {
+                _ = RunSafeAsync(() => same.RefreshAsync());
+            }
+
+            return;
+        }
+
+        _shell.Navigate(ShellPage.Diag);
+    }
+
+    /// <summary>选择归属诊断包导出路径（默认 JSON；取消返回 <c>null</c>）。</summary>
+    private async Task<string?> PickDiagnosticsPathAsync()
+    {
+        var path = await _ui.Files.PickSaveAsync(new UiFilePickerOptions("导出诊断包（.json）", ["*.json"])).ConfigureAwait(true);
+        return string.IsNullOrWhiteSpace(path) ? null : path;
     }
 
     private Grid BuildWebBar()
@@ -1355,7 +1408,18 @@ public sealed class MainWindow : Window
             return;
         }
 
-        if (_shell.Page is ShellPage.Web or ShellPage.Sessions or ShellPage.Diag)
+        if (_shell.Page == ShellPage.Diag)
+        {
+            if (_shell.AttributionDiagnostics is { } diagnostics)
+            {
+                await diagnostics.RefreshAsync().ConfigureAwait(true);
+            }
+
+            await _shell.Library.RefreshAsync().ConfigureAwait(true);
+            return;
+        }
+
+        if (_shell.Page is ShellPage.Web or ShellPage.Sessions)
         {
             await _shell.Library.RefreshAsync().ConfigureAwait(true);
             return;

@@ -27,6 +27,14 @@ public sealed class CaptureScopeController : ICaptureScopeController
             : null;
 
     /// <summary>
+    /// 读取会话当前挂接的应用范围过滤器（诊断只读：范围外丢弃 / 未解析丢弃 / 流归属表快照）。
+    /// 会话未在抓包或为网卡模式（未启用应用范围）时返回 <c>null</c>。
+    /// </summary>
+    /// <param name="sessionId">会话 ID。</param>
+    public AppScopeFilter? CurrentFilter(long sessionId) =>
+        sessionId > 0 && _sessions.TryGetValue(sessionId, out var entry) ? entry.Filter : null;
+
+    /// <summary>
     /// 登记进行中的抓包会话（由 <see cref="CaptureService"/> 在会话创建后调用）。
     /// 同一会话重复登记时覆盖旧条目；<paramref name="filter"/> 为 <c>null</c> 表示网卡模式（未启用应用范围）。
     /// </summary>
