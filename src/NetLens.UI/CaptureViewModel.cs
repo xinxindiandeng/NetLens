@@ -34,6 +34,7 @@ public sealed class CaptureViewModel : ObservableObject
     private Action? _cancel;
     private NetworkInterfaceDto? _selectedInterface;
     private RunningAppDto? _selectedApp;
+    private AppCaptureSelection? _pendingSelection;
     private string _selectedMode = "网卡";
     private string _bpfFilter = string.Empty;
     private string _displayFilter = string.Empty;
@@ -139,11 +140,69 @@ public sealed class CaptureViewModel : ObservableObject
         set => SetProperty(ref _selectedInterface, value);
     }
 
-    /// <summary>选中应用。</summary>
+    /// <summary>选中应用（运行中应用单选；修改后清空选择器确认的待启动范围，避免两种来源并存）。</summary>
     public RunningAppDto? SelectedApp
     {
         get => _selectedApp;
-        set => SetProperty(ref _selectedApp, value);
+        set
+        {
+            if (SetProperty(ref _selectedApp, value) && _pendingSelection is not null)
+            {
+                // 单选覆盖多选：用户重新点了运行中应用 chip，旧的待启动范围作废。
+                _pendingSelection = null;
+                OnPropertyChanged(nameof(AppSelection));
+                OnPropertyChanged(nameof(HasAppSelection));
+                OnPropertyChanged(nameof(AppSelectionText));
+            }
+        }
+    }
+
+    /// <summary>启动前由应用选择器确认的完整选择（可空；非空时按应用抓包采用该范围，覆盖单选 <see cref="SelectedApp"/>）。</summary>
+    public AppCaptureSelection? AppSelection => _pendingSelection;
+
+    /// <summary>是否已有选择器确认的待启动范围。</summary>
+    public bool HasAppSelection => _pendingSelection is not null;
+
+    /// <summary>待启动范围摘要（目标数 / 含子进程 / 排除项数）；未选择时为空串。</summary>
+    public string AppSelectionText
+    {
+        get
+        {
+            if (_pendingSelection is not { } selection)
+            {
+                return string.Empty;
+            }
+
+            var targets = (selection.Selectors?.Count ?? 0) + (selection.AppIds?.Count ?? 0);
+            var excludes = (selection.ExcludeSelectors?.Count ?? 0) + (selection.ExcludeAppIds?.Count ?? 0);
+            var text = $"已选 {targets.ToString(CultureInfo.InvariantCulture)} 个目标";
+            if (selection.IncludeChildren)
+            {
+                text += " · 含子进程";
+            }
+
+            if (excludes > 0)
+            {
+                text += $" · 排除 {excludes.ToString(CultureInfo.InvariantCulture)} 项";
+            }
+
+            return text;
+        }
+    }
+
+    /// <summary>应用应用选择器的确认结果作为下次启动的目标范围（清空单选应用；传 <c>null</c> 清除待启动范围）。</summary>
+    public void ApplyAppSelection(AppCaptureSelection? selection)
+    {
+        _pendingSelection = selection;
+        if (selection is not null && _selectedApp is not null)
+        {
+            _selectedApp = null;
+            OnPropertyChanged(nameof(SelectedApp));
+        }
+
+        OnPropertyChanged(nameof(AppSelection));
+        OnPropertyChanged(nameof(HasAppSelection));
+        OnPropertyChanged(nameof(AppSelectionText));
     }
 
     /// <summary>BPF 过滤表达式（空表示不过滤）。</summary>
@@ -322,9 +381,9 @@ public sealed class CaptureViewModel : ObservableObject
             return;
         }
 
-        if (IsAppMode && SelectedApp is null)
+        if (IsAppMode && SelectedApp is null && _pendingSelection is null)
         {
-            StatusText = "失败：按应用抓包需要先选择一个应用。";
+            StatusText = "失败：按应用抓包需要先选择一个应用（可点击「选择应用…」多选）。";
             return;
         }
 
@@ -347,16 +406,7 @@ public sealed class CaptureViewModel : ObservableObject
             return;
         }
 
-        var request = new StartCaptureRequestDto(
-            Interface: IsAppMode ? null : SelectedInterface?.Id,
-            BpfFilter: string.IsNullOrWhiteSpace(BpfFilter) ? null : BpfFilter.Trim(),
-            MaxPackets: maxPackets,
-            // 固定选中进程实例（PID 复用由启动时间拦截）：纯数字选择器会被解析为列表中序号而非 PID。
-            Apps: IsAppMode && SelectedApp is { } app
-                ? [$"pid:{app.Pid.ToString(CultureInfo.InvariantCulture)}"]
-                : null,
-            Proxy: proxy,
-            EnableSystemProxy: proxy is not null && SystemProxyEnabled);
+        var request = BuildStartRequest(proxy, maxPackets);
 
         _lastSequence = 0;
         _seen = 0;
@@ -479,6 +529,49 @@ public sealed class CaptureViewModel : ObservableObject
 
         var scope = result.Value.Scope;
         StatusText = $"目标已更新：会话 {sessionId} · {scope.Targets.Count} 个目标（{app.Name}）· 已有包与序号不变";
+    }
+
+    /// <summary>
+    /// 按当前界面状态构造启动请求（测试可见）：应用模式优先采用选择器确认的完整待启动范围
+    /// （Selectors / AppIds / 排除项 / IncludeChildren）；未确认时回退为选中的单个运行中应用（固定 PID 实例）。
+    /// </summary>
+    /// <param name="proxy">随抓包启动的代理配置（可空）。</param>
+    /// <param name="maxPackets">包数上限（可空）。</param>
+    internal StartCaptureRequestDto BuildStartRequest(ProxyOptionsDto? proxy, long? maxPackets)
+    {
+        IReadOnlyList<string>? apps = null;
+        IReadOnlyList<string>? appIds = null;
+        IReadOnlyList<string>? excludeApps = null;
+        IReadOnlyList<string>? excludeAppIds = null;
+        var includeChildren = false;
+        if (IsAppMode)
+        {
+            if (_pendingSelection is { } selection)
+            {
+                apps = selection.Selectors;
+                appIds = selection.AppIds;
+                excludeApps = selection.ExcludeSelectors;
+                excludeAppIds = selection.ExcludeAppIds;
+                includeChildren = selection.IncludeChildren;
+            }
+            else if (SelectedApp is { } app)
+            {
+                // 固定选中进程实例（PID 复用由启动时间拦截）：纯数字选择器会被解析为列表中序号而非 PID。
+                apps = [$"pid:{app.Pid.ToString(CultureInfo.InvariantCulture)}"];
+            }
+        }
+
+        return new StartCaptureRequestDto(
+            Interface: IsAppMode ? null : SelectedInterface?.Id,
+            BpfFilter: string.IsNullOrWhiteSpace(BpfFilter) ? null : BpfFilter.Trim(),
+            MaxPackets: maxPackets,
+            Apps: apps,
+            IncludeChildren: includeChildren,
+            Proxy: proxy,
+            EnableSystemProxy: proxy is not null && SystemProxyEnabled,
+            ExcludeApps: excludeApps,
+            AppIds: appIds,
+            ExcludeAppIds: excludeAppIds);
     }
 
     /// <summary>清空当前表格显示（只影响界面行，不删除会话库中已落库的包）。</summary>

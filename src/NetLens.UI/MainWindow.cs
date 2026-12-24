@@ -876,15 +876,37 @@ public sealed class MainWindow : Window
         }
         else
         {
+            // 未抓包：可打开应用选择器预先挑选多目标 / 排除项 / 含子进程（确认后应用到待启动范围）。
+            var pickContent = Ui.HStack(4);
+            pickContent.Children.Add(Ui.Text("选择应用…", 10.5, palette.AccentText));
+            right.Children.Add(MakeChip(pickContent, selected: false, () => _ = RunSafeAsync(PickStartupAppsAsync)));
+
             var selected = _shell.Capture.SelectedApp;
-            var stat = selected is null
-                ? "未选择目标应用：点击应用后启动抓包"
-                : $"已选 {selected.Name}（PID {selected.Pid.ToString(CultureInfo.InvariantCulture)}）· 归属 推断（按目标应用）";
+            var stat = _shell.Capture.HasAppSelection
+                ? $"{_shell.Capture.AppSelectionText} · 归属 推断（按目标应用）"
+                : selected is null
+                    ? "未选择目标应用：点击应用后启动抓包"
+                    : $"已选 {selected.Name}（PID {selected.Pid.ToString(CultureInfo.InvariantCulture)}）· 归属 推断（按目标应用）";
             right.Children.Add(Ui.Text($"运行中应用 {_shell.Capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个", 11, palette.Muted));
             right.Children.Add(Ui.Text(stat, 11, palette.Muted, ellipsis: true));
         }
 
         return BuildTargetRow("目标应用", chips, right);
+    }
+
+    /// <summary>启动前选择应用：确认后切到按应用模式并保存完整待启动范围，供「开始抓包」直接使用。</summary>
+    private async Task PickStartupAppsAsync()
+    {
+        var selection = await PickAppsAsync(CancellationToken.None).ConfigureAwait(true);
+        if (selection is null)
+        {
+            return;
+        }
+
+        // 应用选择器属「应用抓包」页：切页后 ApplyPage 会在未抓包时把模式设为「应用」，再保存待启动范围。
+        _shell.Navigate(ShellPage.App);
+        _shell.Capture.SelectedMode = "应用";
+        _shell.Capture.ApplyAppSelection(selection);
     }
 
     /// <summary>打开应用选择器对话框（组合根单例视图模型；取消返回 <c>null</c>，确认返回生成的选择）。</summary>
@@ -1449,7 +1471,7 @@ public sealed class MainWindow : Window
             return;
         }
 
-        if (e.PropertyName is nameof(CaptureViewModel.SelectedInterface) or nameof(CaptureViewModel.SelectedApp) or nameof(CaptureViewModel.SelectedMode) or nameof(CaptureViewModel.DriverText))
+        if (e.PropertyName is nameof(CaptureViewModel.SelectedInterface) or nameof(CaptureViewModel.SelectedApp) or nameof(CaptureViewModel.SelectedMode) or nameof(CaptureViewModel.DriverText) or nameof(CaptureViewModel.HasAppSelection))
         {
             if (_shell.IsChannelPage)
             {

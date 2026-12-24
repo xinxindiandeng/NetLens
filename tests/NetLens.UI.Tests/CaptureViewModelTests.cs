@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.Text;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
+using NetLens.Kernel.Models;
 using NetLens.UI;
 using Xunit;
 
@@ -202,6 +203,64 @@ public sealed class CaptureViewModelTests
             var result = await useCase.ExecuteAsync(new UpdateCaptureTargetsCommand(1, Selectors: ["chrome"]), ct);
             Assert.False(result.IsSuccess);
             Assert.Equal("capture.app.session_not_active", result.Error!.Code);
+        }
+        finally
+        {
+            DeleteTempDirectory(temp);
+        }
+    }
+
+    [Fact]
+    public async Task Capture_StartupSelection_FlowsIntoStartRequest_AndSingleChipClearsIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var temp = CreateTempDirectory();
+        try
+        {
+            using var graph = AppComposition.Build(Path.Combine(temp, "netlens.db"));
+            var vm = graph.Get<CaptureViewModel>();
+            await vm.LoadAsync(ct);
+
+            // 选择器确认（身份目标 + 排除 + 含子进程）：待启动范围进入请求，不依赖 SelectedApp。
+            const string appId = "win:path:c:////apps////worker.exe";
+            vm.SelectedMode = "应用";
+            vm.ApplyAppSelection(new AppCaptureSelection(
+                AppIds: [appId],
+                ExcludeSelectors: ["helper"],
+                IncludeChildren: true));
+            Assert.True(vm.HasAppSelection);
+            Assert.NotNull(vm.AppSelection);
+            Assert.Equal("已选 1 个目标 · 含子进程 · 排除 1 项", vm.AppSelectionText);
+
+            var pending = vm.BuildStartRequest(proxy: null, maxPackets: 5);
+            Assert.Null(pending.Interface);
+            Assert.Equal(5, pending.MaxPackets);
+            Assert.Equal([appId], pending.AppIds);
+            Assert.Null(pending.Apps);
+            Assert.Equal(["helper"], pending.ExcludeApps);
+            Assert.Null(pending.ExcludeAppIds);
+            Assert.True(pending.IncludeChildren);
+
+            // 单选应用 chip 覆盖多选：清空待启动范围，请求回退为固定实例 PID 选择器。
+            vm.SelectedApp = new RunningAppDto(4321, "worker.exe", @"C://Apps//worker.exe");
+            Assert.False(vm.HasAppSelection);
+            Assert.Empty(vm.AppSelectionText);
+            var single = vm.BuildStartRequest(proxy: null, maxPackets: null);
+            Assert.Equal(["pid:4321"], single.Apps);
+            Assert.Null(single.AppIds);
+            Assert.Empty(single.ExcludeApps ?? []);
+            Assert.False(single.IncludeChildren);
+
+            // 再次应用选择器：清空单选应用；网卡模式下请求不带应用范围（待启动范围保留）。
+            vm.ApplyAppSelection(new AppCaptureSelection(Selectors: ["pid:100"], ExcludeAppIds: ["win:name:helper"], IncludeChildren: false));
+            Assert.Null(vm.SelectedApp);
+            Assert.Equal("已选 1 个目标 · 排除 1 项", vm.AppSelectionText);
+            vm.SelectedMode = "网卡";
+            var nic = vm.BuildStartRequest(proxy: null, maxPackets: null);
+            Assert.Null(nic.Apps);
+            Assert.Null(nic.AppIds);
+            Assert.False(nic.IncludeChildren);
+            Assert.NotNull(vm.AppSelection);
         }
         finally
         {

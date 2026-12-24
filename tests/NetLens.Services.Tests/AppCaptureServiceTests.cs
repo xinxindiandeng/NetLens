@@ -555,6 +555,74 @@ public sealed class AppCaptureServiceTests
         Assert.Equal(ErrorKind.NotFound, missing.Error.Kind);
     }
 
+    [Fact]
+    public async Task StartCapture_AcceptsPickerAppIdsAndExcludeAppIds()
+    {
+        var catalog = new FakeApplicationsCatalog { Processes = { Chrome, ChromeSecond, Worker, Helper, Notepad } };
+        var owners = new FakeOwners { Entries = { ChromeTcp, WorkerTcp, HelperTcp, NotepadTcp } };
+        var frames = new[]
+        {
+            Frame(PcapFixture.HttpGetFrame(), 0),
+            Frame(PcapFixture.TcpFrame([10, 0, 0, 1], [10, 0, 0, 9], 15000, 9000, 1000, 0, 0x18, []), 1),
+            Frame(PcapFixture.TcpFrame([10, 0, 0, 1], [10, 0, 0, 3], 22222, 443, 1000, 0, 0x18, []), 2),
+        };
+        using var host = new TestHost(
+            extraFactory: new DelegateSourceFactory(CaptureSourceKind.Pcap, () => new FiniteSource(frames)),
+            applications: catalog,
+            connectionOwners: owners);
+        var catalogService = new ApplicationCatalogService(catalog);
+        var appCapture = new AppCaptureService(catalogService, host.Query);
+        var useCase = new StartCaptureUseCase(
+            host.Capture,
+            host.Sessions,
+            new NetworkInterfaceService(new FakeInterfaces()),
+            host.Runner,
+            catalogService,
+            proxy: null,
+            appCapture: appCapture);
+        var observed = new List<PacketRecord>();
+        var chromeId = AppIdentityFactory.Create(Chrome.Name, Chrome.Path);
+        var workerId = AppIdentityFactory.Create(Worker.Name, Worker.Path);
+
+        // 启动前多选：身份目标（含多开实例）+ 身份排除项 → 仅 chrome 包入库，worker 排除优先。
+        var result = await useCase.ExecuteAsync(
+            new StartCaptureRequestDto(
+                Interface: "1",
+                AppIds: [chromeId],
+                ExcludeAppIds: [workerId]),
+            record => observed.Add(record),
+            CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var only = Assert.Single(observed);
+        Assert.Equal(100, only.Ownership!.Pid);
+        Assert.Equal(1, result.Value!.PacketCount);
+
+        // 仅排除项而无目标：不打开抓包源，返回结构化校验错误。
+        var excludeOnly = await useCase.ExecuteAsync(
+            new StartCaptureRequestDto(Interface: "1", ExcludeAppIds: [workerId]),
+            null,
+            CancellationToken.None);
+        Assert.False(excludeOnly.IsSuccess);
+        Assert.Equal("app.capture.exclude_requires_app", excludeOnly.Error!.Code);
+        Assert.Equal(ErrorKind.Validation, excludeOnly.Error.Kind);
+
+        // 宿主未配置应用抓包服务：身份选择返回结构化 Unsupported（不静默退化为全量抓包）。
+        var withoutAppCapture = new StartCaptureUseCase(
+            host.Capture,
+            host.Sessions,
+            new NetworkInterfaceService(new FakeInterfaces()),
+            host.Runner,
+            catalogService);
+        var unsupported = await withoutAppCapture.ExecuteAsync(
+            new StartCaptureRequestDto(Interface: "1", AppIds: [chromeId]),
+            null,
+            CancellationToken.None);
+        Assert.False(unsupported.IsSuccess);
+        Assert.Equal("capture.app.identity_selection_unavailable", unsupported.Error!.Code);
+        Assert.Equal(ErrorKind.Unsupported, unsupported.Error.Kind);
+    }
+
     private static AppCaptureService CreateService(
         FakeApplicationsCatalog catalog,
         out CapturingLogSink log,

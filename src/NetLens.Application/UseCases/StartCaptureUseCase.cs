@@ -100,14 +100,19 @@ public sealed class StartCaptureUseCase
                 var nic = resolved.Value!;
 
                 // 应用选择：把 --app / --exclude-app 解析为不可变范围（固定实例 / 应用身份 / 子进程树 / 排除项）；失败时不打开抓包源。
+                // v3.56：启动前多选的应用选择器会下发 AppIds（身份目标，含未来实例）与 ExcludeAppIds，与选择器形式合并为一套范围。
                 AppCaptureScope? appScope = null;
-                if (request.Apps is { Count: > 0 })
+                var hasAppTargets = request.Apps is { Count: > 0 } || request.AppIds is { Count: > 0 };
+                var hasExcludes = request.ExcludeApps is { Count: > 0 } || request.ExcludeAppIds is { Count: > 0 };
+                if (hasAppTargets)
                 {
                     if (_appCapture is not null)
                     {
                         var scope = _appCapture.BuildScope(new AppCaptureSelection(
                             Selectors: request.Apps,
+                            AppIds: request.AppIds,
                             ExcludeSelectors: request.ExcludeApps,
+                            ExcludeAppIds: request.ExcludeAppIds,
                             IncludeChildren: request.IncludeChildren));
                         if (!scope.IsSuccess)
                         {
@@ -118,12 +123,21 @@ public sealed class StartCaptureUseCase
                     }
                     else
                     {
-                        if (request.ExcludeApps is { Count: > 0 })
+                        if (hasExcludes)
                         {
                             return Result<CaptureResultDto>.Failure(new ErrorInfo(
                                 ErrorKind.Unsupported,
                                 "capture.app.exclude_unavailable",
                                 "当前宿主未配置应用抓包服务，无法使用排除应用。"));
+                        }
+
+                        if (request.AppIds is { Count: > 0 })
+                        {
+                            return Result<CaptureResultDto>.Failure(new ErrorInfo(
+                                ErrorKind.Unsupported,
+                                "capture.app.identity_selection_unavailable",
+                                "当前宿主未配置应用抓包服务，无法按应用身份（AppId）选择。",
+                                Hint: "请使用完整 CLI 或桌面组合根启动，或改用 --app 选择器。"));
                         }
 
                         if (_applications is null)
@@ -143,7 +157,7 @@ public sealed class StartCaptureUseCase
                         appScope = scope.Value!;
                     }
                 }
-                else if (request.ExcludeApps is { Count: > 0 })
+                else if (hasExcludes)
                 {
                     return Result<CaptureResultDto>.Failure(new ErrorInfo(
                         ErrorKind.Validation,
