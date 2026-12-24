@@ -86,6 +86,72 @@ public sealed class AppCaptureServiceTests
     }
 
     [Fact]
+    public void ListApps_CarriesPublisherWindowElevation_AndFiltersOnlyWithWindow()
+    {
+        var elevatedChrome = Chrome with { HasWindow = true, IsElevated = true, Publisher = "Google LLC" };
+        var secondChrome = ChromeSecond with { Publisher = "Google LLC" };
+        var windowedHelper = Helper with { HasWindow = true };
+        var catalog = new FakeApplicationsCatalog { Processes = { elevatedChrome, secondChrome, Worker, windowedHelper, Notepad } };
+        var service = CreateService(catalog, out _);
+
+        var listing = service.ListApps();
+
+        // 多开合并：任一实例有窗口 / 提升即为真；发布者取首个非空值。
+        var chrome = listing.Applications.Single(candidate => candidate.Name == "chrome");
+        Assert.True(chrome.HasWindow);
+        Assert.True(chrome.IsElevated);
+        Assert.Equal("Google LLC", chrome.Publisher);
+        Assert.Equal(2, chrome.InstanceCount);
+        var worker = listing.Applications.Single(candidate => candidate.Name == "worker");
+        Assert.False(worker.HasWindow);
+        Assert.False(worker.IsElevated);
+        Assert.Null(worker.Publisher);
+        var helper = listing.Applications.Single(candidate => candidate.Name == "helper");
+        Assert.True(helper.HasWindow);
+        Assert.False(helper.IsElevated);
+        Assert.Null(helper.Publisher);
+
+        // 仅保留有可见顶层窗口的应用（系统目录应用仍按 IncludeSystem 默认过滤）。
+        var windowOnly = service.ListApps(new AppCatalogQuery(OnlyWithWindow: true));
+        Assert.Equal(["chrome", "helper"], windowOnly.Applications.Select(candidate => candidate.Name));
+
+        // 搜索与窗口过滤可叠加；无窗口应用被窗口过滤排除。
+        var combined = service.ListApps(new AppCatalogQuery(Search: "chrome", OnlyWithWindow: true));
+        Assert.Equal("chrome", Assert.Single(combined.Applications).Name);
+        var excluded = service.ListApps(new AppCatalogQuery(Search: "worker", OnlyWithWindow: true));
+        Assert.Empty(excluded.Applications);
+        Assert.True(excluded.Available);
+    }
+
+    [Fact]
+    public async Task ListCapturableApps_PropagatesWindowFilterAndFieldsToDto()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var elevatedChrome = Chrome with { HasWindow = true, IsElevated = true, Publisher = "Google LLC" };
+        var secondChrome = ChromeSecond with { Publisher = "Google LLC" };
+        var catalog = new FakeApplicationsCatalog { Processes = { elevatedChrome, secondChrome, Worker } };
+        var service = CreateService(catalog, out _);
+        var useCase = new ListCapturableAppsUseCase(service, new UseCaseRunner());
+
+        var all = await useCase.ExecuteAsync(null, ct);
+        Assert.True(all.IsSuccess, all.Error?.Message);
+        var chrome = all.Value!.Items.Single(item => item.Name == "chrome");
+        Assert.Equal("Google LLC", chrome.Publisher);
+        Assert.True(chrome.HasWindow);
+        Assert.True(chrome.IsElevated);
+        Assert.Equal(2, chrome.Instances.Count);
+        Assert.True(chrome.Instances[0].HasWindow);
+        Assert.False(chrome.Instances[1].HasWindow);
+        Assert.True(chrome.Instances[0].IsElevated);
+        Assert.False(chrome.Instances[1].IsElevated);
+        Assert.Equal([Chrome.Path, ChromeSecond.Path], chrome.Instances.Select(instance => instance.Path));
+
+        var filtered = await useCase.ExecuteAsync(new ListCapturableAppsQuery(OnlyWithWindow: true), ct);
+        Assert.True(filtered.IsSuccess, filtered.Error?.Message);
+        Assert.Equal("chrome", Assert.Single(filtered.Value!.Items).Name);
+    }
+
+    [Fact]
     public void ListApps_ReportsCatalogUnavailable()
     {
         var catalog = new FakeApplicationsCatalog { Available = false, Reason = "仅支持 Windows" };

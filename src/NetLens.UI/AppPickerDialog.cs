@@ -73,7 +73,11 @@ internal sealed class AppPickerDialog : Window
         });
         options.Children.Add(systemCheck);
         options.Children.Add(OptionCheck("含后台应用", _vm.IncludeBackground, on => _vm.IncludeBackground = on));
-        options.Children.Add(OptionCheck("仅前台窗口", _vm.OnlyWithWindow, on => _vm.OnlyWithWindow = on));
+        options.Children.Add(OptionCheck("仅前台窗口", _vm.OnlyWithWindow, on =>
+        {
+            _vm.OnlyWithWindow = on;
+            _ = ReloadAsync();
+        }));
         options.Children.Add(OptionCheck("包含子进程", _vm.IncludeChildren, on => _vm.IncludeChildren = on));
         options.Children.Add(OptionCheck("包含未来新实例", _vm.IncludeFutureInstances, on => _vm.IncludeFutureInstances = on));
         _filterNote = Ui.Text(string.Empty, 10, palette.Muted, ellipsis: false);
@@ -196,22 +200,41 @@ internal sealed class AppPickerDialog : Window
 
         foreach (var app in _vm.Apps)
         {
-            var row = Ui.HStack(8);
-            row.Children.Add(Ui.Text(app.IsSelected ? "☑" : "☐", 13, app.IsSelected ? palette.AccentText : palette.Muted));
-
-            // 候选名 + 实例数（多开合并）
+            // 第一行：勾选标记 + 候选名 + 实例数 + 标签（系统 / 管理员提升 / 是否有可见窗口）
+            var top = Ui.HStack(8);
+            top.Children.Add(Ui.Text(app.IsSelected ? "☑" : "☐", 13, app.IsSelected ? palette.AccentText : palette.Muted));
             var name = Ui.Text(app.Name, 12, app.IsSelected ? palette.AccentText : palette.Text, app.IsSelected ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true);
-            row.Children.Add(name);
-            row.Children.Add(Ui.Text(app.InstanceText, 10.5, palette.Muted, mono: true));
+            top.Children.Add(name);
+            top.Children.Add(Ui.Text(app.InstanceText, 10.5, palette.Muted, mono: true));
             if (app.IsSystem)
             {
-                row.Children.Add(Ui.Tag("系统", palette.TagSlateBg, palette.TagSlateFg, 9.5, 17, 3));
+                top.Children.Add(Ui.Tag("系统", palette.TagSlateBg, palette.TagSlateFg, 9.5, 17, 3));
             }
 
-            // 路径占用剩余空间并省略；整行可点击切换勾选态（多选）
+            if (app.IsElevated)
+            {
+                top.Children.Add(Ui.Tag(app.ElevationLabel, palette.TagAmberBg, palette.TagAmberFg, 9.5, 17, 3));
+            }
+
+            top.Children.Add(Ui.Tag(
+                app.WindowLabel,
+                app.HasWindow ? palette.TagGreenBg : palette.TagSlateBg,
+                app.HasWindow ? palette.TagGreenFg : palette.TagSlateFg,
+                9.5,
+                17,
+                3));
+
+            // 第二行：发布者 + 路径（均省略显示，整行可点击切换勾选态）
+            var bottom = Ui.HStack(6);
+            var publisher = Ui.Text(app.PublisherText, 10, palette.Muted, ellipsis: true);
+            publisher.MaxWidth = 180;
+            bottom.Children.Add(publisher);
             var path = Ui.Text(app.PathText, 10, palette.Muted, ellipsis: true);
-            path.MaxWidth = 240;
-            row.Children.Add(path);
+            path.MaxWidth = 280;
+            bottom.Children.Add(path);
+            var row = Ui.VStack(2);
+            row.Children.Add(top);
+            row.Children.Add(bottom);
 
             var captured = app;
             var body = Ui.Clickable(

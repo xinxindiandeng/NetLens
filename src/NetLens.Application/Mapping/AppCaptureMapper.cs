@@ -7,17 +7,24 @@ using NetLens.Services.Applications;
 /// <summary>应用抓包领域模型 → DTO 的集中映射（服务与用例共用，保持字段口径一致）。</summary>
 internal static class AppCaptureMapper
 {
-    /// <summary>映射应用候选（多开实例明细）。</summary>
+    /// <summary>映射应用候选（多开实例明细 + 发布者 / 窗口 / 提升态）。</summary>
     public static AppCandidateDto ToDto(AppCandidate candidate)
     {
         ArgumentNullException.ThrowIfNull(candidate);
         var instances = new List<AppCandidateInstanceDto>(candidate.Instances.Count);
         foreach (var instance in candidate.Instances)
         {
-            instances.Add(new AppCandidateInstanceDto(instance.Pid, instance.Name, instance.Path));
+            instances.Add(new AppCandidateInstanceDto(instance.Pid, instance.Name, instance.Path, instance.HasWindow, instance.IsElevated));
         }
 
-        return new AppCandidateDto(candidate.AppId, candidate.Name, candidate.Path, instances);
+        return new AppCandidateDto(
+            candidate.AppId,
+            candidate.Name,
+            candidate.Path,
+            instances,
+            candidate.Publisher,
+            candidate.HasWindow,
+            candidate.IsElevated);
     }
 
     /// <summary>映射应用抓包汇总（应用汇总 + 归属统计 + 提示）。</summary>

@@ -14,7 +14,7 @@ public sealed class AppCandidateVm : ObservableObject
     private bool _isSelected;
 
     /// <summary>由应用候选 DTO 构造条目。</summary>
-    /// <param name="candidate">应用候选（AppId / 名称 / 路径 / 运行实例）。</param>
+    /// <param name="candidate">应用候选（AppId / 名称 / 路径 / 运行实例 / 发布者 / 窗口 / 提升态）。</param>
     /// <param name="isSystem">是否位于系统目录（展示“系统”标签用；过滤仍由用例按 IncludeSystem 决定）。</param>
     public AppCandidateVm(AppCandidateDto candidate, bool isSystem)
     {
@@ -24,6 +24,9 @@ public sealed class AppCandidateVm : ObservableObject
         Path = candidate.Path;
         Instances = candidate.Instances ?? [];
         IsSystem = isSystem;
+        Publisher = candidate.Publisher;
+        HasWindow = candidate.HasWindow;
+        IsElevated = candidate.IsElevated;
     }
 
     /// <summary>应用身份（由 <c>AppIdentityFactory</c> 唯一生成；勾选集合与身份目标以此为主键）。</summary>
@@ -40,6 +43,15 @@ public sealed class AppCandidateVm : ObservableObject
 
     /// <summary>是否位于系统目录（仅展示标签，是否可见由 <see cref="AppPickerViewModel.IncludeSystem"/> 经用例过滤）。</summary>
     public bool IsSystem { get; }
+
+    /// <summary>发布者（文件版本公司名；读不到时为 <c>null</c>）。</summary>
+    public string? Publisher { get; }
+
+    /// <summary>是否至少一个运行实例有可见顶层窗口（不读取窗口标题）。</summary>
+    public bool HasWindow { get; }
+
+    /// <summary>是否至少一个运行实例以管理员提升态运行。</summary>
+    public bool IsElevated { get; }
 
     /// <summary>运行中实例数（多开合并展示）。</summary>
     public int InstanceCount => Instances.Count;
@@ -82,6 +94,15 @@ public sealed class AppCandidateVm : ObservableObject
 
     /// <summary>系统应用标签（非系统应用为空字符串）。</summary>
     public string SystemLabel => IsSystem ? "系统" : string.Empty;
+
+    /// <summary>发布者展示文本（读不到时给出明确说明而非留空）。</summary>
+    public string PublisherText => string.IsNullOrWhiteSpace(Publisher) ? "发布者未知" : $"发布者：{Publisher}";
+
+    /// <summary>窗口标签文本（供列表行直接渲染）。</summary>
+    public string WindowLabel => HasWindow ? "有窗口" : "无窗口";
+
+    /// <summary>提升态标签文本（非管理员为空字符串）。</summary>
+    public string ElevationLabel => IsElevated ? "管理员" : string.Empty;
 }
 
 /// <summary>
@@ -98,6 +119,7 @@ public sealed class AppPickerViewModel : ObservableObject
     private readonly HashSet<string> _selected = new(StringComparer.Ordinal);
     private readonly List<string> _selectedOrder = [];
     private readonly Dictionary<string, AppCandidateDto> _known = new(StringComparer.Ordinal);
+    private readonly List<(AppCandidateDto Item, bool IsSystem)> _loaded = [];
     private IReadOnlyList<AppCandidateVm> _apps = [];
     private string _search = string.Empty;
     private bool _includeBackground = true;
@@ -146,7 +168,10 @@ public sealed class AppPickerViewModel : ObservableObject
         set => SetProperty(ref _search, value ?? string.Empty);
     }
 
-    /// <summary>是否包含后台应用（当前平台目录未提供窗口/前台信息，关闭时只给出过滤说明，不隐藏条目）。</summary>
+    /// <summary>
+    /// 是否包含后台应用：关闭时仅在本地可见列表中保留有可见顶层窗口的应用
+    /// （按平台目录的窗口存在性近似“前台/后台”，不读取窗口标题与焦点状态）。
+    /// </summary>
     public bool IncludeBackground
     {
         get => _includeBackground;
@@ -154,7 +179,12 @@ public sealed class AppPickerViewModel : ObservableObject
         {
             if (SetProperty(ref _includeBackground, value))
             {
+                Apps = BuildVisibleApps();
                 OnPropertyChanged(nameof(FilterNote));
+                if (_loaded.Count > 0)
+                {
+                    UpdateLoadedStatus();
+                }
             }
         }
     }
@@ -166,7 +196,10 @@ public sealed class AppPickerViewModel : ObservableObject
         set => SetProperty(ref _includeSystem, value);
     }
 
-    /// <summary>是否仅显示有窗口的应用（当前平台目录未提供窗口信息，开启时只给出过滤说明）。</summary>
+    /// <summary>
+    /// 是否仅显示有窗口的应用：下发 <see cref="ListCapturableAppsQuery.OnlyWithWindow"/> 由用例按
+    /// “至少一个实例有可见顶层窗口”过滤（近似前台过滤；需刷新后生效）。
+    /// </summary>
     public bool OnlyWithWindow
     {
         get => _onlyWithWindow;
@@ -280,9 +313,12 @@ public sealed class AppPickerViewModel : ObservableObject
         ? "尚未选择应用"
         : string.Create(CultureInfo.InvariantCulture, $"已选 {_selectedOrder.Count} 个应用");
 
-    /// <summary>过滤说明：当前平台候选 DTO 未提供窗口/前台信息时，告知“仅前台/不含后台”过滤暂未生效。</summary>
+    /// <summary>
+    /// 过滤说明：开启「仅前台窗口」或关闭「含后台应用」时，说明这是按“是否有可见顶层窗口”的近似过滤
+    /// （最小化或后台但保留窗口的应用仍算有窗口；不读取窗口标题与前台焦点状态）。
+    /// </summary>
     public string? FilterNote => OnlyWithWindow || !IncludeBackground
-        ? "当前平台目录未提供窗口/前台信息，仅前台过滤暂未生效（仍显示全部运行中应用）。"
+        ? "「仅前台窗口 / 不含后台」按平台目录的「是否有可见顶层窗口」过滤：最小化或后台运行但保留窗口的应用仍视为有窗口（不读取窗口标题与前台焦点）。"
         : null;
 
     /// <summary>是否正在加载候选列表。</summary>
@@ -313,7 +349,7 @@ public sealed class AppPickerViewModel : ObservableObject
         private set => SetProperty(ref _statusText, value);
     }
 
-    /// <summary>刷新候选列表（按当前 <see cref="Search"/> 与 <see cref="IncludeSystem"/> 查询）。</summary>
+    /// <summary>刷新候选列表（按当前 <see cref="Search"/>、<see cref="IncludeSystem"/> 与 <see cref="OnlyWithWindow"/> 查询）。</summary>
     public AsyncCommand RefreshCommand { get; }
 
     /// <summary>按当前搜索词查询候选列表。</summary>
@@ -329,8 +365,8 @@ public sealed class AppPickerViewModel : ObservableObject
     public RelayCommand<AppCandidateVm> ToggleSelectCommand { get; }
 
     /// <summary>
-    /// 仅选该应用（清空其他选择后选中参数应用）。当前平台目录未提供窗口信息，
-    /// 该命令落地为“单选该应用”语义（原设计的“仅选窗口实例”待平台目录补齐窗口字段后收敛）。
+    /// 仅选该应用（清空其他选择后选中参数应用）：选择器按应用粒度（AppId）选择，窗口/发布者/提升态
+    /// 仅作候选展示与「仅前台窗口」过滤；不细分“只选有窗口的实例”。
     /// </summary>
     public RelayCommand<AppCandidateVm> SelectWindowCommand { get; }
 
@@ -340,6 +376,7 @@ public sealed class AppPickerViewModel : ObservableObject
         _selected.Clear();
         _selectedOrder.Clear();
         _known.Clear();
+        _loaded.Clear();
         Search = string.Empty;
         ExcludeText = string.Empty;
         IncludeBackground = true;
@@ -375,7 +412,7 @@ public sealed class AppPickerViewModel : ObservableObject
         IsLoading = true;
         try
         {
-            var result = await _list.ExecuteAsync(new ListCapturableAppsQuery(Search, IncludeSystem), ct).ConfigureAwait(true);
+            var result = await _list.ExecuteAsync(new ListCapturableAppsQuery(Search, IncludeSystem, OnlyWithWindow), ct).ConfigureAwait(true);
             if (!result.IsSuccess || result.Value is null)
             {
                 StatusText = $"失败：加载应用列表：{result.Error?.Message ?? "未知错误"}";
@@ -385,17 +422,14 @@ public sealed class AppPickerViewModel : ObservableObject
             var list = result.Value;
             IsAvailable = list.Available;
             UnavailableReason = list.UnavailableReason;
-            var items = new List<AppCandidateVm>(list.Items.Count);
+            _loaded.Clear();
             foreach (var item in list.Items)
             {
                 _known[item.AppId] = item;
-                items.Add(new AppCandidateVm(item, IsSystemPath(item.Path))
-                {
-                    IsSelected = _selected.Contains(item.AppId),
-                });
+                _loaded.Add((item, IsSystemPath(item.Path)));
             }
 
-            Apps = items;
+            Apps = BuildVisibleApps();
             RaiseSelectionChanged();
             if (!list.Available)
             {
@@ -403,9 +437,7 @@ public sealed class AppPickerViewModel : ObservableObject
                 return;
             }
 
-            StatusText = items.Count == 0
-                ? "没有匹配的运行中应用。"
-                : string.Create(CultureInfo.InvariantCulture, $"共 {items.Count} 个应用，已选 {_selectedOrder.Count} 个。");
+            UpdateLoadedStatus();
         }
         catch (OperationCanceledException)
         {
@@ -600,6 +632,39 @@ public sealed class AppPickerViewModel : ObservableObject
         var normalized = path!.Replace('/', '\\');
         var prefix = windows.TrimEnd('\\') + "\\";
         return normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>按当前“含后台应用”本地选项把最近一次查询结果投影为可见候选（勾选态以 AppId 集合为准）。</summary>
+    private List<AppCandidateVm> BuildVisibleApps()
+    {
+        var visible = new List<AppCandidateVm>(_loaded.Count);
+        foreach (var (item, isSystem) in _loaded)
+        {
+            if (!IncludeBackground && !item.HasWindow)
+            {
+                continue;
+            }
+
+            visible.Add(new AppCandidateVm(item, isSystem)
+            {
+                IsSelected = _selected.Contains(item.AppId),
+            });
+        }
+
+        return visible;
+    }
+
+    /// <summary>按当前可见候选数刷新“共 N 个应用”状态文本（目录不可用时保留不可用提示）。</summary>
+    private void UpdateLoadedStatus()
+    {
+        if (!IsAvailable)
+        {
+            return;
+        }
+
+        StatusText = Apps.Count == 0
+            ? "没有匹配的运行中应用。"
+            : string.Create(CultureInfo.InvariantCulture, $"共 {Apps.Count} 个应用，已选 {_selectedOrder.Count} 个。");
     }
 
     private void RaiseSelectionChanged()

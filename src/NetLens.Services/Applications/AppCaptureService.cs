@@ -69,10 +69,12 @@ public sealed class AppCaptureService
     }
 
     /// <summary>
-    /// 列出可抓取应用候选：按 AppIdentity 聚合运行实例（多开合并），支持搜索与系统应用过滤。
+    /// 列出可抓取应用候选：按 AppIdentity 聚合运行实例（多开合并），支持搜索、系统应用过滤与
+    /// 「仅保留有可见顶层窗口的应用」（<see cref="AppCatalogQuery.OnlyWithWindow"/>）过滤；
+    /// 候选带发布者 / 是否有窗口 / 是否管理员提升（实例级任一为真即真）。
     /// 平台目录不可用时返回 <see cref="AppCandidateListing.Available"/> 为 <c>false</c> 的空列表（不抛异常）。
     /// </summary>
-    /// <param name="query">查询条件；<c>null</c> 表示默认（不含系统应用、不搜索）。</param>
+    /// <param name="query">查询条件；<c>null</c> 表示默认（不含系统应用、不搜索、不限窗口）。</param>
     public AppCandidateListing ListApps(AppCatalogQuery? query = null)
     {
         var listing = _catalog.List();
@@ -82,6 +84,7 @@ public sealed class AppCaptureService
         }
 
         var includeSystem = query?.IncludeSystem ?? false;
+        var onlyWithWindow = query?.OnlyWithWindow ?? false;
         var searchText = query?.Search;
         var search = string.IsNullOrWhiteSpace(searchText) ? null : searchText.Trim();
         var groups = new Dictionary<string, List<RunningProcessInfo>>(StringComparer.Ordinal);
@@ -108,6 +111,11 @@ public sealed class AppCaptureService
             }
 
             var candidate = CreateCandidate(pair.Key, instances);
+            if (onlyWithWindow && !candidate.HasWindow)
+            {
+                continue;
+            }
+
             if (search is not null && !MatchesSearch(candidate, search))
             {
                 continue;
@@ -677,7 +685,28 @@ public sealed class AppCaptureService
             }
         }
 
-        return new AppCandidate(appId, AppIdentityFactory.NormalizeName(first.Name), string.IsNullOrWhiteSpace(path) ? null : path, instances);
+        var publisher = (string?)null;
+        var hasWindow = false;
+        var isElevated = false;
+        foreach (var instance in instances)
+        {
+            if (publisher is null && !string.IsNullOrWhiteSpace(instance.Publisher))
+            {
+                publisher = instance.Publisher;
+            }
+
+            hasWindow |= instance.HasWindow;
+            isElevated |= instance.IsElevated;
+        }
+
+        return new AppCandidate(
+            appId,
+            AppIdentityFactory.NormalizeName(first.Name),
+            string.IsNullOrWhiteSpace(path) ? null : path,
+            instances,
+            publisher,
+            hasWindow,
+            isElevated);
     }
 
     private static AppCaptureTarget ToIdentityTarget(AppCandidate candidate)

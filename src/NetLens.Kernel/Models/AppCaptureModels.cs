@@ -1,24 +1,32 @@
 namespace NetLens.Kernel.Models;
 
-/// <summary>应用候选查询条件（应用选择器数据源；不读取窗口/前后台等平台扩展字段）。</summary>
+/// <summary>应用候选查询条件（应用选择器数据源；不读取窗口标题/命令行等平台扩展字段）。</summary>
 /// <param name="Search">搜索关键字：匹配 AppId、规范化应用名、路径或实例名（忽略大小写，空表示不过滤）。</param>
 /// <param name="IncludeSystem">
 /// 是否包含系统目录进程（Windows 目录下或路径不可读的受保护进程）；默认 <c>false</c> 过滤掉系统应用。
 /// </param>
+/// <param name="OnlyWithWindow">是否仅保留至少一个实例有可见顶层窗口的应用（近似前台过滤；不读取窗口标题与焦点）。</param>
 public sealed record AppCatalogQuery(
     string? Search = null,
-    bool IncludeSystem = false);
+    bool IncludeSystem = false,
+    bool OnlyWithWindow = false);
 
 /// <summary>按 AppIdentity 聚合后的可抓取应用（多开实例合并）。</summary>
 /// <param name="AppId">应用身份（由 <see cref="AppIdentityFactory"/> 唯一生成）。</param>
 /// <param name="Name">规范化应用名（去 <c>.exe</c> 后缀、小写）。</param>
 /// <param name="Path">首个可读实例的原始完整路径（全部实例均无路径时为 <c>null</c>）。</param>
 /// <param name="Instances">运行中实例快照（按 PID 升序）。</param>
+/// <param name="Publisher">发布者（取首个可读实例的文件版本公司名；读不到时为 <c>null</c>）。</param>
+/// <param name="HasWindow">是否至少一个实例有可见顶层窗口（多开合并）。</param>
+/// <param name="IsElevated">是否至少一个实例以提升态运行（管理员）。</param>
 public sealed record AppCandidate(
     string AppId,
     string Name,
     string? Path,
-    IReadOnlyList<RunningProcessInfo> Instances)
+    IReadOnlyList<RunningProcessInfo> Instances,
+    string? Publisher = null,
+    bool HasWindow = false,
+    bool IsElevated = false)
 {
     /// <summary>运行中实例数（多开合并展示）。</summary>
     public int InstanceCount => Instances?.Count ?? 0;

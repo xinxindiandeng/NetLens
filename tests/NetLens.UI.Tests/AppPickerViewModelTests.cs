@@ -214,28 +214,62 @@ public sealed class AppPickerViewModelTests
     }
 
     [Fact]
-    public async Task FilterNote_Reset_AndCompositionWiring()
+    public async Task WindowFields_DriveFilter_Display_Reset_AndCompositionWiring()
     {
         var ct = TestContext.Current.CancellationToken;
-        var catalog = new FakeApplicationsCatalog { Processes = { Chrome, Worker } };
+        var chrome = Chrome with { HasWindow = true, IsElevated = true, Publisher = "Google LLC" };
+        var helper = Helper with { HasWindow = true };
+        var catalog = new FakeApplicationsCatalog { Processes = { chrome, Worker, helper } };
         var picker = CreatePicker(catalog);
         await picker.RefreshAsync(ct);
 
-        // 候选 DTO 无窗口/前台信息：仅前台或关闭含后台时给出过滤说明，不隐藏条目。
+        // 1) 默认显示全部候选；发布者 / 窗口 / 提升态投影到条目文案。
         Assert.Null(picker.FilterNote);
+        Assert.Equal(["chrome", "helper", "worker"], picker.Apps.Select(app => app.Name));
+        var chromeVm = picker.Apps.Single(app => app.Name == "chrome");
+        Assert.Equal("Google LLC", chromeVm.Publisher);
+        Assert.Equal("发布者：Google LLC", chromeVm.PublisherText);
+        Assert.True(chromeVm.HasWindow);
+        Assert.Equal("有窗口", chromeVm.WindowLabel);
+        Assert.True(chromeVm.IsElevated);
+        Assert.Equal("管理员", chromeVm.ElevationLabel);
+        var workerVm = picker.Apps.Single(app => app.Name == "worker");
+        Assert.Null(workerVm.Publisher);
+        Assert.Equal("发布者未知", workerVm.PublisherText);
+        Assert.False(workerVm.HasWindow);
+        Assert.Equal("无窗口", workerVm.WindowLabel);
+        Assert.False(workerVm.IsElevated);
+        Assert.Equal(string.Empty, workerVm.ElevationLabel);
+
+        // 2) 仅前台窗口：经用例 OnlyWithWindow 过滤（刷新后生效），只保留有可见顶层窗口的应用并给出近似说明。
         picker.OnlyWithWindow = true;
         Assert.NotNull(picker.FilterNote);
-        Assert.Contains("仅前台过滤暂未生效", picker.FilterNote);
-        Assert.Equal(2, picker.Apps.Count);
+        Assert.Contains("是否有可见顶层窗口", picker.FilterNote);
+        Assert.Contains("不读取窗口标题与前台焦点", picker.FilterNote);
+        await picker.RefreshAsync(ct);
+        Assert.Equal(["chrome", "helper"], picker.Apps.Select(app => app.Name));
+        Assert.Contains("共 2 个应用", picker.StatusText);
         picker.OnlyWithWindow = false;
         Assert.Null(picker.FilterNote);
+        await picker.RefreshAsync(ct);
+        Assert.Equal(3, picker.Apps.Count);
+
+        // 3) 含后台应用关闭：本地按窗口字段过滤（不重新查询），勾选态与生成目标跨过滤保留。
+        var workerAgain = picker.Apps.Single(app => app.Name == "worker");
+        picker.ToggleSelect(workerAgain);
         picker.IncludeBackground = false;
         Assert.NotNull(picker.FilterNote);
+        Assert.Equal(["chrome", "helper"], picker.Apps.Select(app => app.Name));
+        Assert.Contains("共 2 个应用", picker.StatusText);
+        Assert.Contains(workerAgain.AppId, picker.SelectedAppIds);
+        Assert.Equal(workerAgain.AppId, Assert.Single(picker.SelectedTargets).AppId);
+        Assert.False(picker.Apps.Single(app => app.Name == "chrome").IsSelected);
         picker.IncludeBackground = true;
         Assert.Null(picker.FilterNote);
+        Assert.Equal(3, picker.Apps.Count);
+        Assert.True(picker.Apps.Single(app => app.Name == "worker").IsSelected);
 
-        // Reset：清空选择 / 搜索 / 排除文本 / 选项，恢复默认并提示加载中。
-        picker.ToggleSelect(picker.Apps[0]);
+        // 4) Reset：清空选择 / 搜索 / 排除文本 / 选项，恢复默认并提示加载中。
         picker.Search = "chrome";
         picker.ExcludeText = "helper";
         picker.IncludeChildren = true;
@@ -250,9 +284,10 @@ public sealed class AppPickerViewModelTests
         Assert.True(picker.IncludeBackground);
         Assert.False(picker.IncludeSystem);
         Assert.False(picker.OnlyWithWindow);
+        Assert.Null(picker.FilterNote);
         Assert.Equal("加载应用列表中…", picker.StatusText);
 
-        // 组合根：选择器单例与外壳持有同一实例，可解析且与目标条装配一致。
+        // 5) 组合根：选择器单例与外壳持有同一实例，可解析且与目标条装配一致。
         var temp = Path.Combine(Path.GetTempPath(), "netlens-picker-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         try

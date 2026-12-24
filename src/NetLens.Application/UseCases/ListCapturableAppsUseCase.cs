@@ -7,10 +7,14 @@ using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 using NetLens.Services.Applications;
 
-/// <summary>应用候选查询：搜索关键字与是否包含系统应用。</summary>
+/// <summary>应用候选查询：搜索关键字、是否包含系统应用与是否仅保留有窗口的应用。</summary>
 /// <param name="Search">搜索关键字（匹配 AppId / 应用名 / 路径，空表示不过滤）。</param>
 /// <param name="IncludeSystem">是否包含系统目录进程；默认过滤。</param>
-public sealed record ListCapturableAppsQuery(string? Search = null, bool IncludeSystem = false);
+/// <param name="OnlyWithWindow">是否仅保留至少一个实例有可见顶层窗口的应用（近似前台过滤；不读取窗口标题与焦点）。</param>
+public sealed record ListCapturableAppsQuery(
+    string? Search = null,
+    bool IncludeSystem = false,
+    bool OnlyWithWindow = false);
 
 /// <summary>用例：列出可抓取应用候选（按 AppIdentity 聚合多开实例），供应用选择器与 CLI <c>apps --by-app</c> 使用。</summary>
 public sealed class ListCapturableAppsUseCase
@@ -34,7 +38,10 @@ public sealed class ListCapturableAppsUseCase
             token =>
             {
                 token.ThrowIfCancellationRequested();
-                var listing = _apps.ListApps(new AppCatalogQuery(query?.Search, query?.IncludeSystem ?? false));
+                var listing = _apps.ListApps(new AppCatalogQuery(
+                    query?.Search,
+                    query?.IncludeSystem ?? false,
+                    query?.OnlyWithWindow ?? false));
                 var items = new List<AppCandidateDto>(listing.Applications.Count);
                 foreach (var candidate in listing.Applications)
                 {

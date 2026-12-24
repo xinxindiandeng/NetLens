@@ -1,18 +1,24 @@
 namespace NetLens.Modules.Capture;
 
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Models;
 
 /// <summary>
-/// Windows 运行中进程目录（Toolhelp32 快照 + <c>QueryFullProcessImageNameW</c> + <c>GetProcessTimes</c>）。
-/// 只读进程名/路径/启动时间/父 PID，不读命令行与窗口标题（主文档 §21.14 最小权限）。
+/// Windows 运行中进程目录（Toolhelp32 快照 + <c>QueryFullProcessImageNameW</c> + <c>GetProcessTimes</c> +
+/// <c>EnumWindows</c> 窗口存在性 + 令牌提升态 + 文件版本发布者）。只读进程名/路径/启动时间/父 PID、
+/// 是否有可见顶层窗口（仅判断存在性，不读取窗口标题文本）、是否以管理员提升态运行、发布者（公司名）；
+/// 不读命令行（主文档 §21.8 隐私约定）。<see cref="ListProcessesBasic"/> 快速路径仍只返回 PID/名称/父 PID。
 /// </summary>
 public sealed class WindowsProcessCatalog : IApplicationCatalog
 {
     private const uint SnapProcess = 0x00000002;
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint QueryFullProcessImageName = 0;
+    private const uint TokenQuery = 0x0008;
+    private const int TokenElevation = 20;
+    private const uint GwOwner = 4;
     private const int MaxPathChars = 1024;
     private static readonly IntPtr InvalidHandleValue = new(-1);
 
@@ -35,11 +41,20 @@ public sealed class WindowsProcessCatalog : IApplicationCatalog
     public IReadOnlyList<RunningProcessInfo> ListProcesses()
     {
         var basic = ListProcessesBasic();
+        var windowedPids = IsWindows ? EnumerateWindowedPids() : new HashSet<int>();
+        var publishers = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
         var result = new List<RunningProcessInfo>(basic.Count);
         foreach (var process in basic)
         {
-            ReadProcessDetails(process.Pid, out var path, out var startTimeUtc);
-            result.Add(process with { Path = path, StartTimeUtc = startTimeUtc });
+            ReadProcessDetails(process.Pid, out var path, out var startTimeUtc, out var isElevated);
+            result.Add(process with
+            {
+                Path = path,
+                StartTimeUtc = startTimeUtc,
+                HasWindow = windowedPids.Contains(process.Pid),
+                IsElevated = isElevated,
+                Publisher = IsWindows ? ReadPublisher(path, publishers) : null,
+            });
         }
 
         return result;
@@ -95,7 +110,7 @@ public sealed class WindowsProcessCatalog : IApplicationCatalog
             return null;
         }
 
-        ReadProcessDetails(pid, out var path, out var startTimeUtc);
+        ReadProcessDetails(pid, out var path, out var startTimeUtc, out _);
         if (path is null && startTimeUtc is null)
         {
             return null;
@@ -121,10 +136,11 @@ public sealed class WindowsProcessCatalog : IApplicationCatalog
         }
     }
 
-    private static void ReadProcessDetails(int pid, out string? path, out DateTimeOffset? startTimeUtc)
+    private static void ReadProcessDetails(int pid, out string? path, out DateTimeOffset? startTimeUtc, out bool isElevated)
     {
         path = null;
         startTimeUtc = null;
+        isElevated = false;
         var process = OpenProcess(ProcessQueryLimitedInformation, false, (uint)pid);
         if (process == IntPtr.Zero)
         {
@@ -145,11 +161,89 @@ public sealed class WindowsProcessCatalog : IApplicationCatalog
                 var fileTime = ((long)creation.HighDateTime << 32) | creation.LowDateTime;
                 startTimeUtc = AppIdentityFactory.FromFileTimeUtc(fileTime);
             }
+
+            isElevated = IsTokenElevated(process);
         }
         finally
         {
             _ = CloseHandle(process);
         }
+    }
+
+    /// <summary>查询进程令牌是否为提升态（管理员）；无权限或查询失败按 <c>false</c> 处理，不抛异常。</summary>
+    private static bool IsTokenElevated(IntPtr process)
+    {
+        if (!OpenProcessToken(process, TokenQuery, out var token))
+        {
+            return false;
+        }
+
+        try
+        {
+            return GetTokenInformation(token, TokenElevation, out uint elevation, sizeof(uint), out _) && elevation != 0;
+        }
+        finally
+        {
+            _ = CloseHandle(token);
+        }
+    }
+
+    /// <summary>
+    /// 枚举有可见顶层窗口（且非附属窗口、标题非空）的进程 PID 集合：只判断窗口是否存在与标题长度，
+    /// 不读取标题文本（隐私约定 §21.8）。最小化但保留窗口的进程仍在集合内。
+    /// </summary>
+    private static HashSet<int> EnumerateWindowedPids()
+    {
+        var pids = new HashSet<int>();
+        _ = EnumWindows(
+            (hwnd, lParam) =>
+            {
+                if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GwOwner) != IntPtr.Zero || GetWindowTextLengthW(hwnd) <= 0)
+                {
+                    return true;
+                }
+
+                var threadId = GetWindowThreadProcessId(hwnd, out var processId);
+                if (threadId != 0 && processId != 0)
+                {
+                    pids.Add((int)processId);
+                }
+
+                return true;
+            },
+            IntPtr.Zero);
+        return pids;
+    }
+
+    /// <summary>读取可执行文件的发布者（文件版本公司名）；同一次枚举内按路径缓存，失败返回 <c>null</c>。</summary>
+    private static string? ReadPublisher(string? path, Dictionary<string, string?> cache)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        if (cache.TryGetValue(path, out var cached))
+        {
+            return cached;
+        }
+
+        string? publisher = null;
+        try
+        {
+            if (File.Exists(path))
+            {
+                var company = FileVersionInfo.GetVersionInfo(path).CompanyName?.Trim();
+                publisher = string.IsNullOrWhiteSpace(company) ? null : company;
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            publisher = null;
+        }
+
+        cache[path] = publisher;
+        return publisher;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -203,4 +297,31 @@ public sealed class WindowsProcessCatalog : IApplicationCatalog
     [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass, out uint tokenInformation, int tokenInformationLength, out int returnLength);
+
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
+
+    [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int GetWindowTextLengthW(IntPtr hwnd);
+
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
 }

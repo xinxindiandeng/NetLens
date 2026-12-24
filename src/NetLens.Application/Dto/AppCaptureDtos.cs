@@ -4,18 +4,31 @@ namespace NetLens.Application.Dto;
 /// <param name="Pid">进程 ID。</param>
 /// <param name="Name">可执行文件名（如 <c>chrome.exe</c>）。</param>
 /// <param name="Path">完整路径（无权限或系统伪进程时为 <c>null</c>）。</param>
-public sealed record AppCandidateInstanceDto(int Pid, string Name, string? Path);
+/// <param name="HasWindow">实例是否有可见顶层窗口（不读取窗口标题）。</param>
+/// <param name="IsElevated">实例是否以管理员提升态运行。</param>
+public sealed record AppCandidateInstanceDto(
+    int Pid,
+    string Name,
+    string? Path,
+    bool HasWindow = false,
+    bool IsElevated = false);
 
 /// <summary>按 AppIdentity 聚合后的应用候选 DTO（多开实例合并）。</summary>
 /// <param name="AppId">应用身份（由 <c>AppIdentityFactory</c> 唯一生成）。</param>
 /// <param name="Name">规范化应用名（去 <c>.exe</c>、小写）。</param>
 /// <param name="Path">首个可读实例的完整路径。</param>
 /// <param name="Instances">运行中实例快照（按 PID 升序）。</param>
+/// <param name="Publisher">发布者（文件版本公司名；读不到时为 <c>null</c>）。</param>
+/// <param name="HasWindow">是否至少一个运行实例有可见顶层窗口。</param>
+/// <param name="IsElevated">是否至少一个运行实例以管理员提升态运行。</param>
 public sealed record AppCandidateDto(
     string AppId,
     string Name,
     string? Path,
-    IReadOnlyList<AppCandidateInstanceDto> Instances);
+    IReadOnlyList<AppCandidateInstanceDto> Instances,
+    string? Publisher = null,
+    bool HasWindow = false,
+    bool IsElevated = false);
 
 /// <summary>应用候选列表 DTO：附带平台进程目录可用性与不可用原因。</summary>
 /// <param name="Items">按名称、路径、AppId 排序的应用候选。</param>
