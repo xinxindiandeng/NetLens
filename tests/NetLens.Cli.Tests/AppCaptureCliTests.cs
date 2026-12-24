@@ -16,6 +16,7 @@ public sealed class AppCaptureCliTests
 {
     private static readonly DateTimeOffset T0 = new(2026, 3, 4, 5, 6, 7, TimeSpan.Zero);
     private static readonly RunningProcessInfo Chrome = new(100, "chrome.exe", @"C:\Program Files\Google\Chrome\Application\chrome.exe", T0, 1);
+    private static readonly RunningProcessInfo ChromeClone = new(101, "chrome.exe", @"C:\Program Files\Google\Chrome\Application\chrome.exe", T0, 1);
     private static readonly RunningProcessInfo Notepad = new(200, "notepad.exe", @"C:\Windows\System32\notepad.exe", T0, 1);
     private static readonly RunningProcessInfo Worker = new(150, "worker.exe", @"C:\Apps\worker.exe", T0, 100);
 
@@ -191,6 +192,134 @@ public sealed class AppCaptureCliTests
         Assert.Contains("worker.exe(150)", result.Out);
         Assert.DoesNotContain("notepad.exe", result.Out);
         Assert.Contains("包 2", result.Out);
+    }
+
+    [Fact]
+    public async Task Apps_ByApp_GroupsInstancesSearchAndSystemFilter()
+    {
+        using var harness = new AppCliHarness();
+        var fixture = new Fixture { Applications = { Notepad, Chrome, ChromeClone, Worker } };
+
+        var zh = await harness.RunAsync(["apps", "--by-app"], fixture);
+        Assert.Equal(0, zh.Exit);
+        Assert.Equal(string.Empty, zh.Err);
+        Assert.Contains("实例数", zh.Out);
+        Assert.Contains("AppID", zh.Out);
+        Assert.Contains("chrome", zh.Out);
+        Assert.Contains("worker", zh.Out);
+        Assert.DoesNotContain("notepad", zh.Out);
+        Assert.Contains("100,101", zh.Out);
+        Assert.Contains("win:path:", zh.Out);
+        Assert.Contains("共 2 个应用（3 个实例）", zh.Out);
+
+        var search = await harness.RunAsync(["apps", "--by-app", "--search", "worker"], fixture);
+        Assert.Equal(0, search.Exit);
+        Assert.Contains("worker", search.Out);
+        Assert.DoesNotContain("chrome", search.Out);
+        Assert.Contains("共 1 个应用（1 个实例）", search.Out);
+
+        var empty = await harness.RunAsync(["apps", "--by-app", "--search", "no-such"], fixture);
+        Assert.Equal(0, empty.Exit);
+        Assert.Contains("未发现可抓取的应用", empty.Out);
+
+        var withSystem = await harness.RunAsync(["apps", "--by-app", "--include-system", "--lang", "en"], fixture);
+        Assert.Equal(0, withSystem.Exit);
+        Assert.Contains("Instances", withSystem.Out);
+        Assert.Contains("notepad", withSystem.Out);
+        Assert.Contains("3 app(s) (4 instance(s))", withSystem.Out);
+
+        var unavailable = await harness.RunAsync(
+            ["apps", "--by-app"],
+            new Fixture { CatalogAvailable = false, CatalogReason = "当前平台不支持" });
+        Assert.Equal(1, unavailable.Exit);
+        Assert.Equal(string.Empty, unavailable.Out);
+        Assert.Contains("应用枚举不可用：当前平台不支持", unavailable.Err);
+
+        var searchWithoutByApp = await harness.RunAsync(["apps", "--search", "chrome"], fixture);
+        Assert.Equal(2, searchWithoutByApp.Exit);
+        Assert.Contains("「--search」需要与 --by-app 一起使用。", searchWithoutByApp.Err);
+
+        var systemWithoutByApp = await harness.RunAsync(["apps", "--include-system", "--lang", "en"], fixture);
+        Assert.Equal(2, systemWithoutByApp.Exit);
+        Assert.Contains("--include-system requires --by-app to be specified.", systemWithoutByApp.Err);
+    }
+
+    [Fact]
+    public async Task Help_IncludesAppsByAppAndCaptureExcludeOptions()
+    {
+        using var harness = new AppCliHarness();
+
+        var apps = await harness.RunAsync(["help", "apps", "--lang", "en"], new Fixture());
+        Assert.Equal(0, apps.Exit);
+        Assert.Contains("--by-app", apps.Out);
+        Assert.Contains("--search <text>", apps.Out);
+        Assert.Contains("--include-system", apps.Out);
+
+        var capture = await harness.RunAsync(["help", "capture", "--lang", "en"], new Fixture());
+        Assert.Equal(0, capture.Exit);
+        Assert.Contains("--exclude-app <selector>", capture.Out);
+    }
+
+    [Fact]
+    public async Task Capture_ExcludeAppWithoutApp_IsUsageError()
+    {
+        using var harness = new AppCliHarness();
+
+        var zh = await harness.RunAsync(["capture", "--exclude-app", "worker"], new Fixture());
+        Assert.Equal(2, zh.Exit);
+        Assert.Equal(string.Empty, zh.Out);
+        Assert.Contains("用法错误：", zh.Err);
+        Assert.Contains("「--exclude-app」需要与 --app 一起使用。", zh.Err);
+
+        var en = await harness.RunAsync(["capture", "--exclude-app", "worker", "--lang", "en"], new Fixture());
+        Assert.Equal(2, en.Exit);
+        Assert.Contains("--exclude-app requires --app to be specified.", en.Err);
+    }
+
+    [Fact]
+    public async Task Capture_ByAppWithExclude_FiltersTrafficAndPrintsAttributionSummary()
+    {
+        using var harness = new AppCliHarness();
+        var fixture = new Fixture
+        {
+            Applications = { Chrome, Worker, Notepad },
+            Owners = { ChromeTcp, WorkerTcp, NotepadTcp },
+            Frames =
+            [
+                Frame(HttpGetFrame(), 0),
+                Frame(TcpFrame([10, 0, 0, 1], [10, 0, 0, 9], 15000, 9000, []), 1),
+                Frame(TcpFrame([10, 0, 0, 1], [10, 0, 0, 3], 22222, 443, []), 2),
+            ],
+        };
+
+        var zh = await harness.RunAsync(
+            ["capture", "--db", harness.DbPath, "--iface", "1", "--app", "chrome", "--children", "--exclude-app", "worker"],
+            fixture);
+        Assert.Equal(0, zh.Exit);
+        Assert.Equal(string.Empty, zh.Err);
+        Assert.Contains("目标应用：chrome（含子进程） 排除应用：worker", zh.Out);
+        Assert.Contains("chrome.exe(100)", zh.Out);
+        Assert.DoesNotContain("worker.exe(150)", zh.Out);
+        Assert.DoesNotContain("notepad.exe", zh.Out);
+        Assert.Contains("抓包结束：会话 1", zh.Out);
+        Assert.Contains("应用归属：会话 1 · 应用 1 个 · 已归属 1/1 包（未归属 0%）", zh.Out);
+
+        var conflict = await harness.RunAsync(
+            ["capture", "--db", harness.DbPath, "--iface", "1", "--app", "chrome", "--exclude-app", "chrome"],
+            fixture);
+        Assert.Equal(1, conflict.Exit);
+        Assert.Equal(string.Empty, conflict.Out);
+        Assert.Contains("capture.app.exclude_conflict", conflict.Err);
+
+        using var englishHarness = new AppCliHarness();
+        var en = await englishHarness.RunAsync(
+            ["capture", "--db", englishHarness.DbPath, "--iface", "1", "--app", "chrome", "--children", "--exclude-app", "worker", "--lang", "en"],
+            fixture);
+        Assert.Equal(0, en.Exit);
+        Assert.Equal(string.Empty, en.Err);
+        Assert.Contains("Excluded apps: worker", en.Out);
+        Assert.DoesNotContain("worker.exe(150)", en.Out);
+        Assert.Contains("App attribution: session 1 · 1 app(s) · 1/1 packets attributed (0% unattributed)", en.Out);
     }
 
     private static RawPacket Frame(byte[] frame, int index) =>

@@ -284,6 +284,157 @@ public sealed class SqliteStorageTests : IDisposable
         Assert.Equal(ErrorKind.NotFound, again.Error!.Kind);
     }
 
+    [Fact]
+    public async Task Ownership_IsPersistedAndReadBack_WithNullForUnattributedPackets()
+    {
+        var dbPath = Path.Combine(_workspace, "ownership.db");
+        var owner = new PacketOwnership(
+            "win:path:0123456789abcdef",
+            "chrome.exe",
+            100,
+            @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            AppAttributionSource.WindowsTcpTable,
+            AttributionConfidence.High);
+        using (var store = new SqliteSessionStore(dbPath))
+        {
+            var sessionId = await store.CreateSessionAsync("ownership", CaptureMode.Application, CaptureSourceKind.Pcap, null, CancellationToken.None);
+            await store.AppendPacketsAsync(
+                sessionId,
+                [
+                    BuildRecord(1, [1, 2, 3]) with { Ownership = owner },
+                    BuildRecord(2, [4, 5]) with { Ownership = null },
+                ],
+                CancellationToken.None);
+        }
+
+        using var reopened = new SqliteSessionStore(dbPath);
+        var packets = new List<PacketRecord>();
+        await foreach (var packet in reopened.QueryPacketsAsync(new PacketQuery(1), CancellationToken.None))
+        {
+            packets.Add(packet);
+        }
+
+        Assert.Equal(2, packets.Count);
+        Assert.Equal(owner, packets[0].Ownership);
+        Assert.Null(packets[1].Ownership);
+
+        // 直接核对落库列，确保不是仅靠同进程缓存。
+        using var connection = new SqliteConnection($"Data Source={dbPath}");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT owner_app_id, owner_process, owner_pid, owner_path, owner_source, owner_confidence FROM packets ORDER BY sequence;";
+        using var reader = command.ExecuteReader();
+        Assert.True(reader.Read());
+        Assert.Equal(owner.AppId, reader.GetString(0));
+        Assert.Equal(owner.ProcessName, reader.GetString(1));
+        Assert.Equal(owner.Pid, reader.GetInt32(2));
+        Assert.Equal(owner.Path, reader.GetString(3));
+        Assert.Equal((int)owner.Source, reader.GetInt32(4));
+        Assert.Equal((int)owner.Confidence, reader.GetInt32(5));
+        Assert.True(reader.Read());
+        Assert.True(reader.IsDBNull(0));
+        Assert.True(reader.IsDBNull(5));
+    }
+
+    [Fact]
+    public async Task Migration_AddsOwnershipColumnsToVersion2Database()
+    {
+        var dbPath = Path.Combine(_workspace, "legacy-v2.db");
+        using (var connection = new SqliteConnection($"Data Source={dbPath}"))
+        {
+            connection.Open();
+            using var create = connection.CreateCommand();
+            create.CommandText = """
+                CREATE TABLE packets (
+                  packet_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+                  session_id     INTEGER NOT NULL,
+                  sequence       INTEGER NOT NULL,
+                  ts_utc_ns      INTEGER NOT NULL,
+                  captured_len   INTEGER NOT NULL,
+                  original_len   INTEGER NOT NULL,
+                  link_type      INTEGER NOT NULL,
+                  interface_id   INTEGER NOT NULL,
+                  source_kind    INTEGER NOT NULL,
+                  direction      INTEGER NOT NULL,
+                  is_late        INTEGER NOT NULL DEFAULT 0,
+                  flow_id        INTEGER,
+                  verdict        INTEGER NOT NULL DEFAULT 0,
+                  top_protocol   INTEGER NOT NULL DEFAULT 0,
+                  app_protocol   INTEGER NOT NULL DEFAULT 0,
+                  flow_transport INTEGER,
+                  flow_src       TEXT,
+                  flow_src_port  INTEGER,
+                  flow_dst       TEXT,
+                  flow_dst_port  INTEGER,
+                  flow_vlan      INTEGER,
+                  flow_iface     INTEGER,
+                  flow_bidir     INTEGER,
+                  experts_json   TEXT,
+                  data           BLOB NOT NULL,
+                  UNIQUE(session_id, sequence)
+                );
+                PRAGMA user_version = 2;
+                """;
+            create.ExecuteNonQuery();
+        }
+
+        using (var migrate = new SqliteSessionStore(dbPath))
+        {
+            // 打开即触发 v2 → v3 增量迁移（CREATE TABLE IF NOT EXISTS 不补列，需 ALTER 补齐）。
+            Assert.NotNull(migrate);
+        }
+
+        using (var check = new SqliteConnection($"Data Source={dbPath}"))
+        {
+            check.Open();
+            var columns = new List<string>();
+            using (var info = check.CreateCommand())
+            {
+                info.CommandText = "PRAGMA table_info(packets);";
+                using var reader = info.ExecuteReader();
+                while (reader.Read())
+                {
+                    columns.Add(reader.GetString(1));
+                }
+            }
+
+            Assert.Contains("owner_app_id", columns);
+            Assert.Contains("owner_process", columns);
+            Assert.Contains("owner_pid", columns);
+            Assert.Contains("owner_path", columns);
+            Assert.Contains("owner_source", columns);
+            Assert.Contains("owner_confidence", columns);
+            Assert.Equal(SqliteSchemaMigrator.CurrentVersion, SqliteSchemaMigrator.ReadUserVersion(check));
+        }
+
+        // 旧库迁移后可直接写入带归属的包并读回。
+        var owner = new PacketOwnership(
+            "win:name:chrome",
+            "chrome.exe",
+            100,
+            null,
+            AppAttributionSource.WindowsUdpTable,
+            AttributionConfidence.Exact);
+        using (var store = new SqliteSessionStore(dbPath))
+        {
+            var sessionId = await store.CreateSessionAsync("legacy", CaptureMode.Application, CaptureSourceKind.Pcap, null, CancellationToken.None);
+            await store.AppendPacketsAsync(sessionId, [BuildRecord(1, [9, 8]) with { Ownership = owner }], CancellationToken.None);
+            var first = Assert.Single(await CollectAsync(store, sessionId));
+            Assert.Equal(owner, first.Ownership);
+        }
+    }
+
+    private static async Task<List<PacketRecord>> CollectAsync(SqliteSessionStore store, long sessionId)
+    {
+        var packets = new List<PacketRecord>();
+        await foreach (var packet in store.QueryPacketsAsync(new PacketQuery(sessionId), CancellationToken.None))
+        {
+            packets.Add(packet);
+        }
+
+        return packets;
+    }
+
     private static PacketRecord BuildRecord(long sequence, byte[] payload, ProtocolId app = ProtocolId.Unknown, PacketDirection direction = PacketDirection.Inbound, int linkType = 1)
     {
         var pool = new PacketBufferPool();

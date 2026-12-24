@@ -110,6 +110,7 @@ public sealed record CertificateStatusDto(
 /// <param name="IncludeChildren">是否包含所选应用的子进程树（仅与 <paramref name="Apps"/> 一起生效）。</param>
 /// <param name="Proxy">代理配置（非空表示随抓包启动本地代理，抓包结束时自动停止）。</param>
 /// <param name="EnableSystemProxy">是否把系统代理指向本次代理端口（仅与 <paramref name="Proxy"/> 一起生效，结束时自动还原）。</param>
+/// <param name="ExcludeApps">排除应用选择器列表（<c>--exclude-app</c>，可多个；仅与 <paramref name="Apps"/> 一起生效，排除优先）。</param>
 public sealed record StartCaptureRequestDto(
     string? Interface = null,
     string? SessionName = null,
@@ -122,7 +123,8 @@ public sealed record StartCaptureRequestDto(
     IReadOnlyList<string>? Apps = null,
     bool IncludeChildren = false,
     ProxyOptionsDto? Proxy = null,
-    bool EnableSystemProxy = false);
+    bool EnableSystemProxy = false,
+    IReadOnlyList<string>? ExcludeApps = null);
 
 /// <summary>实时抓包结果 DTO。</summary>
 /// <param name="SessionId">会话 ID。</param>

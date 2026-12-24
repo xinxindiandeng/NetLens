@@ -28,6 +28,7 @@ public sealed class CaptureViewModel : ObservableObject
     private readonly IAppEventBus? _events;
     private readonly PacketPresentationService _presentation;
     private readonly EnsureCertificateUseCase? _certificate;
+    private readonly GetAppCaptureSummaryUseCase? _appSummary;
 
     private Action? _cancel;
     private NetworkInterfaceDto? _selectedInterface;
@@ -61,7 +62,8 @@ public sealed class CaptureViewModel : ObservableObject
         ManagePacketNotesUseCase? notes = null,
         IAppEventBus? events = null,
         PacketPresentationService? presentation = null,
-        EnsureCertificateUseCase? certificate = null)
+        EnsureCertificateUseCase? certificate = null,
+        GetAppCaptureSummaryUseCase? appSummary = null)
     {
         ArgumentNullException.ThrowIfNull(interfaces);
         ArgumentNullException.ThrowIfNull(apps);
@@ -81,6 +83,7 @@ public sealed class CaptureViewModel : ObservableObject
         _events = events;
         _presentation = presentation ?? new PacketPresentationService();
         _certificate = certificate;
+        _appSummary = appSummary;
 
         // §24.2（11）：备注在别处增删（含另一个页面的字节视图）时增量刷新，不重载整页
         _events?.Subscribe<NoteChanged>((change, _) =>
@@ -345,7 +348,10 @@ public sealed class CaptureViewModel : ObservableObject
             Interface: IsAppMode ? null : SelectedInterface?.Id,
             BpfFilter: string.IsNullOrWhiteSpace(BpfFilter) ? null : BpfFilter.Trim(),
             MaxPackets: maxPackets,
-            Apps: IsAppMode && SelectedApp is { } app ? [app.Pid.ToString(CultureInfo.InvariantCulture)] : null,
+            // 固定选中进程实例（PID 复用由启动时间拦截）：纯数字选择器会被解析为列表中序号而非 PID。
+            Apps: IsAppMode && SelectedApp is { } app
+                ? [$"pid:{app.Pid.ToString(CultureInfo.InvariantCulture)}"]
+                : null,
             Proxy: proxy,
             EnableSystemProxy: proxy is not null && SystemProxyEnabled);
 
@@ -384,6 +390,29 @@ public sealed class CaptureViewModel : ObservableObject
                 StatusText += string.Create(
                     CultureInfo.InvariantCulture,
                     $" · 代理明文：会话 {recording.SessionId}，连接 {recording.Connections}（解密 {recording.DecryptedConnections}，HTTP/2 {recording.Http2Connections}），包 {recording.Packets}，HTTP 事务 {recording.Exchanges}（HTTP/2 {recording.Http2Exchanges}，WS 消息 {recording.WebSocketMessages}）");
+            }
+
+            if (IsAppMode && _appSummary is not null)
+            {
+                var summary = await _appSummary.ExecuteAsync(
+                    new GetAppCaptureSummaryQuery(result.Value.SessionId, IncludeInstances: true),
+                    CancellationToken.None).ConfigureAwait(true);
+                if (summary.IsSuccess && summary.Value is { } appSummary)
+                {
+                    if (appSummary.Apps.Count > 0)
+                    {
+                        var brief = string.Join("，", appSummary.Apps.Take(3).Select(entry => $"{entry.Name} {entry.PacketCount} 包 / {entry.FlowCount} 流"));
+                        StatusText += $" · 应用归属：{appSummary.Apps.Count} 个应用（{brief}）· 未归属 {appSummary.Stats.UnattributedPackets} 包";
+                    }
+                    else if (appSummary.Warnings.Count > 0)
+                    {
+                        StatusText += $" · 应用归属：{appSummary.Warnings[0]}";
+                    }
+                }
+                else if (summary.Error is { } summaryError)
+                {
+                    StatusText += $" · 应用归属汇总失败：{summaryError.Message}";
+                }
             }
         }
         catch (OperationCanceledException)

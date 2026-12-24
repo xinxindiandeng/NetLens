@@ -60,7 +60,7 @@ public sealed record PacketRecord
     /// <summary>抓包源类型。</summary>
     public CaptureSourceKind SourceKind { get; init; }
 
-    /// <summary>进程归属（按应用抓包时填充；未启用应用归属时为 <c>null</c>；仅实时路径，当前不持久化）。</summary>
+    /// <summary>进程归属（按应用抓包时填充；未启用应用归属时为 <c>null</c>；随包落库并可经查询读回，供应用维度汇总）。</summary>
     public PacketOwnership? Ownership { get; init; }
 
     /// <summary>链路层类型。</summary>

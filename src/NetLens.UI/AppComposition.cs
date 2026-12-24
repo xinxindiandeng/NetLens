@@ -251,6 +251,11 @@ public static class AppComposition
         registry.AddSingleton<NetworkInterfaceService>(ctx => new NetworkInterfaceService(ctx.Get<INetworkInterfaceProvider>()));
         registry.AddSingleton<CodecService>(_ => new CodecService());
         registry.AddSingleton<ApplicationCatalogService>(ctx => new ApplicationCatalogService(ctx.Get<IApplicationCatalog>()));
+        registry.AddSingleton<AppCaptureService>(ctx => new AppCaptureService(
+            ctx.Get<ApplicationCatalogService>(),
+            ctx.Get<TrafficQueryService>(),
+            ctx.Get<IClock>(),
+            ctx.Get<ILogSink>()));
         registry.AddSingleton<StatisticsService>(ctx => new StatisticsService(ctx.Get<ISessionStore>()));
         registry.AddSingleton<PacketDataService>(ctx => new PacketDataService(ctx.Get<ISessionStore>(), ctx.Get<TrafficQueryService>(), ctx.Get<IClock>()));
         registry.AddSingleton<TrafficCorrelationService>(_ => new TrafficCorrelationService());
@@ -416,13 +421,16 @@ public static class AppComposition
         registry.AddSingleton<FollowFlowUseCase>(ctx => new FollowFlowUseCase(ctx.Get<FollowStreamService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListNetworkInterfacesUseCase>(ctx => new ListNetworkInterfacesUseCase(ctx.Get<NetworkInterfaceService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListRunningAppsUseCase>(ctx => new ListRunningAppsUseCase(ctx.Get<ApplicationCatalogService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ListCapturableAppsUseCase>(ctx => new ListCapturableAppsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<GetAppCaptureSummaryUseCase>(ctx => new GetAppCaptureSummaryUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<StartCaptureUseCase>(ctx => new StartCaptureUseCase(
             ctx.Get<CaptureService>(),
             ctx.Get<SessionService>(),
             ctx.Get<NetworkInterfaceService>(),
             ctx.Get<UseCaseRunner>(),
             ctx.Get<ApplicationCatalogService>(),
-            ctx.Get<ProxyService>()));
+            ctx.Get<ProxyService>(),
+            ctx.Get<AppCaptureService>()));
         registry.AddSingleton<EnsureCertificateUseCase>(ctx => new EnsureCertificateUseCase(ctx.Get<ProxyService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListProtocolToolsUseCase>(ctx => new ListProtocolToolsUseCase(ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<RunProtocolToolUseCase>(ctx => new RunProtocolToolUseCase(ctx.Get<UseCaseRunner>()));
@@ -481,7 +489,8 @@ public static class AppComposition
             ctx.Get<ManagePacketNotesUseCase>(),
             ctx.Get<IAppEventBus>(),
             ctx.Get<PacketPresentationService>(),
-            ctx.Get<EnsureCertificateUseCase>()));
+            ctx.Get<EnsureCertificateUseCase>(),
+            ctx.Get<GetAppCaptureSummaryUseCase>()));
         registry.AddSingleton<ToolboxViewModel>(ctx => new ToolboxViewModel(
             ctx.Get<ToolboxService>(),
             ctx.Get<GetPacketHexUseCase>()));

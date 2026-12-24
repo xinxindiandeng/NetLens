@@ -141,11 +141,12 @@ public static class CliRunner
             "follow" => new FollowCommand(graph.Get<FollowFlowUseCase>(), graph.Get<ExportPayloadUseCase>()).RunAsync(invocation, ctx, ct),
             "exchanges" => new ExchangesCommand(graph.Get<ListExchangesUseCase>()).RunAsync(invocation, ctx, ct),
             "exchange" => new ExchangeCommand(graph.Get<GetExchangeDetailUseCase>()).RunAsync(invocation, ctx, ct),
-            "apps" => new AppsCommand(graph.Get<ListRunningAppsUseCase>()).RunAsync(invocation, ctx, ct),
+            "apps" => new AppsCommand(graph.Get<ListRunningAppsUseCase>(), graph.Get<ListCapturableAppsUseCase>()).RunAsync(invocation, ctx, ct),
             "cert" => new CertCommand(graph.Get<EnsureCertificateUseCase>()).RunAsync(invocation, ctx, ct),
             "capture" => new CaptureCommand(
                 graph.Get<StartCaptureUseCase>(),
-                graph.Get<ListNetworkInterfacesUseCase>()).RunAsync(invocation, ctx, ct),
+                graph.Get<ListNetworkInterfacesUseCase>(),
+                graph.Get<GetAppCaptureSummaryUseCase>()).RunAsync(invocation, ctx, ct),
             "wx" => new WeChatCommand(
                 graph.Get<ManageWeChatConsentUseCase>(),
                 graph.Get<ListMiniProgramPackagesUseCase>(),

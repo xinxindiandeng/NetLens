@@ -11,12 +11,12 @@ internal static class SqlitePacketWriter
           session_id, sequence, ts_utc_ns, captured_len, original_len, link_type, interface_id,
           source_kind, direction, is_late, flow_id, verdict, top_protocol, app_protocol,
           flow_transport, flow_src, flow_src_port, flow_dst, flow_dst_port, flow_vlan, flow_iface, flow_bidir,
-          experts_json, data)
+          experts_json, data, owner_app_id, owner_process, owner_pid, owner_path, owner_source, owner_confidence)
         VALUES (
           $session, $sequence, $ts, $captured, $original, $link, $iface,
           $source, $direction, $late, $flowId, $verdict, $top, $app,
           $transport, $src, $srcPort, $dst, $dstPort, $vlan, $flowIface, $bidir,
-          $experts, $data);
+          $experts, $data, $ownerAppId, $ownerProcess, $ownerPid, $ownerPath, $ownerSource, $ownerConfidence);
         """;
 
     /// <summary>插入一条包记录（不分配 Id，由 SQLite 自增）。</summary>
@@ -42,7 +42,29 @@ internal static class SqlitePacketWriter
         BindFlow(command, packet.FlowKey);
         command.Parameters.AddWithValue("$experts", (object?)SqliteValueConverters.SerializeExperts(packet.Experts) ?? DBNull.Value);
         command.Parameters.AddWithValue("$data", packet.Buffer?.Memory.ToArray() ?? Array.Empty<byte>());
+        BindOwnership(command, packet.Ownership);
         command.ExecuteNonQuery();
+    }
+
+    private static void BindOwnership(SqliteCommand command, PacketOwnership? ownership)
+    {
+        if (ownership is null)
+        {
+            command.Parameters.AddWithValue("$ownerAppId", DBNull.Value);
+            command.Parameters.AddWithValue("$ownerProcess", DBNull.Value);
+            command.Parameters.AddWithValue("$ownerPid", DBNull.Value);
+            command.Parameters.AddWithValue("$ownerPath", DBNull.Value);
+            command.Parameters.AddWithValue("$ownerSource", DBNull.Value);
+            command.Parameters.AddWithValue("$ownerConfidence", DBNull.Value);
+            return;
+        }
+
+        command.Parameters.AddWithValue("$ownerAppId", ownership.AppId);
+        command.Parameters.AddWithValue("$ownerProcess", ownership.ProcessName);
+        command.Parameters.AddWithValue("$ownerPid", ownership.Pid);
+        command.Parameters.AddWithValue("$ownerPath", (object?)ownership.Path ?? DBNull.Value);
+        command.Parameters.AddWithValue("$ownerSource", (int)ownership.Source);
+        command.Parameters.AddWithValue("$ownerConfidence", (int)ownership.Confidence);
     }
 
     private static void BindFlow(SqliteCommand command, FlowKey? flow)

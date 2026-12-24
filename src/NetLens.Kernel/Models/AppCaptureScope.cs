@@ -34,13 +34,21 @@ public sealed record AppCaptureTarget(
 /// <summary>应用定向抓包范围（不可变；由应用层解析选择器生成，服务/模块只读消费）。</summary>
 /// <param name="Targets">至少一个目标；为空表示未启用应用范围。</param>
 /// <param name="IncludeChildren">是否包含所选目标的子进程树（深度 ≤8，子进程自身退出/新建按快照刷新）。</param>
+/// <param name="Excludes">
+/// 排除目标（排除优先）：命中排除项的进程不会进入目标集合，且子进程树展开不穿过被排除进程；
+/// 为空表示无排除项。
+/// </param>
 public sealed record AppCaptureScope(
     IReadOnlyList<AppCaptureTarget> Targets,
-    bool IncludeChildren = false)
+    bool IncludeChildren = false,
+    IReadOnlyList<AppCaptureTarget>? Excludes = null)
 {
     /// <summary>空范围（不启用应用过滤）。</summary>
     public static AppCaptureScope Empty { get; } = new(Array.Empty<AppCaptureTarget>());
 
     /// <summary>是否未指定任何目标。</summary>
     public bool IsEmpty => Targets is null || Targets.Count == 0;
+
+    /// <summary>是否存在排除项。</summary>
+    public bool HasExcludes => Excludes is { Count: > 0 };
 }

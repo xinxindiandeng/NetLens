@@ -6,7 +6,18 @@ using Microsoft.Data.Sqlite;
 public sealed class SqliteSchemaMigrator
 {
     /// <summary>当前 schema 版本（PRAGMA user_version）。</summary>
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
+
+    /// <summary>v3 新增的包归属列（应用定向抓包汇总/查询的持久化基础；旧库按列是否存在增量补齐）。</summary>
+    private static readonly (string Name, string Definition)[] OwnershipColumns =
+    [
+        ("owner_app_id", "TEXT"),
+        ("owner_process", "TEXT"),
+        ("owner_pid", "INTEGER"),
+        ("owner_path", "TEXT"),
+        ("owner_source", "INTEGER"),
+        ("owner_confidence", "INTEGER"),
+    ];
 
     private static readonly string[] Statements =
     [
@@ -51,6 +62,12 @@ public sealed class SqliteSchemaMigrator
           flow_bidir     INTEGER,
           experts_json   TEXT,
           data           BLOB NOT NULL,
+          owner_app_id      TEXT,
+          owner_process     TEXT,
+          owner_pid         INTEGER,
+          owner_path        TEXT,
+          owner_source      INTEGER,
+          owner_confidence  INTEGER,
           UNIQUE(session_id, sequence),
           FOREIGN KEY(session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
         );
@@ -100,6 +117,9 @@ public sealed class SqliteSchemaMigrator
             command.ExecuteNonQuery();
         }
 
+        // v2 → v3：旧库的 packets 表已存在，CREATE TABLE IF NOT EXISTS 不会补列，按 PRAGMA table_info 增量 ALTER。
+        EnsureOwnershipColumns(connection, transaction);
+
         using (var version = connection.CreateCommand())
         {
             version.Transaction = transaction;
@@ -117,5 +137,33 @@ public sealed class SqliteSchemaMigrator
         using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA user_version;";
         return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static void EnsureOwnershipColumns(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var info = connection.CreateCommand())
+        {
+            info.Transaction = transaction;
+            info.CommandText = "PRAGMA table_info(packets);";
+            using var reader = info.ExecuteReader();
+            while (reader.Read())
+            {
+                existing.Add(reader.GetString(1));
+            }
+        }
+
+        foreach (var (name, definition) in OwnershipColumns)
+        {
+            if (existing.Contains(name))
+            {
+                continue;
+            }
+
+            using var alter = connection.CreateCommand();
+            alter.Transaction = transaction;
+            alter.CommandText = $"ALTER TABLE packets ADD COLUMN {name} {definition};";
+            alter.ExecuteNonQuery();
+        }
     }
 }

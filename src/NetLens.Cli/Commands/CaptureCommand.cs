@@ -20,11 +20,16 @@ internal sealed class CaptureCommand
 
     private readonly StartCaptureUseCase _start;
     private readonly ListNetworkInterfacesUseCase _list;
+    private readonly GetAppCaptureSummaryUseCase? _appSummary;
 
-    public CaptureCommand(StartCaptureUseCase start, ListNetworkInterfacesUseCase list)
+    public CaptureCommand(
+        StartCaptureUseCase start,
+        ListNetworkInterfacesUseCase list,
+        GetAppCaptureSummaryUseCase? appSummary = null)
     {
         _start = start;
         _list = list;
+        _appSummary = appSummary;
     }
 
     public Task<int> RunAsync(CliInvocation invocation, CliContext ctx, CancellationToken ct) =>
@@ -97,7 +102,13 @@ internal sealed class CaptureCommand
         }
 
         var appSelectors = invocation.GetAll("--app").Where(value => value is not null).Select(value => value!).ToList();
+        var excludeSelectors = invocation.GetAll("--exclude-app").Where(value => value is not null).Select(value => value!).ToList();
         var includeChildren = invocation.Flag("--children");
+        if (appSelectors.Count == 0 && excludeSelectors.Count > 0)
+        {
+            return CliOutput.Usage(ctx, ctx.F("Validation.RequiresOption", "--exclude-app", "--app"));
+        }
+
         if (includeChildren && appSelectors.Count == 0)
         {
             return CliOutput.Usage(ctx, ctx.F("Validation.RequiresOption", "--children", "--app"));
@@ -182,6 +193,7 @@ internal sealed class CaptureCommand
             MaxPackets: maxPackets,
             OutputFile: invocation.GetOption("--output"),
             Apps: appSelectors.Count == 0 ? null : appSelectors,
+            ExcludeApps: excludeSelectors.Count == 0 ? null : excludeSelectors,
             IncludeChildren: includeChildren,
             Proxy: proxy,
             EnableSystemProxy: systemProxy);
@@ -200,7 +212,11 @@ internal sealed class CaptureCommand
         var interfaceLabel = invocation.GetOption("--iface") ?? "auto";
         var filterLabel = invocation.GetOption("--bpf") ?? "*";
         var appsLabel = hasApps
-            ? string.Join(", ", appSelectors) + (includeChildren ? ctx.T("Out.Capture.IncludeChildren") : string.Empty)
+            ? string.Join(", ", appSelectors) +
+              (includeChildren ? ctx.T("Out.Capture.IncludeChildren") : string.Empty) +
+              (excludeSelectors.Count > 0
+                  ? " " + ctx.F("Out.Capture.ExcludeApps", string.Join(", ", excludeSelectors))
+                  : string.Empty)
             : string.Empty;
         void OnPacket(PacketRecord record)
         {
@@ -273,7 +289,56 @@ internal sealed class CaptureCommand
             ctx.Output.WriteLine(ctx.T("Out.Capture.NoPackets"));
         }
 
+        if (hasApps && _appSummary is not null)
+        {
+            // 收尾查询不沿用已被 Ctrl+C 取消的令牌，保证已落库的归属仍能汇总打印。
+            await PrintAppSummaryAsync(ctx, dto.SessionId, CancellationToken.None).ConfigureAwait(false);
+        }
+
         return 0;
+    }
+
+    private async Task PrintAppSummaryAsync(CliContext ctx, long sessionId, CancellationToken ct)
+    {
+        var result = await _appSummary!.ExecuteAsync(new GetAppCaptureSummaryQuery(sessionId), ct).ConfigureAwait(false);
+        if (!result.IsSuccess)
+        {
+            ctx.Error.WriteLine(ctx.F("Out.Capture.AppSummaryFailed", result.Error!.Message));
+            return;
+        }
+
+        var summary = result.Value!;
+        if (summary.Apps.Count > 0)
+        {
+            var table = new CliTable()
+                .AddColumn(ctx.T("Hdr.App"))
+                .AddColumn(ctx.T("Hdr.Packets"), rightAlign: true)
+                .AddColumn(ctx.T("Hdr.Bytes"), rightAlign: true)
+                .AddColumn(ctx.T("Hdr.FlowCount"), rightAlign: true);
+            foreach (var app in summary.Apps)
+            {
+                table.AddRow(
+                    app.Name.Length == 0 ? app.AppId : app.Name,
+                    app.PacketCount.ToString(CultureInfo.InvariantCulture),
+                    app.ByteCount.ToString(CultureInfo.InvariantCulture),
+                    app.FlowCount.ToString(CultureInfo.InvariantCulture));
+            }
+
+            table.Print(ctx.Output);
+        }
+
+        var ratio = (summary.Stats.UnattributedRatio * 100).ToString("0.#", CultureInfo.InvariantCulture) + "%";
+        ctx.Output.WriteLine(ctx.F(
+            "Out.Capture.AppSummary",
+            sessionId,
+            summary.Apps.Count,
+            summary.Stats.AttributedPackets,
+            summary.Stats.PacketCount,
+            ratio));
+        foreach (var warning in summary.Warnings)
+        {
+            ctx.Output.WriteLine(ctx.F("Out.Capture.AppSummaryWarning", warning));
+        }
     }
 
     private static string BuildLiveHeader(CliContext ctx, bool includeProcess)

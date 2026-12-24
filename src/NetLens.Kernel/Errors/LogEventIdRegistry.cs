@@ -35,6 +35,7 @@ public static class LogEventIdRegistry
         new(LogEvents.FilterCompileFailed, "FLT", LogLevel.Info, "过滤器编译失败：{Reason}", false, "Modules.Filtering"),
         new(LogEvents.SearchIndexDegraded, "FLT", LogLevel.Warn, "搜索索引不可用，已降级全量扫描：{Reason}", true, "Services.Search"),
         new(LogEvents.SearchCancelled, "FLT", LogLevel.Info, "搜索已取消：会话 {SessionId}，已扫描 {Scanned} 包", false, "Services.Search"),
+        new(LogEvents.AttributionScopeEstablished, "ATR", LogLevel.Info, "应用范围建立：目标 {Targets} 排除 {Excludes} 含子进程 {Children}", false, "Services.Applications"),
         new(LogEvents.AttributionDegraded, "ATR", LogLevel.Warn, "归属兜底降级：{Reason}", false, "Modules.Capture"),
         new(LogEvents.TSharkProcessFailed, "TSH", LogLevel.Warn, "tshark 启动/运行失败：{Reason}", true, "Modules.TShark"),
         new(LogEvents.TSharkEkParseFailed, "TSH", LogLevel.Warn, "tshark EK JSON 解析失败：{Reason}", true, "Modules.TShark"),

@@ -11,11 +11,12 @@ internal static class SqlitePacketMapper
     public const string SessionColumns =
         "session_id, name, mode, source_kind, source_file, started_at_ns, ended_at_ns, state, packet_count, byte_count";
 
-    /// <summary>packets 表查询列（data 位于索引 24）。</summary>
+    /// <summary>packets 表查询列（data 位于索引 24；归属列追加在末尾以保持既有列序稳定）。</summary>
     public const string PacketColumns =
         "packet_id, session_id, sequence, ts_utc_ns, captured_len, original_len, link_type, interface_id, " +
         "source_kind, direction, is_late, flow_id, verdict, top_protocol, app_protocol, flow_transport, " +
-        "flow_src, flow_src_port, flow_dst, flow_dst_port, flow_vlan, flow_iface, flow_bidir, experts_json, data";
+        "flow_src, flow_src_port, flow_dst, flow_dst_port, flow_vlan, flow_iface, flow_bidir, experts_json, data, " +
+        "owner_app_id, owner_process, owner_pid, owner_path, owner_source, owner_confidence";
 
     /// <summary>data 列索引。</summary>
     public const int DataOrdinal = 24;
@@ -53,7 +54,24 @@ internal static class SqlitePacketMapper
         AppProtocol = (ProtocolId)reader.GetInt32(14),
         FlowKey = ReadFlowKey(reader),
         Experts = SqliteValueConverters.DeserializeExperts(reader.IsDBNull(23) ? null : reader.GetString(23)),
+        Ownership = ReadOwnership(reader),
     };
+
+    private static PacketOwnership? ReadOwnership(SqliteDataReader reader)
+    {
+        if (reader.IsDBNull(25))
+        {
+            return null;
+        }
+
+        return new PacketOwnership(
+            AppId: reader.GetString(25),
+            ProcessName: reader.IsDBNull(26) ? string.Empty : reader.GetString(26),
+            Pid: reader.IsDBNull(27) ? 0 : reader.GetInt32(27),
+            Path: reader.IsDBNull(28) ? null : reader.GetString(28),
+            Source: reader.IsDBNull(29) ? AppAttributionSource.Unknown : (AppAttributionSource)reader.GetInt32(29),
+            Confidence: reader.IsDBNull(30) ? AttributionConfidence.Unknown : (AttributionConfidence)reader.GetInt32(30));
+    }
 
     private static FlowKey? ReadFlowKey(SqliteDataReader reader)
     {

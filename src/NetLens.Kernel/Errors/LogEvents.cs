@@ -93,6 +93,9 @@ public static class LogEvents
     /// <summary>FLT-2002：搜索取消（Info）。</summary>
     public const string SearchCancelled = "FLT-2002";
 
+    /// <summary>ATR-1001：应用定向抓包范围建立/解析完成（目标与排除项数量、是否含子进程）。</summary>
+    public const string AttributionScopeEstablished = "ATR-1001";
+
     /// <summary>ATR-2001：归属降级（ETW/连接表/抓包组件不可用，回退其他来源或未归属）。</summary>
     public const string AttributionDegraded = "ATR-2001";
 

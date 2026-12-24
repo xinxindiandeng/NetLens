@@ -232,6 +232,11 @@ public static class CliComposition
             ctx.Get<ColorRuleEngine>()));
         registry.AddSingleton<NetworkInterfaceService>(ctx => new NetworkInterfaceService(ctx.Get<INetworkInterfaceProvider>()));
         registry.AddSingleton<ApplicationCatalogService>(ctx => new ApplicationCatalogService(ctx.Get<IApplicationCatalog>()));
+        registry.AddSingleton<AppCaptureService>(ctx => new AppCaptureService(
+            ctx.Get<ApplicationCatalogService>(),
+            ctx.Get<TrafficQueryService>(),
+            ctx.Get<IClock>(),
+            ctx.Get<ILogSink>()));
         registry.AddSingleton<ProxyService>(ctx => new ProxyService(
             ctx.Get<IProxyServer>(),
             ctx.Get<ICertificateAuthority>(),
@@ -395,13 +400,16 @@ public static class CliComposition
         registry.AddSingleton<GetExchangeDetailUseCase>(ctx => new GetExchangeDetailUseCase(ctx.Get<TrafficQueryService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListNetworkInterfacesUseCase>(ctx => new ListNetworkInterfacesUseCase(ctx.Get<NetworkInterfaceService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListRunningAppsUseCase>(ctx => new ListRunningAppsUseCase(ctx.Get<ApplicationCatalogService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ListCapturableAppsUseCase>(ctx => new ListCapturableAppsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<GetAppCaptureSummaryUseCase>(ctx => new GetAppCaptureSummaryUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<StartCaptureUseCase>(ctx => new StartCaptureUseCase(
             ctx.Get<CaptureService>(),
             ctx.Get<SessionService>(),
             ctx.Get<NetworkInterfaceService>(),
             ctx.Get<UseCaseRunner>(),
             ctx.Get<ApplicationCatalogService>(),
-            ctx.Get<ProxyService>()));
+            ctx.Get<ProxyService>(),
+            ctx.Get<AppCaptureService>()));
         registry.AddSingleton<EnsureCertificateUseCase>(ctx => new EnsureCertificateUseCase(ctx.Get<ProxyService>(), ctx.Get<UseCaseRunner>()));
     }
 

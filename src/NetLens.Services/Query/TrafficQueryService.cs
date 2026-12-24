@@ -28,6 +28,10 @@ public sealed class TrafficQueryService
     public ValueTask<PacketRecord?> GetPacketAsync(long packetId, CancellationToken ct) =>
         _store.GetPacketAsync(packetId, ct);
 
+    /// <summary>读取会话元数据（会话不存在返回 <c>null</c>；仅供只读编排校验，不直接暴露存储）。</summary>
+    public ValueTask<SessionInfo?> GetSessionAsync(long sessionId, CancellationToken ct) =>
+        _store.GetSessionAsync(sessionId, ct);
+
     /// <summary>按序号游标分页查询包（Sequence 升序）。</summary>
     public IAsyncEnumerable<PacketRecord> QueryPacketsAsync(PacketQuery query, CancellationToken ct) =>
         _store.QueryPacketsAsync(query, ct);

@@ -35,10 +35,28 @@ internal sealed class AppProcessResolver
         _scope = scope;
         _catalog = catalog;
         _intervalMs = intervalMs;
-        foreach (var target in scope.Targets)
+        foreach (var target in AllTargets(scope))
         {
             _hasPathTarget |= !string.IsNullOrEmpty(target.Path);
             _hasPinnedTarget |= target.IsPinned;
+        }
+    }
+
+    private static IEnumerable<AppCaptureTarget> AllTargets(AppCaptureScope scope)
+    {
+        foreach (var target in scope.Targets)
+        {
+            yield return target;
+        }
+
+        if (scope.Excludes is not { Count: > 0 } excludes)
+        {
+            yield break;
+        }
+
+        foreach (var target in excludes)
+        {
+            yield return target;
         }
     }
 
@@ -176,7 +194,7 @@ internal sealed class AppProcessResolver
                 {
                     pinned = EnsureDescribed(pinned, now);
                     processes[pinned.Pid] = pinned;
-                    if (AppTargetMatcher.MatchesPinned(target, pinned))
+                    if (!AppTargetMatcher.IsExcluded(_scope, pinned) && AppTargetMatcher.MatchesPinned(target, pinned))
                     {
                         targets.Add(pinned.Pid);
                     }
@@ -187,7 +205,7 @@ internal sealed class AppProcessResolver
 
             foreach (var process in processes.Values)
             {
-                if (AppTargetMatcher.MatchesIdentity(target, process))
+                if (!AppTargetMatcher.IsExcluded(_scope, process) && AppTargetMatcher.MatchesIdentity(target, process))
                 {
                     targets.Add(process.Pid);
                 }
@@ -196,14 +214,21 @@ internal sealed class AppProcessResolver
 
         if (_scope.IncludeChildren && targets.Count > 0)
         {
-            AppTargetMatcher.ExpandChildren(processes, targets);
+            AppTargetMatcher.ExpandChildren(processes, targets, process => AppTargetMatcher.IsExcluded(_scope, process));
+        }
+
+        // 排除优先兜底：任何被排除的进程都不允许留在目标集合中。
+        if (_scope.HasExcludes)
+        {
+            targets.RemoveWhere(pid => !processes.TryGetValue(pid, out var process) || AppTargetMatcher.IsExcluded(_scope, process));
         }
 
         return targets;
     }
 
     private bool IsTarget(RunningProcessInfo process) =>
-        _targetPids.Contains(process.Pid) || AppTargetMatcher.MatchesScope(_scope, process);
+        !AppTargetMatcher.IsExcluded(_scope, process) &&
+        (_targetPids.Contains(process.Pid) || AppTargetMatcher.MatchesScope(_scope, process));
 
     private RunningProcessInfo EnsureDescribed(RunningProcessInfo process, long now)
     {

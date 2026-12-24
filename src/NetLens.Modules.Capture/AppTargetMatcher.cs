@@ -45,9 +45,34 @@ internal static class AppTargetMatcher
         return false;
     }
 
-    /// <summary>判断进程是否直接匹配范围内任一目标（固定实例按 PID+启动时间，身份目标按路径或名称）。</summary>
+    /// <summary>判断进程是否命中排除项（固定实例按 PID+启动时间；身份目标按路径或名称）。</summary>
+    public static bool IsExcluded(AppCaptureScope scope, RunningProcessInfo process)
+    {
+        var excludes = scope.Excludes;
+        if (excludes is null || excludes.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var target in excludes)
+        {
+            if (target.IsPinned ? MatchesPinned(target, process) : MatchesIdentity(target, process))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>判断进程是否属于范围内目标（排除优先：命中排除项直接判否）。</summary>
     public static bool MatchesScope(AppCaptureScope scope, RunningProcessInfo process)
     {
+        if (IsExcluded(scope, process))
+        {
+            return false;
+        }
+
         foreach (var target in scope.Targets)
         {
             if (target.IsPinned)
@@ -66,8 +91,14 @@ internal static class AppTargetMatcher
         return false;
     }
 
-    /// <summary>按 ParentPid 展开目标进程的后代（最多 8 层）。</summary>
-    public static void ExpandChildren(Dictionary<int, RunningProcessInfo> processes, HashSet<int> targets)
+    /// <summary>
+    /// 按 ParentPid 展开目标进程的后代（最多 8 层）。
+    /// <paramref name="isBlocked"/> 非空时，被判定为排除目标的进程不加入目标集合，且不穿过它继续展开其后代（排除优先）。
+    /// </summary>
+    public static void ExpandChildren(
+        Dictionary<int, RunningProcessInfo> processes,
+        HashSet<int> targets,
+        Func<RunningProcessInfo, bool>? isBlocked = null)
     {
         var frontier = new List<int>(targets);
         for (var depth = 0; depth < MaxChildDepth && frontier.Count > 0; depth++)
@@ -76,6 +107,11 @@ internal static class AppTargetMatcher
             foreach (var process in processes.Values)
             {
                 if (targets.Contains(process.Pid) || process.ParentPid <= 0 || !frontier.Contains(process.ParentPid))
+                {
+                    continue;
+                }
+
+                if (isBlocked is not null && isBlocked(process))
                 {
                     continue;
                 }

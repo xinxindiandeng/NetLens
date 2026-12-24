@@ -24,6 +24,7 @@ public sealed class StartCaptureUseCase
     private readonly UseCaseRunner _runner;
     private readonly ApplicationCatalogService? _applications;
     private readonly ProxyService? _proxy;
+    private readonly AppCaptureService? _appCapture;
 
     /// <summary>构造用例。</summary>
     /// <param name="capture">抓包服务。</param>
@@ -32,13 +33,15 @@ public sealed class StartCaptureUseCase
     /// <param name="runner">用例执行器。</param>
     /// <param name="applications">应用目录服务（按应用抓包时必填；<c>null</c> 表示宿主未提供，仅网卡抓包可用）。</param>
     /// <param name="proxy">代理服务（随抓包启动代理时必填；<c>null</c> 表示宿主未提供，请求代理会返回结构化 <see cref="ErrorKind.Unsupported"/>）。</param>
+    /// <param name="appCapture">应用抓包编排服务（提供时按应用抓包经其 <see cref="AppCaptureService.BuildScope"/> 解析选择与排除项；<c>null</c> 回退到应用目录选择器解析）。</param>
     public StartCaptureUseCase(
         CaptureService capture,
         SessionService sessions,
         NetworkInterfaceService interfaces,
         UseCaseRunner runner,
         ApplicationCatalogService? applications = null,
-        ProxyService? proxy = null)
+        ProxyService? proxy = null,
+        AppCaptureService? appCapture = null)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(sessions);
@@ -50,6 +53,7 @@ public sealed class StartCaptureUseCase
         _runner = runner;
         _applications = applications;
         _proxy = proxy;
+        _appCapture = appCapture;
     }
 
     /// <summary>执行实时抓包；<paramref name="onPacket"/> 为逐包观察者（可空，供控制台实时显示）。</summary>
@@ -95,25 +99,56 @@ public sealed class StartCaptureUseCase
 
                 var nic = resolved.Value!;
 
-                // 应用选择：把 --app 选择器解析为不可变范围（固定实例 / 应用身份 / 子进程树）；失败时不打开抓包源。
+                // 应用选择：把 --app / --exclude-app 解析为不可变范围（固定实例 / 应用身份 / 子进程树 / 排除项）；失败时不打开抓包源。
                 AppCaptureScope? appScope = null;
                 if (request.Apps is { Count: > 0 })
                 {
-                    if (_applications is null)
+                    if (_appCapture is not null)
                     {
-                        return Result<CaptureResultDto>.Failure(new ErrorInfo(
-                            ErrorKind.Unsupported,
-                            "capture.app.unavailable",
-                            "当前宿主未配置应用目录服务，无法按应用抓包。"));
-                    }
+                        var scope = _appCapture.BuildScope(new AppCaptureSelection(
+                            Selectors: request.Apps,
+                            ExcludeSelectors: request.ExcludeApps,
+                            IncludeChildren: request.IncludeChildren));
+                        if (!scope.IsSuccess)
+                        {
+                            return Result<CaptureResultDto>.Failure(scope.Error!);
+                        }
 
-                    var scope = _applications.ResolveScope(request.Apps, request.IncludeChildren);
-                    if (!scope.IsSuccess)
+                        appScope = scope.Value!;
+                    }
+                    else
                     {
-                        return Result<CaptureResultDto>.Failure(scope.Error!);
-                    }
+                        if (request.ExcludeApps is { Count: > 0 })
+                        {
+                            return Result<CaptureResultDto>.Failure(new ErrorInfo(
+                                ErrorKind.Unsupported,
+                                "capture.app.exclude_unavailable",
+                                "当前宿主未配置应用抓包服务，无法使用排除应用。"));
+                        }
 
-                    appScope = scope.Value!;
+                        if (_applications is null)
+                        {
+                            return Result<CaptureResultDto>.Failure(new ErrorInfo(
+                                ErrorKind.Unsupported,
+                                "capture.app.unavailable",
+                                "当前宿主未配置应用目录服务，无法按应用抓包。"));
+                        }
+
+                        var scope = _applications.ResolveScope(request.Apps, request.IncludeChildren);
+                        if (!scope.IsSuccess)
+                        {
+                            return Result<CaptureResultDto>.Failure(scope.Error!);
+                        }
+
+                        appScope = scope.Value!;
+                    }
+                }
+                else if (request.ExcludeApps is { Count: > 0 })
+                {
+                    return Result<CaptureResultDto>.Failure(new ErrorInfo(
+                        ErrorKind.Validation,
+                        "app.capture.exclude_requires_app",
+                        "排除应用需与按应用抓包一起使用（--app）。"));
                 }
 
                 var mode = appScope is null ? CaptureMode.Interface : CaptureMode.Application;
