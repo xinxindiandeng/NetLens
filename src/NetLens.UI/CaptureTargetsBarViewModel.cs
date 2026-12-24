@@ -44,6 +44,7 @@ public sealed class CaptureTargetsBarViewModel : ObservableObject
 
     private readonly UpdateCaptureTargetsUseCase? _updateTargets;
     private readonly GetAppCaptureSummaryUseCase? _summary;
+    private Func<CancellationToken, Task<AppCaptureSelection?>>? _pickApps;
     private IReadOnlyList<AppChipVm> _chips = [];
     private CaptureScopeDto? _scope;
     private long? _sessionId;
@@ -58,14 +59,18 @@ public sealed class CaptureTargetsBarViewModel : ObservableObject
     /// <param name="updateTargets">会话中目标热更新用例（可空；缺失时更新返回可读失败提示）。</param>
     /// <param name="summary">应用抓包汇总用例（归属统计与提示；可空表示不展示统计）。</param>
     /// <param name="events">应用事件总线（可空；订阅范围变更与抓包状态变化即时刷新）。</param>
+    /// <param name="pickApps">应用选择器打开委托（可空；宿主以 <see cref="AttachPicker"/> 注入，返回 <c>null</c> 表示取消）。</param>
     public CaptureTargetsBarViewModel(
         UpdateCaptureTargetsUseCase? updateTargets = null,
         GetAppCaptureSummaryUseCase? summary = null,
-        IAppEventBus? events = null)
+        IAppEventBus? events = null,
+        Func<CancellationToken, Task<AppCaptureSelection?>>? pickApps = null)
     {
         _updateTargets = updateTargets;
         _summary = summary;
+        _pickApps = pickApps;
         ToggleChildrenCommand = new AsyncCommand(ToggleChildrenAsync);
+        PickAppsCommand = new AsyncCommand(PickAppsAsync);
         if (events is not null)
         {
             // 范围变更（启动时初始范围 / 会话中热更新）与抓包起止都经事件总线投影到目标条。
@@ -167,6 +172,68 @@ public sealed class CaptureTargetsBarViewModel : ObservableObject
 
     /// <summary>切换包含子进程开关（保留目标与排除项，原子替换后续判定范围）。</summary>
     public AsyncCommand ToggleChildrenCommand { get; }
+
+    /// <summary>打开应用选择器重新选择目标集合（选择结果整体原子替换目标 / 排除项 / 子进程开关）。</summary>
+    public AsyncCommand PickAppsCommand { get; }
+
+    /// <summary>
+    /// 注入应用选择器打开委托（由桌面主窗口接线到 <see cref="AppPickerViewModel"/> 对话框；
+    /// 返回 <c>null</c> 表示用户取消，不修改当前目标）。
+    /// </summary>
+    /// <param name="pickApps">选择器委托；<c>null</c> 表示卸载选择器。</param>
+    public void AttachPicker(Func<CancellationToken, Task<AppCaptureSelection?>>? pickApps) => _pickApps = pickApps;
+
+    /// <summary>
+    /// 打开应用选择器并应用结果：仅按应用抓包进行中可执行；取消时不改变当前范围；
+    /// 确认后经 <see cref="UpdateCaptureTargetsUseCase"/> 整体热更新目标集合（不中断抓包、不改已有包与序号）。
+    /// </summary>
+    public async Task PickAppsAsync()
+    {
+        if (!IsActive || _scope is null)
+        {
+            StatusText = "失败：当前没有进行中的按应用抓包会话，无法选择目标。";
+            return;
+        }
+
+        if (IsUpdating)
+        {
+            StatusText = "目标更新进行中，请稍候。";
+            return;
+        }
+
+        if (_pickApps is null)
+        {
+            StatusText = "失败：当前宿主未接入应用选择器。";
+            return;
+        }
+
+        AppCaptureSelection? selection;
+        try
+        {
+            selection = await _pickApps(CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：应用选择器异常：{ex.Message}";
+            return;
+        }
+
+        if (selection is null)
+        {
+            StatusText = "已取消选择：目标未变更。";
+            return;
+        }
+
+        await ApplySelectionAsync(selection).ConfigureAwait(true);
+    }
+
+    /// <summary>应用外部选定的选择（应用选择器 / 批量替换）：整体原子替换目标集合、排除项与子进程开关。</summary>
+    /// <param name="selection">新的包含/排除选择。</param>
+    public Task ApplySelectionAsync(AppCaptureSelection selection)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        return SubmitUpdateAsync(selection, "已应用选择");
+    }
 
     /// <summary>
     /// 从当前有效范围移除指定应用（按 AppId 匹配整组目标）。

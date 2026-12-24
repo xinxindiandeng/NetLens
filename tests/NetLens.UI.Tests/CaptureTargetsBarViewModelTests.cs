@@ -242,6 +242,98 @@ public sealed class CaptureTargetsBarViewModelTests
         Assert.Contains("归属统计：等待抓包数据", bar.AttributionSummaryText);
     }
 
+    [Fact]
+    public async Task PickApps_GuardsIdle_MissingPicker_CancelAndErrors_ThenAppliesSelectionThroughHotUpdate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var catalog = new FakeApplicationsCatalog { Processes = { Chrome, Worker, Helper } };
+        var owners = new FakeOwners();
+        var bus = new TypedAppEventBus();
+        var controller = new CaptureScopeController();
+        var chromeId = AppIdentityFactory.Create(Chrome.Name, Chrome.Path);
+        var initial = new AppCaptureScope([new AppCaptureTarget(chromeId, Chrome.Name, Chrome.Path, Chrome.Pid, T0.UtcTicks, "pid:100")]);
+        var filter = new AppScopeFilter(initial, catalog, owners, TimeSpan.Zero, TimeSpan.Zero);
+        controller.Register(1, filter);
+        var query = new TrafficQueryService(new InMemorySessionStore(), new DissectorPipeline(DissectionModule.CreateDefaultRegistry()));
+        var appCapture = new AppCaptureService(
+            new ApplicationCatalogService(catalog),
+            query,
+            clock: new FixedClock(T0),
+            scopes: controller,
+            events: bus);
+        var bar = new CaptureTargetsBarViewModel(new UpdateCaptureTargetsUseCase(appCapture, new UseCaseRunner()), events: bus);
+
+        // 空闲（未抓包）：给出可读失败提示，不调用选择器。
+        var invoked = false;
+        bar.AttachPicker(_ =>
+        {
+            invoked = true;
+            return Task.FromResult<AppCaptureSelection?>(null);
+        });
+        await bar.PickAppsAsync();
+        Assert.Contains("没有进行中的按应用抓包会话", bar.StatusText);
+        Assert.False(invoked);
+
+        await bus.PublishAsync(new CaptureStateChanged(1, Capturing: true), ct);
+        await bus.PublishAsync(new CaptureScopeChanged(1, initial, T0), ct);
+        Assert.True(bar.IsActive);
+
+        // 宿主未接入选择器：失败提示，不改范围。
+        bar.AttachPicker(null);
+        await bar.PickAppsAsync();
+        Assert.Contains("未接入应用选择器", bar.StatusText);
+        Assert.Same(initial, controller.CurrentScope(1));
+
+        // 用户取消：目标未变更。
+        bar.AttachPicker(_ => Task.FromResult<AppCaptureSelection?>(null));
+        await bar.PickAppsAsync();
+        Assert.Contains("已取消选择", bar.StatusText);
+        Assert.Same(initial, controller.CurrentScope(1));
+
+        // 选择器异常：可读失败提示，不进入更新、不清空范围。
+        bar.AttachPicker(_ => Task.FromException<AppCaptureSelection?>(new InvalidOperationException("picker boom")));
+        await bar.PickAppsAsync();
+        Assert.StartsWith("失败：", bar.StatusText, StringComparison.Ordinal);
+        Assert.Contains("应用选择器异常", bar.StatusText);
+        Assert.Contains("picker boom", bar.StatusText);
+        Assert.Same(initial, controller.CurrentScope(1));
+        Assert.False(bar.IsUpdating);
+
+        // 确认选择：worker 身份目标 + helper 排除项 + 含子进程 → 经用例真实热更新（替换整体范围）。
+        var workerId = AppIdentityFactory.Create(Worker.Name, Worker.Path);
+        bar.AttachPicker(_ => Task.FromResult<AppCaptureSelection?>(
+            new AppCaptureSelection(AppIds: [workerId], ExcludeSelectors: ["helper"], IncludeChildren: true)));
+        await bar.PickAppsAsync();
+        Assert.Contains("已应用选择", bar.StatusText);
+        Assert.Contains("已有包与序号不变", bar.StatusText);
+        var chip = Assert.Single(bar.Chips);
+        Assert.Equal(workerId, chip.AppId);
+        Assert.False(chip.IsPinned);
+        Assert.True(chip.IncludesFutureInstances);
+        Assert.Empty(chip.Pids);
+        Assert.True(bar.IncludeChildren);
+        Assert.True(bar.IncludeFutureInstances);
+        var live = controller.CurrentScope(1)!;
+        Assert.Same(live, filter.Scope);
+        var target = Assert.Single(live.Targets);
+        Assert.Equal(workerId, target.AppId);
+        Assert.False(target.IsPinned);
+        Assert.True(live.IncludeChildren);
+        var exclude = Assert.Single(live.Excludes!);
+        Assert.Equal(AppIdentityFactory.CreateForName("helper"), exclude.AppId);
+        Assert.False(exclude.IsPinned);
+
+        // PickAppsCommand 走同一路径（AsyncCommand 包装）：切回 chrome 固定实例并关闭含子进程。
+        bar.AttachPicker(_ => Task.FromResult<AppCaptureSelection?>(new AppCaptureSelection(Selectors: ["pid:100"])));
+        await bar.PickAppsCommand.ExecuteAsync();
+        Assert.Contains("已应用选择", bar.StatusText);
+        var pinned = Assert.Single(bar.Chips);
+        Assert.True(pinned.IsPinned);
+        Assert.Equal([100], pinned.Pids);
+        Assert.False(bar.IncludeChildren);
+        Assert.False(bar.IncludeFutureInstances);
+    }
+
     private sealed class FixedClock(DateTimeOffset now) : IClock
     {
         public DateTimeOffset UtcNow => now;

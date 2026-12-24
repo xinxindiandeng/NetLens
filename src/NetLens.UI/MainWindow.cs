@@ -140,6 +140,8 @@ public sealed class MainWindow : Window
         _shell.Capture.Interfaces.CollectionChanged += OnInterfacesChanged;
         _shell.Capture.RunningApps.CollectionChanged += OnAppsChanged;
         _shell.TargetsBar.PropertyChanged += OnTargetsBarChanged;
+        // 目标条「选择应用…」/ PickAppsCommand：抓包中重新选择目标集合走应用选择器对话框（返回结果整体热更新）。
+        _shell.TargetsBar.AttachPicker(PickAppsAsync);
 
         // 状态栏右侧一栏复用为「通知 / 忙碌」提示（§30.3 INotificationService / IShellBusyService）
         _noticeTimer.Tick += (_, _) =>
@@ -852,6 +854,10 @@ public sealed class MainWindow : Window
         var right = Ui.HStack(8);
         if (bar.IsActive)
         {
+            var pickContent = Ui.HStack(4);
+            pickContent.Children.Add(Ui.Text("选择应用…", 10.5, palette.AccentText));
+            right.Children.Add(MakeChip(pickContent, selected: false, () => _ = RunSafeAsync(() => bar.PickAppsAsync())));
+
             var childrenOn = bar.IncludeChildren;
             var toggleContent = Ui.HStack(4);
             toggleContent.Children.Add(Ui.Text($"含子进程：{(childrenOn ? "开" : "关")}", 10.5, childrenOn ? palette.AccentText : palette.Muted));
@@ -879,6 +885,19 @@ public sealed class MainWindow : Window
         }
 
         return BuildTargetRow("目标应用", chips, right);
+    }
+
+    /// <summary>打开应用选择器对话框（组合根单例视图模型；取消返回 <c>null</c>，确认返回生成的选择）。</summary>
+    private async Task<AppCaptureSelection?> PickAppsAsync(CancellationToken ct)
+    {
+        if (_shell.Picker is not { } picker)
+        {
+            return null;
+        }
+
+        picker.Reset();
+        var dialog = new AppPickerDialog(picker);
+        return await dialog.ShowDialog<AppCaptureSelection?>(this).ConfigureAwait(true);
     }
 
     private Grid BuildWebBar()

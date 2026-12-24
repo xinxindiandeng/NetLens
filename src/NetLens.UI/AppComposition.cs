@@ -521,6 +521,7 @@ public static class AppComposition
             ctx.Get<DeleteMiniProgramPackageUseCase>(),
             ctx.Get<ListMiniProgramFilesUseCase>(),
             ctx.Get<ReadMiniProgramFileUseCase>()));
+        registry.AddSingleton<AppPickerViewModel>(ctx => new AppPickerViewModel(ctx.Get<ListCapturableAppsUseCase>()));
         registry.AddSingleton<CaptureTargetsBarViewModel>(ctx => new CaptureTargetsBarViewModel(
             ctx.Get<UpdateCaptureTargetsUseCase>(),
             ctx.Get<GetAppCaptureSummaryUseCase>(),
@@ -533,7 +534,8 @@ public static class AppComposition
             ctx.Get<PanelWorkbenchViewModel>(),
             ctx.Get<DecoderViewModel>(),
             ctx.Get<WeChatViewModel>(),
-            ctx.Get<CaptureTargetsBarViewModel>()));
+            ctx.Get<CaptureTargetsBarViewModel>(),
+            ctx.Get<AppPickerViewModel>()));
     }
 
     /// <summary>

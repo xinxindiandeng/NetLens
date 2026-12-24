@@ -48,7 +48,8 @@ public sealed class ShellViewModel : ObservableObject
         PanelWorkbenchViewModel panels,
         DecoderViewModel decoder,
         WeChatViewModel weChat,
-        CaptureTargetsBarViewModel targetsBar)
+        CaptureTargetsBarViewModel targetsBar,
+        AppPickerViewModel? picker = null)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(library);
@@ -66,6 +67,7 @@ public sealed class ShellViewModel : ObservableObject
         Decoder = decoder;
         WeChat = weChat;
         TargetsBar = targetsBar;
+        Picker = picker;
         Capture.PropertyChanged += OnChildChanged;
         Library.PropertyChanged += OnChildChanged;
         Toolbox.PropertyChanged += OnChildChanged;
@@ -95,6 +97,9 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>抓包目标条视图模型（§21.7.2：已选应用 chips / 包含子进程开关 / 归属统计与警告）。</summary>
     public CaptureTargetsBarViewModel TargetsBar { get; }
+
+    /// <summary>应用选择器视图模型（§21.7.1：候选多选 / 包含子进程 / 包含未来新实例 / 排除列表；可空表示宿主未接入）。</summary>
+    public AppPickerViewModel? Picker { get; }
 
     /// <summary>当前导航页面。</summary>
     public ShellPage Page
