@@ -7,6 +7,22 @@ using Xunit;
 /// <summary>应用层解析器测试：TLS（ClientHello/SNI/ALPN/截断）、HTTP/2（前言/帧/HPACK 静态表）、QUIC（长/短头部）。</summary>
 public sealed class ApplicationDissectorTests
 {
+    [Fact]
+    public void HttpUpgradeAndEventStream_AreLabelledAsWebSocketAndSse()
+    {
+        var webSocket = Run(FrameFixture.HttpWebSocketHandshakeFrame());
+        var ws = webSocket.Root.Find("websocket");
+        Assert.NotNull(ws);
+        Assert.Contains("GET /chat", ws!.Summary, StringComparison.Ordinal);
+        Assert.Equal("GET", ws.Field("http.request.method")!.DisplayValue);
+
+        var sse = Run(FrameFixture.HttpSseResponseFrame());
+        var stream = sse.Root.Find("sse");
+        Assert.NotNull(stream);
+        Assert.Contains("200", stream!.Summary, StringComparison.Ordinal);
+        Assert.Contains("text/event-stream", stream.Field("http.content_type")!.DisplayValue, StringComparison.Ordinal);
+    }
+
     private static DissectedPacket Run(byte[] frame, int linkType = 1)
     {
         var pool = new PacketBufferPool();
@@ -88,6 +104,63 @@ public sealed class ApplicationDissectorTests
         Assert.NotNull(result.FlowKey);
         Assert.Equal(ProtocolId.Tcp, result.FlowKey!.Value.Transport);
         Assert.Equal(8080, result.FlowKey.Value.DstPort);
+    }
+
+    [Fact]
+    public void Http2FramesWithoutPreface_StillDissectedAsHttp2()
+    {
+        // MITM 中途开始的 TLS 明文只有帧，没有 PRI 前言。
+        var result = Run(FrameFixture.Http2FramesWithoutPreface());
+
+        Assert.Equal(DissectionOutcome.Complete, result.Outcome);
+        var http2 = result.Root.Find("http2");
+        Assert.NotNull(http2);
+        Assert.Contains("HEADERS", http2!.Summary, StringComparison.Ordinal);
+        Assert.Contains("GET /", http2.Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void WebSocketFrames_DecodeMaskedTextAndCloseCode()
+    {
+        var result = Run(FrameFixture.WebSocketFrames());
+
+        Assert.Equal(DissectionOutcome.Complete, result.Outcome);
+        var ws = result.Root.Find("websocket");
+        Assert.NotNull(ws);
+        Assert.Equal("Text 5 B + Close 1000", ws!.Summary);
+        var opcodes = ws.Fields.Where(field => field.FilterName == "websocket.opcode").Select(field => field.DisplayValue).ToList();
+        Assert.Equal("Text (1),Close (8)", string.Join(',', opcodes));
+        Assert.Equal("hello", ws.Field("websocket.text")!.DisplayValue);
+        Assert.Equal("1000", ws.Field("websocket.close_code")!.DisplayValue);
+        Assert.Equal("bye", ws.Field("websocket.close_reason")!.DisplayValue);
+        Assert.Equal("1", ws.Field("websocket.masked")!.DisplayValue);
+    }
+
+    [Fact]
+    public void StunBindingResponse_DecodesXorMappedAddress()
+    {
+        var result = Run(FrameFixture.StunBindingResponseFrame());
+
+        Assert.Equal(DissectionOutcome.Complete, result.Outcome);
+        var stun = result.Root.Find("stun");
+        Assert.NotNull(stun);
+        Assert.Equal("Binding", stun!.Field("stun.method")!.DisplayValue);
+        Assert.Equal("Success", stun.Field("stun.class")!.DisplayValue);
+        Assert.Equal("192.0.2.1:32853", stun.Field("stun.xor_mapped_address")!.DisplayValue);
+    }
+
+    [Fact]
+    public void TurnAllocateSuccess_IsLabelledAsTurn()
+    {
+        var result = Run(FrameFixture.TurnAllocateSuccessFrame());
+
+        Assert.Equal(DissectionOutcome.Complete, result.Outcome);
+        var turn = result.Root.Find("turn");
+        Assert.NotNull(turn);
+        Assert.Equal("Allocate", turn!.Field("stun.method")!.DisplayValue);
+        Assert.Equal("Success", turn.Field("stun.class")!.DisplayValue);
+        Assert.Equal("600 s", turn.Field("stun.lifetime")!.DisplayValue);
+        Assert.Equal("coturn", turn.Field("stun.software")!.DisplayValue);
     }
 
     [Fact]

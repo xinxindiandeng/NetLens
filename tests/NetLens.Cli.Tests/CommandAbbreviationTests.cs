@@ -11,9 +11,10 @@ public sealed class CommandAbbreviationTests
 {
     [Theory]
     [InlineData("capture", "capture")]
-    [InlineData("c", "capture")]
     [InlineData("cap", "capture")]
     [InlineData("CAP", "capture")]
+    [InlineData("cert", "cert")]
+    [InlineData("ce", "cert")]
     [InlineData("list", "list")]
     [InlineData("ls", "list")]
     [InlineData("l", "list")]
@@ -49,6 +50,7 @@ public sealed class CommandAbbreviationTests
     [InlineData("exch", "exchange, exchanges")]
     [InlineData("s", "search, show")]
     [InlineData("f", "flows, follow")]
+    [InlineData("c", "capture, cert")]
     public void ResolveCommand_AmbiguousPrefix_ReturnsCandidatesInCatalogOrder(string token, string expectedCandidates)
     {
         var lookup = CliParser.ResolveCommand(CliCatalog.Commands, token);

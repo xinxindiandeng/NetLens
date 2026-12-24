@@ -16,11 +16,20 @@ public sealed class FlowTable
     private readonly Dictionary<long, FlowEntry> _byId = [];
     private readonly int _maxBufferedBytes;
     private readonly int _keepTail;
+    private readonly Action<FlowKey>? _onEvicted;
     private long _nextId;
     private long _evicted;
 
     /// <summary>构造流表；超过容量时淘汰最久未活跃的流。</summary>
-    public FlowTable(int capacity = 65536, int maxBufferedBytes = 8 * 1024 * 1024, int keepTail = 64 * 1024)
+    /// <param name="capacity">流容量上限。</param>
+    /// <param name="maxBufferedBytes">每流重组缓冲上限（字节）。</param>
+    /// <param name="keepTail">流关闭后保留的尾部字节数。</param>
+    /// <param name="onEvicted">流淘汰回调（在释放流表锁后调用，参数为归一化流键；回调异常向上抛出，流表状态已更新）。</param>
+    public FlowTable(
+        int capacity = 65536,
+        int maxBufferedBytes = 8 * 1024 * 1024,
+        int keepTail = 64 * 1024,
+        Action<FlowKey>? onEvicted = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxBufferedBytes, 1);
@@ -28,6 +37,7 @@ public sealed class FlowTable
         Capacity = capacity;
         _maxBufferedBytes = maxBufferedBytes;
         _keepTail = keepTail;
+        _onEvicted = onEvicted;
     }
 
     /// <summary>流表容量上限。</summary>
@@ -62,13 +72,15 @@ public sealed class FlowTable
     {
         ArgumentNullException.ThrowIfNull(packet);
         var canonical = packet.Key.Canonicalize();
+        FlowKey? evicted = null;
+        FlowSnapshot snapshot;
         lock (_gate)
         {
             if (!_flows.TryGetValue(canonical, out var entry))
             {
                 if (_flows.Count >= Capacity)
                 {
-                    EvictOldest();
+                    evicted = EvictOldest();
                 }
 
                 entry = new FlowEntry(++_nextId, canonical, packet.Key, packet.Application, packet.Timestamp, _maxBufferedBytes, _keepTail);
@@ -78,8 +90,15 @@ public sealed class FlowTable
 
             var direction = packet.Key == entry.ReferenceKey ? FlowDirection.Forward : FlowDirection.Reverse;
             entry.Touch(packet, direction);
-            return entry.ToSnapshot();
+            snapshot = entry.ToSnapshot();
         }
+
+        if (evicted is { } key)
+        {
+            _onEvicted?.Invoke(key);
+        }
+
+        return snapshot;
     }
 
     /// <summary>按流 ID 查询快照。</summary>
@@ -123,7 +142,7 @@ public sealed class FlowTable
         }
     }
 
-    private void EvictOldest()
+    private FlowKey? EvictOldest()
     {
         FlowKey? oldestKey = null;
         var oldestAt = DateTimeOffset.MaxValue;
@@ -140,7 +159,10 @@ public sealed class FlowTable
         {
             _byId.Remove(removed.Id);
             _evicted++;
+            return oldestKey.Value;
         }
+
+        return null;
     }
 
     private sealed class FlowEntry

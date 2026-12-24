@@ -5,16 +5,23 @@ using NetLens.Cli.Parsing;
 using NetLens.Kernel.Models;
 using NetLens.Services.Follow;
 
-/// <summary>命令 <c>follow &lt;sessionId&gt; &lt;flowId&gt; [--hex] [--max N] [--dir forward|reverse]</c>：追踪流（TCP 重组 / UDP 数据报）。</summary>
+/// <summary>
+/// 命令 <c>follow &lt;sessionId&gt; &lt;flowId&gt; [--hex] [--max N] [--dir forward|reverse]</c>：
+/// 追踪流（TCP 重组 / UDP 数据报）；带 <c>--export</c> 时导出该流单方向重组载荷。
+/// </summary>
 internal sealed class FollowCommand
 {
     private const int DefaultMaxBytes = 1024 * 1024;
 
     private readonly FollowFlowUseCase _useCase;
+    private readonly ExportPayloadUseCase _exportPayload;
 
-    public FollowCommand(FollowFlowUseCase useCase)
+    public FollowCommand(FollowFlowUseCase useCase, ExportPayloadUseCase exportPayload)
     {
+        ArgumentNullException.ThrowIfNull(useCase);
+        ArgumentNullException.ThrowIfNull(exportPayload);
         _useCase = useCase;
+        _exportPayload = exportPayload;
     }
 
     public async Task<int> RunAsync(CliInvocation invocation, CliContext ctx, CancellationToken ct)
@@ -34,6 +41,25 @@ internal sealed class FollowCommand
         if (!TryParseDirection(invocation.GetOption("--dir"), out var only))
         {
             return CliOutput.Usage(ctx, ctx.T("Out.Follow.BadDir"));
+        }
+
+        if (invocation.GetOption("--export") is { } outputPath)
+        {
+            if (!PayloadFormatOption.TryParse(invocation.GetOption("--format"), out var format))
+            {
+                return CliOutput.Usage(ctx, ctx.F("Validation.ChoiceOption", "--format", PayloadFormatOption.Choices));
+            }
+
+            var direction = only ?? FlowDirection.Forward;
+            var exported = await _exportPayload.ExecuteFlowAsync(sessionId, flowId, direction, max, format, outputPath, ct).ConfigureAwait(false);
+            if (!exported.IsSuccess)
+            {
+                return CliOutput.Fail(ctx, exported.Error!);
+            }
+
+            var dto = exported.Value!;
+            ctx.Output.WriteLine(ctx.F("Out.Payload.FlowDone", dto.TargetId, dto.Direction, dto.PayloadBytes, dto.Format, dto.OutputPath, dto.FileBytes));
+            return 0;
         }
 
         var options = new FollowOptions(only, invocation.Flag("--hex"), max);

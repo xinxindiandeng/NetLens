@@ -5,6 +5,7 @@ using System.Text;
 using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
+using NetLens.Kernel.Models;
 using NetLens.UI;
 using Xunit;
 
@@ -73,6 +74,15 @@ public sealed class MainViewModelTests
             var exported = File.ReadAllText(exportPath);
             Assert.Contains("netlens.packets/1", exported, StringComparison.Ordinal);
             Assert.Equal(Path.GetFullPath(exportPath), vm.ExportPath);
+
+            // 单包载荷导出（详情坞「导出包载荷」走的主视图模型入口）：Hex 文本含 HTTP 请求行且不含链路/IP/TCP 头。
+            var payloadPath = Path.Combine(temp, "p1.hex");
+            Assert.True(await vm.ExportPacketPayloadAsync(firstPacket.Id, payloadPath, PayloadExportFormat.Hex, ct));
+            Assert.Contains("已导出包 #", vm.StatusText, StringComparison.Ordinal);
+            var payloadHex = File.ReadAllText(payloadPath);
+            Assert.StartsWith("00000000  47 45 54 20 2f 69 6e 64  65 78 2e 68 74 6d 6c 20  |GET /index.html |", payloadHex, StringComparison.Ordinal);
+            Assert.False(await vm.ExportPacketPayloadAsync(999, Path.Combine(temp, "missing.hex"), PayloadExportFormat.Hex, ct));
+            Assert.Contains("失败：导出载荷", vm.StatusText, StringComparison.Ordinal);
 
             // 导入不存在文件：结构化失败，原会话仍在。
             vm.ImportPath = Path.Combine(temp, "missing.pcap");
@@ -143,6 +153,12 @@ public sealed class MainViewModelTests
             Assert.Contains("har", vm.ExportFormats);
             Assert.Contains("json", vm.ExportFormats);
             Assert.Contains("csv", vm.ExportFormats);
+            Assert.Contains("curl", vm.ExportFormats);
+            Assert.Contains("md", vm.ExportFormats);
+            Assert.Contains("hex", vm.PayloadExportFormats);
+            Assert.Contains("base64", vm.PayloadExportFormats);
+            Assert.Contains("raw", vm.PayloadExportFormats);
+            Assert.Contains("text", vm.PayloadExportFormats);
         }
         finally
         {
@@ -276,6 +292,38 @@ public sealed class MainViewModelTests
             var vm = graph.Get<MainViewModel>();
             await vm.RefreshAsync(ct);
             Assert.Contains("共 0 个会话", vm.StatusText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            DeleteTempDirectory(temp);
+        }
+    }
+
+    [Fact]
+    public async Task SessionModeFilter_SplitsCaptureAndProxySessions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var temp = CreateTempDirectory();
+        try
+        {
+            using var graph = AppComposition.Build(Path.Combine(temp, "netlens.db"));
+            var store = graph.Get<ISessionStore>();
+            await store.CreateSessionAsync("抓包会话", NetLens.Kernel.Models.CaptureMode.FileImport, NetLens.Kernel.Models.CaptureSourceKind.File, "a.pcap", ct);
+            await store.CreateSessionAsync("代理会话", NetLens.Kernel.Models.CaptureMode.Proxy, NetLens.Kernel.Models.CaptureSourceKind.Proxy, null, ct);
+
+            var vm = graph.Get<MainViewModel>();
+            await vm.RefreshAsync(ct);
+            Assert.Equal(2, vm.SessionItems.Count);
+            Assert.Equal((2, 1, 1), vm.SessionModeCounts);
+
+            vm.SessionModeFilter = "proxy";
+            Assert.Equal("代理会话", Assert.Single(vm.SessionItems).Name);
+
+            vm.SessionModeFilter = "capture";
+            Assert.Equal("抓包会话", Assert.Single(vm.SessionItems).Name);
+
+            vm.SessionModeFilter = "all";
+            Assert.Equal(2, vm.SessionItems.Count);
         }
         finally
         {

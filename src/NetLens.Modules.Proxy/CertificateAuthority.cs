@@ -103,7 +103,12 @@ public sealed class CertificateAuthority : ICertificateAuthority, IDisposable
         using var issued = request.Create(root, notBefore.UtcDateTime, notAfter.UtcDateTime, serial);
         using var withKey = issued.CopyWithPrivateKey(rsa);
         var pfx = withKey.Export(X509ContentType.Pfx);
-        return X509CertificateLoader.LoadPkcs12(pfx, password: null, X509KeyStorageFlags.EphemeralKeySet | X509KeyStorageFlags.Exportable);
+        // Windows SChannel 不支持临时密钥做服务端 TLS（报「平台不支持临时密钥」），故主机证书落盘到用户密钥容器；
+        // 主机证书按主机缓存（见 MitmTlsAuthenticator），容器数量与主机数同阶。
+        var flags = OperatingSystem.IsWindows()
+            ? X509KeyStorageFlags.Exportable
+            : X509KeyStorageFlags.EphemeralKeySet | X509KeyStorageFlags.Exportable;
+        return X509CertificateLoader.LoadPkcs12(pfx, password: null, flags);
     }
 
     /// <inheritdoc />

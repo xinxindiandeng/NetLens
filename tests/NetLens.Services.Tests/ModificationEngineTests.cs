@@ -156,12 +156,13 @@ public sealed class ModificationEngineTests
     internal static ModificationApplyContext Context(
         ModificationPlan plan,
         Guid? interceptId = null,
-        Endpoint? target = null) =>
+        Endpoint? target = null,
+        Guid? pauseId = null) =>
         new(
             Guid.NewGuid(),
             plan.SessionId ?? 0,
             interceptId,
-            null,
+            pauseId,
             Source(),
             null,
             null,

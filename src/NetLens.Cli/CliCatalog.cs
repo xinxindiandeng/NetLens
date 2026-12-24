@@ -85,8 +85,15 @@ public static class CliCatalog
             "packet",
             "Cmd.Packet.Summary",
             [new CliArgumentSpec("packetId", Required: true, HelpKey: "Arg.PacketId")],
-            [],
-            ["netlens packet 1"]),
+            [
+                new("--export", ValueName: "<file>", HelpKey: "Opt.Packet.Export"),
+                new("--format", ValueName: "<hex|base64|raw|text>", HelpKey: "Opt.Payload.Format"),
+            ],
+            [
+                "netlens packet 1",
+                "netlens packet 1 --export p1.hex --format hex",
+                "netlens packet 1 --export p1.txt --format text",
+            ]),
         new CliCommandSpec(
             "export",
             "Cmd.Export.Summary",
@@ -95,7 +102,7 @@ public static class CliCatalog
                 new CliArgumentSpec("outputFile", Required: true, HelpKey: "Arg.OutputFile"),
             ],
             [
-                new("--format", ValueName: "<pcapng|har|json|csv>", HelpKey: "Opt.Export.Format"),
+                new("--format", ValueName: "<pcapng|har|json|csv|curl|md>", HelpKey: "Opt.Export.Format"),
                 new("--no-bodies", IsFlag: true, HelpKey: "Opt.Export.NoBodies"),
                 new("--max-body", ValueName: "<N>", HelpKey: "Opt.Export.MaxBody"),
             ],
@@ -104,6 +111,8 @@ public static class CliCatalog
                 "netlens export 1 out.har",
                 "netlens export 1 out.json --format json",
                 "netlens export 1 out.csv",
+                "netlens export 1 out.sh --format curl",
+                "netlens export 1 report.md",
             ]),
         new CliCommandSpec(
             "flows",
@@ -122,10 +131,13 @@ public static class CliCatalog
                 new("--hex", IsFlag: true, HelpKey: "Opt.Follow.Hex"),
                 new("--max", ValueName: "<N>", HelpKey: "Opt.Follow.Max"),
                 new("--dir", ValueName: "<forward|reverse>", HelpKey: "Opt.Follow.Dir"),
+                new("--export", ValueName: "<file>", HelpKey: "Opt.Follow.Export"),
+                new("--format", ValueName: "<hex|base64|raw|text>", HelpKey: "Opt.Payload.Format"),
             ],
             [
                 "netlens follow 1 1 --max 65536",
                 "netlens follow 1 1 --dir reverse --hex",
+                "netlens follow 1 1 --dir forward --export req.hex --format hex",
             ]),
         new CliCommandSpec(
             "exchanges",
@@ -178,6 +190,10 @@ public static class CliCatalog
                 new("--max", ValueName: "<N>", HelpKey: "Opt.Capture.Max"),
                 new("--name", ValueName: "<name>", HelpKey: "Opt.Capture.Name"),
                 new("--output", ValueName: "<file.pcapng>", HelpKey: "Opt.Capture.Output"),
+                new("--proxy", ValueName: "<port>", HelpKey: "Opt.Capture.Proxy"),
+                new("--proxy-auth", ValueName: "<user:pass>", HelpKey: "Opt.Capture.ProxyAuth"),
+                new("--upstream", ValueName: "<socks5://host:port>", HelpKey: "Opt.Capture.Upstream"),
+                new("--system-proxy", IsFlag: true, HelpKey: "Opt.Capture.SystemProxy"),
                 new("--quiet", IsFlag: true, HelpKey: "Opt.Capture.Quiet"),
             ],
             [
@@ -185,8 +201,24 @@ public static class CliCatalog
                 "netlens capture --iface 1 --duration 10 --bpf \"tcp port 443\" --output live.pcapng",
                 "netlens capture --iface \"Wi-Fi\" --max 100",
                 "netlens capture --app chrome --children --duration 30",
+                "netlens capture --iface 1 --proxy 8888 --system-proxy --duration 60",
             ],
             Aliases: ["cap"]),
+        new CliCommandSpec(
+            "cert",
+            "Cmd.Cert.Summary",
+            [],
+            [
+                new("--install", IsFlag: true, HelpKey: "Opt.Cert.Install"),
+                new("--machine", IsFlag: true, HelpKey: "Opt.Cert.Machine"),
+                new("--export", ValueName: "<file.pem>", HelpKey: "Opt.Cert.Export"),
+            ],
+            [
+                "netlens cert",
+                "netlens cert --install",
+                "netlens cert --install --machine",
+                "netlens cert --export ./netlens-ca.pem",
+            ]),
         new CliCommandSpec(
             "help",
             "Cmd.Help.Summary",

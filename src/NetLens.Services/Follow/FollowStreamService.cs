@@ -29,16 +29,7 @@ public sealed class FollowStreamService
     {
         ValidateTarget(sessionId, flowId);
         var effective = options ?? new FollowOptions();
-        var packets = await LoadFlowPacketsAsync(sessionId, flowId, ct).ConfigureAwait(false);
-        if (packets.Count == 0)
-        {
-            throw new NetLensException(new ErrorInfo(ErrorKind.NotFound, "follow.flow.not_found", $"会话 {sessionId} 中不存在流 {flowId}。"));
-        }
-
-        var referenceKey = packets[0].FlowKey!.Value;
-        var input = referenceKey.Transport == ProtocolId.Tcp
-            ? BuildTcpInput(flowId, referenceKey, packets, effective)
-            : BuildDatagramInput(flowId, referenceKey, packets, effective);
+        var input = await BuildInputAsync(sessionId, flowId, effective, ct).ConfigureAwait(false);
         var text = StreamFollowFormatter.Format(input, new FollowFormatOptions(effective.Only, effective.IncludeHex, effective.MaxBytes));
         return new FollowStreamResult(
             flowId,
@@ -50,6 +41,40 @@ public sealed class FollowStreamService
             input.ForwardGaps.Count + input.ReverseGaps.Count,
             input.Datagrams.Count,
             input.PacketCount);
+    }
+
+    /// <summary>
+    /// 取指定流单方向的重组载荷字节（TCP 重组 / UDP 数据报载荷顺序拼接），供载荷导出使用；
+    /// 流不存在抛 <see cref="NetLensException"/>（<c>follow.flow.not_found</c>），与 <see cref="FollowAsync"/> 共用同一重放路径。
+    /// </summary>
+    /// <param name="sessionId">会话 ID。</param>
+    /// <param name="flowId">流 ID。</param>
+    /// <param name="direction">方向（正向 / 反向）。</param>
+    /// <param name="maxBytes">该方向最多保留的载荷字节数（≤0 用默认 1 MB）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<FlowPayloadResult> GetPayloadAsync(long sessionId, long flowId, FlowDirection direction, int maxBytes, CancellationToken ct)
+    {
+        ValidateTarget(sessionId, flowId);
+        var limit = maxBytes > 0 ? maxBytes : new FollowOptions().MaxBytes;
+        var input = await BuildInputAsync(sessionId, flowId, new FollowOptions(Only: direction, MaxBytes: limit), ct).ConfigureAwait(false);
+        var bytes = direction == FlowDirection.Forward ? input.Forward : input.Reverse;
+        var gaps = direction == FlowDirection.Forward ? input.ForwardGaps.Count : input.ReverseGaps.Count;
+        return new FlowPayloadResult(flowId, input.Key, input.Application, direction, bytes, gaps, input.PacketCount);
+    }
+
+    /// <summary>按会话与流 ID 加载包并构建追踪输入（TCP 重组 / UDP 数据报）；流不存在抛 <c>follow.flow.not_found</c>。</summary>
+    private async Task<FollowStreamInput> BuildInputAsync(long sessionId, long flowId, FollowOptions options, CancellationToken ct)
+    {
+        var packets = await LoadFlowPacketsAsync(sessionId, flowId, ct).ConfigureAwait(false);
+        if (packets.Count == 0)
+        {
+            throw new NetLensException(new ErrorInfo(ErrorKind.NotFound, "follow.flow.not_found", $"会话 {sessionId} 中不存在流 {flowId}。"));
+        }
+
+        var referenceKey = packets[0].FlowKey!.Value;
+        return referenceKey.Transport == ProtocolId.Tcp
+            ? BuildTcpInput(flowId, referenceKey, packets, options)
+            : BuildDatagramInput(flowId, referenceKey, packets, options);
     }
 
     /// <summary>列出会话内全部流摘要（按流 ID 升序）。</summary>

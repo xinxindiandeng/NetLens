@@ -184,9 +184,62 @@ public sealed class SessionService
     public async Task ExportHarAsync(long sessionId, string outputPath, HarExportOptions? options, CancellationToken ct)
     {
         var session = await RequireSessionAsync(sessionId, ct).ConfigureAwait(false);
+        var exchanges = await LoadExchangesAsync(
+            session,
+            "session.export.har_unavailable",
+            "未配置事务查询服务，无法导出 HAR。",
+            ct).ConfigureAwait(false);
+
+        await ExportAtomicAsync(
+            session,
+            outputPath,
+            $"导出会话 {sessionId} 为 HAR 完成：{exchanges.Count} 条事务",
+            (stream, token) => HarExporter.ExportAsync(exchanges, stream, options, token).AsTask(),
+            ct).ConfigureAwait(false);
+    }
+
+    /// <summary>导出会话为 curl 脚本（逐条 HTTP 事务生成命令、敏感头脱敏；先写临时文件再原子替换）。</summary>
+    public async Task ExportCurlAsync(long sessionId, string outputPath, CurlExportOptions? options, CancellationToken ct)
+    {
+        var session = await RequireSessionAsync(sessionId, ct).ConfigureAwait(false);
+        var exchanges = await LoadExchangesAsync(
+            session,
+            "session.export.curl_unavailable",
+            "未配置事务查询服务，无法导出 curl 脚本。",
+            ct).ConfigureAwait(false);
+
+        await ExportAtomicAsync(
+            session,
+            outputPath,
+            $"导出会话 {sessionId} 为 curl 脚本完成：{exchanges.Count} 条事务",
+            (stream, token) => CurlExporter.ExportAsync(exchanges, stream, options, token).AsTask(),
+            ct).ConfigureAwait(false);
+    }
+
+    /// <summary>导出会话为 Markdown 报告（概览 + 事务表 + 逐事务明细；先写临时文件再原子替换）。</summary>
+    public async Task ExportMarkdownAsync(long sessionId, string outputPath, MarkdownReportOptions? options, CancellationToken ct)
+    {
+        var session = await RequireSessionAsync(sessionId, ct).ConfigureAwait(false);
+        var exchanges = await LoadExchangesAsync(
+            session,
+            "session.export.markdown_unavailable",
+            "未配置事务查询服务，无法导出 Markdown 报告。",
+            ct).ConfigureAwait(false);
+        var generatedAt = _clock.UtcNow;
+
+        await ExportAtomicAsync(
+            session,
+            outputPath,
+            $"导出会话 {sessionId} 为 Markdown 报告完成：{exchanges.Count} 条事务",
+            (stream, token) => MarkdownReportExporter.ExportAsync(exchanges, stream, options, session, generatedAt, token).AsTask(),
+            ct).ConfigureAwait(false);
+    }
+
+    private async Task<List<Exchange>> LoadExchangesAsync(SessionInfo session, string unavailableCode, string unavailableMessage, CancellationToken ct)
+    {
         if (_query is null)
         {
-            throw new NetLensException(new ErrorInfo(ErrorKind.Unsupported, "session.export.har_unavailable", "未配置事务查询服务，无法导出 HAR。"));
+            throw new NetLensException(new ErrorInfo(ErrorKind.Unsupported, unavailableCode, unavailableMessage));
         }
 
         var exchanges = new List<Exchange>();
@@ -195,12 +248,7 @@ public sealed class SessionService
             exchanges.Add(exchange);
         }
 
-        await ExportAtomicAsync(
-            session,
-            outputPath,
-            $"导出会话 {sessionId} 为 HAR 完成：{exchanges.Count} 条事务",
-            (stream, token) => HarExporter.ExportAsync(exchanges, stream, options, token).AsTask(),
-            ct).ConfigureAwait(false);
+        return exchanges;
     }
 
     private async Task<SessionInfo> RequireSessionAsync(long sessionId, CancellationToken ct)

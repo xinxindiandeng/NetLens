@@ -36,6 +36,7 @@ public sealed partial class ModificationService
         LogValidation(plan, validation);
         if (!validation.IsValid)
         {
+            await TryRollbackBreakpointAsync(plan, options).ConfigureAwait(false);
             var validationError = new ErrorInfo(ErrorKind.Validation, "mod.validation_failed", "Modification plan validation failed.");
             return await FailAsync(plan, lineageId, options, validationError, now, ct).ConfigureAwait(false);
         }
@@ -68,10 +69,11 @@ public sealed partial class ModificationService
             options.InterceptId,
             options.BreakpointPauseId,
             raw,
+            options.SourceExchange,
             null,
             null,
-            null,
-            options.TargetEndpoint);
+            options.TargetEndpoint,
+            options.Replay);
         ModificationExecutionResult result;
         try
         {
@@ -93,6 +95,7 @@ public sealed partial class ModificationService
         result = result with { LineageId = lineageId, PlanId = plan.Id, Channel = plan.Channel };
         if (!result.IsSuccess)
         {
+            await TryRollbackBreakpointAsync(plan, options).ConfigureAwait(false);
             var error = result.Error ?? new ErrorInfo(ErrorKind.Internal, "mod.execution_failed", "Modification execution failed.");
             _log.Write(new LogEntry(
                 now,
@@ -104,7 +107,9 @@ public sealed partial class ModificationService
             return await FailAsync(plan, lineageId, options, error, now, ct).ConfigureAwait(false);
         }
 
-        var stage = plan.Channel == ModificationChannel.SenderInject ? ModificationStage.Sent : ModificationStage.Released;
+        var stage = plan.Channel is ModificationChannel.SenderInject or ModificationChannel.ReplayResend
+            ? ModificationStage.Sent
+            : ModificationStage.Released;
         await PersistSuccessAsync(plan, lineageId, validation.Preview, result, stage, now, ct).ConfigureAwait(false);
         if (options.ArmRecapture)
         {

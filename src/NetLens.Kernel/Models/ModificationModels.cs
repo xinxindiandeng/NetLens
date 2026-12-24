@@ -227,6 +227,7 @@ public sealed record RepairOptions(
 /// <param name="SuggestedByInsightId">建议洞察 ID（可空）。</param>
 /// <param name="Notes">备注（可空）。</param>
 /// <param name="ArmRecapture">执行后是否登记回抓期望。</param>
+/// <param name="AppEdit">应用平面语义编辑（<see cref="ModificationChannel.BreakpointResume"/> 等；空字段表示保持原值；可空）。</param>
 public sealed record ModificationPlanRequest(
     long? SessionId,
     long? SourcePacketId,
@@ -239,7 +240,8 @@ public sealed record ModificationPlanRequest(
     string? RuleId = null,
     string? SuggestedByInsightId = null,
     string? Notes = null,
-    bool ArmRecapture = true);
+    bool ArmRecapture = true,
+    BreakpointEdit? AppEdit = null);
 
 /// <summary>不可变改包计划。</summary>
 /// <param name="Id">计划 ID。</param>
@@ -256,6 +258,7 @@ public sealed record ModificationPlanRequest(
 /// <param name="SuggestedByInsightId">建议洞察 ID。</param>
 /// <param name="CreatedAt">创建时间。</param>
 /// <param name="Notes">备注。</param>
+/// <param name="AppEdit">应用平面语义编辑（可空；空字段表示保持原值）。</param>
 public sealed record ModificationPlan(
     Guid Id,
     Guid? LineageId,
@@ -270,7 +273,8 @@ public sealed record ModificationPlan(
     string? RuleId,
     string? SuggestedByInsightId,
     DateTimeOffset CreatedAt,
-    string? Notes);
+    string? Notes,
+    BreakpointEdit? AppEdit = null);
 
 /// <summary>预览中的字段变化。</summary>
 /// <param name="FilterName">字段过滤器名。</param>
@@ -366,6 +370,7 @@ public sealed record ModificationValidation(
 /// <param name="Services">宿主服务定位器（可空）。</param>
 /// <param name="Scope">日志作用域（可空）。</param>
 /// <param name="TargetEndpoint">发送目标端点（可空，SenderInject 用）。</param>
+/// <param name="ReplayOptions">重放选项（可空，ReplayResend 用）。</param>
 public sealed record ModificationApplyContext(
     Guid LineageId,
     long SessionId,
@@ -375,7 +380,8 @@ public sealed record ModificationApplyContext(
     ExchangeSnapshot? SourceExchange,
     IServiceProvider? Services,
     object? Scope = null,
-    Primitives.Endpoint? TargetEndpoint = null);
+    Primitives.Endpoint? TargetEndpoint = null,
+    ReplayOptions? ReplayOptions = null);
 
 /// <summary>改包执行选项。</summary>
 /// <param name="DryRun">仅校验/预览，不提交通道。</param>
@@ -384,13 +390,17 @@ public sealed record ModificationApplyContext(
 /// <param name="InterceptId">原始包拦截 ID（RawInterceptModify 用）。</param>
 /// <param name="BreakpointPauseId">断点暂停 ID（BreakpointResume 用）。</param>
 /// <param name="TargetEndpoint">发送目标端点（SenderInject 用）。</param>
+/// <param name="SourceExchange">源会话快照（ProxyRewrite / ReplayResend 用；可空）。</param>
+/// <param name="Replay">重放选项（ReplayResend 用；可空，默认单次发送）。</param>
 public sealed record ModificationExecutionOptions(
     bool DryRun = false,
     bool ArmRecapture = true,
     TimeSpan? RecaptureWindow = null,
     Guid? InterceptId = null,
     Guid? BreakpointPauseId = null,
-    Primitives.Endpoint? TargetEndpoint = null);
+    Primitives.Endpoint? TargetEndpoint = null,
+    ExchangeSnapshot? SourceExchange = null,
+    ReplayOptions? Replay = null);
 
 /// <summary>改包执行回执。</summary>
 /// <param name="IsSuccess">是否成功。</param>
@@ -404,6 +414,9 @@ public sealed record ModificationExecutionOptions(
 /// <param name="Send">发送回执（可空）。</param>
 /// <param name="Error">失败错误（成功为 <c>null</c>）。</param>
 /// <param name="At">完成时间。</param>
+/// <param name="RewrittenRequest">重写后的请求（仅 <see cref="ModificationChannel.ProxyRewrite"/> 成功时非空）。</param>
+/// <param name="RewrittenResponse">重写后的响应（仅 <see cref="ModificationChannel.ProxyRewrite"/> 且存在响应时非空）。</param>
+/// <param name="Replay">重放汇总（仅 <see cref="ModificationChannel.ReplayResend"/> 成功时非空）。</param>
 public sealed record ModificationExecutionResult(
     bool IsSuccess,
     Guid LineageId,
@@ -415,4 +428,7 @@ public sealed record ModificationExecutionResult(
     Guid? BreakpointPauseId,
     SendResult? Send,
     Primitives.ErrorInfo? Error,
-    DateTimeOffset At);
+    DateTimeOffset At,
+    HttpRequestData? RewrittenRequest = null,
+    HttpResponseData? RewrittenResponse = null,
+    ReplaySummary? Replay = null);

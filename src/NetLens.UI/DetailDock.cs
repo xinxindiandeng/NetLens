@@ -1309,6 +1309,12 @@ internal sealed class DetailDock
         var menu = new ContextMenu();
         menu.Items.Add(HexMenuItem("复制选中字节（Hex）", () => _ = _host.RunSafeAsync(CopyAsync)));
         menu.Items.Add(HexMenuItem("导出选中字节 .bin", () => _ = _host.RunSafeAsync(ExportBytesAsync)));
+        var exportPayload = new MenuItem { Header = "导出包载荷" };
+        exportPayload.Items.Add(HexMenuItem("Hex 文本 (.hex)", () => _ = _host.RunSafeAsync(() => ExportPayloadAsync(PayloadExportFormat.Hex))));
+        exportPayload.Items.Add(HexMenuItem("Base64 (.b64)", () => _ = _host.RunSafeAsync(() => ExportPayloadAsync(PayloadExportFormat.Base64))));
+        exportPayload.Items.Add(HexMenuItem("原始字节 (.bin)", () => _ = _host.RunSafeAsync(() => ExportPayloadAsync(PayloadExportFormat.Raw))));
+        exportPayload.Items.Add(HexMenuItem("文本 (.txt)", () => _ = _host.RunSafeAsync(() => ExportPayloadAsync(PayloadExportFormat.Text))));
+        menu.Items.Add(exportPayload);
         menu.Items.Add(HexMenuItem("＋ 选区备注", OpenNoteEditor));
         menu.Opening += (_, e) => e.Cancel = !HasHexSelection;
         return menu;
@@ -1352,6 +1358,20 @@ internal sealed class DetailDock
         if (await _host.SaveBytesAsync(bytes).ConfigureAwait(true) is { } path)
         {
             _hexInfo.Text = $"已导出 {bytes.Length} B · {Path.GetFileName(path)}";
+        }
+    }
+
+    /// <summary>导出当前包的传输层载荷（Hex / Base64 / Raw / Text），复用主窗口的文件选择与载荷导出用例。</summary>
+    private async Task ExportPayloadAsync(PayloadExportFormat format)
+    {
+        if (Current is not { } packet)
+        {
+            return;
+        }
+
+        if (await _host.ExportPacketPayloadAsync(packet.Id, format).ConfigureAwait(true) is { } path)
+        {
+            _hexInfo.Text = $"已导出载荷（{format.ToString().ToLowerInvariant()}）· {Path.GetFileName(path)}";
         }
     }
 

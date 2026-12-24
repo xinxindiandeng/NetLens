@@ -9,9 +9,11 @@ using NetLens.Kernel.Models;
 public sealed class HttpSessionAssembler
 {
     private const int MaxMessagesPerPump = 4096;
+    private const int Http2PrefaceLength = 24;
 
     private readonly HttpAssemblerOptions _options;
     private readonly Http1MessageParser _parser;
+    private readonly Http2SessionAssembler _http2;
     private readonly Dictionary<long, HttpFlowState> _flows = [];
 
     /// <summary>构造拼装器。</summary>
@@ -19,6 +21,7 @@ public sealed class HttpSessionAssembler
     {
         _options = options ?? new HttpAssemblerOptions();
         _parser = new Http1MessageParser(_options.MaxHeaderBytes, _options.MaxBodyBytes);
+        _http2 = new Http2SessionAssembler(_options);
     }
 
     /// <summary>登记流键（用于确定客户端/服务端端点；应在首次喂数据前调用）。</summary>
@@ -39,6 +42,14 @@ public sealed class HttpSessionAssembler
         }
 
         flow.Buffer(direction).Append(data, timestamp);
+        var buffer = flow.Buffer(direction);
+        if (!flow.Http2 && buffer.Pending.Span.StartsWith("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"u8))
+        {
+            // 连接前言只属于客户端方向；消费前言后按帧解析（MITM 解密流量与 h2c 共用）。
+            flow.EnableHttp2(direction);
+            buffer.Consume(Http2PrefaceLength);
+        }
+
         Pump(flow, direction, endOfStream: false);
     }
 
@@ -57,6 +68,12 @@ public sealed class HttpSessionAssembler
 
         Pump(flow, FlowDirection.Forward, endOfStream: true);
         Pump(flow, FlowDirection.Reverse, endOfStream: true);
+        if (flow.Http2)
+        {
+            flow.Exchanges.AddRange(_http2.Flush(flowId, DateTimeOffset.UtcNow));
+        }
+
+        flow.FlushStreamModes(DateTimeOffset.UtcNow);
         flow.FlushPendingAsIncomplete();
         return flow.Exchanges;
     }
@@ -85,6 +102,30 @@ public sealed class HttpSessionAssembler
             if (!TryEnsureRole(flow, direction, endOfStream))
             {
                 return;
+            }
+
+            // 101 升级后按 WS 帧解析；text/event-stream 响应后按 SSE 事件解析；连接前言之后按 HTTP/2 帧解析。
+            if (flow.Http2)
+            {
+                PumpHttp2(flow, direction);
+                return;
+            }
+
+            if (flow.WebSocket)
+            {
+                PumpWebSocket(flow, direction);
+                return;
+            }
+
+            if (flow.Sse)
+            {
+                PumpSse(flow, direction);
+                return;
+            }
+
+            if (!flow.IsClient(direction) && TrySwitchStreamMode(flow, buffer))
+            {
+                continue;
             }
 
             var suppressBody = !flow.IsClient(direction) && flow.PendingMethodIsHead();
@@ -123,6 +164,135 @@ public sealed class HttpSessionAssembler
         }
 
         flow.AddRequest(BuildRequest(message, startedAt), completedAt);
+        flow.PendingUpgrade = message.Headers.Get("Upgrade")?.Contains("websocket", StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    /// <summary>把单个方向的待处理字节交给 HTTP/2 帧聚合器，完整流级会话直接登记。</summary>
+    private void PumpHttp2(HttpFlowState flow, FlowDirection direction)
+    {
+        var buffer = flow.Buffer(direction);
+        var pending = buffer.Pending;
+        if (pending.IsEmpty || flow.Http2ClientDirection is not { } clientDirection)
+        {
+            return;
+        }
+
+        var timestamp = buffer.LastAt;
+        buffer.Consume(pending.Length);
+        foreach (var exchange in _http2.Append(flow.FlowId, clientDirection, flow.ReferenceKey, direction, pending, timestamp))
+        {
+            flow.Exchanges.Add(exchange);
+        }
+
+        flow.Error ??= _http2.Error;
+    }
+
+    /// <summary>把单个方向的待处理字节交给 WS 帧聚合器，完整消息直接登记为会话记录。</summary>
+    private static void PumpWebSocket(HttpFlowState flow, FlowDirection direction)
+    {
+        var buffer = flow.Buffer(direction);
+        var assembler = flow.WebSocketAssembler(direction);
+        var pending = buffer.Pending;
+        if (assembler is null || pending.IsEmpty)
+        {
+            return;
+        }
+
+        var timestamp = buffer.LastAt;
+        buffer.Consume(pending.Length);
+        foreach (var message in assembler.Append(pending, timestamp))
+        {
+            flow.AddWebSocketMessage(message, flow.IsClient(direction));
+        }
+
+        flow.Error ??= assembler.Error;
+    }
+
+    /// <summary>把响应方向的待处理字节交给 SSE 事件聚合器（请求方向字节在切到 SSE 后不再参与解析）。</summary>
+    private static void PumpSse(HttpFlowState flow, FlowDirection direction)
+    {
+        var buffer = flow.Buffer(direction);
+        var pending = buffer.Pending;
+        if (pending.IsEmpty)
+        {
+            return;
+        }
+
+        var timestamp = buffer.LastAt;
+        buffer.Consume(pending.Length);
+        if (flow.IsClient(direction))
+        {
+            return;
+        }
+
+        if (flow.SseAssembler() is not { } assembler)
+        {
+            return;
+        }
+
+        foreach (var evt in assembler.Append(pending, timestamp))
+        {
+            flow.AddSseEvent(evt, timestamp);
+        }
+
+        flow.Error ??= assembler.Error;
+    }
+
+    /// <summary>看响应头决定是否切换到 WS（101）或 SSE（text/event-stream），命中时消费头部并登记握手会话。</summary>
+    private static bool TrySwitchStreamMode(HttpFlowState flow, HttpDirectionBuffer buffer)
+    {
+        var pending = buffer.Pending.Span;
+        if (pending.Length < 5 || !pending.StartsWith("HTTP/"u8))
+        {
+            return false;
+        }
+
+        var end = pending.IndexOf("\r\n\r\n"u8);
+        if (end < 0)
+        {
+            return false;
+        }
+
+        var lines = System.Text.Encoding.Latin1.GetString(pending[..end]).Split("\r\n");
+        var parts = lines[0].Split(' ', 3);
+        if (parts.Length < 2 || !int.TryParse(parts[1], out var status))
+        {
+            return false;
+        }
+
+        var headers = new HttpHeaders();
+        for (var i = 1; i < lines.Length; i++)
+        {
+            var colon = lines[i].IndexOf(':');
+            if (colon > 0)
+            {
+                headers.Set(lines[i][..colon].Trim(), lines[i][(colon + 1)..].Trim());
+            }
+        }
+
+        var upgrade = headers.Get("Upgrade")?.Contains("websocket", StringComparison.OrdinalIgnoreCase) == true;
+        var isWebSocket = status == 101 && (flow.PendingUpgrade || upgrade);
+        var isSse = headers.Get("Content-Type")?.Contains("text/event-stream", StringComparison.OrdinalIgnoreCase) == true;
+        if (!isWebSocket && !isSse)
+        {
+            return false;
+        }
+
+        var at = buffer.LastAt;
+        var reason = parts.Length > 2 ? parts[2] : string.Empty;
+        flow.AddResponse(new HttpResponseData(status, reason, "1.1", headers, BodyPayload.Empty, at, IsComplete: true), at, at);
+        buffer.Consume(end + 4);
+        flow.PendingUpgrade = false;
+        if (isWebSocket)
+        {
+            flow.EnableWebSocket(WebSocketDeflateOptions.FromResponse(headers));
+        }
+        else
+        {
+            flow.EnableSse();
+        }
+
+        return true;
     }
 
     private static bool TryEnsureRole(HttpFlowState flow, FlowDirection direction, bool endOfStream)

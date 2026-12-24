@@ -10,6 +10,7 @@ using NetLens.Modules.Dissection;
 using NetLens.Modules.Flows;
 using NetLens.Modules.Storage;
 using NetLens.Modules.Storage.Sqlite;
+using NetLens.Services.Binary;
 using NetLens.Services.Capture;
 using NetLens.Services.Classification;
 using NetLens.Services.Exporting;
@@ -58,9 +59,11 @@ internal sealed class TestHost : IDisposable
         Query = new TrafficQueryService(Store, Pipeline);
         Sessions = new SessionService(Store, Capture, exporter, query: Query);
         Inspection = new PacketInspectionService(Store, Pipeline);
+        Binary = new PacketBinaryViewService(Inspection);
         Filters = new FilterSearchService(Store, Pipeline);
         Export = new ExportService(Sessions);
         Follow = new FollowStreamService(Store, Pipeline);
+        Payload = new PayloadExportService(Binary, Follow);
         var colorEngine = new ColorRuleEngine(DefaultColorRules.Create(), expression =>
         {
             var compiled = Filters.Compile(expression);
@@ -90,11 +93,15 @@ internal sealed class TestHost : IDisposable
 
     public PacketInspectionService Inspection { get; }
 
+    public PacketBinaryViewService Binary { get; }
+
     public FilterSearchService Filters { get; }
 
     public ExportService Export { get; }
 
     public FollowStreamService Follow { get; }
+
+    public PayloadExportService Payload { get; }
 
     public ClassificationService Classification { get; }
 
@@ -109,6 +116,8 @@ internal sealed class TestHost : IDisposable
     public GetPacketDetailUseCase DetailUseCase() => new(Inspection, Runner, Classification);
 
     public ExportSessionUseCase ExportUseCase() => new(Export, Runner);
+
+    public ExportPayloadUseCase ExportPayloadUseCase() => new(Payload, Runner);
 
     public ListFlowsUseCase ListFlowsUseCase() => new(Follow, Runner);
 

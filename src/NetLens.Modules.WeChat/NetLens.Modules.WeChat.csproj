@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.WeChat</RootNamespace>
+    <AssemblyName>NetLens.Modules.WeChat</AssemblyName>
+    <Description>微信/小程序模块（P0）：wxapkg 格式画像、V1MMWX 解密、明文解析、路径与配额校验、安全解包、包元数据存储。纯 BCL，仅依赖 Kernel。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

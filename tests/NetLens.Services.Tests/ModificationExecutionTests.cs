@@ -10,28 +10,6 @@ using Xunit;
 
 public sealed class ModificationExecutionTests
 {
-    [Theory]
-    [InlineData(ModificationChannel.BreakpointResume)]
-    [InlineData(ModificationChannel.ProxyRewrite)]
-    [InlineData(ModificationChannel.ReplayResend)]
-    public async Task ExecuteAsync_UnsupportedChannels_ReturnStructuredUnsupported(ModificationChannel channel)
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var engine = new ModificationEngine();
-        var plan = ModificationEngineTests.Plan([new MutationOp(MutationKind.PatchBytes, 0, Data: [0xAA])], channel: channel);
-        var validation = engine.Validate(plan, ModificationEngineTests.Source());
-        var ctx = ModificationEngineTests.Context(plan);
-
-        var result = await engine.ExecuteAsync(plan, validation, ctx, ct);
-
-        Assert.False(result.IsSuccess);
-        Assert.Equal(ModificationStage.Failed, result.Stage);
-        Assert.NotNull(result.Error);
-        Assert.Equal(ErrorKind.Unsupported, result.Error!.Kind);
-        Assert.Equal("mod.channel_unavailable", result.Error.Code);
-        Assert.Null(result.EmittedFrame);
-    }
-
     [Fact]
     public async Task ExecuteAsync_InvalidValidation_ReturnsValidationFailure()
     {

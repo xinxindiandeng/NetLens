@@ -101,7 +101,7 @@ public sealed class Http2Dissector : IDissector
             return true;
         }
 
-        return LooksLikeFrameHeader(slice);
+        return TransportFormat.LooksLikeHttp2Frame(slice);
     }
 
     /// <inheritdoc />
@@ -165,13 +165,6 @@ public sealed class Http2Dissector : IDissector
         var consumed = pos > 0 ? pos : slice.Length;
         var node = new ProtocolNode(ProtocolId.Http2, "http2", "Hypertext Transfer Protocol 2", context.Offset, consumed, summary, fields);
         return new DissectionResult(node, NextOffset: context.Offset + consumed, IsComplete: complete);
-    }
-
-    private static bool LooksLikeFrameHeader(ReadOnlySpan<byte> slice)
-    {
-        var length = (slice[0] << 16) | (slice[1] << 8) | slice[2];
-        var type = slice[3];
-        return length <= 16384 * 16 && type <= 9 && (slice[5] & 0x80) == 0;
     }
 
     private static void ParseFrameBody(byte type, byte flags, ReadOnlySpan<byte> body, int offset, List<FieldNode> fields, List<(string Name, string Value)> headers)

@@ -3,7 +3,7 @@ namespace NetLens.Modules.Proxy;
 using NetLens.Kernel.Capabilities;
 using NetLens.Kernel.Contracts;
 
-/// <summary>代理模块装配入口（最小实现：HTTP 代理 / CA / 系统代理占位；TLS 解密与 SOCKS5 为规划项）。</summary>
+/// <summary>代理模块装配入口（HTTP 代理 / SOCKS5（无认证 + CONNECT）/ HTTPS 解密 / CA）。</summary>
 public sealed class ProxyModule : IModule
 {
     /// <inheritdoc />

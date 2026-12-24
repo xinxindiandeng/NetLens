@@ -79,15 +79,15 @@ public sealed class FilterAndExportServiceTests : IDisposable
     }
 
     [Fact]
-    public void Exporters_ListFourFormats()
+    public void Exporters_ListAllFormats()
     {
         using var host = new TestHost();
         var service = new ExportService(host.Sessions);
         var list = service.ListExporters();
 
-        Assert.Equal(4, list.Count);
+        Assert.Equal(6, list.Count);
         Assert.Equal(
-            [ExportFormat.PcapNg, ExportFormat.Har, ExportFormat.Json, ExportFormat.Csv],
+            [ExportFormat.PcapNg, ExportFormat.Har, ExportFormat.Json, ExportFormat.Csv, ExportFormat.Curl, ExportFormat.Markdown],
             list.Select(static item => item.Format).ToArray());
         Assert.All(list, item =>
         {

@@ -1,9 +1,12 @@
 namespace NetLens.Services.Tests;
 
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using NetLens.Application.Common;
+using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
@@ -115,6 +118,47 @@ public sealed class CertificateAuthorityTests : IDisposable
     }
 }
 
+/// <summary><see cref="WinInetProxyValue"/> 纯函数：注册表 ProxyServer/ProxyOverride 取值的格式化与解析。</summary>
+public sealed class WinInetProxyValueTests
+{
+    [Fact]
+    public void FormatAndParse_RoundTripsHostPortAndBypass()
+    {
+        var settings = new SystemProxySettings("127.0.0.1", 8888, "*.local;10.*", BypassLocal: true);
+
+        var server = WinInetProxyValue.FormatServer(settings.Host, settings.Port);
+        var proxyOverride = WinInetProxyValue.FormatOverride(settings);
+
+        Assert.Equal("127.0.0.1:8888", server);
+        Assert.Equal("*.local;10.*;<local>", proxyOverride);
+        Assert.True(WinInetProxyValue.TryParseServer(server, proxyOverride, out var parsed));
+        Assert.NotNull(parsed);
+        Assert.Equal("127.0.0.1", parsed.Host);
+        Assert.Equal(8888, parsed.Port);
+        Assert.Equal("*.local;10.*", parsed.BypassList);
+        Assert.True(parsed.BypassLocal);
+    }
+
+    [Fact]
+    public void TryParseServer_PerProtocolValuePrefersHttpEntry()
+    {
+        Assert.True(WinInetProxyValue.TryParseServer("http=127.0.0.1:8888;https=127.0.0.1:8888", null, out var parsed));
+        Assert.NotNull(parsed);
+        Assert.Equal(8888, parsed.Port);
+        Assert.False(parsed.BypassLocal);
+    }
+
+    [Fact]
+    public void TryParseServer_RejectsMalformedValues()
+    {
+        Assert.False(WinInetProxyValue.TryParseServer(null, null, out _));
+        Assert.False(WinInetProxyValue.TryParseServer("socks=127.0.0.1:1080", null, out _));
+        Assert.False(WinInetProxyValue.TryParseServer("127.0.0.1", null, out _));
+        Assert.False(WinInetProxyValue.TryParseServer("127.0.0.1:0", null, out _));
+        Assert.Null(WinInetProxyValue.FormatOverride(new SystemProxySettings("127.0.0.1", 8888, null, BypassLocal: false)));
+    }
+}
+
 /// <summary><see cref="HttpProxyServer"/> 本机回环行为：HTTP 转发、CONNECT 隧道透传、错误响应与启动校验。</summary>
 public sealed class HttpProxyServerTests
 {
@@ -169,7 +213,7 @@ public sealed class HttpProxyServerTests
         Assert.True(status.Running);
         Assert.InRange(status.Port, 1, 65535);
         Assert.False(status.TlsInterceptionEnabled);
-        Assert.Contains("HTTPS 解密（MITM）未实现", status.Warning ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("HTTPS 解密（MITM）不可用", status.Warning ?? string.Empty, StringComparison.Ordinal);
 
         using var client = new TcpClient();
         await client.ConnectAsync(IPAddress.Loopback, status.Port, ct);
@@ -287,10 +331,14 @@ public sealed class HttpProxyServerTests
         var badPort = await Assert.ThrowsAsync<NetLensException>(() => proxy.StartAsync(new ProxyOptions { Port = 70000 }, ct));
         Assert.Equal("proxy.invalid_port", badPort.Code);
 
-        var socksOnly = await Assert.ThrowsAsync<NetLensException>(() =>
-            proxy.StartAsync(new ProxyOptions { Port = 0, Protocols = ProxyProtocols.Socks5 }, ct));
-        Assert.Equal(ErrorKind.Unsupported, socksOnly.Error.Kind);
-        Assert.Equal("proxy.protocols_unsupported", socksOnly.Code);
+        var noProtocol = await Assert.ThrowsAsync<NetLensException>(() =>
+            proxy.StartAsync(new ProxyOptions { Port = 0, Protocols = ProxyProtocols.None }, ct));
+        Assert.Equal(ErrorKind.Unsupported, noProtocol.Error.Kind);
+        Assert.Equal("proxy.protocols_unsupported", noProtocol.Code);
+
+        var badUpstream = await Assert.ThrowsAsync<NetLensException>(() =>
+            proxy.StartAsync(new ProxyOptions { Port = 0, UpstreamProxy = "ftp://127.0.0.1:1080" }, ct));
+        Assert.Equal("proxy.invalid_upstream", badUpstream.Code);
 
         var badAddress = await Assert.ThrowsAsync<NetLensException>(() =>
             proxy.StartAsync(new ProxyOptions { ListenAddress = "not-an-ip", Port = 0 }, ct));
@@ -305,6 +353,777 @@ public sealed class HttpProxyServerTests
         // 第二次停止为空操作。
         await proxy.StopAsync(ct);
         Assert.Equal(ProxyState.Stopped, proxy.State);
+    }
+
+    [Fact]
+    public void ShouldIntercept_RespectsSwitchesAndHostRules()
+    {
+        var enabled = new ProxyOptions { EnableHttpsInterception = true };
+        Assert.True(MitmTlsAuthenticator.ShouldIntercept("example.test", enabled));
+        Assert.False(MitmTlsAuthenticator.ShouldIntercept("example.test", enabled with { EnableHttpsInterception = false }));
+        Assert.True(MitmTlsAuthenticator.ShouldIntercept("api.example.test", enabled with { InterceptHosts = ["*.example.test"] }));
+        Assert.False(MitmTlsAuthenticator.ShouldIntercept("example.test", enabled with { InterceptHosts = ["*.example.test"] }));
+        Assert.False(MitmTlsAuthenticator.ShouldIntercept("example.test", enabled with { BypassHosts = ["example.test"] }));
+        Assert.True(MitmTlsAuthenticator.HostMatches("a.b.example.test", "*"));
+        Assert.False(MitmTlsAuthenticator.HostMatches("example.test", "*.example.test"));
+    }
+
+    [Fact]
+    public async Task Mitm_DecryptsConnectAndRelaysPlaintext()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var storeDir = Path.Combine(Path.GetTempPath(), "netlens-tests", $"proxy-mitm-{Guid.NewGuid():N}");
+        using var ca = new CertificateAuthority(new CaOptions(StoreDir: storeDir, CommonName: "NetLens MITM Test CA"));
+        await ca.EnsureRootAsync(ct);
+        using var upstreamCert = ca.IssueHostCertificate(
+            "127.0.0.1",
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow.AddDays(30));
+
+        using var upstreamListener = new TcpListener(IPAddress.Loopback, 0);
+        upstreamListener.Start();
+        var upstreamPort = ((IPEndPoint)upstreamListener.LocalEndpoint).Port;
+        var upstreamTask = Task.Run(async () =>
+        {
+            using var accepted = await upstreamListener.AcceptTcpClientAsync(ct);
+            using var tls = new SslStream(accepted.GetStream());
+            await tls.AuthenticateAsServerAsync(
+                new SslServerAuthenticationOptions { ServerCertificate = upstreamCert },
+                ct);
+            var buffer = new byte[4096];
+            var read = await tls.ReadAsync(buffer, ct);
+            var request = Encoding.ASCII.GetString(buffer, 0, read);
+            await tls.WriteAsync(
+                Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"),
+                ct);
+            await tls.FlushAsync(ct);
+            return request;
+        }, ct);
+
+        using var proxy = new HttpProxyServer(certificates: ca);
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                EnableHttpsInterception = true,
+                ConnectTimeout = TimeSpan.FromSeconds(5),
+                IdleTimeout = TimeSpan.FromSeconds(5),
+            },
+            ct);
+        var status = proxy.Snapshot();
+        Assert.True(status.TlsInterceptionEnabled);
+        Assert.Null(status.Warning);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, status.Port, ct);
+        var raw = client.GetStream();
+        var connect = $"CONNECT 127.0.0.1:{upstreamPort} HTTP/1.1\r\nHost: 127.0.0.1:{upstreamPort}\r\n\r\n";
+        await raw.WriteAsync(Encoding.ASCII.GetBytes(connect), ct);
+        await raw.FlushAsync(ct);
+        var header = Encoding.ASCII.GetString(await ReadUntilAsync(raw, "\r\n\r\n"u8.ToArray(), ct));
+        Assert.StartsWith("HTTP/1.1 200 Connection Established", header, StringComparison.Ordinal);
+
+#pragma warning disable CA5359 // 测试客户端只需确认代理完成了证书签发与握手，信任链由 CA 单测覆盖。
+        using var clientTls = new SslStream(raw, leaveInnerStreamOpen: true, (_, _, _, _) => true);
+#pragma warning restore CA5359
+        await clientTls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "127.0.0.1" }, ct);
+        await clientTls.WriteAsync(
+            Encoding.ASCII.GetBytes("GET /secure HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"),
+            ct);
+        await clientTls.FlushAsync(ct);
+        var response = Encoding.ASCII.GetString(await ReadToEndAsync(clientTls, ct));
+
+        Assert.Contains("200 OK", response, StringComparison.Ordinal);
+        Assert.Contains("hello", response, StringComparison.Ordinal);
+        var seen = await upstreamTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Contains("GET /secure HTTP/1.1", seen, StringComparison.Ordinal);
+
+        client.Dispose();
+        await proxy.StopAsync(ct);
+    }
+
+    [Fact]
+    public async Task Connect_BypassedHostStillTunnelsRawBytes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var echoListener = new TcpListener(IPAddress.Loopback, 0);
+        echoListener.Start();
+        var echoPort = ((IPEndPoint)echoListener.LocalEndpoint).Port;
+        var echoTask = Task.Run(async () =>
+        {
+            using var accepted = await echoListener.AcceptTcpClientAsync(ct);
+            var stream = accepted.GetStream();
+            var buffer = new byte[1024];
+            var read = await stream.ReadAsync(buffer, ct);
+            await stream.WriteAsync(buffer.AsMemory(0, read), ct);
+            await stream.FlushAsync(ct);
+        }, ct);
+
+        var storeDir = Path.Combine(Path.GetTempPath(), "netlens-tests", $"proxy-bypass-{Guid.NewGuid():N}");
+        using var ca = new CertificateAuthority(new CaOptions(StoreDir: storeDir, CommonName: "NetLens MITM Test CA"));
+        using var proxy = new HttpProxyServer(certificates: ca);
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                EnableHttpsInterception = true,
+                BypassHosts = ["127.0.0.1"],
+                IdleTimeout = TimeSpan.FromSeconds(5),
+            },
+            ct);
+        Assert.True(proxy.Snapshot().TlsInterceptionEnabled);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var stream = client.GetStream();
+        var connect = $"CONNECT 127.0.0.1:{echoPort} HTTP/1.1\r\nHost: 127.0.0.1:{echoPort}\r\n\r\n";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(connect), ct);
+        await stream.FlushAsync(ct);
+        var header = Encoding.ASCII.GetString(await ReadUntilAsync(stream, "\r\n\r\n"u8.ToArray(), ct));
+        Assert.StartsWith("HTTP/1.1 200 Connection Established", header, StringComparison.Ordinal);
+
+        var payload = Encoding.ASCII.GetBytes("bypass-raw");
+        await stream.WriteAsync(payload, ct);
+        await stream.FlushAsync(ct);
+        var echoed = new byte[payload.Length];
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            await stream.ReadExactlyAsync(echoed, readCts.Token);
+        }
+
+        Assert.Equal(payload, echoed);
+        client.Dispose();
+        await proxy.StopAsync(ct);
+        await echoTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    [Fact]
+    public async Task Connect_ClientHandshakeFailure_FallsBackToRawTunnel()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var garbage = Encoding.ASCII.GetBytes("NOT-A-TLS-HANDSHAKE");
+
+        using var upstreamListener = new TcpListener(IPAddress.Loopback, 0);
+        upstreamListener.Start();
+        var upstreamPort = ((IPEndPoint)upstreamListener.LocalEndpoint).Port;
+        var upstreamTask = Task.Run(async () =>
+        {
+            using var accepted = await upstreamListener.AcceptTcpClientAsync(ct);
+            var stream = accepted.GetStream();
+            var seen = new List<byte>();
+            var buffer = new byte[1024];
+            while (seen.Count < garbage.Length)
+            {
+                var read = await stream.ReadAsync(buffer, ct);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                seen.AddRange(buffer.AsSpan(0, read).ToArray());
+            }
+
+            await stream.WriteAsync("pong"u8.ToArray(), ct);
+            await stream.FlushAsync(ct);
+            return seen.ToArray();
+        }, ct);
+
+        var storeDir = Path.Combine(Path.GetTempPath(), "netlens-tests", $"proxy-passthrough-{Guid.NewGuid():N}");
+        using var ca = new CertificateAuthority(new CaOptions(StoreDir: storeDir, CommonName: "NetLens MITM Test CA"));
+        using var proxy = new HttpProxyServer(certificates: ca);
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                EnableHttpsInterception = true,
+                IdleTimeout = TimeSpan.FromSeconds(5),
+            },
+            ct);
+        Assert.True(proxy.Snapshot().TlsInterceptionEnabled);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var stream = client.GetStream();
+        var connect = $"CONNECT 127.0.0.1:{upstreamPort} HTTP/1.1\r\nHost: 127.0.0.1:{upstreamPort}\r\n\r\n";
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(connect), ct);
+        await stream.FlushAsync(ct);
+        var header = Encoding.ASCII.GetString(await ReadUntilAsync(stream, "\r\n\r\n"u8.ToArray(), ct));
+        Assert.StartsWith("HTTP/1.1 200 Connection Established", header, StringComparison.Ordinal);
+
+        // 非 TLS 字节：代理侧握手必然失败，此时应回放已读字节并退回原始隧道，而不是直接断连。
+        await stream.WriteAsync(garbage, ct);
+        await stream.FlushAsync(ct);
+
+        var received = new List<byte>();
+        var chunk = new byte[256];
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            try
+            {
+                while (true)
+                {
+                    var read = await stream.ReadAsync(chunk, readCts.Token);
+                    if (read == 0)
+                    {
+                        break;
+                    }
+
+                    received.AddRange(chunk.AsSpan(0, read).ToArray());
+                    if (Encoding.ASCII.GetString(received.ToArray()).Contains("pong", StringComparison.Ordinal))
+                    {
+                        break;
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 读超时由下面的断言报告。
+            }
+        }
+
+        Assert.Contains("pong", Encoding.ASCII.GetString(received.ToArray()), StringComparison.Ordinal);
+        Assert.Equal(garbage, await upstreamTask.WaitAsync(TimeSpan.FromSeconds(10), ct));
+        client.Dispose();
+        await proxy.StopAsync(ct);
+    }
+
+    [Fact]
+    public async Task Socks5_Connect_TunnelsRawBytes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var echoListener = new TcpListener(IPAddress.Loopback, 0);
+        echoListener.Start();
+        var echoPort = ((IPEndPoint)echoListener.LocalEndpoint).Port;
+        var echoTask = Task.Run(async () =>
+        {
+            using var accepted = await echoListener.AcceptTcpClientAsync(ct);
+            var stream = accepted.GetStream();
+            var buffer = new byte[1024];
+            var read = await stream.ReadAsync(buffer, ct);
+            await stream.WriteAsync(buffer.AsMemory(0, read), ct);
+            await stream.FlushAsync(ct);
+        }, ct);
+
+        using var proxy = new HttpProxyServer();
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                Protocols = ProxyProtocols.Socks5,
+                EnableHttpsInterception = false,
+                IdleTimeout = TimeSpan.FromSeconds(5),
+            },
+            ct);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var stream = client.GetStream();
+        var code = await Socks5ConnectAsync(stream, "127.0.0.1", echoPort, ct);
+        Assert.Equal((byte)0x00, code);
+
+        var payload = Encoding.ASCII.GetBytes("socks-raw");
+        await stream.WriteAsync(payload, ct);
+        await stream.FlushAsync(ct);
+        var echoed = new byte[payload.Length];
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            await stream.ReadExactlyAsync(echoed, readCts.Token);
+        }
+
+        Assert.Equal(payload, echoed);
+        client.Dispose();
+        await proxy.StopAsync(ct);
+        await echoTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    [Fact]
+    public async Task Socks5_UnsupportedCommand_RepliesNotSupported()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var proxy = new HttpProxyServer();
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                Protocols = ProxyProtocols.Socks5,
+                EnableHttpsInterception = false,
+                IdleTimeout = TimeSpan.FromSeconds(5),
+            },
+            ct);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var stream = client.GetStream();
+        await stream.WriteAsync(new byte[] { 0x05, 0x01, 0x00 }, ct);
+        await stream.FlushAsync(ct);
+        var method = new byte[2];
+        await stream.ReadExactlyAsync(method, ct);
+        Assert.Equal((byte)0x00, method[1]);
+
+        // BIND（0x02）未实现：应回「命令不支持」0x07 而不是挂住连接。
+        await stream.WriteAsync(new byte[] { 0x05, 0x02, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xBB }, ct);
+        await stream.FlushAsync(ct);
+        var reply = new byte[10];
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            await stream.ReadExactlyAsync(reply, readCts.Token);
+        }
+
+        Assert.Equal((byte)0x05, reply[0]);
+        Assert.Equal((byte)0x07, reply[1]);
+        client.Dispose();
+        await proxy.StopAsync(ct);
+    }
+
+    [Fact]
+    public async Task Socks5_UsernamePasswordAuth_RequiresMatchingCredentials()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var echoListener = new TcpListener(IPAddress.Loopback, 0);
+        echoListener.Start();
+        var echoPort = ((IPEndPoint)echoListener.LocalEndpoint).Port;
+        var echoTask = Task.Run(async () =>
+        {
+            using var accepted = await echoListener.AcceptTcpClientAsync(ct);
+            var stream = accepted.GetStream();
+            var buffer = new byte[1024];
+            var read = await stream.ReadAsync(buffer, ct);
+            await stream.WriteAsync(buffer.AsMemory(0, read), ct);
+            await stream.FlushAsync(ct);
+        }, ct);
+
+        using var proxy = new HttpProxyServer();
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                Protocols = ProxyProtocols.Socks5,
+                EnableHttpsInterception = false,
+                Socks5Username = "alice",
+                Socks5Password = "s3cret",
+                IdleTimeout = TimeSpan.FromSeconds(5),
+            },
+            ct);
+
+        // 口令错误：服务端选用户名密码方法，认证回 0x01 后断开。
+        using (var rejected = new TcpClient())
+        {
+            await rejected.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+            var rejectedStream = rejected.GetStream();
+            Assert.Equal((byte)0x02, await Socks5NegotiateAsync(rejectedStream, [0x00, 0x02], ct));
+            Assert.Equal((byte)0x01, await Socks5AuthenticateAsync(rejectedStream, "alice", "wrong", ct));
+        }
+
+        // 口令正确：认证通过后可正常 CONNECT。
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var stream = client.GetStream();
+        Assert.Equal((byte)0x02, await Socks5NegotiateAsync(stream, [0x00, 0x02], ct));
+        Assert.Equal((byte)0x00, await Socks5AuthenticateAsync(stream, "alice", "s3cret", ct));
+        Assert.Equal((byte)0x00, await Socks5RequestConnectAsync(stream, "127.0.0.1", echoPort, ct));
+
+        var payload = Encoding.ASCII.GetBytes("socks-auth");
+        await stream.WriteAsync(payload, ct);
+        await stream.FlushAsync(ct);
+        var echoed = new byte[payload.Length];
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            await stream.ReadExactlyAsync(echoed, readCts.Token);
+        }
+
+        Assert.Equal(payload, echoed);
+        client.Dispose();
+        await proxy.StopAsync(ct);
+        await echoTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    [Fact]
+    public async Task Socks5_UdpAssociate_RelaysDatagrams()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var echoServer = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var echoPort = ((IPEndPoint)echoServer.Client.LocalEndPoint!).Port;
+        var echoTask = Task.Run(async () =>
+        {
+            var received = await echoServer.ReceiveAsync(ct);
+            await echoServer.SendAsync(received.Buffer, received.RemoteEndPoint, ct);
+        }, ct);
+
+        using var proxy = new HttpProxyServer();
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                Protocols = ProxyProtocols.Socks5,
+                EnableHttpsInterception = false,
+                IdleTimeout = TimeSpan.FromSeconds(10),
+            },
+            ct);
+
+        using var control = new TcpClient();
+        await control.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var controlStream = control.GetStream();
+        Assert.Equal((byte)0x00, await Socks5NegotiateAsync(controlStream, [0x00], ct));
+
+        // UDP ASSOCIATE：目标地址填 0.0.0.0:0，服务端回中继地址。
+        await controlStream.WriteAsync(new byte[] { 0x05, 0x03, 0x00, 0x01, 0, 0, 0, 0, 0, 0 }, ct);
+        await controlStream.FlushAsync(ct);
+        var associate = new byte[10];
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            await controlStream.ReadExactlyAsync(associate, readCts.Token);
+        }
+
+        Assert.Equal((byte)0x00, associate[1]);
+        var relay = new IPEndPoint(new IPAddress(associate.AsSpan(4, 4)), (associate[8] << 8) | associate[9]);
+
+        using var udpClient = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var payload = Encoding.ASCII.GetBytes("udp-hello");
+        var datagram = new List<byte> { 0x00, 0x00, 0x00, 0x01, 127, 0, 0, 1, (byte)(echoPort >> 8), (byte)(echoPort & 0xFF) };
+        datagram.AddRange(payload);
+        await udpClient.SendAsync(datagram.ToArray(), relay, ct);
+
+        UdpReceiveResult reply;
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            reply = await udpClient.ReceiveAsync(readCts.Token);
+        }
+
+        Assert.Equal((byte)0x01, reply.Buffer[3]);
+        Assert.Equal(payload, reply.Buffer.AsSpan(10).ToArray());
+        control.Dispose();
+        await proxy.StopAsync(ct);
+        await echoTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    [Fact]
+    public async Task UpstreamProxy_ForwardsConnectThroughSocks5Upstream()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var upstreamListener = new TcpListener(IPAddress.Loopback, 0);
+        upstreamListener.Start();
+        var upstreamPort = ((IPEndPoint)upstreamListener.LocalEndpoint).Port;
+        var upstreamTask = Task.Run(async () =>
+        {
+            using var accepted = await upstreamListener.AcceptTcpClientAsync(ct);
+            var stream = accepted.GetStream();
+            var head = new byte[2];
+            await stream.ReadExactlyAsync(head, ct);
+            var methods = new byte[head[1]];
+            await stream.ReadExactlyAsync(methods, ct);
+            await stream.WriteAsync(new byte[] { 0x05, 0x00 }, ct);
+
+            var request = new byte[4];
+            await stream.ReadExactlyAsync(request, ct);
+            Assert.Equal((byte)0x01, request[1]);
+            Assert.Equal((byte)0x03, request[3]);
+            var length = new byte[1];
+            await stream.ReadExactlyAsync(length, ct);
+            var name = new byte[length[0]];
+            await stream.ReadExactlyAsync(name, ct);
+            var portBytes = new byte[2];
+            await stream.ReadExactlyAsync(portBytes, ct);
+            await stream.WriteAsync(new byte[] { 0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0 }, ct);
+            await stream.FlushAsync(ct);
+
+            var buffer = new byte[1024];
+            var read = await stream.ReadAsync(buffer, ct);
+            await stream.WriteAsync(buffer.AsMemory(0, read), ct);
+            await stream.FlushAsync(ct);
+            return Encoding.ASCII.GetString(name);
+        }, ct);
+
+        using var proxy = new HttpProxyServer();
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                Protocols = ProxyProtocols.Socks5,
+                EnableHttpsInterception = false,
+                UpstreamProxy = $"socks5://127.0.0.1:{upstreamPort}",
+                IdleTimeout = TimeSpan.FromSeconds(10),
+            },
+            ct);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var stream = client.GetStream();
+        Assert.Equal((byte)0x00, await Socks5NegotiateAsync(stream, [0x00], ct));
+        Assert.Equal((byte)0x00, await Socks5RequestConnectAsync(stream, "example.test", 8080, ct));
+
+        var payload = Encoding.ASCII.GetBytes("up-chain");
+        await stream.WriteAsync(payload, ct);
+        await stream.FlushAsync(ct);
+        var echoed = new byte[payload.Length];
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            await stream.ReadExactlyAsync(echoed, readCts.Token);
+        }
+
+        Assert.Equal(payload, echoed);
+        Assert.Equal("example.test", await upstreamTask.WaitAsync(TimeSpan.FromSeconds(10), ct));
+        client.Dispose();
+        await proxy.StopAsync(ct);
+    }
+
+    [Fact]
+    public async Task UpstreamProxy_ForwardsConnectThroughHttpUpstream()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var upstreamListener = new TcpListener(IPAddress.Loopback, 0);
+        upstreamListener.Start();
+        var upstreamPort = ((IPEndPoint)upstreamListener.LocalEndpoint).Port;
+        var upstreamTask = Task.Run(async () =>
+        {
+            using var accepted = await upstreamListener.AcceptTcpClientAsync(ct);
+            var stream = accepted.GetStream();
+            var head = new StringBuilder();
+            var buffer = new byte[256];
+            while (!head.ToString().Contains("\r\n\r\n", StringComparison.Ordinal))
+            {
+                var read = await stream.ReadAsync(buffer, ct);
+                Assert.NotEqual(0, read);
+                head.Append(Encoding.ASCII.GetString(buffer, 0, read));
+            }
+
+            await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n"), ct);
+            await stream.FlushAsync(ct);
+            var echo = await stream.ReadAsync(buffer, ct);
+            await stream.WriteAsync(buffer.AsMemory(0, echo), ct);
+            await stream.FlushAsync(ct);
+            return head.ToString();
+        }, ct);
+
+        using var proxy = new HttpProxyServer();
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                Protocols = ProxyProtocols.Http,
+                EnableHttpsInterception = false,
+                UpstreamProxy = $"http://user:p%40ss@127.0.0.1:{upstreamPort}",
+                IdleTimeout = TimeSpan.FromSeconds(10),
+            },
+            ct);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var stream = client.GetStream();
+        await stream.WriteAsync(Encoding.ASCII.GetBytes("CONNECT example.test:8443 HTTP/1.1\r\nHost: example.test:8443\r\n\r\n"), ct);
+        await stream.FlushAsync(ct);
+        var response = new byte[39];
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            await stream.ReadExactlyAsync(response, readCts.Token);
+        }
+
+        Assert.StartsWith("HTTP/1.1 200", Encoding.ASCII.GetString(response), StringComparison.Ordinal);
+
+        var payload = Encoding.ASCII.GetBytes("http-up-chain");
+        await stream.WriteAsync(payload, ct);
+        await stream.FlushAsync(ct);
+        var echoed = new byte[payload.Length];
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            await stream.ReadExactlyAsync(echoed, readCts.Token);
+        }
+
+        Assert.Equal(payload, echoed);
+        var upstreamRequest = await upstreamTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Contains("CONNECT example.test:8443 HTTP/1.1", upstreamRequest, StringComparison.Ordinal);
+        Assert.Contains("Proxy-Authorization: Basic dXNlcjpwQHNz", upstreamRequest, StringComparison.Ordinal);
+        client.Dispose();
+        await proxy.StopAsync(ct);
+    }
+
+    [Fact]
+    public async Task Socks5_UdpAssociate_ViaUpstreamProxy()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var upstreamRelay = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var relayPort = ((IPEndPoint)upstreamRelay.Client.LocalEndPoint!).Port;
+        var upstreamEchoTask = Task.Run(async () =>
+        {
+            var received = await upstreamRelay.ReceiveAsync(ct);
+            await upstreamRelay.SendAsync(received.Buffer, received.RemoteEndPoint, ct);
+        }, ct);
+
+        using var upstreamListener = new TcpListener(IPAddress.Loopback, 0);
+        upstreamListener.Start();
+        var upstreamPort = ((IPEndPoint)upstreamListener.LocalEndpoint).Port;
+        _ = Task.Run(async () =>
+        {
+            using var accepted = await upstreamListener.AcceptTcpClientAsync(ct);
+            var stream = accepted.GetStream();
+            var head = new byte[2];
+            await stream.ReadExactlyAsync(head, ct);
+            var methods = new byte[head[1]];
+            await stream.ReadExactlyAsync(methods, ct);
+            await stream.WriteAsync(new byte[] { 0x05, 0x00 }, ct);
+            var request = new byte[10];
+            await stream.ReadExactlyAsync(request, ct);
+            Assert.Equal((byte)0x03, request[1]);
+            var reply = new List<byte> { 0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, (byte)(relayPort >> 8), (byte)(relayPort & 0xFF) };
+            await stream.WriteAsync(reply.ToArray(), ct);
+            await stream.FlushAsync(ct);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                // 测试结束即释放控制连接。
+            }
+        }, ct);
+
+        using var proxy = new HttpProxyServer();
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                Protocols = ProxyProtocols.Socks5,
+                EnableHttpsInterception = false,
+                UpstreamProxy = $"socks5://127.0.0.1:{upstreamPort}",
+                IdleTimeout = TimeSpan.FromSeconds(10),
+            },
+            ct);
+
+        using var control = new TcpClient();
+        await control.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var controlStream = control.GetStream();
+        Assert.Equal((byte)0x00, await Socks5NegotiateAsync(controlStream, [0x00], ct));
+        await controlStream.WriteAsync(new byte[] { 0x05, 0x03, 0x00, 0x01, 0, 0, 0, 0, 0, 0 }, ct);
+        await controlStream.FlushAsync(ct);
+        var associate = new byte[10];
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            await controlStream.ReadExactlyAsync(associate, readCts.Token);
+        }
+
+        Assert.Equal((byte)0x00, associate[1]);
+        var relay = new IPEndPoint(new IPAddress(associate.AsSpan(4, 4)), (associate[8] << 8) | associate[9]);
+
+        // 目标填不可达地址：数据报必须经上游中继，原样回显才能拿到。
+        var payload = Encoding.ASCII.GetBytes("udp-upstream");
+        var datagram = new List<byte> { 0x00, 0x00, 0x00, 0x01, 1, 2, 3, 4, 0x27, 0x0F };
+        datagram.AddRange(payload);
+        using var udpClient = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        await udpClient.SendAsync(datagram.ToArray(), relay, ct);
+
+        UdpReceiveResult reply;
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            reply = await udpClient.ReceiveAsync(readCts.Token);
+        }
+
+        Assert.Equal(datagram.ToArray(), reply.Buffer);
+        control.Dispose();
+        await proxy.StopAsync(ct);
+        await upstreamEchoTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    [Fact]
+    public async Task HttpForward_PairingHost_ServesRootCertificate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var storeDir = Path.Combine(Path.GetTempPath(), "netlens-tests", $"proxy-pairing-{Guid.NewGuid():N}");
+        using var ca = new CertificateAuthority(new CaOptions(StoreDir: storeDir, CommonName: "NetLens Pairing CA"));
+        using var proxy = new HttpProxyServer(certificates: ca);
+        await proxy.StartAsync(new ProxyOptions { ListenAddress = "127.0.0.1", Port = 0, EnableHttpsInterception = false }, ct);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var stream = client.GetStream();
+        await stream.WriteAsync(Encoding.ASCII.GetBytes("GET http://netlens.lan/ca.pem HTTP/1.1\r\nHost: netlens.lan\r\n\r\n"), ct);
+        await stream.FlushAsync(ct);
+
+        using var buffer = new MemoryStream();
+        using (var readCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            readCts.CancelAfter(TimeSpan.FromSeconds(10));
+            await stream.CopyToAsync(buffer, readCts.Token);
+        }
+
+        var response = Encoding.UTF8.GetString(buffer.ToArray());
+        Assert.StartsWith("HTTP/1.1 200 OK", response, StringComparison.Ordinal);
+        Assert.Contains("BEGIN CERTIFICATE", response, StringComparison.Ordinal);
+        client.Dispose();
+        await proxy.StopAsync(ct);
+    }
+
+    /// <summary>完成 SOCKS5 无认证协商与 CONNECT（域名类型地址），返回应答码。</summary>
+    private static async Task<byte> Socks5ConnectAsync(Stream stream, string host, int port, CancellationToken ct)
+    {
+        Assert.Equal((byte)0x00, await Socks5NegotiateAsync(stream, [0x00], ct));
+        return await Socks5RequestConnectAsync(stream, host, port, ct);
+    }
+
+    /// <summary>发起 SOCKS5 方法协商，返回服务端选择的方法。</summary>
+    private static async Task<byte> Socks5NegotiateAsync(Stream stream, byte[] methods, CancellationToken ct)
+    {
+        var request = new List<byte> { 0x05, (byte)methods.Length };
+        request.AddRange(methods);
+        await stream.WriteAsync(request.ToArray(), ct);
+        await stream.FlushAsync(ct);
+        var reply = new byte[2];
+        await stream.ReadExactlyAsync(reply, ct);
+        Assert.Equal((byte)0x05, reply[0]);
+        return reply[1];
+    }
+
+    /// <summary>发送 RFC 1929 用户名密码认证，返回认证结果码。</summary>
+    private static async Task<byte> Socks5AuthenticateAsync(Stream stream, string user, string password, CancellationToken ct)
+    {
+        var userBytes = Encoding.UTF8.GetBytes(user);
+        var passBytes = Encoding.UTF8.GetBytes(password);
+        var request = new List<byte> { 0x01, (byte)userBytes.Length };
+        request.AddRange(userBytes);
+        request.Add((byte)passBytes.Length);
+        request.AddRange(passBytes);
+        await stream.WriteAsync(request.ToArray(), ct);
+        await stream.FlushAsync(ct);
+        var reply = new byte[2];
+        await stream.ReadExactlyAsync(reply, ct);
+        Assert.Equal((byte)0x01, reply[0]);
+        return reply[1];
+    }
+
+    /// <summary>发送 SOCKS5 CONNECT（域名类型地址），返回应答码。</summary>
+    private static async Task<byte> Socks5RequestConnectAsync(Stream stream, string host, int port, CancellationToken ct)
+    {
+        var name = Encoding.ASCII.GetBytes(host);
+        var request = new List<byte> { 0x05, 0x01, 0x00, 0x03, (byte)name.Length };
+        request.AddRange(name);
+        request.Add((byte)(port >> 8));
+        request.Add((byte)(port & 0xFF));
+        await stream.WriteAsync(request.ToArray(), ct);
+        await stream.FlushAsync(ct);
+        var reply = new byte[10];
+        await stream.ReadExactlyAsync(reply, ct);
+        Assert.Equal((byte)0x05, reply[0]);
+        return reply[1];
     }
 
     private static async Task<string> SendThroughProxyAsync(int proxyPort, string request, CancellationToken ct)
@@ -559,6 +1378,41 @@ public sealed class ProxyServiceTests : IDisposable
         Assert.Equal(2, fakeCa.InstallCalls);
         Assert.True(fakeCa.LastMachineScope);
         Assert.Contains("需要管理员权限", denied.Warning ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EnsureCertificateUseCase_InstallFlagControlsInstallAndReportsUnsupported()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var server = new HttpProxyServer();
+        using var rawCa = new CertificateAuthority(new CaOptions(StoreDir: Path.Combine(_workspace, "ca"), CommonName: "NetLens UseCase CA"));
+        var fakeCa = new TrustControlledCa(rawCa) { InstallSucceeds = true };
+        using var service = new ProxyService(server, fakeCa, new RecordingSystemProxy());
+        var useCase = new EnsureCertificateUseCase(service, new UseCaseRunner(NullLogSink.Instance, SystemClock.Instance));
+
+        var readOnly = await useCase.ExecuteAsync(install: false, machineScope: false, exportPath: null, ct);
+        Assert.True(readOnly.IsSuccess, readOnly.Error?.Message);
+        Assert.False(readOnly.Value!.Trusted);
+        Assert.Equal(0, fakeCa.InstallCalls);
+
+        var installed = await useCase.ExecuteAsync(install: true, machineScope: false, exportPath: null, ct);
+        Assert.True(installed.Value!.Trusted);
+        Assert.Null(installed.Value!.Warning);
+        Assert.Equal(1, fakeCa.InstallCalls);
+        Assert.Contains("NetLens UseCase CA", installed.Value!.Subject ?? string.Empty, StringComparison.Ordinal);
+
+        var exportTarget = Path.Combine(_workspace, "exported-ca.pem");
+        var exported = await useCase.ExecuteAsync(install: false, machineScope: false, exportPath: exportTarget, ct);
+        Assert.True(exported.IsSuccess, exported.Error?.Message);
+        Assert.Equal(Path.GetFullPath(exportTarget), exported.Value!.ExportPath);
+        var pem = await File.ReadAllTextAsync(exportTarget, ct);
+        Assert.Contains("BEGIN CERTIFICATE", pem, StringComparison.Ordinal);
+        Assert.DoesNotContain("PRIVATE KEY", pem, StringComparison.Ordinal);
+
+        var unsupported = await new EnsureCertificateUseCase(null, new UseCaseRunner(NullLogSink.Instance, SystemClock.Instance))
+            .ExecuteAsync(install: true, machineScope: false, exportPath: null, ct);
+        Assert.False(unsupported.IsSuccess);
+        Assert.Equal("app.proxy.certificate_unsupported", unsupported.Error!.Code);
     }
 
     [Fact]

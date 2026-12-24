@@ -63,7 +63,23 @@ internal sealed class ExchangeReader
         }
 
         AssignIds(exchanges);
+        await MarkOriginAsync(exchanges, query.SessionId, ct).ConfigureAwait(false);
         return Filter(exchanges, query);
+    }
+
+    /// <summary>代理会话（<see cref="CaptureMode.Proxy"/> 或 <see cref="CaptureSourceKind.Proxy"/>）重组的会话标注来源为 <see cref="ExchangeOrigin.Proxy"/>。</summary>
+    private async Task MarkOriginAsync(List<Exchange> exchanges, long sessionId, CancellationToken ct)
+    {
+        var session = await _store.GetSessionAsync(sessionId, ct).ConfigureAwait(false);
+        if (session is null || (session.Mode != CaptureMode.Proxy && session.SourceKind != CaptureSourceKind.Proxy))
+        {
+            return;
+        }
+
+        foreach (var exchange in exchanges)
+        {
+            exchange.Origin = ExchangeOrigin.Proxy;
+        }
     }
 
     private void ReplayPacket(HttpSessionAssembler assembler, Dictionary<long, FlowReplay> flows, long flowId, FlowKey key, PacketRecord packet)

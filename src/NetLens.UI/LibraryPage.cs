@@ -25,6 +25,7 @@ internal sealed class LibraryPage
     private readonly UiServices _ui;
     private readonly DetailDock _dock;
     private readonly List<(string Format, Border Root, TextBlock Label)> _formatChips = [];
+    private readonly List<(string Mode, Border Root, TextBlock Label)> _modeChips = [];
     private readonly TextBlock _sessionTitle;
 
     /// <summary>构建会话管理页。</summary>
@@ -95,6 +96,7 @@ internal sealed class LibraryPage
         _vm.PropertyChanged += OnVmChanged;
         _vm.PacketRows.CollectionChanged += OnPacketsChanged;
         UpdateFormatChips();
+        UpdateModeChips();
         UpdateSessionTitle();
     }
 
@@ -108,6 +110,7 @@ internal sealed class LibraryPage
         [
             new UiColumn<SessionDto>("#", new GridLength(36), item => Ui.Text(item.Id.ToString(CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
             new UiColumn<SessionDto>("名称", new GridLength(1, GridUnitType.Star), item => Ui.Text(item.Name, 11, palette.Text, FontWeight.SemiBold, ellipsis: true)),
+            new UiColumn<SessionDto>("模式", new GridLength(42), item => Ui.ProtoTag(item.Mode == CaptureMode.Proxy ? "代理" : "抓包", item.Mode == CaptureMode.Proxy ? "clear" : "tcp")),
             new UiColumn<SessionDto>("包数", new GridLength(52), item => Ui.Text(item.PacketCount.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
             new UiColumn<SessionDto>("字节", new GridLength(68), item => Ui.Text(item.ByteCount.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
             new UiColumn<SessionDto>("开始", new GridLength(104), item => Ui.Text(item.StartedAt.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
@@ -203,6 +206,11 @@ internal sealed class LibraryPage
         refresh.Margin = new Thickness(0, 0, 0, 0);
         sessionHeader.Children.Add(refresh);
         panel.Children.Add(sessionHeader);
+        var sessionModeRow = Ui.HStack(4);
+        AddModeChip(sessionModeRow, "all");
+        AddModeChip(sessionModeRow, "capture");
+        AddModeChip(sessionModeRow, "proxy");
+        panel.Children.Add(sessionModeRow);
         var sessions = Ui.TableList(
             BuildSessionColumns(),
             _vm.SessionItems,
@@ -334,6 +342,64 @@ internal sealed class LibraryPage
         }
     }
 
+    /// <summary>加一个会话模式筛选 chip（全部 / 抓包 / 代理），点击即切换筛选。</summary>
+    private void AddModeChip(StackPanel row, string mode)
+    {
+        var palette = Ui.P;
+        var label = Ui.Text(ModeChipText(mode, 0), 10.5, palette.Muted, mono: true);
+        var chip = new Border
+        {
+            Height = 20,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(999),
+            BorderBrush = palette.Border,
+            BorderThickness = new Thickness(1),
+            Child = label,
+            Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        chip.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed)
+            {
+                return;
+            }
+
+            _vm.SessionModeFilter = mode;
+            e.Handled = true;
+        };
+        _modeChips.Add((mode, chip, label));
+        row.Children.Add(chip);
+    }
+
+    private static string ModeChipText(string mode, int count) => mode switch
+    {
+        "capture" => $"抓包 {count}",
+        "proxy" => $"代理 {count}",
+        _ => $"全部 {count}",
+    };
+
+    private void UpdateModeChips()
+    {
+        var palette = Ui.P;
+        var (all, capture, proxy) = _vm.SessionModeCounts;
+        foreach (var (mode, root, label) in _modeChips)
+        {
+            var count = mode switch
+            {
+                "capture" => capture,
+                "proxy" => proxy,
+                _ => all,
+            };
+            label.Text = ModeChipText(mode, count);
+            var on = string.Equals(_vm.SessionModeFilter, mode, StringComparison.Ordinal);
+            root.Background = on ? palette.AccentSoft : palette.Transparent;
+            root.BorderBrush = on ? palette.Transparent : palette.Border;
+            label.Foreground = on ? palette.AccentText : palette.Muted;
+            label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
+        }
+    }
+
     private void UpdateSessionTitle()
     {
         var session = _vm.SelectedSession;
@@ -378,6 +444,10 @@ internal sealed class LibraryPage
         if (e.PropertyName == nameof(MainViewModel.Format))
         {
             UpdateFormatChips();
+        }
+        else if (e.PropertyName is nameof(MainViewModel.SessionModeFilter) or nameof(MainViewModel.SessionModeCounts))
+        {
+            UpdateModeChips();
         }
         else if (e.PropertyName is nameof(MainViewModel.SelectedSession) or nameof(MainViewModel.CurrentSessionId))
         {

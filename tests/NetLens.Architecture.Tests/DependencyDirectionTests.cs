@@ -1,4 +1,4 @@
-﻿namespace NetLens.Architecture.Tests;
+namespace NetLens.Architecture.Tests;
 
 using System.Reflection;
 using NetLens.Application.UseCases;
@@ -15,6 +15,7 @@ using NetLens.Modules.Rules;
 using NetLens.Modules.Storage;
 using NetLens.Modules.TShark;
 using NetLens.Modules.Update;
+using NetLens.Modules.WeChat;
 using NetLens.Services.Session;
 using NetLens.UI;
 using Xunit;
@@ -34,6 +35,7 @@ public sealed class DependencyDirectionTests
     private static readonly Assembly Rules = typeof(RulesModule).Assembly;
     private static readonly Assembly Realtime = typeof(RealtimeModule).Assembly;
     private static readonly Assembly Update = typeof(UpdateModule).Assembly;
+    private static readonly Assembly WeChat = typeof(WxapkgFormatHandler).Assembly;
     private static readonly Assembly Services = typeof(SessionService).Assembly;
     private static readonly Assembly Application = typeof(ImportCaptureFileUseCase).Assembly;
     private static readonly Assembly Cli = typeof(CliComposition).Assembly;
@@ -63,6 +65,7 @@ public sealed class DependencyDirectionTests
     [InlineData("Rules")]
     [InlineData("Realtime")]
     [InlineData("Update")]
+    [InlineData("WeChat")]
     public void Modules_DependOnlyOnKernel(string moduleName)
     {
         var assembly = moduleName switch
@@ -77,6 +80,7 @@ public sealed class DependencyDirectionTests
             "Rules" => Rules,
             "Realtime" => Realtime,
             "Update" => Update,
+            "WeChat" => WeChat,
             _ => Storage,
         };
         var netLensRefs = ReferencedNames(assembly).Where(name => name.StartsWith("NetLens.", StringComparison.Ordinal)).ToArray();

@@ -24,7 +24,7 @@ public sealed partial class ModificationService
     private readonly IClock _clock;
     private readonly ILogSink _log;
     private readonly IFaultReporter? _faults;
-    private readonly IReadOnlyList<BreakpointSession> _activeBreakpoints = [];
+    private readonly IBreakpointController? _breakpoints;
 
     public ModificationService(
         IModificationEngine engine,
@@ -35,7 +35,8 @@ public sealed partial class ModificationService
         IEventBus events,
         IClock? clock = null,
         ILogSink? log = null,
-        IFaultReporter? faults = null)
+        IFaultReporter? faults = null,
+        IBreakpointController? breakpoints = null)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(rawIntercept);
@@ -52,6 +53,7 @@ public sealed partial class ModificationService
         _clock = clock ?? SystemClock.Instance;
         _log = log ?? NullLogSink.Instance;
         _faults = faults;
+        _breakpoints = breakpoints;
     }
 
     /// <summary>改包阶段变化事件（发布到事件总线并转发给本地订阅者）。</summary>
@@ -60,8 +62,8 @@ public sealed partial class ModificationService
     /// <summary>当前等待判决的原始包拦截项（不支持拦截时为空）。</summary>
     public IReadOnlyList<PendingIntercept> GetPendingIntercepts() => _rawIntercept.Pending;
 
-    /// <summary>当前处于等待中的断点会话（调试/界面展示用）。</summary>
-    public IReadOnlyList<BreakpointSession> ActiveBreakpoints => _activeBreakpoints;
+    /// <summary>当前处于等待中的断点会话（调试/界面展示用；未注入断点控制器时为空）。</summary>
+    public IReadOnlyList<BreakpointSession> ActiveBreakpoints => _breakpoints?.Active ?? [];
 
     /// <summary>规划改包草案并建立轨迹。</summary>
     public async Task<ModificationPlan> PlanAsync(ModificationPlanRequest request, CancellationToken ct = default)
@@ -101,7 +103,7 @@ public sealed partial class ModificationService
                 plan.Plane,
                 plan.Channel,
                 "改包计划",
-                $"算子 {plan.ResolvedOps.Count} 项",
+                plan.Plane == MutationPlane.Application ? "应用平面语义编辑" : $"算子 {plan.ResolvedOps.Count} 项",
                 plan.Id.ToString("N"));
             await AppendNodeSafeAsync(node, ct).ConfigureAwait(false);
         }

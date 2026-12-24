@@ -8,6 +8,7 @@ using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 using NetLens.Services.Applications;
 using NetLens.Services.Capture;
+using NetLens.Services.Proxy;
 using NetLens.Services.Session;
 
 /// <summary>用例：启动一次实时抓包（网卡或指定应用 → 会话库 → 可选导出 pcapng），供 CLI <c>capture</c> 调用。</summary>
@@ -22,6 +23,7 @@ public sealed class StartCaptureUseCase
     private readonly NetworkInterfaceService _interfaces;
     private readonly UseCaseRunner _runner;
     private readonly ApplicationCatalogService? _applications;
+    private readonly ProxyService? _proxy;
 
     /// <summary>构造用例。</summary>
     /// <param name="capture">抓包服务。</param>
@@ -29,12 +31,14 @@ public sealed class StartCaptureUseCase
     /// <param name="interfaces">网络接口服务。</param>
     /// <param name="runner">用例执行器。</param>
     /// <param name="applications">应用目录服务（按应用抓包时必填；<c>null</c> 表示宿主未提供，仅网卡抓包可用）。</param>
+    /// <param name="proxy">代理服务（随抓包启动代理时必填；<c>null</c> 表示宿主未提供，请求代理会返回结构化 <see cref="ErrorKind.Unsupported"/>）。</param>
     public StartCaptureUseCase(
         CaptureService capture,
         SessionService sessions,
         NetworkInterfaceService interfaces,
         UseCaseRunner runner,
-        ApplicationCatalogService? applications = null)
+        ApplicationCatalogService? applications = null,
+        ProxyService? proxy = null)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(sessions);
@@ -45,6 +49,7 @@ public sealed class StartCaptureUseCase
         _interfaces = interfaces;
         _runner = runner;
         _applications = applications;
+        _proxy = proxy;
     }
 
     /// <summary>执行实时抓包；<paramref name="onPacket"/> 为逐包观察者（可空，供控制台实时显示）。</summary>
@@ -117,55 +122,134 @@ public sealed class StartCaptureUseCase
                     ? $"live-{nic.Name}-{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}"
                     : request.SessionName.Trim();
 
-                var options = new CaptureOpenOptions(
-                    Interfaces: [new InterfaceSelector(nic.Id, nic.Name)],
-                    BpfFilter: bpf,
-                    SnapLen: request.SnapLen,
-                    Promiscuous: request.Promiscuous,
-                    BufferSizeMB: LiveBufferSizeMB,
-                    ImmediateMode: true,
-                    CaptureLoopback: nic.IsLoopback,
-                    ReadTimeout: TimeSpan.FromMilliseconds(100),
-                    FilePath: null,
-                    Duration: request.Duration,
-                    MaxPackets: request.MaxPackets);
-                var plan = new CaptureSessionPlan(
-                    mode,
-                    CaptureSourceKind.Pcap,
-                    options,
-                    sessionName,
-                    SourceFile: null,
-                    BatchMax: 256,
-                    FlushInterval: TimeSpan.FromMilliseconds(200),
-                    AppScope: appScope);
-
-                var stopwatch = Stopwatch.StartNew();
-                var handle = await _capture.StartAsync(plan, token, onPacket).ConfigureAwait(false);
-                stopwatch.Stop();
-
-                var info = await _sessions.GetAsync(handle.SessionId, CancellationToken.None).ConfigureAwait(false);
-
-                string? outputPath = null;
-                long exportedBytes = 0;
-                if (!string.IsNullOrWhiteSpace(request.OutputFile))
+                if (request.Proxy is not null && _proxy is null)
                 {
-                    outputPath = Path.GetFullPath(request.OutputFile);
-                    await _sessions.ExportPcapngAsync(handle.SessionId, outputPath, CancellationToken.None).ConfigureAwait(false);
-                    exportedBytes = File.Exists(outputPath) ? new FileInfo(outputPath).Length : 0;
+                    return Result<CaptureResultDto>.Failure(new ErrorInfo(
+                        ErrorKind.Unsupported,
+                        "app.capture.proxy_unavailable",
+                        "当前宿主未配置代理服务，无法随抓包启动代理。",
+                        "请使用含代理模块的桌面端或 CLI 组合根。"));
                 }
 
-                return Result<CaptureResultDto>.Success(new CaptureResultDto(
-                    handle.SessionId,
-                    handle.Name,
-                    handle.Mode,
-                    handle.SourceKind,
-                    nic.Name,
-                    info?.PacketCount ?? 0,
-                    info?.ByteCount ?? 0,
-                    stopwatch.Elapsed.TotalSeconds,
-                    outputPath,
-                    exportedBytes));
+                ProxyStatus? proxyStatus = null;
+                try
+                {
+                    if (request.Proxy is { } proxyOptions)
+                    {
+                        proxyStatus = await _proxy!.StartAsync(ToProxyOptions(proxyOptions), token).ConfigureAwait(false);
+                        if (request.EnableSystemProxy)
+                        {
+                            await _proxy.EnableSystemProxyAsync(token).ConfigureAwait(false);
+                        }
+                    }
+
+                    var options = new CaptureOpenOptions(
+                        Interfaces: [new InterfaceSelector(nic.Id, nic.Name)],
+                        BpfFilter: bpf,
+                        SnapLen: request.SnapLen,
+                        Promiscuous: request.Promiscuous,
+                        BufferSizeMB: LiveBufferSizeMB,
+                        ImmediateMode: true,
+                        CaptureLoopback: nic.IsLoopback,
+                        ReadTimeout: TimeSpan.FromMilliseconds(100),
+                        FilePath: null,
+                        Duration: request.Duration,
+                        MaxPackets: request.MaxPackets);
+                    var plan = new CaptureSessionPlan(
+                        mode,
+                        CaptureSourceKind.Pcap,
+                        options,
+                        sessionName,
+                        SourceFile: null,
+                        BatchMax: 256,
+                        FlushInterval: TimeSpan.FromMilliseconds(200),
+                        AppScope: appScope);
+
+                    var stopwatch = Stopwatch.StartNew();
+                    var handle = await _capture.StartAsync(plan, token, onPacket).ConfigureAwait(false);
+                    stopwatch.Stop();
+
+                    var info = await _sessions.GetAsync(handle.SessionId, CancellationToken.None).ConfigureAwait(false);
+
+                    string? outputPath = null;
+                    long exportedBytes = 0;
+                    if (!string.IsNullOrWhiteSpace(request.OutputFile))
+                    {
+                        outputPath = Path.GetFullPath(request.OutputFile);
+                        await _sessions.ExportPcapngAsync(handle.SessionId, outputPath, CancellationToken.None).ConfigureAwait(false);
+                        exportedBytes = File.Exists(outputPath) ? new FileInfo(outputPath).Length : 0;
+                    }
+
+                    // 正常路径先停止代理并回填明文落库摘要；置空后 finally 不再重复停止。
+                    var finalProxy = proxyStatus is null ? null : await StopProxyAsync(proxyStatus).ConfigureAwait(false);
+                    proxyStatus = null;
+                    return Result<CaptureResultDto>.Success(new CaptureResultDto(
+                        handle.SessionId,
+                        handle.Name,
+                        handle.Mode,
+                        handle.SourceKind,
+                        nic.Name,
+                        info?.PacketCount ?? 0,
+                        info?.ByteCount ?? 0,
+                        stopwatch.Elapsed.TotalSeconds,
+                        outputPath,
+                        exportedBytes,
+                        finalProxy is null ? null : ToProxyDto(finalProxy)));
+                }
+                finally
+                {
+                    if (proxyStatus is not null)
+                    {
+                        await StopProxyAsync(proxyStatus).ConfigureAwait(false);
+                    }
+                }
             },
             ct);
+    }
+
+    private static ProxyOptions ToProxyOptions(ProxyOptionsDto dto) => new()
+    {
+        ListenAddress = string.IsNullOrWhiteSpace(dto.ListenAddress) ? "127.0.0.1" : dto.ListenAddress.Trim(),
+        Port = dto.Port,
+        EnableHttpsInterception = dto.EnableHttpsInterception,
+        BypassHosts = dto.BypassHosts ?? [],
+        Socks5Username = dto.Socks5Username,
+        Socks5Password = dto.Socks5Password,
+        UpstreamProxy = dto.UpstreamProxy,
+    };
+
+    private static ProxyStatusDto ToProxyDto(ProxyStatus status) => new(
+        status.ListenAddress,
+        status.Port,
+        status.Running,
+        status.Warning,
+        status.Recording is { SessionId: > 0 } recording
+            ? new ProxyRecordingDto(
+                recording.SessionId,
+                recording.Connections,
+                recording.DecryptedConnections,
+                recording.Packets,
+                recording.Bytes,
+                recording.Exchanges,
+                recording.Http2Connections,
+                recording.Http2Exchanges,
+                recording.WebSocketMessages)
+            : null);
+
+    /// <summary>停止随抓包启动的代理并回填明文落库摘要；停止异常只影响代理，不覆盖抓包结果。</summary>
+    private async Task<ProxyStatus> StopProxyAsync(ProxyStatus started)
+    {
+        try
+        {
+            // 停止代理内部先恢复系统代理再关监听；收尾失败只影响代理，不覆盖已完成的抓包结果。
+            await _proxy!.StopAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // ponytail: 收尾异常（如系统代理还原被拒）由 ProxyService 写日志，此处不覆盖抓包结果。
+        }
+
+        var finalStatus = await _proxy!.GetStatusAsync().ConfigureAwait(false);
+        return started with { Recording = finalStatus.Recording ?? started.Recording };
     }
 }

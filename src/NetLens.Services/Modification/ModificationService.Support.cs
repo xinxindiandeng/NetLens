@@ -62,6 +62,34 @@ public sealed partial class ModificationService
         }
     }
 
+    /// <summary>
+    /// 断点通道失败回滚（主文档 §13.5.4）：执行前失败时以原样放行（<c>ResumeAsync(pauseId, null)</c>）结束暂停，避免上游挂死；
+    /// 暂停已不存在时忽略。
+    /// </summary>
+    private async Task TryRollbackBreakpointAsync(ModificationPlan plan, ModificationExecutionOptions options)
+    {
+        if (plan.Channel != ModificationChannel.BreakpointResume
+            || options.BreakpointPauseId is not { } pauseId
+            || _breakpoints is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _breakpoints.ResumeAsync(pauseId, null, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (NetLensException ex)
+        {
+            _log.Write(new LogEntry(
+                _clock.UtcNow,
+                LogLevel.Warn,
+                Category,
+                LogEvents.ModificationExecutionFailed,
+                $"Breakpoint rollback skipped: {pauseId} code={ex.Error.Code}"));
+        }
+    }
+
     private static ModificationExecutionResult FailedResult(
         ModificationPlan plan,
         Guid lineageId,

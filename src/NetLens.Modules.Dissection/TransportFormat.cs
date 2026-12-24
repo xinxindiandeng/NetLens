@@ -37,9 +37,123 @@ internal static class TransportFormat
     /// <summary>端口是否常见 QUIC（HTTP/3）端口。</summary>
     public static bool IsQuicPort(int port) => port is 443 or 4433 or 8443;
 
+    /// <summary>载荷是否是一串完整落在本包内的 WebSocket 帧（服务端未掩码 / 客户端掩码都支持）。</summary>
+    public static bool LooksLikeWebSocketFrame(ReadOnlySpan<byte> payload)
+    {
+        var pos = 0;
+        var frames = 0;
+        while (pos < payload.Length && frames < 4)
+        {
+            if (!TryReadWebSocketFrameLength(payload[pos..], out var headerLength, out var payloadLength) ||
+                headerLength + payloadLength > payload.Length - pos)
+            {
+                return false;
+            }
+
+            pos += headerLength + payloadLength;
+            frames++;
+        }
+
+        return frames > 0 && pos == payload.Length;
+    }
+
+    /// <summary>校验 WebSocket 帧头并返回头长（含掩码键）与载荷长；不校验载荷是否已到齐。</summary>
+    public static bool TryReadWebSocketFrameLength(ReadOnlySpan<byte> frame, out int headerLength, out int payloadLength)
+    {
+        headerLength = 0;
+        payloadLength = 0;
+        if (frame.Length < 2)
+        {
+            return false;
+        }
+
+        if ((frame[0] & 0x70) != 0)
+        {
+            return false; // RSV1-3 必须为 0（扩展协商在会话层处理）
+        }
+
+        var opcode = frame[0] & 0x0F;
+        if (opcode is not (0 or 1 or 2 or 8 or 9 or 10))
+        {
+            return false;
+        }
+
+        var masked = (frame[1] & 0x80) != 0;
+        var length7 = frame[1] & 0x7F;
+        var header = 2;
+        long length = length7;
+        if (length7 == 126)
+        {
+            if (frame.Length < 4)
+            {
+                return false;
+            }
+
+            length = (frame[2] << 8) | frame[3];
+            if (length < 126)
+            {
+                return false;
+            }
+
+            header = 4;
+        }
+        else if (length7 == 127)
+        {
+            if (frame.Length < 10)
+            {
+                return false;
+            }
+
+            // 超过 4 GB 的帧直接拒绝（int 偏移表示不了），高 32 位必须为 0。
+            if (BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(2, 4)) != 0)
+            {
+                return false;
+            }
+
+            length = BinaryPrimitives.ReadUInt32BigEndian(frame.Slice(6, 4));
+            if (length < 65536)
+            {
+                return false;
+            }
+
+            header = 10;
+        }
+
+        if (masked)
+        {
+            header += 4;
+        }
+
+        if (frame.Length < header || length > int.MaxValue)
+        {
+            return false;
+        }
+
+        if (opcode >= 8 && length > 125)
+        {
+            return false; // 控制帧载荷上限 125 字节
+        }
+
+        headerLength = header;
+        payloadLength = (int)length;
+        return true;
+    }
+
     /// <summary>载荷是否以 HTTP/2 明文连接前言开头。</summary>
     public static bool StartsWithHttp2Preface(ReadOnlySpan<byte> payload) =>
         payload.Length >= Http2PrefaceLength && payload[..Http2PrefaceLength].SequenceEqual("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"u8);
+
+    /// <summary>载荷是否像一个 HTTP/2 帧头（无前言的中途流也用这个判断）。</summary>
+    public static bool LooksLikeHttp2Frame(ReadOnlySpan<byte> payload)
+    {
+        if (payload.Length < 9)
+        {
+            return false;
+        }
+
+        var length = (payload[0] << 16) | (payload[1] << 8) | payload[2];
+        return length <= 16384 * 16 && payload[3] <= 9 && (payload[5] & 0x80) == 0;
+    }
 
     /// <summary>TLS 记录层魔数启发：内容类型 20–23、主版本 3、次版本 ≤ 4、记录长度合理。</summary>
     public static bool LooksLikeTls(ReadOnlySpan<byte> payload)

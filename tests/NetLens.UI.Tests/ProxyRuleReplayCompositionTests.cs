@@ -1,6 +1,7 @@
 namespace NetLens.UI.Tests;
 
 using NetLens.Kernel.Contracts;
+using NetLens.Modules.Rules;
 using NetLens.Services.Proxy;
 using NetLens.Services.Replay;
 using NetLens.Services.Rules;
@@ -27,6 +28,10 @@ public sealed class ProxyRuleReplayCompositionTests
             Assert.NotNull(graph.Get<ProxyService>());
             Assert.NotNull(graph.Get<RuleService>());
             Assert.NotNull(graph.Get<ReplayService>());
+            Assert.NotNull(graph.Get<IReplayEngine>());
+            Assert.NotNull(graph.Get<IRewriteEngine>());
+            Assert.NotNull(graph.Get<SequenceAdjustmentTable>());
+            Assert.NotNull(graph.Get<TcpSequenceCompensator>());
         }
         finally
         {

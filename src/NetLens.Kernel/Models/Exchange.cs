@@ -15,8 +15,8 @@ public sealed class Exchange
     /// <summary>协议标识（如 <c>http/1.1</c>）。</summary>
     public string Protocol { get; init; } = "http/1.1";
 
-    /// <summary>会话来源。</summary>
-    public ExchangeOrigin Origin { get; init; } = ExchangeOrigin.RawReassembled;
+    /// <summary>会话来源（原始包重组得到；代理会话由读取器标注为 <see cref="ExchangeOrigin.Proxy"/>）。</summary>
+    public ExchangeOrigin Origin { get; set; } = ExchangeOrigin.RawReassembled;
 
     /// <summary>请求。</summary>
     public required HttpRequestData Request { get; init; }

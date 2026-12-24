@@ -1,9 +1,11 @@
 namespace NetLens.Services.Proxy;
 
+using System.Security.Cryptography.X509Certificates;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
+using NetLens.Modules.Proxy;
 
 /// <summary>
 /// 代理编排服务（主文档 §5 <c>ProxyService</c>）：组合 <see cref="IProxyServer"/>、<see cref="ICertificateAuthority"/>
@@ -17,6 +19,8 @@ public sealed class ProxyService : IDisposable
     private readonly ISystemProxy _systemProxy;
     private readonly ILogSink _log;
     private readonly IClock _clock;
+    private readonly ProxySessionRecorder? _recorder;
+    private readonly ExchangeBatchPump? _pump;
     private readonly SemaphoreSlim _systemGate = new(1, 1);
     private SystemProxySnapshot? _systemSnapshot;
 
@@ -26,12 +30,16 @@ public sealed class ProxyService : IDisposable
     /// <param name="systemProxy">系统代理契约。</param>
     /// <param name="log">日志落点（可选）。</param>
     /// <param name="clock">时钟（可选）。</param>
+    /// <param name="recorder">明文落库器（可选；提供时每次启动开启代理会话、停止时收尾并在状态中给出摘要）。</param>
+    /// <param name="pump">Exchange 批提交适配器（可选；停止时先刷出缓冲中的事务，使收尾摘要包含最后一批）。</param>
     public ProxyService(
         IProxyServer server,
         ICertificateAuthority certificates,
         ISystemProxy systemProxy,
         ILogSink? log = null,
-        IClock? clock = null)
+        IClock? clock = null,
+        ProxySessionRecorder? recorder = null,
+        ExchangeBatchPump? pump = null)
     {
         ArgumentNullException.ThrowIfNull(server);
         ArgumentNullException.ThrowIfNull(certificates);
@@ -41,6 +49,8 @@ public sealed class ProxyService : IDisposable
         _systemProxy = systemProxy;
         _log = log ?? NullLogSink.Instance;
         _clock = clock ?? SystemClock.Instance;
+        _recorder = recorder;
+        _pump = pump;
     }
 
     /// <summary>按配置启动代理监听并返回状态快照；校验/监听失败抛出带结构化错误码的 <see cref="NetLensException"/>。</summary>
@@ -49,8 +59,23 @@ public sealed class ProxyService : IDisposable
     public async Task<ProxyStatus> StartAsync(ProxyOptions options, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(options);
-        await _server.StartAsync(options, ct).ConfigureAwait(false);
-        var status = _server.Snapshot();
+        if (_recorder is not null)
+        {
+            await _recorder.OpenSessionAsync(null, ct).ConfigureAwait(false);
+        }
+
+        try
+        {
+            await _server.StartAsync(options, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            // 监听失败：关闭已开启的空代理会话，避免留下悬挂会话；收尾异常不覆盖原始错误。
+            await AbandonRecordingAsync().ConfigureAwait(false);
+            throw;
+        }
+
+        var status = WithRecording(_server.Snapshot());
         _log.Write(new LogEntry(
             _clock.UtcNow,
             LogLevel.Info,
@@ -90,6 +115,11 @@ public sealed class ProxyService : IDisposable
                 LogEvents.ProxyListenStateChanged,
                 "代理停止：系统代理设置已恢复。"));
         }
+
+        if (_recorder is not null)
+        {
+            await CompleteRecordingAsync(ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -122,15 +152,25 @@ public sealed class ProxyService : IDisposable
             }
         }
 
-        return new CertificateStatus(
-            RootExists: true,
-            Trusted: trusted,
-            Subject: root.Subject,
-            Thumbprint: root.Thumbprint,
-            NotBefore: ToUtcOffset(root.NotBefore),
-            NotAfter: ToUtcOffset(root.NotAfter),
-            ExportPath: null,
-            Warning: warning);
+        return BuildStatus(root, trusted, warning);
+    }
+
+    /// <summary>只读根证书状态（不触发安装；供 UI/CLI 展示信任状态）。</summary>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<CertificateStatus> GetCertificateStatusAsync(CancellationToken ct)
+    {
+        var root = await _certificates.EnsureRootAsync(ct).ConfigureAwait(false);
+        return BuildStatus(root, _certificates.IsRootTrusted(), warning: null);
+    }
+
+    /// <summary>把根证书导出为 PEM 文件（供手机等设备手动信任；只含公钥证书）。</summary>
+    /// <param name="path">目标文件路径。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<CertificateStatus> ExportCertificateAsync(string path, CancellationToken ct)
+    {
+        var root = await _certificates.EnsureRootAsync(ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(path, root.ExportCertificatePem(), ct).ConfigureAwait(false);
+        return BuildStatus(root, _certificates.IsRootTrusted(), warning: null) with { ExportPath = Path.GetFullPath(path) };
     }
 
     /// <summary>
@@ -198,11 +238,66 @@ public sealed class ProxyService : IDisposable
         }
     }
 
-    /// <summary>返回代理服务器当前状态快照（线程安全）。</summary>
-    public Task<ProxyStatus> GetStatusAsync() => Task.FromResult(_server.Snapshot());
+    /// <summary>返回代理服务器当前状态快照（线程安全）；已接入记录器时附带最近一次收尾的落库摘要。</summary>
+    public Task<ProxyStatus> GetStatusAsync() => Task.FromResult(WithRecording(_server.Snapshot()));
 
     /// <inheritdoc />
     public void Dispose() => _systemGate.Dispose();
+
+    private ProxyStatus WithRecording(ProxyStatus status) =>
+        _recorder?.Summary is { } summary ? status with { Recording = summary } : status;
+
+    private async Task AbandonRecordingAsync()
+    {
+        if (_recorder is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _recorder.CompleteAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _log.Write(new LogEntry(
+                _clock.UtcNow,
+                LogLevel.Warn,
+                "NetLens.Services.Proxy.ProxyService",
+                LogEvents.StorageWriteFailed,
+                $"代理记录会话收尾失败：{ex.Message}",
+                ex));
+        }
+    }
+
+    private async Task CompleteRecordingAsync(CancellationToken ct)
+    {
+        if (_recorder is null)
+        {
+            return;
+        }
+
+        try
+        {
+            // 代理已停止：先刷出 Exchange 批缓冲，再用 None 收尾，避免调用方取消导致已录制的明文会话悬挂。
+            if (_pump is not null)
+            {
+                await _pump.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+
+            await _recorder.CompleteAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _log.Write(new LogEntry(
+                _clock.UtcNow,
+                LogLevel.Warn,
+                "NetLens.Services.Proxy.ProxyService",
+                LogEvents.StorageWriteFailed,
+                $"代理明文落库收尾失败：{ex.Message}",
+                ex));
+        }
+    }
 
     private static string NormalizeProxyHost(string listenAddress)
     {
@@ -214,6 +309,16 @@ public sealed class ProxyService : IDisposable
 
         return address;
     }
+
+    private static CertificateStatus BuildStatus(X509Certificate2 root, bool trusted, string? warning) => new(
+        RootExists: true,
+        Trusted: trusted,
+        Subject: root.Subject,
+        Thumbprint: root.Thumbprint,
+        NotBefore: ToUtcOffset(root.NotBefore),
+        NotAfter: ToUtcOffset(root.NotAfter),
+        ExportPath: null,
+        Warning: warning);
 
     private static DateTimeOffset ToUtcOffset(DateTime value)
     {

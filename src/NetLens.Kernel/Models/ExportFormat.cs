@@ -8,4 +8,6 @@ public enum ExportFormat
     Json,
     Csv,
     Har,
+    Curl,
+    Markdown,
 }

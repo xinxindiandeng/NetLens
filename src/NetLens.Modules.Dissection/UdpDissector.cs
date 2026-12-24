@@ -66,6 +66,12 @@ public sealed class UdpDissector : IDissector
             return ProtocolId.Quic;
         }
 
+        // STUN/TURN 用魔数识别（不依赖端口），TURN 方法与 STUN 同格式靠方法号区分。
+        if (StunMessageParser.LooksLike(payload))
+        {
+            return StunMessageParser.Classify(payload);
+        }
+
         return ProtocolId.Unknown;
     }
 

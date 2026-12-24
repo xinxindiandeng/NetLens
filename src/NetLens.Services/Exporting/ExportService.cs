@@ -6,12 +6,14 @@ using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 using NetLens.Services.Session;
 
-/// <summary>导出请求（格式 + 会话 + 输出路径 + 可选 HAR 选项）。</summary>
+/// <summary>导出请求（格式 + 会话 + 输出路径 + 可选格式选项）。</summary>
 public sealed record SessionExportRequest(
     ExportFormat Format,
     long SessionId,
     string OutputPath,
-    HarExportOptions? HarOptions = null);
+    HarExportOptions? HarOptions = null,
+    CurlExportOptions? CurlOptions = null,
+    MarkdownReportOptions? MarkdownOptions = null);
 
 /// <summary>导出结果（绝对路径、实际字节数与耗时）。</summary>
 public sealed record ExportOutcome(
@@ -31,7 +33,7 @@ public sealed record ExporterInfo(
 
 /// <summary>
 /// 导出服务（主文档 §5 定义）：会话导出编排 + 导出器清单。
-/// 负责格式/会话/路径校验、格式化（pcapng / HAR / JSON / CSV）与耗时统计；
+/// 负责格式/会话/路径校验、格式化（pcapng / HAR / JSON / CSV / curl / Markdown）与耗时统计；
 /// 具体原子写与序列化委托给 <see cref="SessionService"/> 的既有导出入口，不重复实现。
 /// </summary>
 public sealed class ExportService
@@ -42,6 +44,8 @@ public sealed class ExportService
         new(ExportFormat.Har, "har", "HAR 1.2", ".har", "HTTP 事务（按 TCP 重组拼装请求/响应）"),
         new(ExportFormat.Json, "json", "结构化 JSON", ".json", "会话包列表与元数据（按序号顺序）"),
         new(ExportFormat.Csv, "csv", "CSV 包列表", ".csv", "包列表（含方向/结论/归属列）"),
+        new(ExportFormat.Curl, "curl", "curl 脚本", ".sh", "HTTP 事务转 curl 命令（敏感头脱敏，可直接执行）"),
+        new(ExportFormat.Markdown, "markdown", "Markdown 报告", ".md", "会话概览与逐事务请求/响应摘要"),
     ];
 
     private readonly SessionService _sessions;
@@ -77,7 +81,7 @@ public sealed class ExportService
             return Result<ExportOutcome>.Failure(new ErrorInfo(ErrorKind.Validation, "app.export.empty_path", "导出路径不能为空。"));
         }
 
-        if (request.Format is not (ExportFormat.PcapNg or ExportFormat.Har or ExportFormat.Json or ExportFormat.Csv))
+        if (request.Format is not (ExportFormat.PcapNg or ExportFormat.Har or ExportFormat.Json or ExportFormat.Csv or ExportFormat.Curl or ExportFormat.Markdown))
         {
             return Result<ExportOutcome>.Failure(new ErrorInfo(ErrorKind.Unsupported, "app.export.unsupported_format", $"不支持的导出格式：{request.Format}。"));
         }
@@ -97,6 +101,8 @@ public sealed class ExportService
             ExportFormat.Har => _sessions.ExportHarAsync(request.SessionId, request.OutputPath, request.HarOptions, ct),
             ExportFormat.Json => _sessions.ExportJsonAsync(request.SessionId, request.OutputPath, ct),
             ExportFormat.Csv => _sessions.ExportCsvAsync(request.SessionId, request.OutputPath, ct),
+            ExportFormat.Curl => _sessions.ExportCurlAsync(request.SessionId, request.OutputPath, request.CurlOptions, ct),
+            ExportFormat.Markdown => _sessions.ExportMarkdownAsync(request.SessionId, request.OutputPath, request.MarkdownOptions, ct),
             _ => _sessions.ExportPcapngAsync(request.SessionId, request.OutputPath, ct),
         };
 }

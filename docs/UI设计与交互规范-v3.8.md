@@ -1,4 +1,4 @@
-# NetLens UI 设计与交互规范 v3.48（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.49（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
@@ -51,6 +51,8 @@
 > - **v3.46**：**取值器「添加简单值 + 添加表达式」落地**（§26.4.8 剩余四行中的两行；代码：`NetLens.Services` / `NetLens.UI`）。① **值模型与求值器**：新增 `NetLens.Services.Values.ValueItem`（`PacketValueItem` / `LiteralValueItem` / `ExpressionValueItem`）与 `ValueSetEvaluator`——清单按名索引（重名后者生效，避免 O(n²) 查找），`Evaluate(name)` 带结果缓存；简单值按类型解析（整数给 `42 (0x2A)`、浮点 `R` 格式、字节数组归一化大写 Hex、文本原样），表达式结果恒为文本；`MaxSteps = 10_000` 由 `Charge()` 统一计数，越限抛中文原因；循环检测在求值栈上做，报完整路径「循环引用：a → b → a。」且只标错该值、其他值照常求值（逐步求值不互相污染缓存）。② **表达式语法**：新增 `ValueExpression` 递归下降解析器（`MaxDepth = 32`），白名单函数 `lower / upper / trim / len / hex / num / sub / replace / concat`，参数可为 `{引用}`（取被引用行的复制文本）、`"字面量"` / `'…'`、整数与嵌套调用；未知函数 / 参数个数 / 缺右括号 / 缺逗号 / 引用缺 `}` / 字符串缺引号 / 嵌套过深 / `num` 非法 Hex / `sub` 与 `replace` 参数越界一律中文原因。③ **界面**：`ValuesPanel` 增来源芯片（`从封包` / `简单值` / `表达式`），按来源切换偏移 / 长度 / 类型 / 内容框的可用性与占位提示、按钮文案（`从当前包取值` / `求值`）；名称留空自动命名（封包 `类型@偏移+长度`、简单值 / 表达式按 `简单值 N` / `表达式 N`）；同名提交为替换、否则新增；只有清单里存在封包来源值时才读当前包字节。④ **测试与实机**：新增 `ValueSetEvaluatorTests`（7 条：按类型解析字面量 / 非法内容中文原因 / 白名单函数与嵌套 / 引用封包与其他值 / 表达式错误中文 / 循环引用报路径且其他值仍可用 / 嵌套过深中止），`NetLens.Services.Tests` 173、`NetLens.Architecture.Tests` 16、`NetLens.UI.Tests` 90 全绿；实机 `简单值 1 = Hello` → 结果 `Hello`、`表达式 2 = upper({简单值 1})` → `HELLO`、`表达式 3 = {表达式 2}` → `HELLO`、`表达式 1 = {表达式 1}` → 结果列红字与状态栏同为「循环引用：表达式 1 → 表达式 1。」。「新增分类 / 删除分类」「导入 / 导出」两行仍待做（需要 `ValueLibrary` 存储与方案 JSON 版本校验）。
 > - **v3.47**：**取值器收尾「值分类 + 方案导入 / 导出」**（§26.4.8 七行全部落地；代码：`NetLens.Services` / `NetLens.UI`）。① **方案文档**：新增 `NetLens.Services.Values.ValueSetDocument`（`SchemaVersion` / `Categories` / `ItemCategories` / `Items`，`CurrentSchemaVersion = 1`）——`ToJson()` 用 `JsonSerializerDefaults.Web`（camelCase、缩进 2 空格）写出；`FromJson()` 先用 `JsonDocument` 单独校验 `schemaVersion`，再反序列化值清单，版本不一致 / 不是有效 JSON / 根节点非对象 / 缺 `schemaVersion` / 缺 `items` / 值名为空一律中文 `FormatException`，不吞异常也不半途导入。值定义的多态靠 `ValueItem` 上的 `[JsonPolymorphic(TypeDiscriminatorPropertyName = "source")]` + `packet` / `literal` / `expression` 三个 `[JsonDerivedType]`，`PacketValueKind` 加 `JsonStringEnumConverter`，方案文件因此是可读、可手改的 JSON。② **界面**：`ValuesPanel` 增分类行——`未分类` + 自定义分类芯片（选中项即新值归属）、`新分类名` 输入、`新增分类` / `删除分类`（空名与重名给中文原因；`未分类` 不可删；删分类时其下值 `SetCategory("")` 移入未分类，不丢值）、`导入…` / `导出…`（走 `IFilePickerService`，读 / 写失败与解析失败都在状态栏给中文原因）；表格增「分类」列（未分类显示「未分类」），`清空列表` 同时清分类。分类只是界面态，不落盘——方案 JSON 是唯一持久化形态（少一个存储与一份校验）。③ **测试与实机**：新增 `ValueSetDocumentTests`（4 条：三类值 + 分类往返且导入后仍可求值 / 版本 99 中文原因 / 坏 JSON 与缺 `schemaVersion` / 缺 `items`），`NetLens.Services.Tests` 177、`NetLens.Architecture.Tests` 16、`NetLens.UI.Tests` 90 全绿；实机依次验证：新增分类「登录」后状态栏回显且新值分类列显示 `登录`、`导出…` 落盘 294 B 方案（`schemaVersion` / `categories` / `itemCategories` / `items` 齐全）、`导入…` 恢复值行与分类芯片并回显「已导入 1 个值 · netlens-values.json」、`删除分类` 后该值变 `未分类` 且结果保留。
 > - **v3.48**：**规则面板可操作壳（拦截器 / 修改器 / 回复器 / 重定向）**：此前这 4 个面板在引擎未接线时只有一页「不可用 + 原因」，什么也做不了；本轮按「先把能操作的做出来、缺什么写在横幅里」拆开——新增 `RuleShellPanel` + `RuleShellSpec`（`NetLens.UI`），一个壳覆盖 4 个面板：顶部保留 `W6` 不可用横幅（门控原因 + `Pending` 缺什么 + 「重试」）、下方规则表可新增 / 编辑 / 勾选 / 启用停用 / 上下移 / 删除，全部只在内存里，状态栏每次明示「规则引擎未接线，暂不会生效」，不伪造已生效。① **表单**：规则名 + 面板自定义字段（拦截器 1 个「匹配条件」、修改器 3 个「目标字段 / 操作 / 值」、回复器 2 个「匹配条件 / 回发内容」、重定向 3 个「协议 / 原地址 / 重定向至」），`保存` 做必填校验并给中文原因；空表单保存则新增一条。② **表格**：`#` / `✓`（批量勾选标记）/ 名称 / 条件（字段值用「 · 」拼接，空字段略过）/ 启用 / 说明；单元格用 `Binding` 绑到 `RuleRow` 的派生属性，勾选与启停即时刷新。③ **批量动作**：`全选` / `全否` / `启用` / `停用` / `删除` / `上移` / `下移`；`RuleRow.CanEnable` 守住「名称与每个字段都非空才可启用」（§26.4.3 / §26.4.9 的空条件不可启用），被拒条数在状态栏回显。④ **未做**：队列区（放行 / 丢弃 / 改后放行）、命中计数、干跑预览、规则导入 / 导出、修改器的「添加 HTTP 规则」快捷入口——都等对应模块。⑤ **测试与实机**：新增 `RuleShellTests`（3 条：空规则不可启用 / 条件列只拼非空字段且保存后说明变「本地草稿 · 未接线」/ 4 个面板都有壳定义且 `home` 无），`NetLens.Services.Tests` 177、`NetLens.Architecture.Tests` 16、`NetLens.UI.Tests` 93 全绿；实机验证拦截器（添加规则 → 填 `拦截 443` / `tcp.port == 443` → 保存 → 全选 → 启用，状态栏「已启用 1 条规则（未接线，不影响流量）」→ 删除）与重定向（双添加入口 + 三字段 + 条件列名「重定向至」）；过程中修掉两处布局问题：壳根控件必须显式加入 `_contentHost`（`ShowOnly` 只切可见性），以及表单行末尾按钮被挤出面板——`保存` / `清空表单` 移到动作行行首。
+> - **v3.49**：**代理与 HTTP/2 观测落到界面 · 会话模式筛选**（代码：`NetLens.UI` / `NetLens.Cli`）。① **抓包页**：工具栏增「代理端口」输入框（`CaptureViewModel.ProxyPortText`，默认 8888，启动前校验 1–65535），菜单栏增「代理：开/关」「系统代理：开/关」chips 与「安装根证书」入口（`ProxyEnabled`/`SystemProxyEnabled`/`InstallCertificateAsync`），抓包结束状态追加代理提示与明文落库摘要（会话/连接/解密/HTTP/2 连接/包/字节/HTTP 事务/HTTP/2 事务）；② **会话管理页**：增「全部 / 抓包 / 代理」模式 chips（`MainViewModel.SessionModeFilter`/`SessionModeCounts`）与会话表「模式」列（`LibraryPage`）；③ 文档地图对齐架构主文档 v3.28。
+> - **v3.50**：**代理摘要补 WS 消息计数**：抓包结束状态栏的代理明文摘要括号内增「WS 消息 N」（`ProxyRecordingSummary.WebSocketMessages`，经 `IExchangeSink.SubmitWebSocketMessagesAsync` 计数；批提交由 `ExchangeBatchPump` 攒批，界面无其他变化）；文档地图对齐架构主文档 v3.30。
 
 ---
 
@@ -60,8 +62,8 @@
 
 | 文档 | 内容 | 版本 |
 |---|---|---|
-| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.48（文件名保留 v3.8） |
-| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.27 |
+| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.50（文件名保留 v3.8） |
+| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.37 |
 | 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F334 归属 / 事件码前缀与码段 | v3.15（内容冻结于 v3.12） |
 | 《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》 | 微信/小程序：事实基础 · 格式 · 解密画像 · 工作流 · 解码矩阵 · 安全 · 测试 · 来源 | v1.3 |
 | 《[编程与架构规范.md](./编程与架构规范.md)》 | 编码 · 契约 · 日志 · 测试 · CI 门禁 · 文档关系 | v1.6 |
@@ -506,6 +508,7 @@ flowchart TD
 > **跨窗备注跳转（`v3.39`）**：备注锚点、chip 区间与选区信息条统一为「来源 0 起」的绝对偏移；点 chip 时目标不在当前窗口内，先按 `WindowStartFor(offset)` 取包含它的那一窗起点并重读该窗，再换算成窗口内偏移选中，本窗内仍直接选中、不重读。
 > **选区右键菜单（`v3.38`）**：字节视图的转储文本上挂 `ContextMenu`——`复制选中字节（Hex）` / `导出选中字节 .bin` / `＋ 选区备注`，三项都直接复用工具条已有的动作方法（选区映射、文件选择、备注编辑条不另写一套）；无选区时在 `Opening` 里取消，不弹空菜单。
 > **真虚拟化控件与独立事件总线（`v3.43`）**：字节页签由整段 `SelectableTextBlock` + `Inlines` 改为自绘 `HexTextView`（`Control` + `ICustomHitTest` + `EffectiveViewportChanged`，只绘制视口内可见行，行高与字符宽构造期实测缓存），布局与命中抽成纯函数 `HexViewLayout`（可见行计算 / 行文本 / `ByteAt` / `CharIndexAt` / 色带·备注·选区切分，10 条单测）；色带、行内备注下划线、选区高亮、拖选、双击选字节、`Ctrl+C` / `Ctrl+A`、悬停命中、右键菜单、滚到行与跨窗备注行为保持不变。控件落在 `NetLens.UI`（Kernel 保持零 UI 依赖，未新增 Kernel 侧 `HexTextView`）；备注增删由独立 `IAppEventBus.NoteChanged` 广播（`TypedAppEventBus` + `NetLens.Kernel.Events`）。
+> **导出包载荷（对齐主文档 v3.37）**：字节视图右键菜单新增「导出包载荷」子菜单——Hex 文本（`.hex`）/ Base64（`.b64`）/ 原始字节（`.bin`）/ 文本（`.txt`），经 `IFilePickerService.PickSaveAsync` 选路径后调 `MainViewModel.ExportPacketPayloadAsync` → `ExportPayloadUseCase.ExecutePacketAsync`（`PayloadExportService` 用 `ByteViewSource.TransportPayload` 取载荷、`TextPayloadExporter` 格式化、临时文件 + 原子替换写盘）；成功后头部信息回显「已导出载荷（格式）· 文件名」，失败走状态条「失败：导出载荷」；纯 ACK 等空载荷按 `app.payload.unavailable` 提示原因。
 > **未做**：移动端触控长按选字节与移动端子集渲染（当前 `HexTextView` 仅桌面）。
 
 **（1）目标与硬性不变量**
@@ -2131,7 +2134,7 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 5. 体积实测回填 §31.7 与主文档 §1.1，超支项已写明替代方案。
 6. Arc 初始化失败时回退 Fluent 主题仍可操作（`UI-3001` 记日志，不阻塞启动）。
 
-### 31.10 落地现状与原型映射（`v3.23` 补记，`v3.24` 续记）
+### 31.10 落地现状与原型映射（`v3.23` 补记，`v3.24` 续记，`v3.49` 续记）
 
 | 项 | 现状 | 说明 |
 |---|---|---|
@@ -2144,6 +2147,7 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 | 追踪流窗口（`v3.24`） | `FollowStreamWindow` + `FollowStreamViewModel` | 通道工具栏 / 菜单栏「追踪流」按当前会话打开（网卡 / 应用取抓包会话，Web 取库会话）；左侧流摘要列表（`ListFlowsUseCase`），右侧 `FollowFlowUseCase` 重组文本或「Hex 转储」切换、复制、刷新 |
 | 显示过滤输入（`v3.24`） | `FilterBar` 表达式输入 + 应用 / 清除 | 位于筛选栏最左（chips 之前），回车或「应用」提交；网卡 / 应用通道走 `CaptureViewModel.ApplyDisplayFilterAsync`（查询层过滤并重查包表，`PollAsync` 沿用已生效表达式），Web 通道走 `MainViewModel.FilterExpression` / `ApplyFilterAsync`；表达式非法时保留上次生效结果并回写「失败：」状态 |
 | 界面服务（`v3.25` 落地 / `v3.26` 起接线） | §30.3 的 13 个契约与实现已落地，12 个已接线 | `src/NetLens.UI/Services/UiServiceContracts.cs`（无 Avalonia）+ `UiServices.cs`（Avalonia 实现 + `UiServices` 聚合）；`AppComposition.RegisterUiServices` 显式注册。已接线：`IUiDispatcher`（三处工作台 `_posted` 去抖）、`IClipboardService`（主窗口 / 追踪流复制）、`INavigationService`（左侧导航）、`IFilePickerService`（会话管理导入 / 导出「浏览」）、`IShortcutService`（4 个手势 + 启动冲突告警）、`IDialogService`（抓包中清空确认）、`INotificationService` + `IUiErrorPresenter`（状态栏右侧通知位）、`IShellBusyService`（导入 / 导出）、`IThemeService`（配置中心外观三档）、`ILocalizationService`（壳级标题 / 确认文案）、`IPanelService`（工作台面板注册 / 显隐 + 配置中心开关，v3.43 起 `DockWidth` / `Layout` 直读 Kernel `WorkspaceLayoutService`）；未接线：`IOverlayService`（右键菜单 / 抽屉尚无宿主） |
+| 代理与 HTTP/2（`v3.49`） | 抓包页代理端口 + 代理/系统代理开关 + 安装根证书；会话模式筛选 | `CaptureViewModel.ProxyEnabled/ProxyPortText/SystemProxyEnabled/InstallCertificateAsync`，`MainViewModel.SessionModeFilter/SessionModeCounts`；会话管理页增模式 chips 与「模式」列；结束状态追加代理明文摘要（含 HTTP/2 连接/事务） |
 | 原型边界 | `docs/ui-prototype/` 仅作交互原型 | 正式实现是 `NetLens.UI` 的 9 个页面 + 对应 ViewModel，HTML 不再演进；§26.4 的 20 面板中 7 个已有真实内容、其余按门控显示原因 |
 
 **必须**：此后新增界面能力先补 ViewModel 与用例，再改 `NetLens.UI`；不得把 HTML 原型当作交付物。

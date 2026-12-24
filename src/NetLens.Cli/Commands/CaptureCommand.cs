@@ -125,6 +125,53 @@ internal sealed class CaptureCommand
             maxPackets = parsedMax;
         }
 
+        ProxyOptionsDto? proxy = null;
+        if (invocation.GetOption("--proxy") is { } proxyText)
+        {
+            if (!CliNumbers.TryInt(proxyText, out var proxyPort) || proxyPort is < 1 or > 65535)
+            {
+                return CliOutput.Usage(ctx, ctx.F("Validation.RangeOption", "--proxy", 1, 65535));
+            }
+
+            proxy = new ProxyOptionsDto(Port: proxyPort);
+        }
+
+        if (invocation.GetOption("--proxy-auth") is { } proxyAuthText)
+        {
+            if (proxy is null)
+            {
+                return CliOutput.Usage(ctx, ctx.F("Validation.RequiresOption", "--proxy-auth", "--proxy"));
+            }
+
+            var separator = proxyAuthText.IndexOf(':', StringComparison.Ordinal);
+            if (separator <= 0 || separator == proxyAuthText.Length - 1)
+            {
+                return CliOutput.Usage(ctx, ctx.F("Validation.ProxyAuthFormat", "--proxy-auth"));
+            }
+
+            proxy = proxy with
+            {
+                Socks5Username = proxyAuthText[..separator],
+                Socks5Password = proxyAuthText[(separator + 1)..],
+            };
+        }
+
+        if (invocation.GetOption("--upstream") is { } upstreamText)
+        {
+            if (proxy is null)
+            {
+                return CliOutput.Usage(ctx, ctx.F("Validation.RequiresOption", "--upstream", "--proxy"));
+            }
+
+            proxy = proxy with { UpstreamProxy = upstreamText };
+        }
+
+        var systemProxy = invocation.Flag("--system-proxy");
+        if (systemProxy && proxy is null)
+        {
+            return CliOutput.Usage(ctx, ctx.F("Validation.RequiresOption", "--system-proxy", "--proxy"));
+        }
+
         var request = new StartCaptureRequestDto(
             Interface: invocation.GetOption("--iface"),
             SessionName: invocation.GetOption("--name"),
@@ -135,9 +182,19 @@ internal sealed class CaptureCommand
             MaxPackets: maxPackets,
             OutputFile: invocation.GetOption("--output"),
             Apps: appSelectors.Count == 0 ? null : appSelectors,
-            IncludeChildren: includeChildren);
+            IncludeChildren: includeChildren,
+            Proxy: proxy,
+            EnableSystemProxy: systemProxy);
 
         var quiet = invocation.Flag("--quiet");
+        if (proxy is not null && !quiet)
+        {
+            ctx.Output.WriteLine(ctx.F(
+                "Out.Capture.ProxyListening",
+                proxy.ListenAddress ?? "127.0.0.1",
+                proxy.Port,
+                systemProxy ? ctx.T("Out.Capture.SystemProxyOn") : ctx.T("Out.Capture.SystemProxyOff")));
+        }
         var headerPrinted = false;
         var hasApps = appSelectors.Count > 0;
         var interfaceLabel = invocation.GetOption("--iface") ?? "auto";
@@ -189,6 +246,26 @@ internal sealed class CaptureCommand
         if (dto.OutputFile is not null)
         {
             ctx.Output.WriteLine(ctx.F("Out.Capture.Exported", dto.OutputFile, dto.ExportedBytes));
+        }
+
+        if (dto.Proxy?.Warning is { Length: > 0 } proxyWarning)
+        {
+            ctx.Output.WriteLine(ctx.F("Out.Capture.ProxyWarning", proxyWarning));
+        }
+
+        if (dto.Proxy?.Recording is { } recording)
+        {
+            ctx.Output.WriteLine(ctx.F(
+                "Out.Capture.ProxyRecorded",
+                recording.SessionId,
+                recording.Connections,
+                recording.DecryptedConnections,
+                recording.Packets,
+                recording.Bytes,
+                recording.Exchanges,
+                recording.Http2Connections,
+                recording.Http2Exchanges,
+                recording.WebSocketMessages));
         }
 
         if (dto.PacketCount == 0)

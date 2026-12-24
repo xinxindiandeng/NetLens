@@ -28,6 +28,7 @@ public sealed class MainViewModel : ObservableObject
     private readonly ManagePacketNotesUseCase? _notes;
     private readonly IAppEventBus? _events;
     private readonly PacketPresentationService _presentation;
+    private readonly ExportPayloadUseCase? _exportPayload;
 
     private string _importPath = string.Empty;
     private string _searchText = string.Empty;
@@ -39,6 +40,27 @@ public sealed class MainViewModel : ObservableObject
     private long? _currentSessionId;
     private long? _currentPacketId;
     private SessionDto? _selectedSession;
+    private readonly List<SessionDto> _allSessions = [];
+    private string _sessionModeFilter = "all";
+
+    /// <summary>会话模式筛选：<c>all</c> / <c>capture</c>（抓包产生的会话）/ <c>proxy</c>（代理会话）。</summary>
+    public string SessionModeFilter
+    {
+        get => _sessionModeFilter;
+        set
+        {
+            if (SetProperty(ref _sessionModeFilter, value ?? "all"))
+            {
+                ApplySessionModeFilter();
+            }
+        }
+    }
+
+    /// <summary>会话按模式的计数摘要（全部 / 抓包 / 代理），供筛选 chip 显示。</summary>
+    public (int All, int Capture, int Proxy) SessionModeCounts =>
+        (_allSessions.Count,
+            _allSessions.Count(item => item.Mode != CaptureMode.Proxy),
+            _allSessions.Count(item => item.Mode == CaptureMode.Proxy));
 
     /// <summary>构造主视图模型（依赖由组合根注入）。</summary>
     public MainViewModel(
@@ -51,7 +73,8 @@ public sealed class MainViewModel : ObservableObject
         GetPacketHexUseCase packetHex,
         ManagePacketNotesUseCase? notes = null,
         IAppEventBus? events = null,
-        PacketPresentationService? presentation = null)
+        PacketPresentationService? presentation = null,
+        ExportPayloadUseCase? exportPayload = null)
     {
         ArgumentNullException.ThrowIfNull(listSessions);
         ArgumentNullException.ThrowIfNull(import);
@@ -70,6 +93,7 @@ public sealed class MainViewModel : ObservableObject
         _notes = notes;
         _events = events;
         _presentation = presentation ?? new PacketPresentationService();
+        _exportPayload = exportPayload;
 
         // §24.2（11）：备注在别处增删时增量刷新（三个页面各有一个详情坞，只有可见的那个会重读）
         _events?.Subscribe<NoteChanged>((change, _) =>
@@ -95,7 +119,10 @@ public sealed class MainViewModel : ObservableObject
     public ObservableCollection<RowItem> SearchHits { get; } = [];
 
     /// <summary>导出格式下拉选项。</summary>
-    public IReadOnlyList<string> ExportFormats { get; } = ["pcapng", "har", "json", "csv"];
+    public IReadOnlyList<string> ExportFormats { get; } = ["pcapng", "har", "json", "csv", "curl", "md"];
+
+    /// <summary>载荷导出格式选项（详情坞字节视图「导出包载荷」用）。</summary>
+    public IReadOnlyList<string> PayloadExportFormats { get; } = ["hex", "base64", "raw", "text"];
 
     /// <summary>导入文件路径（pcap/pcapng/har）。</summary>
     public string ImportPath
@@ -125,7 +152,7 @@ public sealed class MainViewModel : ObservableObject
         set => SetProperty(ref _exportPath, value ?? string.Empty);
     }
 
-    /// <summary>当前导出格式：pcapng/har/json/csv。</summary>
+    /// <summary>当前导出格式：pcapng/har/json/csv/curl/md。</summary>
     public string Format
     {
         get => _format;
@@ -195,16 +222,12 @@ public sealed class MainViewModel : ObservableObject
             }
 
             var sessions = result.Value ?? [];
-            Sessions.Clear();
-            SessionItems.Clear();
-            foreach (var session in sessions)
-            {
-                Sessions.Add(new RowItem(session.Id, FormatSession(session)));
-                SessionItems.Add(session);
-            }
+            _allSessions.Clear();
+            _allSessions.AddRange(sessions);
+            ApplySessionModeFilter();
 
             _selectedSession = CurrentSessionId is { } selectedId ? sessions.FirstOrDefault(item => item.Id == selectedId) : null;
-            if (CurrentSessionId is { } current && Sessions.All(item => item.Id != current))
+            if (CurrentSessionId is { } current && _allSessions.All(item => item.Id != current))
             {
                 CurrentSessionId = null;
                 Packets.Clear();
@@ -215,12 +238,37 @@ public sealed class MainViewModel : ObservableObject
 
             OnPropertyChanged(nameof(SelectedSession));
 
-            StatusText = $"共 {Sessions.Count} 个会话";
+            StatusText = $"共 {SessionItems.Count} 个会话";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             StatusText = $"失败：刷新会话列表异常：{ex.Message}";
         }
+    }
+
+    /// <summary>按当前模式筛选重建会话列表（只影响显示，不动底层数据）。</summary>
+    private void ApplySessionModeFilter()
+    {
+        Sessions.Clear();
+        SessionItems.Clear();
+        foreach (var session in _allSessions)
+        {
+            var matched = _sessionModeFilter switch
+            {
+                "proxy" => session.Mode == CaptureMode.Proxy,
+                "capture" => session.Mode != CaptureMode.Proxy,
+                _ => true,
+            };
+            if (!matched)
+            {
+                continue;
+            }
+
+            Sessions.Add(new RowItem(session.Id, FormatSession(session)));
+            SessionItems.Add(session);
+        }
+
+        OnPropertyChanged(nameof(SessionModeCounts));
     }
 
     /// <summary>选中会话并加载第一页包（使用当前过滤表达式）。</summary>
@@ -358,6 +406,8 @@ public sealed class MainViewModel : ObservableObject
             ExportFormat.Har => "har",
             ExportFormat.Json => "json",
             ExportFormat.Csv => "csv",
+            ExportFormat.Curl => "sh",
+            ExportFormat.Markdown => "md",
             _ => "pcapng",
         };
         var outputPath = string.IsNullOrWhiteSpace(ExportPath)
@@ -379,6 +429,40 @@ public sealed class MainViewModel : ObservableObject
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             StatusText = $"失败：导出异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>导出指定包的传输层载荷（Hex / Base64 / Raw / Text），供详情坞字节视图「导出包载荷」使用。</summary>
+    /// <param name="packetId">包 ID。</param>
+    /// <param name="outputPath">输出文件路径。</param>
+    /// <param name="format">载荷导出格式。</param>
+    /// <param name="ct">取消令牌。</param>
+    /// <returns>导出成功返回 <c>true</c>；失败回写 <see cref="StatusText"/> 并返回 <c>false</c>。</returns>
+    public async Task<bool> ExportPacketPayloadAsync(long packetId, string outputPath, PayloadExportFormat format, CancellationToken ct = default)
+    {
+        if (_exportPayload is null)
+        {
+            StatusText = "失败：未配置载荷导出用例。";
+            return false;
+        }
+
+        try
+        {
+            var result = await _exportPayload.ExecutePacketAsync(packetId, format, outputPath, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = Failure("导出载荷", result.Error);
+                return false;
+            }
+
+            var dto = result.Value;
+            StatusText = $"已导出包 #{dto.TargetId} 载荷（{dto.Format}）：{dto.OutputPath}（{dto.PayloadBytes} 字节载荷，文件 {dto.FileBytes} 字节）";
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：导出载荷异常：{ex.Message}";
+            return false;
         }
     }
 
@@ -537,6 +621,8 @@ public sealed class MainViewModel : ObservableObject
         "har" => ExportFormat.Har,
         "json" => ExportFormat.Json,
         "csv" => ExportFormat.Csv,
+        "curl" => ExportFormat.Curl,
+        "md" or "markdown" => ExportFormat.Markdown,
         _ => ExportFormat.PcapNg,
     };
 

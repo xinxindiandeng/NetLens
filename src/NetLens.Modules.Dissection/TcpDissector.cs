@@ -76,9 +76,21 @@ public sealed class TcpDissector : IDissector
             return ProtocolId.Http2;
         }
 
+        // MITM 中途的 h2 明文没有连接前言，只有帧头；必须在端口启发式（443 → TLS）之前判定。
+        if (TransportFormat.LooksLikeHttp2Frame(payload))
+        {
+            return ProtocolId.Http2;
+        }
+
         if (LooksLikeHttp(payload))
         {
             return ProtocolId.Http1;
+        }
+
+        // 已升级连接的 WebSocket 帧（服务端未掩码 / 客户端掩码）要在端口启发式之前认出来。
+        if (TransportFormat.LooksLikeWebSocketFrame(payload))
+        {
+            return ProtocolId.WebSocket;
         }
 
         if (TransportFormat.LooksLikeTls(payload))

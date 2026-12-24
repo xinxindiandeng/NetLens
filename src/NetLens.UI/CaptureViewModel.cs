@@ -27,6 +27,7 @@ public sealed class CaptureViewModel : ObservableObject
     private readonly ManagePacketNotesUseCase? _notes;
     private readonly IAppEventBus? _events;
     private readonly PacketPresentationService _presentation;
+    private readonly EnsureCertificateUseCase? _certificate;
 
     private Action? _cancel;
     private NetworkInterfaceDto? _selectedInterface;
@@ -36,6 +37,9 @@ public sealed class CaptureViewModel : ObservableObject
     private string _displayFilter = string.Empty;
     private string _appliedFilter = string.Empty;
     private string _maxPacketsText = string.Empty;
+    private bool _proxyEnabled;
+    private string _proxyPortText = "8888";
+    private bool _systemProxyEnabled;
     private string _statusText = "选择接口后点击「开始抓包」";
     private string _detailText = "选择包表中的一行查看协议树。";
     private PacketRowDto? _selectedPacket;
@@ -56,7 +60,8 @@ public sealed class CaptureViewModel : ObservableObject
         GetPacketHexUseCase packetHex,
         ManagePacketNotesUseCase? notes = null,
         IAppEventBus? events = null,
-        PacketPresentationService? presentation = null)
+        PacketPresentationService? presentation = null,
+        EnsureCertificateUseCase? certificate = null)
     {
         ArgumentNullException.ThrowIfNull(interfaces);
         ArgumentNullException.ThrowIfNull(apps);
@@ -75,6 +80,7 @@ public sealed class CaptureViewModel : ObservableObject
         _notes = notes;
         _events = events;
         _presentation = presentation ?? new PacketPresentationService();
+        _certificate = certificate;
 
         // §24.2（11）：备注在别处增删（含另一个页面的字节视图）时增量刷新，不重载整页
         _events?.Subscribe<NoteChanged>((change, _) =>
@@ -153,6 +159,33 @@ public sealed class CaptureViewModel : ObservableObject
     {
         get => _maxPacketsText;
         set => SetProperty(ref _maxPacketsText, value ?? string.Empty);
+    }
+
+    /// <summary>是否随抓包启动本地代理（HTTP 正向代理 + CONNECT 透传），抓包结束时自动停止。</summary>
+    public bool ProxyEnabled
+    {
+        get => _proxyEnabled;
+        set
+        {
+            if (SetProperty(ref _proxyEnabled, value) && !value)
+            {
+                SystemProxyEnabled = false;
+            }
+        }
+    }
+
+    /// <summary>代理监听端口（1–65535）。</summary>
+    public string ProxyPortText
+    {
+        get => _proxyPortText;
+        set => SetProperty(ref _proxyPortText, value ?? string.Empty);
+    }
+
+    /// <summary>是否把系统代理指向本次代理端口（抓包结束时自动还原）。</summary>
+    public bool SystemProxyEnabled
+    {
+        get => _systemProxyEnabled;
+        set => SetProperty(ref _systemProxyEnabled, value);
     }
 
     /// <summary>底部状态文本。</summary>
@@ -251,6 +284,23 @@ public sealed class CaptureViewModel : ObservableObject
         }
     }
 
+    /// <summary>安装根 CA 到当前用户信任库（HTTPS 解密前提，幂等）；结果显示在状态栏。</summary>
+    public async Task InstallCertificateAsync()
+    {
+        if (_certificate is null)
+        {
+            StatusText = "失败：当前宿主未提供证书服务。";
+            return;
+        }
+
+        var result = await _certificate.ExecuteAsync(install: true, machineScope: false, exportPath: null, CancellationToken.None).ConfigureAwait(true);
+        StatusText = result.IsSuccess
+            ? result.Value!.Trusted
+                ? "根证书：已信任，HTTPS 解密可用。"
+                : $"根证书：未信任 · {result.Value!.Warning}"
+            : $"失败：{result.Error!.Message}";
+    }
+
     /// <summary>开始抓包；抓包一直到停止或达到上限才返回（<see cref="StartCommand"/> 因此保持禁用）。</summary>
     public async Task StartAsync(CancellationToken ct = default)
     {
@@ -272,6 +322,19 @@ public sealed class CaptureViewModel : ObservableObject
             return;
         }
 
+        ProxyOptionsDto? proxy = null;
+        if (ProxyEnabled)
+        {
+            if (!int.TryParse(ProxyPortText.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var proxyPort)
+                || proxyPort is < 1 or > 65535)
+            {
+                StatusText = $"失败：代理端口必须是 1–65535 的整数：{ProxyPortText}";
+                return;
+            }
+
+            proxy = new ProxyOptionsDto(Port: proxyPort);
+        }
+
         if (!_interfacesAvailable)
         {
             StatusText = "失败：抓包驱动不可用（需要安装 Npcap 并以管理员身份运行）。";
@@ -282,7 +345,9 @@ public sealed class CaptureViewModel : ObservableObject
             Interface: IsAppMode ? null : SelectedInterface?.Id,
             BpfFilter: string.IsNullOrWhiteSpace(BpfFilter) ? null : BpfFilter.Trim(),
             MaxPackets: maxPackets,
-            Apps: IsAppMode && SelectedApp is { } app ? [app.Pid.ToString(CultureInfo.InvariantCulture)] : null);
+            Apps: IsAppMode && SelectedApp is { } app ? [app.Pid.ToString(CultureInfo.InvariantCulture)] : null,
+            Proxy: proxy,
+            EnableSystemProxy: proxy is not null && SystemProxyEnabled);
 
         _lastSequence = 0;
         _seen = 0;
@@ -309,6 +374,17 @@ public sealed class CaptureViewModel : ObservableObject
             StatusText = string.Create(
                 CultureInfo.InvariantCulture,
                 $"抓包结束：会话 {result.Value.SessionId}「{result.Value.Name}」{result.Value.PacketCount} 包 / {result.Value.ByteCount} 字节，用时 {result.Value.ElapsedSeconds:0.0}s");
+            if (result.Value.Proxy?.Warning is { Length: > 0 } proxyWarning)
+            {
+                StatusText += $" · 代理提示：{proxyWarning}";
+            }
+
+            if (result.Value.Proxy?.Recording is { } recording)
+            {
+                StatusText += string.Create(
+                    CultureInfo.InvariantCulture,
+                    $" · 代理明文：会话 {recording.SessionId}，连接 {recording.Connections}（解密 {recording.DecryptedConnections}，HTTP/2 {recording.Http2Connections}），包 {recording.Packets}，HTTP 事务 {recording.Exchanges}（HTTP/2 {recording.Http2Exchanges}，WS 消息 {recording.WebSocketMessages}）");
+            }
         }
         catch (OperationCanceledException)
         {

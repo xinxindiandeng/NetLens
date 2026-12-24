@@ -78,6 +78,21 @@ public sealed class FlowTableTests
     }
 
     [Fact]
+    public void CapacityExceeded_InvokesEvictionHookWithCanonicalKey()
+    {
+        var evicted = new List<FlowKey>();
+        var table = new FlowTable(capacity: 1, onEvicted: key => evicted.Add(key));
+        var first = new FlowKey(ProtocolId.Tcp, Client, 1000, Server, 80);
+        _ = table.Ingest(new FlowPacket(first, ProtocolId.Unknown, Epoch, 60));
+        _ = table.Ingest(new FlowPacket(new FlowKey(ProtocolId.Tcp, Client, 1001, Server, 80), ProtocolId.Unknown, Epoch.AddSeconds(1), 60));
+
+        var key = Assert.Single(evicted);
+        Assert.Equal(first.Canonicalize(), key);
+        Assert.Equal(1, table.Count);
+        Assert.Equal(1, table.EvictedCount);
+    }
+
+    [Fact]
     public void StreamTracker_DirectionOf_PicksNearestDirection()
     {
         var tracker = new TcpStreamTracker();

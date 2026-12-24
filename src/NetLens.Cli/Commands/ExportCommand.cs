@@ -4,7 +4,7 @@ using NetLens.Application.UseCases;
 using NetLens.Cli.Parsing;
 using NetLens.Kernel.Models;
 
-/// <summary>命令 <c>export &lt;sessionId&gt; &lt;output&gt;</c>：导出会话为 pcapng / HAR / JSON / CSV（格式可由扩展名或 <c>--format</c> 指定）。</summary>
+/// <summary>命令 <c>export &lt;sessionId&gt; &lt;output&gt;</c>：导出会话为 pcapng / HAR / JSON / CSV / curl / Markdown（格式可由扩展名或 <c>--format</c> 指定）。</summary>
 internal sealed class ExportCommand
 {
     private const int DefaultMaxBodyBytes = 16 * 1024 * 1024;
@@ -26,10 +26,11 @@ internal sealed class ExportCommand
         var outputPath = invocation.Positionals[1];
         if (!TryResolveFormat(invocation.GetOption("--format"), outputPath, out var format))
         {
-            return CliOutput.Usage(ctx, ctx.F("Validation.ChoiceOption", "--format", "pcapng, har, json, csv"));
+            return CliOutput.Usage(ctx, ctx.F("Validation.ChoiceOption", "--format", "pcapng, har, json, csv, curl, md"));
         }
 
-        if (!TryResolveMaxBody(invocation.GetOption("--max-body"), out var maxBody))
+        var defaultMaxBody = format == ExportFormat.Markdown ? MarkdownReportOptions.DefaultMaxBodyBytes : DefaultMaxBodyBytes;
+        if (!TryResolveMaxBody(invocation.GetOption("--max-body"), defaultMaxBody, out var maxBody))
         {
             return CliOutput.Usage(ctx, ctx.F("Validation.PositiveIntegerOption", "--max-body"));
         }
@@ -68,6 +69,12 @@ internal sealed class ExportCommand
             case "csv":
                 format = ExportFormat.Csv;
                 return true;
+            case "curl":
+                format = ExportFormat.Curl;
+                return true;
+            case "md" or "markdown":
+                format = ExportFormat.Markdown;
+                return true;
             default:
                 return false;
         }
@@ -90,12 +97,23 @@ internal sealed class ExportCommand
             return ExportFormat.Csv;
         }
 
+        if (outputPath.EndsWith(".sh", StringComparison.OrdinalIgnoreCase))
+        {
+            return ExportFormat.Curl;
+        }
+
+        if (outputPath.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+            || outputPath.EndsWith(".markdown", StringComparison.OrdinalIgnoreCase))
+        {
+            return ExportFormat.Markdown;
+        }
+
         return ExportFormat.PcapNg;
     }
 
-    private static bool TryResolveMaxBody(string? text, out int maxBodyBytes)
+    private static bool TryResolveMaxBody(string? text, int defaultMaxBodyBytes, out int maxBodyBytes)
     {
-        maxBodyBytes = DefaultMaxBodyBytes;
+        maxBodyBytes = defaultMaxBodyBytes;
         if (text is null)
         {
             return true;

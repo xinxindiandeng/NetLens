@@ -12,10 +12,12 @@ NetLens 是一个面向 Windows 的抓包与流量分析工具，提供**命令�
 |---|---|
 | 实时抓包 | 网卡列表与选择、BPF 过滤、包数上限/时长上限、实时包表与增量刷新、按应用（PID/进程名/路径）定向抓包 |
 | 归属判定 | 用户态连接表 + 进程快照归属，连接表缺失时用 ETW（NT Kernel Logger TcpIp）兜底，短连接尾部包走归属历史缓存 |
-| 解析 | 内置 15 个解析器：Ethernet / VLAN / Linux SLL / Null Loopback / IPv4 / IPv6 / TCP / UDP / ICMP / ARP / DNS / HTTP/1.1 / TLS（记录头、握手、SNI、ALPN，仅明文不解密） / HTTP/2（明文前言、帧头帧体、HPACK 静态表） / QUIC（长/短头部、版本与连接 ID，不解密）；未知载荷可经本机 `tshark` 兜底（可选、懒加载）；HTTP/3（需 QUIC 解密）/ WebSocket / gRPC 等解析器为规划项 |
+| 代理与 HTTPS 解密 | 本地 HTTP/SOCKS5 代理（同端口按首字节分流、SOCKS5 用户名密码认证与 UDP ASSOCIATE、上游代理链、手机配对页 `netlens.lan`）、CONNECT 命中主机的 HTTPS 解密（MITM：动态签发主机证书、客户端/上游 TLS、ALPN 协商 h2/http1.1）、代理明文落库（合成 TCP 帧落入代理会话，摘要含连接/解密/HTTP/2 连接/包/字节/HTTP 事务/HTTP/2 事务）、MITM 内 HTTP/2 帧解析（`Http2ClientCodec`：前言/帧头/SETTINGS/HEADERS+CONTINUATION/DATA/RST_STREAM、HPACK 解码、按流聚合 `Exchange`）与写侧重分帧（`HpackEncoder` + `WriteResponseAsync`/`WriteRstStreamAsync` 按对端帧上限重分帧写出响应/重置流）、Exchange 批提交（`IExchangeSink` 契约 + `ExchangeBatchPump` 64 条/200 ms 攒批 + WS 消息批计数）、根 CA 生成/安装/导出（Windows 用户/本机信任库）与系统代理快照恢复 |
+| 改包与协议修复 | 改包引擎（原始帧字节算子 Insert/Delete/Replace/Patch/Fill/Expression、语义字段定位、校验/干跑预览/执行）；协议修复器链按 Order 链式运行：TLS 记录（原始平面变长拒绝 / 应用平面重分片）、HTTP/1.x（`Content-Length` 重写、`chunked` 重分块、冲突 TE 清理）、HTTP/2（原始平面变长 `MOD.H2_RAW_UNSUPPORTED`、定长放行）、TCP（校验和 + 序号补偿表 `SequenceAdjustmentTable` 登记与 ack 补偿）、UDP、IPv4/IPv6（长度/校验和，分片拒绝变长）；应用平面断点放行（`BreakpointEdit` 语义编辑、`BreakpointResume` 通道、失败原样放行回滚）；应用平面重写通道（`IRewriteEngine`/`RewriteEngine` 条件匹配与 `rewrite-request`/`rewrite-response` 动作、`ProxyRewrite` 一次性规则改写 Exchange）；重放重发通道（`IReplayEngine`/`ReplayService.ResendRequestAsync` 直连重放改后请求、`ReplayResend` 一次性语义编辑）；序号补偿器（`TcpSequenceCompensator` 补偿同连接后续包 TCP seq/ack 并重算校验和，`FlowTable` 淘汰钩子 `ResetFlow` 清双向登记，引擎 `CompensateSequence` 共用同一张表） |
+| 解析 | 内置 18 个解析器：Ethernet / VLAN / Linux SLL / Null Loopback / IPv4 / IPv6 / TCP / UDP / ICMP / ARP / DNS / HTTP/1.1 / TLS（记录头、握手、SNI、ALPN，仅明文不解密） / HTTP/2（明文前言与无前言帧序列、帧头帧体、HPACK 静态表） / WebSocket（帧头、掩码还原、控制帧关闭码，握手标注） / STUN（Binding、事务 ID、XOR 地址、ICE 属性）/ TURN（Allocate/Refresh/Send/Data/CreatePermission/ChannelBind）/ QUIC（长/短头部、版本与连接 ID，不解密）；未知载荷可经本机 `tshark` 兜底（可选、懒加载）；HTTP/3（需 QUIC 解密）/ gRPC / DTLS / RTP 等解析器为规划项 |
 | 存储与查询 | SQLite（WAL）会话库、FTS5 全文检索、过滤表达式、流/HTTP 事务视图、协议树详情 |
-| 导入导出 | 导入 `pcap` / `pcapng` / `har`（HAR 会重放为可解析流量）；导出 `pcapng` / `har` / `json` / `csv` |
-| 桌面 UI | 三通道四视图工作台（抓包工作台·网卡 / 应用抓包 / Web 抓包）、归属诊断、会话管理、协议工具箱、配置中心与微信占位页（手写 MVVM，Avalonia + TKCode.Arc 主题，13 个界面服务：调度 / 导航 / 弹窗 / 通知 / 忙碌 / 主题 / 面板 / 剪贴板 / 文件选择 / 快捷键 / 本地化 / 浮层 / 错误呈现）；详情坞含「协议树 / 字节」双页签，字节查看器支持行号与字节序号标尺、每行 8/16/32 字节、查找（`Ctrl+F` / `F3` / `Esc`）、编码与大小写、偏移基数、多来源（原始帧 / 载荷 / 重组流 / 明文 / 改包预览）、协议分区与填充区色带、选区备注（跨窗跳转）、`.bin` 导出、逐字节悬停提示、选区右键菜单与可拖拽调宽（宽度与面板显隐记忆）；新增「面板工作台」页（7 组 20 面板、分组折叠与显隐记忆、能力 / 模块门控，布局由 Kernel `WorkspaceLayoutService` 落 `config/workspace.json`，切换与不可用记 `WKS-1001` / `WKS-2002`；20 面板中 9 个为真实内容、拦截/修改/回复/重定向 4 个为可操作的本地草稿规则壳、其余 7 个按门控提示原因），字节查看器由自绘 `HexTextView` 按可见行虚拟渲染（`HexViewLayout` 纯函数）；通道工具栏「追踪流」打开追踪流窗口（TCP 重组文本 / UDP 数据报 / Hex 转储），筛选栏支持显示过滤表达式（按查询层重算包表）；滚动增量拉取，抓包线程不碰 UI |
+| 导入导出 | 导入 `pcap` / `pcapng` / `har`（HAR 会重放为可解析流量）；导出 `pcapng` / `har` / `json` / `csv` / `curl` / `md`；单包/流载荷可导出为 Hex / Base64 / 原始字节 / 文本（CLI `packet --export` / `follow --export`、桌面字节视图右键「导出包载荷」） |
+| 桌面 UI | 三通道四视图工作台（抓包工作台·网卡 / 应用抓包 / Web 抓包）、归属诊断、会话管理、协议工具箱、配置中心与微信占位页（手写 MVVM，Avalonia + TKCode.Arc 主题，13 个界面服务：调度 / 导航 / 弹窗 / 通知 / 忙碌 / 主题 / 面板 / 剪贴板 / 文件选择 / 快捷键 / 本地化 / 浮层 / 错误呈现）；详情坞含「协议树 / 字节」双页签，字节查看器支持行号与字节序号标尺、每行 8/16/32 字节、查找（`Ctrl+F` / `F3` / `Esc`）、编码与大小写、偏移基数、多来源（原始帧 / 载荷 / 重组流 / 明文 / 改包预览）、协议分区与填充区色带、选区备注（跨窗跳转）、`.bin` 导出、逐字节悬停提示、选区右键菜单与可拖拽调宽（宽度与面板显隐记忆）；新增「面板工作台」页（7 组 20 面板、分组折叠与显隐记忆、能力 / 模块门控，布局由 Kernel `WorkspaceLayoutService` 落 `config/workspace.json`，切换与不可用记 `WKS-1001` / `WKS-2002`；20 面板中 9 个为真实内容、拦截/修改/回复/重定向 4 个为可操作的本地草稿规则壳、其余 7 个按门控提示原因），字节查看器由自绘 `HexTextView` 按可见行虚拟渲染（`HexViewLayout` 纯函数）；通道工具栏「追踪流」打开追踪流窗口（TCP 重组文本 / UDP 数据报 / Hex 转储），筛选栏支持显示过滤表达式（按查询层重算包表）；滚动增量拉取，抓包线程不碰 UI；抓包页增代理端口输入、代理/系统代理开关与安装根证书入口，会话管理页增「全部/抓包/代理」模式筛选与模式列 |
 | 协议工具箱 | 37 项工具全部已实现（Hex/文本、Base64、URL、JSON 格式化、TCP/UDP 校验和、端口服务、TLS 套件/QUIC 版本、DNS 名编码、IPv4 头解析、ARP 解析、VLAN、EtherType、MAC OUI、子网计算、ICMP、分片偏移、RTT 估算、DNS 记录类型/标志位、证书、SNI 提取、密钥日志校验、QUIC 版本、JWT、Cookie、curl、HTTP/2 帧、WS 帧/掩码还原、JSON-RPC、DoH 构造、序列号分析、流重组视图、CID 解析、Protobuf、gRPC、脚本解码草稿），全部本地离线计算 |
 
 ## 环境要求
@@ -51,8 +53,12 @@ $cli = "artifacts/bin/NetLens.Cli/release/NetLens.Cli.exe"
 & $cli packet 1                     # 协议树详情
 & $cli flows 1 ; & $cli exchanges 1 --method GET
 & $cli export 1 out.har --format har
+& $cli packet 4 --export payload.hex --format hex   # 导出单包传输层载荷（hex/base64/raw/text）
+& $cli follow 1 1 --export req.txt --format text    # 导出流单方向重组载荷（默认 forward，可用 --dir reverse）
 & $cli import samples/demo.pcap --name demo
 & $cli search "payload 关键字" --proto http --mode substring
+& $cli cert --install             # 生成并信任根 CA（--machine 为机器范围，--export 导出 PEM）
+& $cli capture --iface auto --proxy 8888 --system-proxy --duration 30   # 随抓包启动代理并接管系统代理
 ```
 
 ### 桌面
@@ -71,9 +77,10 @@ src/
   NetLens.Kernel/               内核：模型、契约、池化、时间/序号原语（零三方依赖）
   NetLens.Modules.Capture/      抓包源（Npcap/文件/HAR 回放）与归属过滤
   NetLens.Modules.Dissection/   协议解析器与解析管线
-  NetLens.Modules.Storage/      SQLite 会话库、pcapng/HAR/JSON/CSV 读写
+  NetLens.Modules.Storage/      SQLite 会话库、pcapng/HAR/JSON/CSV/curl/Markdown 读写与载荷转储（Hex/Base64/Raw/Text）
   NetLens.Modules.Filtering/    过滤表达式与搜索索引
   NetLens.Modules.Flows/        流与 HTTP 事务重组
+  NetLens.Modules.WeChat/       微信小程序包（wxapkg / V1MMWX）读取、解密画像与解包
   NetLens.Modules.Classification/ 应用协议分类与风险判定
   NetLens.Modules.TShark/       未知协议 tshark 兜底（可选）
   NetLens.Services/             领域服务与协议工具箱

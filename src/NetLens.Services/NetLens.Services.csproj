@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>NetLens.Services</RootNamespace>
     <AssemblyName>NetLens.Services</AssemblyName>
@@ -16,5 +16,6 @@
     <ProjectReference Include="..\NetLens.Modules.Rules\NetLens.Modules.Rules.csproj" />
     <ProjectReference Include="..\NetLens.Modules.Realtime\NetLens.Modules.Realtime.csproj" />
     <ProjectReference Include="..\NetLens.Modules.Update\NetLens.Modules.Update.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.WeChat\NetLens.Modules.WeChat.csproj" />
   </ItemGroup>
 </Project>

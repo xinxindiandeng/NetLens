@@ -32,7 +32,13 @@ public sealed class Http1Dissector : IDissector
         var summary = ParseStartLine(firstLine, context.Offset, fields);
         ParseHeaders(lines, context.Offset, fields);
         var length = headerEnd >= 0 ? Math.Min(headerEnd + 4, context.Length) : max;
-        var node = new ProtocolNode(ProtocolId.Http1, "http", "Hypertext Transfer Protocol", context.Offset, length, summary, fields);
+        // WS/SSE 也是 HTTP/1.1 文本，只能在头部特征上区分：Upgrade 握手 / event-stream 响应。
+        var (protocol, name, description) = head.Contains("upgrade: websocket", StringComparison.OrdinalIgnoreCase)
+            ? (ProtocolId.WebSocket, "websocket", "WebSocket 握手（HTTP Upgrade）")
+            : head.Contains("content-type: text/event-stream", StringComparison.OrdinalIgnoreCase)
+                ? (ProtocolId.Sse, "sse", "Server-Sent Events")
+                : (ProtocolId.Http1, "http", "Hypertext Transfer Protocol");
+        var node = new ProtocolNode(protocol, name, description, context.Offset, length, summary, fields);
         return DissectionResult.Terminal(node);
     }
 

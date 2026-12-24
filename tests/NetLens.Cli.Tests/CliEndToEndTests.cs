@@ -226,12 +226,137 @@ public sealed class CliEndToEndTests
         var invalid = await cli.RunAsync(["export", "1", harPath, "--format", "xml", "--db", cli.DbPath, "--lang", "en"]);
         Assert.Equal(2, invalid.Exit);
         Assert.Equal(string.Empty, invalid.Out);
-        Assert.Contains("--format must be one of: pcapng, har, json, csv.", invalid.Err);
+        Assert.Contains("--format must be one of: pcapng, har, json, csv, curl, md.", invalid.Err);
 
         var help = await cli.RunAsync(["help", "export", "--lang", "en"]);
         Assert.Equal(0, help.Exit);
-        Assert.Contains("--format <pcapng|har|json|csv>", help.Out);
+        Assert.Contains("--format <pcapng|har|json|csv|curl|md>", help.Out);
         Assert.Contains("--no-bodies", help.Out);
+    }
+
+    [Fact]
+    public async Task ExportCurlAndMarkdown_ByExtensionOrFormat_WritesScriptAndReport()
+    {
+        using var cli = new CliHarness();
+        var ct = TestContext.Current.CancellationToken;
+        var harPath = Path.Combine(cli.Root, "text-src.har");
+        await File.WriteAllTextAsync(harPath, OneEntryHar, ct);
+        var import = await cli.RunAsync(["import", harPath, "--name", "text", "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, import.Exit);
+
+        var scriptPath = Path.Combine(cli.Root, "out.sh");
+        var script = await cli.RunAsync(["export", "1", scriptPath, "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, script.Exit);
+        Assert.Contains("Export finished: session 1", script.Out);
+        Assert.Contains("Curl", script.Out);
+        var scriptText = await File.ReadAllTextAsync(scriptPath, ct);
+        Assert.StartsWith("#!/usr/bin/env bash", scriptText, StringComparison.Ordinal);
+        Assert.Contains("curl -X GET 'http://api.example.com/hello?x=1'", scriptText);
+        Assert.Contains("→ 200 OK", scriptText);
+
+        var reportPath = Path.Combine(cli.Root, "report.md");
+        var report = await cli.RunAsync(["export", "1", reportPath, "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, report.Exit);
+        Assert.Contains("Markdown", report.Out);
+        var reportText = await File.ReadAllTextAsync(reportPath, ct);
+        Assert.Contains("# NetLens 流量分析报告", reportText);
+        Assert.Contains("| 事务总数 | 1 |", reportText);
+        Assert.Contains("hello world", reportText);
+
+        var forcedPath = Path.Combine(cli.Root, "script.dat");
+        var forced = await cli.RunAsync(["export", "1", forcedPath, "--format", "curl", "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, forced.Exit);
+        Assert.StartsWith("#!/usr/bin/env bash", await File.ReadAllTextAsync(forcedPath, ct), StringComparison.Ordinal);
+
+        var forcedReportPath = Path.Combine(cli.Root, "report.txt");
+        var forcedReport = await cli.RunAsync(["export", "1", forcedReportPath, "--format", "md", "--no-bodies", "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, forcedReport.Exit);
+        var forcedReportText = await File.ReadAllTextAsync(forcedReportPath, ct);
+        Assert.Contains("# NetLens 流量分析报告", forcedReportText);
+        Assert.Contains("未导出（导出时关闭了正文输出", forcedReportText);
+    }
+
+    [Fact]
+    public async Task PayloadExport_PacketAndFlow_WritesFormatsAndReportsErrors()
+    {
+        using var cli = new CliHarness();
+        var ct = TestContext.Current.CancellationToken;
+        var harPath = Path.Combine(cli.Root, "payload-src.har");
+        await File.WriteAllTextAsync(harPath, OneEntryHar, ct);
+        var import = await cli.RunAsync(["import", harPath, "--name", "payload", "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, import.Exit);
+
+        // 单包载荷：HAR 回放的 TCP 第 4 帧为请求分段；Hex 默认格式与显式格式一致。
+        var hexPath = Path.Combine(cli.Root, "p4.hex");
+        var hex = await cli.RunAsync(["packet", "4", "--export", hexPath, "--format", "hex", "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, hex.Exit);
+        Assert.Contains("Exported packet 4 payload", hex.Out);
+        Assert.Contains("(hex)", hex.Out);
+        var hexText = await File.ReadAllTextAsync(hexPath, ct);
+        Assert.StartsWith("00000000  47 45 54 20 2f 68 65 6c  6c 6f 3f 78 3d 31 20 48  |GET /hello?x=1 H|", hexText, StringComparison.Ordinal);
+
+        var defaultHexPath = Path.Combine(cli.Root, "p4-default.hex");
+        var defaultHex = await cli.RunAsync(["packet", "4", "--export", defaultHexPath, "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, defaultHex.Exit);
+        Assert.Equal(hexText, await File.ReadAllTextAsync(defaultHexPath, ct));
+
+        var rawPath = Path.Combine(cli.Root, "p4.bin");
+        var raw = await cli.RunAsync(["packet", "4", "--export", rawPath, "--format", "raw", "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, raw.Exit);
+        var rawBytes = await File.ReadAllBytesAsync(rawPath, ct);
+        Assert.StartsWith("GET /hello?x=1 HTTP/1.1", Encoding.ASCII.GetString(rawBytes), StringComparison.Ordinal);
+
+        var textPath = Path.Combine(cli.Root, "p4.txt");
+        var text = await cli.RunAsync(["packet", "4", "--export", textPath, "--format", "text", "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, text.Exit);
+        Assert.Contains("Host: api.example.com", await File.ReadAllTextAsync(textPath, ct));
+
+        var base64Path = Path.Combine(cli.Root, "p4.b64");
+        var base64 = await cli.RunAsync(["packet", "4", "--export", base64Path, "--format", "base64", "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, base64.Exit);
+        Assert.Equal(Convert.ToBase64String(rawBytes) + "\n", await File.ReadAllTextAsync(base64Path, ct));
+
+        var badFormat = await cli.RunAsync(["packet", "4", "--export", textPath, "--format", "xml", "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(2, badFormat.Exit);
+        Assert.Contains("--format must be one of: hex, base64, raw, text.", badFormat.Err);
+
+        var emptyPacket = await cli.RunAsync(["packet", "1", "--export", textPath, "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(1, emptyPacket.Exit);
+        Assert.Contains("app.payload.unavailable", emptyPacket.Err);
+
+        // 流载荷：HAR 回放会话唯一流（#1），正向=请求、反向=响应；未给 --dir 时默认 forward。
+        var forwardPath = Path.Combine(cli.Root, "flow-forward.txt");
+        var forward = await cli.RunAsync(["follow", "1", "1", "--export", forwardPath, "--format", "text", "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, forward.Exit);
+        Assert.Contains("Exported flow 1 (forward) payload", forward.Out);
+        var forwardText = await File.ReadAllTextAsync(forwardPath, ct);
+        Assert.StartsWith("GET /hello?x=1 HTTP/1.1", forwardText, StringComparison.Ordinal);
+        Assert.Contains("Host: api.example.com", forwardText);
+
+        var reversePath = Path.Combine(cli.Root, "flow-reverse.txt");
+        var reverse = await cli.RunAsync(["follow", "1", "1", "--dir", "reverse", "--export", reversePath, "--format", "text", "--lang", "en", "--db", cli.DbPath]);
+        Assert.Equal(0, reverse.Exit);
+        Assert.Contains("Exported flow 1 (reverse) payload", reverse.Out);
+        var reverseText = await File.ReadAllTextAsync(reversePath, ct);
+        Assert.StartsWith("HTTP/1.1 200 OK", reverseText, StringComparison.Ordinal);
+        Assert.Contains("hello world", reverseText);
+
+        // 中文输出与帮助选项。
+        var zhPath = Path.Combine(cli.Root, "p4-zh.hex");
+        var zh = await cli.RunAsync(["packet", "4", "--export", zhPath, "--lang", "zh", "--db", cli.DbPath]);
+        Assert.Equal(0, zh.Exit);
+        Assert.Contains("已导出包 4 载荷", zh.Out);
+        Assert.Contains("（hex）", zh.Out);
+
+        var packetHelp = await cli.RunAsync(["help", "packet", "--lang", "en"]);
+        Assert.Equal(0, packetHelp.Exit);
+        Assert.Contains("--export <file>", packetHelp.Out);
+        Assert.Contains("--format <hex|base64|raw|text>", packetHelp.Out);
+
+        var followHelp = await cli.RunAsync(["help", "follow", "--lang", "en"]);
+        Assert.Equal(0, followHelp.Exit);
+        Assert.Contains("--export <file>", followHelp.Out);
+        Assert.Contains("--format <hex|base64|raw|text>", followHelp.Out);
     }
 
     [Fact]

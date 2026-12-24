@@ -15,9 +15,13 @@ internal sealed class ModificationServiceFixture : IDisposable
         Store = new InMemoryLineageStore(Clock);
         Controller = new InMemoryRawInterceptController(interceptSupported);
         Sender = new PacketSender(Clock);
-        Engine = new ModificationEngine(Controller, Sender, Clock);
+        Breakpoints = new BreakpointManager(clock: Clock, log: Log);
+        Rules = new InMemoryRuleStore();
+        Rewrite = new RewriteEngine(Rules, Clock);
+        Replay = new RecordingReplayEngine(Clock);
+        Engine = new ModificationEngine(Controller, Sender, Clock, breakpoints: Breakpoints, rewrite: Rewrite, replay: Replay);
         Correlator = new RecaptureCorrelationService(new RecaptureMatcher(), Store, Sessions, Bus, Clock, Log);
-        Service = new ModificationService(Engine, Controller, Store, Correlator, Sessions, Bus, Clock, Log);
+        Service = new ModificationService(Engine, Controller, Store, Correlator, Sessions, Bus, Clock, Log, breakpoints: Breakpoints);
     }
 
     public FakeClock Clock { get; }
@@ -33,6 +37,14 @@ internal sealed class ModificationServiceFixture : IDisposable
     public InMemoryRawInterceptController Controller { get; }
 
     public PacketSender Sender { get; }
+
+    public BreakpointManager Breakpoints { get; }
+
+    public InMemoryRuleStore Rules { get; }
+
+    public RewriteEngine Rewrite { get; }
+
+    public RecordingReplayEngine Replay { get; }
 
     public ModificationEngine Engine { get; }
 

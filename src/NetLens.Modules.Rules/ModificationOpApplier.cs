@@ -6,7 +6,9 @@ using NetLens.Kernel.Primitives;
 
 internal static class ModificationOpApplier
 {
-    internal static ModificationPreview Preview(ModificationPlan plan, RawPacketView? source)
+    internal static (byte[] Frame, List<ModificationIssue> Issues, List<FieldChange> Changes) Apply(
+        ModificationPlan plan,
+        RawPacketView? source)
     {
         var original = source?.Frame.ToArray() ?? [];
         var buffer = new List<byte>(original);
@@ -22,28 +24,25 @@ internal static class ModificationOpApplier
             issues.Add(new ModificationIssue(ModificationIssueSeverity.Error, "MOD.EMPTY_RESULT", "Modified payload is empty."));
         }
 
-        var delta = buffer.Count - original.Length;
-        if (Math.Abs(delta) > plan.Repair.MaxLengthDelta)
+        return (buffer.ToArray(), issues, changes);
+    }
+
+    internal static IReadOnlyList<ByteRange> ChangedRanges(ModificationPlan plan)
+    {
+        var ranges = new List<ByteRange>(plan.ResolvedOps.Count);
+        foreach (var op in plan.ResolvedOps)
         {
-            issues.Add(new ModificationIssue(ModificationIssueSeverity.Error, "MOD.LENGTH_DELTA_EXCEEDED", "Length delta exceeds MaxLengthDelta."));
+            var length = op.Kind switch
+            {
+                MutationKind.Delete => op.DeleteLength ?? op.Length,
+                MutationKind.Replace => Math.Max(op.DeleteLength ?? op.Length, op.Data?.Length ?? 0),
+                MutationKind.Fill => op.Length,
+                _ => op.Data?.Length ?? 0,
+            };
+            ranges.Add(new ByteRange(Math.Max(0, op.Offset), Math.Max(0, length)));
         }
 
-        var modified = buffer.ToArray();
-        var fingerprint = PayloadFingerprint.Compute(modified, 256);
-        var summary = string.Create(
-            CultureInfo.InvariantCulture,
-            $"length {original.Length} -> {modified.Length} (delta {delta}), ops {plan.ResolvedOps.Count}");
-        return new ModificationPreview(
-            original.Length,
-            modified.Length,
-            delta,
-            changes,
-            modified,
-            modified,
-            fingerprint,
-            issues,
-            [],
-            summary);
+        return ranges;
     }
 
     private static void ApplyOp(

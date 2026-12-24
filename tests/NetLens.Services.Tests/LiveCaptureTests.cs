@@ -9,7 +9,9 @@ using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
+using NetLens.Modules.Proxy;
 using NetLens.Services.Capture;
+using NetLens.Services.Proxy;
 using Xunit;
 
 /// <summary>
@@ -302,6 +304,89 @@ public sealed class LiveCaptureTests
         Assert.True(session.ByteCount > 0);
     }
 
+    [Fact]
+    public async Task StartCaptureUseCase_ProxyWithSystemProxy_StartsAndStopsThroughCapture()
+    {
+        using var host = new TestHost(extraFactory: new DelegateSourceFactory(CaptureSourceKind.Pcap, () => new FiniteSource([Frame(0)])));
+        using var server = new HttpProxyServer();
+        using var ca = new CertificateAuthority(new CaOptions(StoreDir: Path.Combine(Path.GetTempPath(), "netlens-tests", Guid.NewGuid().ToString("N"), "ca")));
+        var systemProxy = new RecordingSystemProxy();
+        using var proxy = new ProxyService(server, ca, systemProxy);
+        var useCase = new StartCaptureUseCase(
+            host.Capture,
+            host.Sessions,
+            new NetworkInterfaceService(new FakeInterfaces(available: true, reason: null, [Wifi])),
+            host.Runner,
+            applications: null,
+            proxy: proxy);
+
+        var result = await useCase.ExecuteAsync(
+            new StartCaptureRequestDto(Interface: "auto", Proxy: new ProxyOptionsDto(Port: 0), EnableSystemProxy: true),
+            null,
+            CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var dto = result.Value!;
+        Assert.NotNull(dto.Proxy);
+        Assert.True(dto.Proxy!.Running);
+        Assert.InRange(dto.Proxy.Port, 1, 65535);
+        Assert.Equal(1, systemProxy.EnableCalls);
+        Assert.Equal(dto.Proxy.Port, systemProxy.LastEnabled!.Port);
+        Assert.Equal(1, systemProxy.RestoreCalls);
+        Assert.False((await proxy.GetStatusAsync()).Running);
+    }
+
+    [Fact]
+    public async Task StartCaptureUseCase_ProxyPath_ReturnsRecordingSummary()
+    {
+        using var host = new TestHost(extraFactory: new DelegateSourceFactory(CaptureSourceKind.Pcap, () => new FiniteSource([Frame(0)])));
+        using var recorder = new ProxySessionRecorder(host.Store, host.Pool, host.Pipeline, host.Flows);
+        using var server = new HttpProxyServer(plaintext: recorder);
+        using var ca = new CertificateAuthority(new CaOptions(StoreDir: Path.Combine(Path.GetTempPath(), "netlens-tests", Guid.NewGuid().ToString("N"), "ca")));
+        using var proxy = new ProxyService(server, ca, new RecordingSystemProxy(), recorder: recorder);
+        var useCase = new StartCaptureUseCase(
+            host.Capture,
+            host.Sessions,
+            new NetworkInterfaceService(new FakeInterfaces(available: true, reason: null, [Wifi])),
+            host.Runner,
+            applications: null,
+            proxy: proxy);
+
+        var result = await useCase.ExecuteAsync(
+            new StartCaptureRequestDto(Interface: "auto", Proxy: new ProxyOptionsDto(Port: 0)),
+            null,
+            CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        var recording = result.Value!.Proxy?.Recording;
+        Assert.NotNull(recording);
+        Assert.True(recording!.SessionId > 0);
+        var session = await host.Store.GetSessionAsync(recording.SessionId, CancellationToken.None);
+        Assert.NotNull(session);
+        Assert.Equal(CaptureMode.Proxy, session!.Mode);
+        Assert.Equal(SessionState.Closed, session.State);
+    }
+
+    [Fact]
+    public async Task StartCaptureUseCase_ProxyRequestedButUnavailable_ReturnsUnsupported()
+    {
+        using var host = new TestHost(extraFactory: new DelegateSourceFactory(CaptureSourceKind.Pcap, () => new FiniteSource([Frame(0)])));
+        var useCase = new StartCaptureUseCase(
+            host.Capture,
+            host.Sessions,
+            new NetworkInterfaceService(new FakeInterfaces(available: true, reason: null, [Wifi])),
+            host.Runner);
+
+        var result = await useCase.ExecuteAsync(
+            new StartCaptureRequestDto(Interface: "auto", Proxy: new ProxyOptionsDto(Port: 8888)),
+            null,
+            CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("app.capture.proxy_unavailable", result.Error!.Code);
+        Assert.Equal(ErrorKind.Unsupported, result.Error.Kind);
+    }
+
     private static RawPacket Frame(int index) =>
         new(
             PcapFixture.HttpGetFrame(),
@@ -345,6 +430,31 @@ public sealed class LiveCaptureTests
         public IReadOnlyList<IPAddress> GetLocalAddresses(string? ifaceId) => [];
 
         public string? DetectPrimaryInterface() => _primary;
+    }
+
+    private sealed class RecordingSystemProxy : ISystemProxy
+    {
+        public int EnableCalls { get; private set; }
+
+        public int RestoreCalls { get; private set; }
+
+        public SystemProxySettings? LastEnabled { get; private set; }
+
+        public Task<SystemProxyState> GetStateAsync(CancellationToken ct) =>
+            Task.FromResult(new SystemProxyState(false));
+
+        public Task<SystemProxySnapshot> EnableAsync(SystemProxySettings settings, CancellationToken ct)
+        {
+            EnableCalls++;
+            LastEnabled = settings;
+            return Task.FromResult(new SystemProxySnapshot(null, false, DateTimeOffset.UtcNow));
+        }
+
+        public Task RestoreAsync(SystemProxySnapshot snapshot, CancellationToken ct)
+        {
+            RestoreCalls++;
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class DelegateSourceFactory : ICaptureSourceFactory

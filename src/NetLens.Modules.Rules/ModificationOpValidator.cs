@@ -7,6 +7,31 @@ internal static class ModificationOpValidator
     internal static List<ModificationIssue> Validate(ModificationPlan plan, RawPacketView? source)
     {
         var issues = new List<ModificationIssue>();
+        if (plan.Plane == MutationPlane.Application)
+        {
+            if (plan.AppEdit is null)
+            {
+                if (plan.Channel != ModificationChannel.ReplayResend)
+                {
+                    issues.Add(new ModificationIssue(
+                        ModificationIssueSeverity.Error,
+                        "MOD.APP_EDIT_MISSING",
+                        "应用平面计划缺少语义编辑。",
+                        Hint: "提供 BreakpointEdit（Method/Url/Headers/Body 至少一项）。"));
+                }
+            }
+            else if (!ModificationAppEdit.HasContent(plan.AppEdit))
+            {
+                issues.Add(new ModificationIssue(
+                    ModificationIssueSeverity.Error,
+                    "MOD.EMPTY_RESULT",
+                    "应用平面语义编辑为空。",
+                    Hint: "至少修改 Method/Url/Headers/Body 之一。"));
+            }
+
+            return issues;
+        }
+
         if (plan.ResolvedOps.Count == 0)
         {
             issues.Add(new ModificationIssue(ModificationIssueSeverity.Error, "MOD.EMPTY_RESULT", "No mutation ops.", Hint: "Add field targets or byte ops."));

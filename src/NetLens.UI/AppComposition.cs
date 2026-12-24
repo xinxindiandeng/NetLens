@@ -158,7 +158,7 @@ public static class AppComposition
                 ? DissectorPipelineFactory.Create(log)
                 : DissectorPipelineFactory.Create(log, fallback);
         });
-        registry.AddSingleton<FlowTable>(_ => new FlowTable());
+        registry.AddSingleton<FlowTable>(ctx => new FlowTable(onEvicted: key => ctx.Get<SequenceAdjustmentTable>().ResetFlow(key)));
         registry.AddSingleton<CaptureSourceRegistry>(_ => new CaptureSourceRegistry(
             [new FileCaptureSourceFactory(), new PcapCaptureSourceFactory()]));
         registry.AddSingleton<INetworkInterfaceProvider>(_ => new PcapNetworkInterfaceProvider());
@@ -169,12 +169,29 @@ public static class AppComposition
 
     private static void RegisterProxyAndRules(ComponentRegistry registry)
     {
-        registry.AddSingleton<IProxyServer>(ctx => new HttpProxyServer(ctx.Get<ILogSink>(), ctx.Get<IClock>()));
+        registry.AddSingleton<IProxyServer>(ctx => new HttpProxyServer(
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>(),
+            ctx.Get<ICertificateAuthority>(),
+            ctx.Get<ProxySessionRecorder>(),
+            ctx.Get<ExchangeBatchPump>()));
+        registry.AddSingleton<ProxySessionRecorder>(ctx => new ProxySessionRecorder(
+            ctx.Get<ISessionStore>(),
+            ctx.Get<PacketBufferPool>(),
+            ctx.Get<DissectorPipeline>(),
+            ctx.Get<FlowTable>(),
+            ctx.Get<ILogSink>()));
+        registry.AddSingleton<ExchangeBatchPump>(ctx => new ExchangeBatchPump(ctx.Get<ProxySessionRecorder>()));
         registry.AddSingleton<ICertificateAuthority>(_ => new CertificateAuthority());
-        registry.AddSingleton<ISystemProxy>(_ => new UnsupportedSystemProxy());
+        registry.AddSingleton<ISystemProxy>(_ => OperatingSystem.IsWindows()
+            ? new WindowsSystemProxy()
+            : new UnsupportedSystemProxy());
         registry.AddSingleton<IRuleStore>(_ => new InMemoryRuleStore());
+        registry.AddSingleton<IRewriteEngine>(ctx => new RewriteEngine(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
         registry.AddSingleton<IBreakpointController>(ctx => new BreakpointManager(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
         registry.AddSingleton<IPacketSender>(ctx => new PacketSender(ctx.Get<IClock>()));
+        registry.AddSingleton<SequenceAdjustmentTable>(_ => new SequenceAdjustmentTable());
+        registry.AddSingleton<TcpSequenceCompensator>(ctx => new TcpSequenceCompensator(ctx.Get<SequenceAdjustmentTable>(), ctx.Get<IClock>()));
     }
 
     private static void RegisterServices(ComponentRegistry registry)
@@ -207,6 +224,7 @@ public static class AppComposition
             ctx.Get<ILogSink>(),
             ctx.Get<IClock>()));
         registry.AddSingleton<ExportService>(ctx => new ExportService(ctx.Get<SessionService>(), ctx.Get<IClock>()));
+        registry.AddSingleton<PayloadExportService>(ctx => new PayloadExportService(ctx.Get<PacketBinaryViewService>(), ctx.Get<FollowStreamService>(), ctx.Get<ILogSink>(), ctx.Get<IClock>()));
         registry.AddSingleton<FollowStreamService>(ctx => new FollowStreamService(ctx.Get<ISessionStore>(), ctx.Get<DissectorPipeline>()));
         registry.AddSingleton<ClassificationPipeline>(ctx => new ClassificationPipeline(
             ClassificationModule.CreateDefaultClassifiers(),
@@ -238,7 +256,9 @@ public static class AppComposition
             ctx.Get<ICertificateAuthority>(),
             ctx.Get<ISystemProxy>(),
             ctx.Get<ILogSink>(),
-            ctx.Get<IClock>()));
+            ctx.Get<IClock>(),
+            ctx.Get<ProxySessionRecorder>(),
+            ctx.Get<ExchangeBatchPump>()));
         registry.AddSingleton<RuleService>(ctx => new RuleService(ctx.Get<IRuleStore>(), ctx.Get<IBreakpointController>()));
         registry.AddSingleton<ReplayService>(ctx => new ReplayService(
             ctx.Get<IPacketSender>(),
@@ -247,6 +267,7 @@ public static class AppComposition
             ctx.Get<TrafficQueryService>(),
             ctx.Get<IProxyServer>(),
             ctx.Get<IClock>()));
+        registry.AddSingleton<IReplayEngine>(ctx => ctx.Get<ReplayService>());
     }
 
     private static void RegisterSchedulingAndUpdate(ComponentRegistry registry, string databasePath)
@@ -338,7 +359,11 @@ public static class AppComposition
         registry.AddSingleton<IModificationEngine>(ctx => new ModificationEngine(
             ctx.Get<IRawInterceptController>(),
             ctx.Get<IPacketSender>(),
-            ctx.Get<IClock>()));
+            ctx.Get<IClock>(),
+            breakpoints: ctx.Get<IBreakpointController>(),
+            rewrite: ctx.Get<IRewriteEngine>(),
+            replay: ctx.Get<IReplayEngine>(),
+            sequences: ctx.Get<SequenceAdjustmentTable>()));
         registry.AddSingleton<RecaptureCorrelationService>(ctx => new RecaptureCorrelationService(
             ctx.Get<ILineageMatcher>(),
             ctx.Get<ILineageStore>(),
@@ -356,7 +381,8 @@ public static class AppComposition
             ctx.Get<IEventBus>(),
             ctx.Get<IClock>(),
             ctx.Get<ILogSink>(),
-            ctx.Get<IFaultReporter>()));
+            ctx.Get<IFaultReporter>(),
+            ctx.Get<IBreakpointController>()));
         registry.AddSingleton<LineageService>(ctx => new LineageService(
             ctx.Get<ILineageStore>(),
             ctx.Get<IEventBus>(),
@@ -380,6 +406,7 @@ public static class AppComposition
         registry.AddSingleton<GetPacketDetailUseCase>(ctx => new GetPacketDetailUseCase(ctx.Get<PacketInspectionService>(), ctx.Get<UseCaseRunner>(), ctx.Get<ClassificationService>()));
         registry.AddSingleton<SearchTrafficUseCase>(ctx => new SearchTrafficUseCase(ctx.Get<FilterSearchService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ExportSessionUseCase>(ctx => new ExportSessionUseCase(ctx.Get<ExportService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ExportPayloadUseCase>(ctx => new ExportPayloadUseCase(ctx.Get<PayloadExportService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListFlowsUseCase>(ctx => new ListFlowsUseCase(ctx.Get<FollowStreamService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<FollowFlowUseCase>(ctx => new FollowFlowUseCase(ctx.Get<FollowStreamService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListNetworkInterfacesUseCase>(ctx => new ListNetworkInterfacesUseCase(ctx.Get<NetworkInterfaceService>(), ctx.Get<UseCaseRunner>()));
@@ -389,7 +416,9 @@ public static class AppComposition
             ctx.Get<SessionService>(),
             ctx.Get<NetworkInterfaceService>(),
             ctx.Get<UseCaseRunner>(),
-            ctx.Get<ApplicationCatalogService>()));
+            ctx.Get<ApplicationCatalogService>(),
+            ctx.Get<ProxyService>()));
+        registry.AddSingleton<EnsureCertificateUseCase>(ctx => new EnsureCertificateUseCase(ctx.Get<ProxyService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListProtocolToolsUseCase>(ctx => new ListProtocolToolsUseCase(ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<RunProtocolToolUseCase>(ctx => new RunProtocolToolUseCase(ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListDecodersUseCase>(ctx => new ListDecodersUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<CodecService>()));
@@ -419,7 +448,8 @@ public static class AppComposition
             ctx.Get<GetPacketHexUseCase>(),
             ctx.Get<ManagePacketNotesUseCase>(),
             ctx.Get<IAppEventBus>(),
-            ctx.Get<PacketPresentationService>()));
+            ctx.Get<PacketPresentationService>(),
+            ctx.Get<ExportPayloadUseCase>()));
         registry.AddSingleton<CaptureViewModel>(ctx => new CaptureViewModel(
             ctx.Get<ListNetworkInterfacesUseCase>(),
             ctx.Get<ListRunningAppsUseCase>(),
@@ -430,7 +460,8 @@ public static class AppComposition
             ctx.Get<GetPacketHexUseCase>(),
             ctx.Get<ManagePacketNotesUseCase>(),
             ctx.Get<IAppEventBus>(),
-            ctx.Get<PacketPresentationService>()));
+            ctx.Get<PacketPresentationService>(),
+            ctx.Get<EnsureCertificateUseCase>()));
         registry.AddSingleton<ToolboxViewModel>(ctx => new ToolboxViewModel(
             ctx.Get<ToolboxService>(),
             ctx.Get<GetPacketHexUseCase>()));

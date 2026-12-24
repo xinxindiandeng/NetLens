@@ -1,0 +1,179 @@
+namespace NetLens.Services.Tests;
+
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using NetLens.Kernel.Contracts;
+using NetLens.Kernel.Models;
+using NetLens.Kernel.Primitives;
+using NetLens.Modules.Rules;
+using NetLens.Services.Replay;
+using Xunit;
+
+/// <summary>
+/// <see cref="ReplayService.ResendRequestAsync"/>（<see cref="IReplayEngine"/> 实现）：以给定请求重放到指定端点或按 Host 解析，
+/// 仅支持明文 http；发送失败/无法解析返回结构化错误而不抛异常。
+/// </summary>
+public sealed class ReplayResendServiceTests
+{
+    private static readonly DateTimeOffset Start = new(2026, 6, 10, 9, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task ResendRequestAsync_SendsRequestToExplicitEndpoint()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new TestHost();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var received = Task.Run(async () =>
+        {
+            using var accepted = await listener.AcceptTcpClientAsync(ct);
+            var stream = accepted.GetStream();
+            using var buffer = new MemoryStream();
+            var chunk = new byte[1024];
+            while (true)
+            {
+                var read = await stream.ReadAsync(chunk, ct);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                buffer.Write(chunk, 0, read);
+            }
+
+            return Encoding.ASCII.GetString(buffer.ToArray());
+        }, ct);
+
+        var request = new HttpRequestData(
+            "POST",
+            "http",
+            "api.example.com",
+            "/api/v2/items",
+            "page=2",
+            "HTTP/1.1",
+            new HttpHeaders(),
+            new BodyPayload(Encoding.ASCII.GetBytes("patched"), source: BodySource.Modified),
+            Start);
+        request.Headers.Set("X-Token", "abc");
+        var service = new ReplayService(new PacketSender(), host.Store, host.Inspection, host.Query);
+
+        var result = await service.ResendRequestAsync(
+            new ReplayResendRequest(request, new Endpoint(IPAddress.Loopback, port), new ReplayOptions()),
+            ct);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Null(result.Error);
+        Assert.NotNull(result.Target);
+        Assert.Equal(port, result.Target!.Value.Port);
+        Assert.NotNull(result.Send);
+        Assert.Equal(1, result.Send!.SentCount);
+        Assert.NotNull(result.Summary);
+        Assert.Equal(1, result.Summary!.Requested);
+        Assert.Equal(1, result.Summary.Attempted);
+        Assert.Equal(1, result.Summary.Succeeded);
+        Assert.Equal(0, result.Summary.Failed);
+        Assert.Equal(result.Send.BytesSent, result.Summary.BytesSent);
+        var text = await received;
+        Assert.Contains("POST /api/v2/items?page=2 HTTP/1.1", text, StringComparison.Ordinal);
+        Assert.Contains("X-Token: abc", text, StringComparison.Ordinal);
+        Assert.Contains("Content-Length: 7", text, StringComparison.Ordinal);
+        Assert.True(text.EndsWith("patched", StringComparison.Ordinal), text);
+    }
+
+    [Fact]
+    public async Task ResendRequestAsync_DerivesTargetFromRequestHost()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new TestHost();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var received = Task.Run(async () =>
+        {
+            using var accepted = await listener.AcceptTcpClientAsync(ct);
+            var stream = accepted.GetStream();
+            using var buffer = new MemoryStream();
+            var chunk = new byte[1024];
+            while (true)
+            {
+                var read = await stream.ReadAsync(chunk, ct);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                buffer.Write(chunk, 0, read);
+            }
+
+            return Encoding.ASCII.GetString(buffer.ToArray());
+        }, ct);
+
+        var request = new HttpRequestData("GET", "http", $"127.0.0.1:{port}", "/ping", string.Empty, "HTTP/1.1", new HttpHeaders(), BodyPayload.Empty, Start);
+        var service = new ReplayService(new PacketSender(), host.Store, host.Inspection, host.Query);
+
+        var result = await service.ResendRequestAsync(new ReplayResendRequest(request), ct);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(port, result.Target!.Value.Port);
+        Assert.Equal(1, result.Summary!.Succeeded);
+        var text = await received;
+        Assert.Contains("GET /ping HTTP/1.1", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ResendRequestAsync_RejectsHttpsAndMissingHost()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new TestHost();
+        var service = new ReplayService(new PacketSender(), host.Store, host.Inspection, host.Query);
+
+        var https = new HttpRequestData("GET", "https", "api.example.com", "/api", string.Empty, "HTTP/1.1", new HttpHeaders(), BodyPayload.Empty, Start);
+        var unsupported = await service.ResendRequestAsync(new ReplayResendRequest(https), ct);
+        Assert.False(unsupported.IsSuccess);
+        Assert.Null(unsupported.Summary);
+        Assert.Null(unsupported.Send);
+        Assert.Equal(ErrorKind.Validation, unsupported.Error!.Kind);
+        Assert.Equal("replay.unsupported_scheme", unsupported.Error.Code);
+
+        var noHost = new HttpRequestData("GET", "http", string.Empty, "/api", string.Empty, "HTTP/1.1", new HttpHeaders(), BodyPayload.Empty, Start);
+        var invalid = await service.ResendRequestAsync(new ReplayResendRequest(noHost), ct);
+        Assert.False(invalid.IsSuccess);
+        Assert.Equal(ErrorKind.Validation, invalid.Error!.Kind);
+        Assert.Equal("replay.invalid_target", invalid.Error.Code);
+    }
+
+    [Fact]
+    public async Task ResendRequestAsync_SenderFailure_ReturnsStructuredError()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new TestHost();
+        var service = new ReplayService(new FailingSender(), host.Store, host.Inspection, host.Query);
+        var request = new HttpRequestData("GET", "http", "api.example.com", "/api", string.Empty, "HTTP/1.1", new HttpHeaders(), BodyPayload.Empty, Start);
+
+        var result = await service.ResendRequestAsync(
+            new ReplayResendRequest(request, new Endpoint(IPAddress.Loopback, 8080), new ReplayOptions(RepeatCount: 2)),
+            ct);
+
+        Assert.False(result.IsSuccess);
+        Assert.NotNull(result.Error);
+        Assert.Equal(ErrorKind.Network, result.Error!.Kind);
+        Assert.Equal("send.connect_failed", result.Error.Code);
+        Assert.NotNull(result.Send);
+        Assert.Equal(0, result.Send!.SentCount);
+        Assert.Equal(2, result.Send.FailedCount);
+        Assert.NotNull(result.Summary);
+        Assert.Equal(1, result.Summary!.Requested);
+        Assert.Equal(0, result.Summary.Succeeded);
+        Assert.Equal(1, result.Summary.Failed);
+        Assert.Equal(0, result.Summary.BytesSent);
+        Assert.Contains("connection refused", result.Summary.Warning, StringComparison.Ordinal);
+    }
+
+    private sealed class FailingSender : IPacketSender
+    {
+        public Task<Result<SendResult>> SendAsync(SendPlan plan, CancellationToken ct) =>
+            Task.FromResult(Result<SendResult>.Failure(new ErrorInfo(ErrorKind.Network, "send.connect_failed", "connection refused")));
+    }
+}

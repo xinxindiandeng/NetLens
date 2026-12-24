@@ -10,6 +10,6 @@ public enum ProxyProtocols
     /// <summary>HTTP 正向代理（含 CONNECT 隧道）。</summary>
     Http = 1,
 
-    /// <summary>SOCKS5 代理（尚未实现）。</summary>
+    /// <summary>SOCKS5 代理（无认证 + CONNECT）。</summary>
     Socks5 = 2,
 }

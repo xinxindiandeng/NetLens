@@ -57,10 +57,13 @@ public sealed partial class ModificationService
 
         var policy = plan.Channel == ModificationChannel.SenderInject
             ? RecaptureMatchPolicy.SenderEcho
-            : plan.Plane == MutationPlane.Application
-                ? RecaptureMatchPolicy.TokenFirst
-                : RecaptureMatchPolicy.StrictFingerprint;
+            : plan.Channel == ModificationChannel.ReplayResend
+                ? RecaptureMatchPolicy.FlowAndWindow
+                : plan.Plane == MutationPlane.Application
+                    ? RecaptureMatchPolicy.TokenFirst
+                    : RecaptureMatchPolicy.StrictFingerprint;
         PayloadFingerprint? original = raw is null ? null : PayloadFingerprint.Compute(raw.Frame.Span, 256);
+        PayloadFingerprint? expected = preview?.FramedBytes is not null ? preview.Fingerprint : null;
         return new RecaptureExpectation(
             Guid.NewGuid(),
             lineageId,
@@ -72,7 +75,7 @@ public sealed partial class ModificationService
             plan.SourceExchangeId,
             raw?.FlowKey,
             direction,
-            preview?.Fingerprint,
+            expected,
             original,
             preview?.ModifiedLength ?? 0,
             0.05,

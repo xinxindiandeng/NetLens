@@ -742,11 +742,15 @@ public sealed class MainWindow : Window
         var bpf = Ui.Input(text: _shell.Capture.BpfFilter, watermark: "BPF 过滤（如 tcp port 80）", mono: true, height: 24);
         bpf.Width = 180;
         bpf.Bind(TextBox.TextProperty, new Binding(nameof(CaptureViewModel.BpfFilter)) { Source = _shell.Capture, Mode = BindingMode.TwoWay });
+        var proxyPort = Ui.Input(text: _shell.Capture.ProxyPortText, watermark: "代理端口", mono: true, height: 24);
+        proxyPort.Width = 66;
+        proxyPort.Bind(TextBox.TextProperty, new Binding(nameof(CaptureViewModel.ProxyPortText)) { Source = _shell.Capture, Mode = BindingMode.TwoWay });
         var driverOk = !_shell.Capture.DriverText.StartsWith("抓包驱动不可用", StringComparison.Ordinal);
         var driverTag = Ui.Tag(driverOk ? "驱动可用" : "驱动不可用", driverOk ? palette.OkBg : palette.BadBg, driverOk ? palette.OkFg : palette.BadFg, 9.5, 17, 3);
 
         var right = Ui.HStack(8);
         right.Children.Add(Ui.Text(addressText, 11, palette.Muted, mono: true, ellipsis: true));
+        right.Children.Add(proxyPort);
         right.Children.Add(bpf);
         right.Children.Add(driverTag);
 
@@ -875,6 +879,23 @@ public sealed class MainWindow : Window
         var right = Ui.HStack(4);
         if (page is ShellPage.Nic or ShellPage.App)
         {
+            var proxyOn = _shell.Capture.ProxyEnabled;
+            right.Children.Add(MenuChip(proxyOn ? "代理：开" : "代理：关", proxyOn, () =>
+            {
+                _shell.Capture.ProxyEnabled = !proxyOn;
+                UpdateMenuBar();
+            }));
+            if (proxyOn)
+            {
+                var systemOn = _shell.Capture.SystemProxyEnabled;
+                right.Children.Add(MenuChip(systemOn ? "系统代理：开" : "系统代理：关", systemOn, () =>
+                {
+                    _shell.Capture.SystemProxyEnabled = !systemOn;
+                    UpdateMenuBar();
+                }));
+            }
+
+            right.Children.Add(MenuLink("安装根证书", () => _ = RunSafeAsync(() => _shell.Capture.InstallCertificateAsync())));
             right.Children.Add(Ui.Text("捕获数量：", 10.5, palette.Muted));
             foreach (var option in new[] { ("不限", string.Empty), ("500", "500"), ("1000", "1000"), ("10000", "10000") })
             {
@@ -917,6 +938,17 @@ public sealed class MainWindow : Window
             onClick,
             radius: 4,
             padding: new Thickness(7, 3, 7, 3));
+    }
+
+    private static Border MenuChip(string text, bool on, Action onClick)
+    {
+        var palette = Ui.P;
+        return Ui.Clickable(
+            Ui.Text(text, 10.5, on ? palette.AccentText : palette.Muted, on ? FontWeight.SemiBold : FontWeight.Normal),
+            onClick,
+            bg: on ? palette.AccentSoft : palette.Transparent,
+            radius: 999,
+            padding: new Thickness(7, 2, 7, 2));
     }
 
     private void UpdateToolbar()
@@ -1121,6 +1153,27 @@ public sealed class MainWindow : Window
 
         await File.WriteAllBytesAsync(path, bytes).ConfigureAwait(true);
         return path;
+    }
+
+    /// <summary>把指定包载荷按格式导出为文本/原始字节文件（详情坞「导出包载荷」用）；取消或失败返回 <c>null</c>。</summary>
+    /// <param name="packetId">包 ID。</param>
+    /// <param name="format">载荷导出格式。</param>
+    internal async Task<string?> ExportPacketPayloadAsync(long packetId, PayloadExportFormat format)
+    {
+        var (extension, title) = format switch
+        {
+            PayloadExportFormat.Hex => (".hex", "导出载荷（Hex 文本）"),
+            PayloadExportFormat.Base64 => (".b64", "导出载荷（Base64）"),
+            PayloadExportFormat.Raw => (".bin", "导出载荷（原始字节）"),
+            _ => (".txt", "导出载荷（文本）"),
+        };
+        var path = await _ui.Files.PickSaveAsync(new UiFilePickerOptions(title, ["*" + extension])).ConfigureAwait(true);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        return await _shell.Library.ExportPacketPayloadAsync(packetId, path, format).ConfigureAwait(true) ? path : null;
     }
 
     /// <summary>导出当前会话的手势（注册与提示共用同一常量，避免文案漂移）。</summary>

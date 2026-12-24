@@ -6,7 +6,7 @@ using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 
 /// <summary>
-/// 系统代理占位实现：M14 Platform 模块（Windows WinINET/WinHTTP 写入）尚未接入，
+/// 非 Windows 平台的系统代理回退实现（Windows 走 <see cref="WindowsSystemProxy"/>）：
 /// 三个操作均返回结构化 <see cref="ErrorKind.Unsupported"/> 异常，不伪造已修改系统设置。
 /// </summary>
 public sealed class UnsupportedSystemProxy : ISystemProxy

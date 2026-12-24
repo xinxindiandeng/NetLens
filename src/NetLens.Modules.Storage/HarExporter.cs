@@ -1,7 +1,6 @@
 namespace NetLens.Modules.Storage;
 
 using System.Globalization;
-using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using NetLens.Kernel.Models;
@@ -295,61 +294,13 @@ public sealed class HarExporter
         var limit = Math.Max(0, options.MaxBodyBytes);
         var truncated = decoded.Length > limit;
         var slice = decoded.Span[..Math.Min(decoded.Length, limit)];
-        if (IsTextual(body.ContentType, slice))
+        if (ExportTextFormat.IsTextual(body.ContentType, slice))
         {
-            var encoding = ResolveEncoding(body.Charset);
+            var encoding = ExportTextFormat.ResolveEncoding(body.Charset);
             return (encoding.GetString(slice), false, truncated);
         }
 
         return (Convert.ToBase64String(slice), true, truncated);
-    }
-
-    private static bool IsTextual(string? contentType, ReadOnlySpan<byte> bytes)
-    {
-        if (contentType is { Length: > 0 })
-        {
-            var type = contentType.ToLowerInvariant();
-            if (type.StartsWith("text/", StringComparison.Ordinal) ||
-                type.Contains("json", StringComparison.Ordinal) ||
-                type.Contains("xml", StringComparison.Ordinal) ||
-                type.Contains("javascript", StringComparison.Ordinal) ||
-                type.Contains("x-www-form-urlencoded", StringComparison.Ordinal) ||
-                type.Contains("graphql", StringComparison.Ordinal))
-            {
-                return true;
-            }
-
-            if (type.StartsWith("image/", StringComparison.Ordinal) ||
-                type.StartsWith("audio/", StringComparison.Ordinal) ||
-                type.StartsWith("video/", StringComparison.Ordinal) ||
-                type.StartsWith("font/", StringComparison.Ordinal) ||
-                type.Equals("application/octet-stream", StringComparison.Ordinal) ||
-                type.Equals("application/pdf", StringComparison.Ordinal) ||
-                type.Equals("application/zip", StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return System.Text.Unicode.Utf8.IsValid(bytes);
-    }
-
-    private static Encoding ResolveEncoding(string? charset)
-    {
-        if (string.IsNullOrWhiteSpace(charset))
-        {
-            return Encoding.UTF8;
-        }
-
-        return charset.Trim().ToLowerInvariant() switch
-        {
-            "utf-8" or "utf8" => Encoding.UTF8,
-            "us-ascii" or "ascii" => Encoding.ASCII,
-            "iso-8859-1" or "latin1" or "latin-1" => Encoding.Latin1,
-            "utf-16" or "utf-16le" => Encoding.Unicode,
-            "utf-16be" => Encoding.BigEndianUnicode,
-            _ => Encoding.UTF8,
-        };
     }
 
     private static List<KeyValuePair<string, string>> ParseCookieHeader(string? header)

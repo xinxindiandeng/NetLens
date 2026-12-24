@@ -41,8 +41,11 @@ public sealed class DissectionModule : IModule
         registry.Register(new Http1Dissector());
         registry.Register(new TlsDissector());
         registry.Register(new Http2Dissector());
+        registry.Register(new WebSocketDissector());
         registry.Register(new DnsDissector());
         registry.Register(new QuicDissector());
+        registry.Register(new StunDissector());
+        registry.Register(new TurnDissector());
         return registry;
     }
 }

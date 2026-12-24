@@ -14,8 +14,9 @@ using NetLens.Services.Query;
 /// 重放服务（主文档 §5 <c>ReplayService</c>）：组合 <see cref="IPacketSender"/> 与包/事务查询，
 /// 把记录的 TCP/UDP 报文载荷或 HTTP 事务请求重新发送到原目标端点，并汇总成功/失败/跳过与进度。
 /// 仅支持 TCP/UDP 应用层载荷与明文 http 事务；原始帧注入、TLS 客户端未实现时以跳过与警告如实标注。
+/// 同时实现 <see cref="IReplayEngine"/>（主文档 §13.5.1 <c>ReplayResend</c> 通道）：以改后请求重放/新建连接发送。
 /// </summary>
-public sealed class ReplayService
+public sealed class ReplayService : IReplayEngine
 {
     private const int MaxRepeatCount = 100;
     private const int MaxTargets = 10000;
@@ -78,6 +79,88 @@ public sealed class ReplayService
             StoppedOnError: true,
             _clock.UtcNow,
             result.Error);
+    }
+
+    /// <summary>
+    /// 以给定请求重放/新建连接发送（主文档 §13.5.1 <c>ReplayResend</c> 通道）：未指定目标端点时按请求 Host 解析，
+    /// 仅支持明文 http；失败不抛异常，返回带 <see cref="ReplayResendResult.Error"/> 的结果。
+    /// </summary>
+    /// <param name="request">重放请求（可带语义编辑后的请求与目标端点）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async ValueTask<ReplayResendResult> ResendRequestAsync(ReplayResendRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var options = request.Options ?? new ReplayOptions();
+        ValidateOptions(options);
+        var startedAt = _clock.UtcNow;
+        Endpoint target;
+        if (request.TargetEndpoint is { } explicitTarget && explicitTarget.Address is not null && explicitTarget.Port is >= 1 and <= 65535)
+        {
+            target = explicitTarget;
+        }
+        else
+        {
+            var httpRequest = request.Request;
+            var scheme = string.IsNullOrWhiteSpace(httpRequest.Scheme) ? Uri.UriSchemeHttp : httpRequest.Scheme;
+            if (!string.Equals(scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+            {
+                return Rejected("replay.unsupported_scheme", $"仅支持明文 http 请求重放（当前方案：{scheme}，未实现 TLS 客户端）。");
+            }
+
+            if (!TryParseAuthority(httpRequest.Host, 80, out var host, out var port))
+            {
+                return Rejected("replay.invalid_target", "请求缺少有效 Host，无法确定重放目标端点。");
+            }
+
+            var (address, error) = await ResolveHostAsync(host, ct).ConfigureAwait(false);
+            if (address is null)
+            {
+                return Rejected("replay.resolve_failed", error ?? $"DNS 未返回地址：{host}");
+            }
+
+            target = new Endpoint(address, port);
+        }
+
+        var payload = BuildHttpRequestBytes(request.Request);
+        var plan = new SendPlan(
+            $"replay-resend-{Guid.NewGuid():N}",
+            SendTransport.Tcp,
+            DefaultSource,
+            target,
+            payload,
+            options.RepeatCount,
+            options.Interval,
+            options.StopOnError,
+            Guid.NewGuid());
+        var send = await SendAsync(plan, ct).ConfigureAwait(false);
+        var elapsed = _clock.UtcNow - startedAt;
+        var warnings = new List<string>();
+        var proxyWarning = BuildProxyWarning();
+        if (!string.IsNullOrWhiteSpace(proxyWarning))
+        {
+            warnings.Add(proxyWarning);
+        }
+
+        if (!send.IsSuccess)
+        {
+            warnings.Add($"重放发送失败：{send.Error?.Message ?? "发送失败"}");
+        }
+
+        var summary = new ReplaySummary(
+            1,
+            1,
+            send.IsSuccess ? 1 : 0,
+            send.IsSuccess ? 0 : 1,
+            0,
+            send.BytesSent,
+            elapsed,
+            false,
+            [],
+            warnings.Count == 0 ? null : string.Join(" ", warnings));
+        return new ReplayResendResult(send.IsSuccess, summary, send, target, send.Error);
+
+        ReplayResendResult Rejected(string code, string message) =>
+            new(false, null, null, null, new ErrorInfo(ErrorKind.Validation, code, message));
     }
 
     /// <summary>按包 ID 列表重放各包的应用层载荷（TCP/UDP），返回汇总。</summary>
@@ -353,30 +436,36 @@ public sealed class ReplayService
         HttpRequestData request,
         CancellationToken ct)
     {
-        IPAddress? address;
-        if (!IPAddress.TryParse(host, out address))
-        {
-            try
-            {
-                var addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
-                address = addresses.FirstOrDefault();
-            }
-            catch (SocketException)
-            {
-                return PreparedTarget.Skip($"DNS 解析失败：{host}");
-            }
-            catch (ArgumentException)
-            {
-                return PreparedTarget.Skip($"主机名非法：{host}");
-            }
-        }
-
+        var (address, error) = await ResolveHostAsync(host, ct).ConfigureAwait(false);
         if (address is null)
         {
-            return PreparedTarget.Skip($"DNS 未返回地址：{host}");
+            return PreparedTarget.Skip(error ?? $"DNS 未返回地址：{host}");
         }
 
         return PreparedTarget.Send(SendTransport.Tcp, new Endpoint(address, port), BuildHttpRequestBytes(request));
+    }
+
+    private static async Task<(IPAddress? Address, string? Error)> ResolveHostAsync(string host, CancellationToken ct)
+    {
+        if (IPAddress.TryParse(host, out var address))
+        {
+            return (address, null);
+        }
+
+        try
+        {
+            var addresses = await Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
+            var resolved = addresses.FirstOrDefault();
+            return resolved is null ? (null, $"DNS 未返回地址：{host}") : (resolved, null);
+        }
+        catch (SocketException)
+        {
+            return (null, $"DNS 解析失败：{host}");
+        }
+        catch (ArgumentException)
+        {
+            return (null, $"主机名非法：{host}");
+        }
     }
 
     private static byte[] BuildHttpRequestBytes(HttpRequestData request)
