@@ -54,7 +54,8 @@ internal sealed class TestHost : IDisposable
 
         var registry = new CaptureSourceRegistry(factories);
         Flows = new FlowTable();
-        Capture = new CaptureService(Store, registry, Pool, Pipeline, Flows, applications: applications, connectionOwners: connectionOwners, etwOwners: etwOwners);
+        Scopes = new CaptureScopeController();
+        Capture = new CaptureService(Store, registry, Pool, Pipeline, Flows, applications: applications, connectionOwners: connectionOwners, etwOwners: etwOwners, scopes: Scopes);
         var exporter = new PcapngWriter(Store);
         Query = new TrafficQueryService(Store, Pipeline);
         Sessions = new SessionService(Store, Capture, exporter, query: Query);
@@ -84,6 +85,8 @@ internal sealed class TestHost : IDisposable
     public DissectorPipeline Pipeline { get; }
 
     public FlowTable Flows { get; }
+
+    public CaptureScopeController Scopes { get; }
 
     public CaptureService Capture { get; }
 

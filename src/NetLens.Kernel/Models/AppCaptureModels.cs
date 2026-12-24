@@ -108,3 +108,12 @@ public sealed record AppCaptureSummary(
     IReadOnlyList<AppCaptureAppSummary> Apps,
     AttributionStats Stats,
     IReadOnlyList<string> Warnings);
+
+/// <summary>会话中应用抓包范围热更新的结果（会话 ID + 生效的新范围 + 更新时间）。</summary>
+/// <param name="SessionId">会话 ID。</param>
+/// <param name="Scope">已生效的不可变应用抓包范围。</param>
+/// <param name="UpdatedAtUtc">更新生效时间（UTC）。</param>
+public sealed record AppCaptureScopeUpdate(
+    long SessionId,
+    AppCaptureScope Scope,
+    DateTimeOffset UpdatedAtUtc);

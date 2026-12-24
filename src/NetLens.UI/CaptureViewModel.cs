@@ -29,6 +29,7 @@ public sealed class CaptureViewModel : ObservableObject
     private readonly PacketPresentationService _presentation;
     private readonly EnsureCertificateUseCase? _certificate;
     private readonly GetAppCaptureSummaryUseCase? _appSummary;
+    private readonly UpdateCaptureTargetsUseCase? _updateTargets;
 
     private Action? _cancel;
     private NetworkInterfaceDto? _selectedInterface;
@@ -63,7 +64,8 @@ public sealed class CaptureViewModel : ObservableObject
         IAppEventBus? events = null,
         PacketPresentationService? presentation = null,
         EnsureCertificateUseCase? certificate = null,
-        GetAppCaptureSummaryUseCase? appSummary = null)
+        GetAppCaptureSummaryUseCase? appSummary = null,
+        UpdateCaptureTargetsUseCase? updateTargets = null)
     {
         ArgumentNullException.ThrowIfNull(interfaces);
         ArgumentNullException.ThrowIfNull(apps);
@@ -84,6 +86,7 @@ public sealed class CaptureViewModel : ObservableObject
         _presentation = presentation ?? new PacketPresentationService();
         _certificate = certificate;
         _appSummary = appSummary;
+        _updateTargets = updateTargets;
 
         // §24.2（11）：备注在别处增删（含另一个页面的字节视图）时增量刷新，不重载整页
         _events?.Subscribe<NoteChanged>((change, _) =>
@@ -443,6 +446,39 @@ public sealed class CaptureViewModel : ObservableObject
 
         _cancel?.Invoke();
         await Task.Yield();
+    }
+
+    /// <summary>
+    /// 抓包进行中把有效目标切换为当前选中的应用（会话中热更新：不停止抓包、不改变已有包与序号）。
+    /// 仅在按应用抓包进行中且已选中应用时可用；失败原因写入状态栏。
+    /// </summary>
+    public async Task UpdateTargetsToSelectedAppAsync()
+    {
+        if (!IsCapturing || SessionId is not { } sessionId || !IsAppMode || SelectedApp is not { } app)
+        {
+            StatusText = "失败：仅在按应用抓包进行中且已选择应用时可更新目标。";
+            return;
+        }
+
+        if (_updateTargets is null)
+        {
+            StatusText = "失败：当前宿主未接入目标热更新用例。";
+            return;
+        }
+
+        var result = await _updateTargets.ExecuteAsync(
+            new UpdateCaptureTargetsCommand(
+                SessionId: sessionId,
+                Selectors: [$"pid:{app.Pid.ToString(CultureInfo.InvariantCulture)}"]),
+            CancellationToken.None).ConfigureAwait(true);
+        if (!result.IsSuccess || result.Value is null)
+        {
+            StatusText = $"失败：更新抓包目标：{result.Error?.Message ?? "未知错误"}";
+            return;
+        }
+
+        var scope = result.Value.Scope;
+        StatusText = $"目标已更新：会话 {sessionId} · {scope.Targets.Count} 个目标（{app.Name}）· 已有包与序号不变";
     }
 
     /// <summary>清空当前表格显示（只影响界面行，不删除会话库中已落库的包）。</summary>

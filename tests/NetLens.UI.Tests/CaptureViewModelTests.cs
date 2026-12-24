@@ -3,6 +3,7 @@ namespace NetLens.UI.Tests;
 using System.Buffers.Binary;
 using System.Text;
 using NetLens.Application.Dto;
+using NetLens.Application.UseCases;
 using NetLens.UI;
 using Xunit;
 
@@ -173,6 +174,34 @@ public sealed class CaptureViewModelTests
             await vm.ApplyDisplayFilterAsync(ct);
             Assert.Equal(2, vm.Packets.Count);
             Assert.Contains("已清除显示过滤器", vm.StatusText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            DeleteTempDirectory(temp);
+        }
+    }
+
+    [Fact]
+    public async Task Capture_UpdateTargets_RequiresActiveAppCapture_AndUseCaseIsWired()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var temp = CreateTempDirectory();
+        try
+        {
+            using var graph = AppComposition.Build(Path.Combine(temp, "netlens.db"));
+            var vm = graph.Get<CaptureViewModel>();
+
+            // 空闲时热更新：给出可读失败提示且不进入抓包状态。
+            await vm.UpdateTargetsToSelectedAppAsync();
+            Assert.StartsWith("失败：", vm.StatusText, StringComparison.Ordinal);
+            Assert.Contains("更新目标", vm.StatusText, StringComparison.Ordinal);
+            Assert.False(vm.IsCapturing);
+
+            // 组合根已注册更新用例：无活动会话返回结构化“未在抓包”错误（不是未注册/空引用）。
+            var useCase = graph.Get<UpdateCaptureTargetsUseCase>();
+            var result = await useCase.ExecuteAsync(new UpdateCaptureTargetsCommand(1, Selectors: ["chrome"]), ct);
+            Assert.False(result.IsSuccess);
+            Assert.Equal("capture.app.session_not_active", result.Error!.Code);
         }
         finally
         {

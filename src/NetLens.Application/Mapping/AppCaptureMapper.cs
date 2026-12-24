@@ -55,4 +55,47 @@ internal static class AppCaptureMapper
             stats.UnattributedRatio);
         return new AppCaptureSummaryDto(summary.SessionId, apps, statsDto, summary.Warnings);
     }
+
+    /// <summary>映射单个应用抓包目标（含固定实例标记）。</summary>
+    public static AppTargetDto ToDto(AppCaptureTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return new AppTargetDto(
+            target.AppId,
+            target.Name,
+            target.Path,
+            target.Pid,
+            target.StartTimeUtcTicks,
+            target.Label,
+            target.IsPinned);
+    }
+
+    /// <summary>映射不可变应用抓包范围（目标 + 排除项 + 子进程开关）。</summary>
+    public static CaptureScopeDto ToDto(AppCaptureScope scope)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        var targets = new List<AppTargetDto>(scope.Targets.Count);
+        foreach (var target in scope.Targets)
+        {
+            targets.Add(ToDto(target));
+        }
+
+        var excludes = new List<AppTargetDto>(scope.Excludes?.Count ?? 0);
+        if (scope.Excludes is { Count: > 0 } sourceExcludes)
+        {
+            foreach (var exclude in sourceExcludes)
+            {
+                excludes.Add(ToDto(exclude));
+            }
+        }
+
+        return new CaptureScopeDto(targets, excludes, scope.IncludeChildren);
+    }
+
+    /// <summary>映射会话中目标热更新结果。</summary>
+    public static CaptureScopeUpdateDto ToDto(AppCaptureScopeUpdate update)
+    {
+        ArgumentNullException.ThrowIfNull(update);
+        return new CaptureScopeUpdateDto(update.SessionId, ToDto(update.Scope), update.UpdatedAtUtc);
+    }
 }

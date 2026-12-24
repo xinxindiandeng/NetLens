@@ -182,6 +182,8 @@ public static class CliComposition
 
     private static void RegisterServices(ComponentRegistry registry)
     {
+        registry.AddSingleton<CaptureScopeController>(_ => new CaptureScopeController());
+        registry.AddSingleton<ICaptureScopeController>(ctx => ctx.Get<CaptureScopeController>());
         registry.AddSingleton<CaptureService>(ctx => new CaptureService(
             ctx.Get<ISessionStore>(),
             ctx.Get<CaptureSourceRegistry>(),
@@ -192,7 +194,8 @@ public static class CliComposition
             ctx.Get<IClock>(),
             ctx.Get<IApplicationCatalog>(),
             ctx.Get<IConnectionOwnerProvider>(),
-            ctx.Get<IEtwNetworkOwnerSource>()));
+            ctx.Get<IEtwNetworkOwnerSource>(),
+            ctx.Get<CaptureScopeController>()));
         registry.AddSingleton<SessionService>(ctx => new SessionService(
             ctx.Get<ISessionStore>(),
             ctx.Get<CaptureService>(),
@@ -236,7 +239,8 @@ public static class CliComposition
             ctx.Get<ApplicationCatalogService>(),
             ctx.Get<TrafficQueryService>(),
             ctx.Get<IClock>(),
-            ctx.Get<ILogSink>()));
+            ctx.Get<ILogSink>(),
+            ctx.Get<ICaptureScopeController>()));
         registry.AddSingleton<ProxyService>(ctx => new ProxyService(
             ctx.Get<IProxyServer>(),
             ctx.Get<ICertificateAuthority>(),
@@ -402,6 +406,7 @@ public static class CliComposition
         registry.AddSingleton<ListRunningAppsUseCase>(ctx => new ListRunningAppsUseCase(ctx.Get<ApplicationCatalogService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListCapturableAppsUseCase>(ctx => new ListCapturableAppsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<GetAppCaptureSummaryUseCase>(ctx => new GetAppCaptureSummaryUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<UpdateCaptureTargetsUseCase>(ctx => new UpdateCaptureTargetsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<StartCaptureUseCase>(ctx => new StartCaptureUseCase(
             ctx.Get<CaptureService>(),
             ctx.Get<SessionService>(),

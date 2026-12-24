@@ -798,7 +798,20 @@ public sealed class MainWindow : Window
             }
 
             var captured = app;
-            chips.Children.Add(MakeChip(content, on, () => _shell.Capture.SelectedApp = on ? null : captured));
+            chips.Children.Add(MakeChip(content, on, () =>
+            {
+                // 抓包进行中且处于应用模式：切换选中应用即热更新有效目标（不中断抓包、不改已有包序号）。
+                if (on && _shell.Capture.IsCapturing)
+                {
+                    return;
+                }
+
+                _shell.Capture.SelectedApp = on ? null : captured;
+                if (_shell.Capture.IsCapturing && _shell.Capture.IsAppMode)
+                {
+                    _ = RunSafeAsync(() => _shell.Capture.UpdateTargetsToSelectedAppAsync());
+                }
+            }));
         }
 
         if (_shell.Capture.RunningApps.Count == 0)

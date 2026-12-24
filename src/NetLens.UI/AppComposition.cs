@@ -200,6 +200,8 @@ public static class AppComposition
 
     private static void RegisterServices(ComponentRegistry registry)
     {
+        registry.AddSingleton<CaptureScopeController>(_ => new CaptureScopeController());
+        registry.AddSingleton<ICaptureScopeController>(ctx => ctx.Get<CaptureScopeController>());
         registry.AddSingleton<CaptureService>(ctx => new CaptureService(
             ctx.Get<ISessionStore>(),
             ctx.Get<CaptureSourceRegistry>(),
@@ -210,7 +212,8 @@ public static class AppComposition
             ctx.Get<IClock>(),
             ctx.Get<IApplicationCatalog>(),
             ctx.Get<IConnectionOwnerProvider>(),
-            ctx.Get<IEtwNetworkOwnerSource>()));
+            ctx.Get<IEtwNetworkOwnerSource>(),
+            ctx.Get<CaptureScopeController>()));
         registry.AddSingleton<TrafficQueryService>(ctx => new TrafficQueryService(ctx.Get<ISessionStore>(), ctx.Get<DissectorPipeline>()));
         registry.AddSingleton<SessionService>(ctx => new SessionService(
             ctx.Get<ISessionStore>(),
@@ -255,7 +258,8 @@ public static class AppComposition
             ctx.Get<ApplicationCatalogService>(),
             ctx.Get<TrafficQueryService>(),
             ctx.Get<IClock>(),
-            ctx.Get<ILogSink>()));
+            ctx.Get<ILogSink>(),
+            ctx.Get<ICaptureScopeController>()));
         registry.AddSingleton<StatisticsService>(ctx => new StatisticsService(ctx.Get<ISessionStore>()));
         registry.AddSingleton<PacketDataService>(ctx => new PacketDataService(ctx.Get<ISessionStore>(), ctx.Get<TrafficQueryService>(), ctx.Get<IClock>()));
         registry.AddSingleton<TrafficCorrelationService>(_ => new TrafficCorrelationService());
@@ -423,6 +427,7 @@ public static class AppComposition
         registry.AddSingleton<ListRunningAppsUseCase>(ctx => new ListRunningAppsUseCase(ctx.Get<ApplicationCatalogService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ListCapturableAppsUseCase>(ctx => new ListCapturableAppsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<GetAppCaptureSummaryUseCase>(ctx => new GetAppCaptureSummaryUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<UpdateCaptureTargetsUseCase>(ctx => new UpdateCaptureTargetsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<StartCaptureUseCase>(ctx => new StartCaptureUseCase(
             ctx.Get<CaptureService>(),
             ctx.Get<SessionService>(),
@@ -490,7 +495,8 @@ public static class AppComposition
             ctx.Get<IAppEventBus>(),
             ctx.Get<PacketPresentationService>(),
             ctx.Get<EnsureCertificateUseCase>(),
-            ctx.Get<GetAppCaptureSummaryUseCase>()));
+            ctx.Get<GetAppCaptureSummaryUseCase>(),
+            ctx.Get<UpdateCaptureTargetsUseCase>()));
         registry.AddSingleton<ToolboxViewModel>(ctx => new ToolboxViewModel(
             ctx.Get<ToolboxService>(),
             ctx.Get<GetPacketHexUseCase>()));

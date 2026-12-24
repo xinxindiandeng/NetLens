@@ -80,3 +80,38 @@ public sealed record AppCaptureSummaryDto(
     IReadOnlyList<AppCaptureAppSummaryDto> Apps,
     AttributionStatsDto Stats,
     IReadOnlyList<string> Warnings);
+
+/// <summary>应用抓包目标 DTO（身份目标或固定进程实例）。</summary>
+/// <param name="AppId">应用身份（由 <c>AppIdentityFactory</c> 唯一生成）。</param>
+/// <param name="Name">名称目标（规范化进程名，不含 <c>.exe</c>）；路径/固定实例目标可为 <c>null</c>。</param>
+/// <param name="Path">路径目标（规范化小写完整路径）；名称/固定实例目标可为 <c>null</c>。</param>
+/// <param name="Pid">固定实例的 PID；为空表示按应用身份匹配（含未来新实例）。</param>
+/// <param name="StartTimeUtcTicks">固定实例的启动时间（UTC ticks，拦截 PID 复用）。</param>
+/// <param name="Label">用户选择器原文（展示与提示用）。</param>
+/// <param name="IsPinned">是否为固定进程实例目标。</param>
+public sealed record AppTargetDto(
+    string AppId,
+    string? Name,
+    string? Path,
+    int? Pid,
+    long? StartTimeUtcTicks,
+    string? Label,
+    bool IsPinned);
+
+/// <summary>会话应用抓包范围 DTO（不可变范围的投影）。</summary>
+/// <param name="Targets">包含目标。</param>
+/// <param name="Excludes">排除目标（为空表示无排除项）。</param>
+/// <param name="IncludeChildren">是否包含目标进程的子进程树。</param>
+public sealed record CaptureScopeDto(
+    IReadOnlyList<AppTargetDto> Targets,
+    IReadOnlyList<AppTargetDto> Excludes,
+    bool IncludeChildren);
+
+/// <summary>会话中目标热更新结果 DTO。</summary>
+/// <param name="SessionId">会话 ID。</param>
+/// <param name="Scope">已生效的新范围。</param>
+/// <param name="UpdatedAtUtc">生效时间（UTC）。</param>
+public sealed record CaptureScopeUpdateDto(
+    long SessionId,
+    CaptureScopeDto Scope,
+    DateTimeOffset UpdatedAtUtc);

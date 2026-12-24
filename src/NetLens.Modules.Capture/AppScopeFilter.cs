@@ -82,6 +82,16 @@ public sealed class AppScopeFilter
     /// <summary>当前生效的目标 PID 集合（最近一次刷新结果；诊断/测试用）。</summary>
     public IReadOnlyCollection<int> TargetPids => _processes.TargetPids;
 
+    /// <summary>当前生效的应用抓包范围（热更新后为新范围；诊断/测试用）。</summary>
+    public AppCaptureScope Scope => _processes.Scope;
+
+    /// <summary>
+    /// 热替换应用抓包范围：仅标记解析器刷新（下一次判定重建目标 PID 集合），不中断读取循环、
+    /// 不清空归属历史缓存（已归属流保留 TTL 以覆盖尾部包）；已有包与序号不变。
+    /// </summary>
+    /// <param name="scope">新的不可变应用抓包范围。</param>
+    public void UpdateScope(AppCaptureScope scope) => _processes.UpdateScope(scope);
+
     /// <summary>判定单个原始包是否属于目标应用；命中时输出进程归属。</summary>
     public AppFilterDecision Evaluate(RawPacket raw, out PacketOwnership? ownership)
     {

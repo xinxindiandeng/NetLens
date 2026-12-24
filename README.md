@@ -10,7 +10,7 @@ NetLens 是一个面向 Windows 的抓包与流量分析工具，提供**命令�
 
 | 领域 | 能力 |
 |---|---|
-| 实时抓包 | 网卡列表与选择、BPF 过滤、包数上限/时长上限、实时包表与增量刷新、按应用（PID/进程名/路径）定向抓包、应用聚合并选（`apps --by-app` / `--search` / `--include-system`）、排除应用（`capture --exclude-app`）与会话应用归属汇总（每应用包/字节/流/置信度与未归属率） |
+| 实时抓包 | 网卡列表与选择、BPF 过滤、包数上限/时长上限、实时包表与增量刷新、按应用（PID/进程名/路径）定向抓包、应用聚合并选（`apps --by-app` / `--search` / `--include-system`）、排除应用（`capture --exclude-app`）、抓包中热更新目标（桌面切换应用 / `UpdateTargetsAsync`，不中断抓包、不改已有包序号）与会话应用归属汇总（每应用包/字节/流/置信度与未归属率） |
 | 归属判定 | 用户态连接表 + 进程快照归属，连接表缺失时用 ETW（NT Kernel Logger TcpIp）兜底，短连接尾部包走归属历史缓存 |
 | 代理与 HTTPS 解密 | 本地 HTTP/SOCKS5 代理（同端口按首字节分流、SOCKS5 用户名密码认证与 UDP ASSOCIATE、上游代理链、手机配对页 `netlens.lan`）、CONNECT 命中主机的 HTTPS 解密（MITM：动态签发主机证书、客户端/上游 TLS、ALPN 协商 h2/http1.1）、代理明文落库（合成 TCP 帧落入代理会话，摘要含连接/解密/HTTP/2 连接/包/字节/HTTP 事务/HTTP/2 事务）、MITM 内 HTTP/2 帧解析（`Http2ClientCodec`：前言/帧头/SETTINGS/HEADERS+CONTINUATION/DATA/RST_STREAM、HPACK 解码、按流聚合 `Exchange`）与写侧重分帧（`HpackEncoder` + `WriteResponseAsync`/`WriteRstStreamAsync` 按对端帧上限重分帧写出响应/重置流）、Exchange 批提交（`IExchangeSink` 契约 + `ExchangeBatchPump` 64 条/200 ms 攒批 + WS 消息批计数）、根 CA 生成/安装/导出（Windows 用户/本机信任库）与系统代理快照恢复 |
 | 改包与协议修复 | 改包引擎（原始帧字节算子 Insert/Delete/Replace/Patch/Fill/Expression、语义字段定位、校验/干跑预览/执行）；协议修复器链按 Order 链式运行：TLS 记录（原始平面变长拒绝 / 应用平面重分片）、HTTP/1.x（`Content-Length` 重写、`chunked` 重分块、冲突 TE 清理）、HTTP/2（原始平面变长 `MOD.H2_RAW_UNSUPPORTED`、定长放行）、TCP（校验和 + 序号补偿表 `SequenceAdjustmentTable` 登记与 ack 补偿）、UDP、IPv4/IPv6（长度/校验和，分片拒绝变长）；应用平面断点放行（`BreakpointEdit` 语义编辑、`BreakpointResume` 通道、失败原样放行回滚）；应用平面重写通道（`IRewriteEngine`/`RewriteEngine` 条件匹配与 `rewrite-request`/`rewrite-response` 动作、`ProxyRewrite` 一次性规则改写 Exchange）；重放重发通道（`IReplayEngine`/`ReplayService.ResendRequestAsync` 直连重放改后请求、`ReplayResend` 一次性语义编辑）；序号补偿器（`TcpSequenceCompensator` 补偿同连接后续包 TCP seq/ack 并重算校验和，`FlowTable` 淘汰钩子 `ResetFlow` 清双向登记，引擎 `CompensateSequence` 共用同一张表） |
@@ -108,12 +108,12 @@ docs/adr/                       架构决策记录
 | [docs/UI设计与交互规范-v3.8.md](docs/UI设计与交互规范-v3.8.md) | 桌面/移动界面规范、MVVM 与 Arc 接入 |
 | [docs/功能归属总表.md](docs/功能归属总表.md) | F01–F334 功能与层级归属 |
 | [docs/事件码总表.md](docs/事件码总表.md) | 事件码与失败策略 |
-| [docs/架构审计报告-v3.9.md](docs/架构审计报告-v3.9.md) | 架构审计与复核（当前内容 v6.2：完整度、文档一致性、遗留项） |
+| [docs/架构审计报告-v3.9.md](docs/架构审计报告-v3.9.md) | 架构审计与复核（当前内容 v6.3：完整度、文档一致性、遗留项） |
 | [docs/依赖选型预研与依据.md](docs/依赖选型预研与依据.md) | 依赖与许可证依据（A/B/C 证据等级） |
 | [docs/adr/](docs/adr) | 架构决策记录（桌面技术栈、Arc 接入） |
 | [docs/ui-prototype/](docs/ui-prototype) | HTML 交互原型（仅原型，不参与构建与发布） |
 
-`docs/` 中描述的能力远多于当前代码实现；主文档 §2.1 模块表已增「落地状态」列，§5 服务表与 §6.1 用例表标明规划/已落地口径（当前：模块工程 12/23（部分 1 / 规划 10）、服务 36/46（已落地核心 30 + UI 6）、实际用例 30/63），差异与复核见《架构审计报告》§9；以代码与测试为准确认实际范围。
+`docs/` 中描述的能力远多于当前代码实现；主文档 §2.1 模块表已增「落地状态」列，§5 服务表与 §6.1 用例表标明规划/已落地口径（当前：模块工程 12/23（部分 1 / 规划 10）、服务 36/46（已落地核心 30 + UI 6）、实际用例 31/63），差异与复核见《架构审计报告》§9–§12；以代码与测试为准确认实际范围。
 
 ## 贡献与安全
 

@@ -23,6 +23,7 @@ public sealed class CaptureService
     private readonly IApplicationCatalog? _applications;
     private readonly IConnectionOwnerProvider? _connectionOwners;
     private readonly IEtwNetworkOwnerSource? _etwOwners;
+    private readonly CaptureScopeController _scopes;
 
     /// <summary>构造抓包服务。</summary>
     /// <param name="store">会话存储。</param>
@@ -35,6 +36,7 @@ public sealed class CaptureService
     /// <param name="applications">运行中进程目录（按应用抓包时必填；可空表示宿主未提供）。</param>
     /// <param name="connectionOwners">系统连接表读取器（按应用抓包时必填；可空表示宿主未提供）。</param>
     /// <param name="etwOwners">可选的 ETW 归属事件源（按应用抓包时作为短连接兜底；不可用/启动失败自动降级并记 ATR-2001）。</param>
+    /// <param name="scopes">应用抓包范围控制器（会话中目标热更新用；<c>null</c> 使用独立默认实例，仅本服务可见）。</param>
     public CaptureService(
         ISessionStore store,
         CaptureSourceRegistry registry,
@@ -45,7 +47,8 @@ public sealed class CaptureService
         IClock? clock = null,
         IApplicationCatalog? applications = null,
         IConnectionOwnerProvider? connectionOwners = null,
-        IEtwNetworkOwnerSource? etwOwners = null)
+        IEtwNetworkOwnerSource? etwOwners = null,
+        CaptureScopeController? scopes = null)
     {
         _store = store;
         _registry = registry;
@@ -57,7 +60,21 @@ public sealed class CaptureService
         _applications = applications;
         _connectionOwners = connectionOwners;
         _etwOwners = etwOwners;
+        _scopes = scopes ?? new CaptureScopeController();
     }
+
+    /// <summary>读取会话当前生效的应用抓包范围（未启用应用范围或会话不活动返回 <c>null</c>）。</summary>
+    /// <param name="sessionId">会话 ID。</param>
+    public AppCaptureScope? GetAppScope(long sessionId) => _scopes.CurrentScope(sessionId);
+
+    /// <summary>
+    /// 会话中原子替换应用抓包范围（转发给 <see cref="ICaptureScopeController"/>；不中断抓包、不改变已有包与序号）。
+    /// 失败返回结构化错误（<c>capture.app.invalid_session</c> / <c>capture.app.no_target</c> /
+    /// <c>capture.app.session_not_active</c> / <c>capture.app.scope_not_enabled</c>）。
+    /// </summary>
+    /// <param name="sessionId">会话 ID。</param>
+    /// <param name="scope">新的不可变应用抓包范围。</param>
+    public Result<AppCaptureScope> UpdateAppScope(long sessionId, AppCaptureScope scope) => _scopes.UpdateScope(sessionId, scope);
 
     /// <summary>启动一次捕获并执行到源结束（离线源读到文件尾 / 实时源达到取消、时长或包数上限）。</summary>
     /// <param name="plan">捕获计划（模式、源类型、打开参数、会话名与批刷新策略）。</param>
@@ -115,6 +132,8 @@ public sealed class CaptureService
         {
             await source.OpenAsync(plan.Options, ct).ConfigureAwait(false);
             sessionId = await _store.CreateSessionAsync(plan.SessionName, plan.Mode, plan.SourceKind, plan.SourceFile, ct).ConfigureAwait(false);
+            // 会话创建即登记为“抓包中”：应用模式挂接过滤器供目标热更新原子替换，网卡模式登记空占位以区分“非应用模式”与“未在抓包”。
+            _scopes.Register(sessionId, appFilter);
             _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Info, "NetLens.Services.Capture.CaptureService", LogEvents.CaptureSourceOpened, $"抓包源打开成功：{plan.SourceKind}，会话 {sessionId}。", SessionId: sessionId));
             _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Info, "NetLens.Services.Capture.CaptureService", LogEvents.SessionLifecycle, $"会话创建：{sessionId}", SessionId: sessionId));
             if (appFilter is not null && plan.AppScope is { } scope)
@@ -173,6 +192,7 @@ public sealed class CaptureService
         }
         finally
         {
+            _scopes.Unregister(sessionId);
             if (etwStarted)
             {
                 try
