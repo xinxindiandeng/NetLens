@@ -24,6 +24,26 @@ public sealed class AiEngineRouter : IAiEngine
         _warn = warn;
     }
 
+    /// <summary>按注册表解析 Provider 后构造路由器。</summary>
+    /// <param name="registry">Provider 注册表。</param>
+    /// <param name="providerId">要使用的 Provider 标识（可空 = 未配置，直接走离线；未登记同样降级）。</param>
+    /// <param name="offline">离线回退引擎（可空 = 默认 <see cref="OfflineAiEngine"/>）。</param>
+    /// <param name="warn">降级原因回调（可空，通常接日志 `AI-2001`）。</param>
+    public AiEngineRouter(AiProviderRegistry registry, string? providerId = null, IAiEngine? offline = null, Action<string>? warn = null)
+        : this(provider: null, offline, warn)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        if (providerId is not null && registry.TryGet(providerId, out var engine))
+        {
+            _provider = engine;
+            return;
+        }
+
+        warn?.Invoke(providerId is null
+            ? "未配置 AI Provider，已走离线回退。"
+            : $"AI Provider「{providerId}」未登记，已降级离线回退。");
+    }
+
     /// <summary>是否已配置远程 Provider。</summary>
     public bool HasProvider => _provider is not null;
 

@@ -53,9 +53,25 @@ internal sealed class WeChatPage
         title.Children.Add(Ui.Tag("只读解包 · 不重打包", palette.TagSlateBg, palette.TagSlateFg, 10, 18, 3));
         stack.Children.Add(title);
 
+        // 环境条：授权态 / 包 / 候选 / 高危 / 关联流量一行总览
+        var envBar = new Border
+        {
+            Background = palette.Surface,
+            BorderBrush = palette.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(10, 6, 10, 6),
+        };
+        var envText = Ui.Text(string.Empty, 10.5, palette.Muted, mono: true, ellipsis: true);
+        envText.Bind(TextBlock.TextProperty, new Binding(nameof(WeChatViewModel.EnvironmentText)) { Source = _vm });
+        envBar.Child = envText;
+        stack.Children.Add(envBar);
+
         stack.Children.Add(BuildConsentCard());
         stack.Children.Add(BuildWorkspace());
+        stack.Children.Add(BuildSourcesCard());
         stack.Children.Add(BuildRisksCard());
+        stack.Children.Add(BuildTrafficCard());
 
         var status = Ui.Text(string.Empty, 10.5, palette.Muted, ellipsis: true);
         status.Bind(TextBlock.TextProperty, new Binding(nameof(WeChatViewModel.StatusText)) { Source = _vm });
@@ -152,8 +168,22 @@ internal sealed class WeChatPage
             radius: 4,
             padding: new Thickness(12, 4, 12, 4)));
         toolbar.Children.Add(Ui.Clickable(
+            Ui.Text("扫描本机", 10.5, palette.Text),
+            () => _ = _host.RunSafeAsync(() => _vm.DiscoverSourcesAsync()),
+            bg: palette.Surface,
+            border: palette.Border,
+            radius: 4,
+            padding: new Thickness(12, 4, 12, 4)));
+        toolbar.Children.Add(Ui.Clickable(
             Ui.Text("风险扫描", 10.5, palette.Text),
             () => _ = _host.RunSafeAsync(() => _vm.ScanRisksAsync()),
+            bg: palette.Surface,
+            border: palette.Border,
+            radius: 4,
+            padding: new Thickness(12, 4, 12, 4)));
+        toolbar.Children.Add(Ui.Clickable(
+            Ui.Text("关联流量", 10.5, palette.Text),
+            () => _ = _host.RunSafeAsync(() => _vm.MatchTrafficAsync()),
             bg: palette.Surface,
             border: palette.Border,
             radius: 4,
@@ -318,6 +348,75 @@ internal sealed class WeChatPage
 
         var card = Ui.Card(body);
         card.Bind(Visual.IsVisibleProperty, new Binding(nameof(WeChatViewModel.HasRisks)) { Source = _vm });
+        return card;
+    }
+
+    /// <summary>本机发现卡片（F318）：只读扫描常见位置，点一行即导入。</summary>
+    private Border BuildSourcesCard()
+    {
+        var palette = Ui.P;
+        var body = Ui.VStack(8);
+        var header = Ui.HStack(8);
+        header.Children.Add(Ui.Text("本机发现", 11.5, palette.Text, FontWeight.SemiBold));
+        header.Children.Add(Ui.Text("只读扫描我的文档下微信 Applet 目录；点一行即导入（appid 取路径推断值）", 10, palette.Muted));
+        var summary = Ui.Text(string.Empty, 10, palette.Muted);
+        summary.Bind(TextBlock.TextProperty, new Binding(nameof(WeChatViewModel.SourceSummary)) { Source = _vm });
+        header.Children.Add(summary);
+        body.Children.Add(header);
+
+        IReadOnlyList<UiColumn<MiniProgramSourceDto>> columns =
+        [
+            new UiColumn<MiniProgramSourceDto>("文件", new GridLength(1.4, GridUnitType.Star), source => Ui.Text(source.FileName, 10.5, palette.Text, ellipsis: true)),
+            new UiColumn<MiniProgramSourceDto>("AppID", new GridLength(130), source => Ui.Text(source.AppId ?? "-", 10, palette.Muted, mono: true, ellipsis: true)),
+            new UiColumn<MiniProgramSourceDto>("版本", new GridLength(56), source => Ui.Text(source.Version?.ToString(CultureInfo.InvariantCulture) ?? "-", 10.5, palette.Muted, mono: true)),
+            new UiColumn<MiniProgramSourceDto>("字节", new GridLength(72), source => Ui.Text(source.SizeBytes.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<MiniProgramSourceDto>("修改时间", new GridLength(120), source => Ui.Text(source.ModifiedAt.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
+            new UiColumn<MiniProgramSourceDto>("格式", new GridLength(110), source => Ui.Text(source.Format, 10, palette.Muted)),
+        ];
+        body.Children.Add(Ui.TableList(
+            columns,
+            _vm.Sources,
+            source => _ = _host.RunSafeAsync(() => _vm.ImportSourceAsync(source)),
+            "未发现候选包",
+            "点击工具条「扫描本机」在常见位置查找 .wxapkg。",
+            28));
+
+        var card = Ui.Card(body);
+        card.Bind(Visual.IsVisibleProperty, new Binding(nameof(WeChatViewModel.HasSources)) { Source = _vm });
+        return card;
+    }
+
+    private Border BuildTrafficCard()
+    {
+        var palette = Ui.P;
+        var body = Ui.VStack(8);
+        var header = Ui.HStack(8);
+        header.Children.Add(Ui.Text("关联流量", 11.5, palette.Text, FontWeight.SemiBold));
+        header.Children.Add(Ui.Text("来自最近会话 Referer 中的 appid；不对无 Referer 的请求做猜测", 10, palette.Muted));
+        var summary = Ui.Text(string.Empty, 10, palette.Muted);
+        summary.Bind(TextBlock.TextProperty, new Binding(nameof(WeChatViewModel.TrafficSummary)) { Source = _vm });
+        header.Children.Add(summary);
+        body.Children.Add(header);
+
+        IReadOnlyList<UiColumn<MiniProgramTrafficHitDto>> columns =
+        [
+            new UiColumn<MiniProgramTrafficHitDto>("时间", new GridLength(120), hit => Ui.Text(hit.Timestamp.ToLocalTime().ToString("MM-dd HH:mm:ss", CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
+            new UiColumn<MiniProgramTrafficHitDto>("方法", new GridLength(52), hit => Ui.Text(hit.Method, 10.5, palette.Text, mono: true)),
+            new UiColumn<MiniProgramTrafficHitDto>("URL", new GridLength(1.6, GridUnitType.Star), hit => Ui.Text(hit.Url, 10.5, palette.Text, ellipsis: true)),
+            new UiColumn<MiniProgramTrafficHitDto>("状态", new GridLength(48), hit => Ui.Text(hit.StatusCode?.ToString(CultureInfo.InvariantCulture) ?? "-", 10.5, palette.Muted, mono: true), Right: true),
+            new UiColumn<MiniProgramTrafficHitDto>("AppID", new GridLength(130), hit => Ui.Text(hit.AppId, 10, palette.Muted, mono: true, ellipsis: true)),
+            new UiColumn<MiniProgramTrafficHitDto>("版本", new GridLength(56), hit => Ui.Text(hit.Version?.ToString(CultureInfo.InvariantCulture) ?? "-", 10.5, palette.Muted, mono: true)),
+        ];
+        body.Children.Add(Ui.TableList(
+            columns,
+            _vm.Traffic,
+            null,
+            "尚未关联流量",
+            "确认授权后点击工具条「关联流量」，按当前 appid 扫描最近会话。",
+            28));
+
+        var card = Ui.Card(body);
+        card.Bind(Visual.IsVisibleProperty, new Binding(nameof(WeChatViewModel.HasTraffic)) { Source = _vm });
         return card;
     }
 

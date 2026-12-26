@@ -162,6 +162,9 @@ public static class LogEvents
     /// <summary>PRX-2004：转发侧规则改写跳过（Debug；跨主机或改正文等不支持场景）。</summary>
     public const string ProxyRuleRewriteSkipped = "PRX-2004";
 
+    /// <summary>PRX-2005：请求被规则直接回包（Info；命中 <c>mock-response</c>，未转发上游）。</summary>
+    public const string ProxyRuleMockServed = "PRX-2005";
+
     /// <summary>PRX-4001：代理连接异常断开（Warn）。</summary>
     public const string ProxyConnectionAborted = "PRX-4001";
 

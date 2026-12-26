@@ -32,6 +32,7 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
     private readonly IProxyPlaintextSink? _plaintext;
     private readonly IProxyExchangeSink? _exchanges;
     private readonly IRewriteEngine? _rewrite;
+    private readonly IRequestBlocker? _blocker;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<long, Task> _connections = new();
@@ -56,13 +57,15 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
     /// <param name="plaintext">明文观测接收器（可选；为空时不记录转发/解密后的明文，仅转发）。</param>
     /// <param name="exchanges">事务观测接收器（可选；与 MITM 内 HTTP/2 帧解析配合，为空时不实时解析 HTTP/2 帧）。</param>
     /// <param name="rewrite">重写引擎（可选；非空时明文 HTTP 转发请求先按已启用规则改写请求头）。</param>
+    /// <param name="blocker">直接回包器（可选；非空时命中 <c>mock-response</c> 规则直接回包，不建上游连接）。</param>
     public HttpProxyServer(
         ILogSink? log = null,
         IClock? clock = null,
         ICertificateAuthority? certificates = null,
         IProxyPlaintextSink? plaintext = null,
         IProxyExchangeSink? exchanges = null,
-        IRewriteEngine? rewrite = null)
+        IRewriteEngine? rewrite = null,
+        IRequestBlocker? blocker = null)
     {
         _log = log ?? NullLogSink.Instance;
         _clock = clock ?? SystemClock.Instance;
@@ -71,6 +74,7 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         _plaintext = plaintext;
         _exchanges = exchanges;
         _rewrite = rewrite;
+        _blocker = blocker;
     }
 
     /// <inheritdoc />
@@ -736,6 +740,22 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         {
             await ServePairingAsync(clientStream, target, ct).ConfigureAwait(false);
             return;
+        }
+
+        // F256 回复器 / F251 拦截：命中 mock-response 规则直接回包，不建上游连接（未命中或异常照旧转发）。
+        if (_blocker is not null)
+        {
+            var served = await ProxyRewriteBridge.TryServeMockResponseAsync(
+                _blocker,
+                buffer.AsMemory(0, headerLength),
+                clientStream,
+                reason => WriteLog(LogLevel.Warn, LogEvents.ProxyRuleRewriteSkipped, $"规则直接回包已跳过：{reason}"),
+                ct).ConfigureAwait(false);
+            if (served)
+            {
+                WriteLog(LogLevel.Info, LogEvents.ProxyRuleMockServed, $"规则直接回包：{host}:{port}");
+                return;
+            }
         }
 
         using var upstream = await ConnectUpstreamAsync(host, port, options, ct).ConfigureAwait(false);

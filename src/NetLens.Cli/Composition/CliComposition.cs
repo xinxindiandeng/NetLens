@@ -161,7 +161,8 @@ public static class CliComposition
             ctx.Get<ICertificateAuthority>(),
             ctx.Get<ProxySessionRecorder>(),
             ctx.Get<ExchangeBatchPump>(),
-            ctx.Get<IRewriteEngine>()));
+            ctx.Get<IRewriteEngine>(),
+            ctx.Get<IRequestBlocker>()));
         registry.AddSingleton<ProxySessionRecorder>(ctx => new ProxySessionRecorder(
             ctx.Get<ISessionStore>(),
             ctx.Get<PacketBufferPool>(),
@@ -175,6 +176,7 @@ public static class CliComposition
             : new UnsupportedSystemProxy());
         registry.AddSingleton<IRuleStore>(_ => new InMemoryRuleStore());
         registry.AddSingleton<IRewriteEngine>(ctx => new RewriteEngine(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
+        registry.AddSingleton<IRequestBlocker>(ctx => new RuleRequestBlocker(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
         registry.AddSingleton<IBreakpointController>(ctx => new BreakpointManager(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
         registry.AddSingleton<IPacketSender>(ctx => new PacketSender(ctx.Get<IClock>()));
         registry.AddSingleton<SequenceAdjustmentTable>(_ => new SequenceAdjustmentTable());

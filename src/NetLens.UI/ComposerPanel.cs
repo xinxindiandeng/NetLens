@@ -552,7 +552,17 @@ internal sealed class ComposerPanel
             return;
         }
 
-        var text = $"已发送 {receipt.SentCount} 次 / {receipt.BytesSent} 字节 / {receipt.Elapsed.TotalMilliseconds:F0} ms → {result.Target}（未回抓响应）";
+        var text = $"已发送 {receipt.SentCount} 次 / {receipt.BytesSent} 字节 / {receipt.Elapsed.TotalMilliseconds:F0} ms → {result.Target}";
+        if (result.Response is { } response)
+        {
+            var preview = string.IsNullOrEmpty(response.BodyPreview) ? "无正文" : OneLine(response.BodyPreview);
+            text += $"；响应 {response.StatusCode} {response.ReasonPhrase}（{response.BodyBytes} 字节{(response.Truncated ? "，已截断" : string.Empty)}）：{preview}";
+        }
+        else
+        {
+            text += "（未回包或响应无法解析）";
+        }
+
         if (receipt.FailedCount > 0)
         {
             Status($"{text}；失败 {receipt.FailedCount} 次：{receipt.Error?.Message}", failed: true);
@@ -560,6 +570,13 @@ internal sealed class ComposerPanel
         }
 
         Status(text);
+    }
+
+    /// <summary>状态行只显示一行：换行与连续空白压成单个空格，过长截断。</summary>
+    private static string OneLine(string text)
+    {
+        var flat = string.Join(' ', text.Split(['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        return flat.Length <= 200 ? flat : flat[..200] + "…";
     }
 
     private string? Value(int index) => index < _inputs.Count ? _inputs[index].Text : null;

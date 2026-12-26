@@ -26,25 +26,7 @@ public sealed class ReplayResendServiceTests
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var received = Task.Run(async () =>
-        {
-            using var accepted = await listener.AcceptTcpClientAsync(ct);
-            var stream = accepted.GetStream();
-            using var buffer = new MemoryStream();
-            var chunk = new byte[1024];
-            while (true)
-            {
-                var read = await stream.ReadAsync(chunk, ct);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                buffer.Write(chunk, 0, read);
-            }
-
-            return Encoding.ASCII.GetString(buffer.ToArray());
-        }, ct);
+        var received = Task.Run(async () => await ServeOnceAsync(listener, "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello", ct), ct);
 
         var request = new HttpRequestData(
             "POST",
@@ -90,25 +72,7 @@ public sealed class ReplayResendServiceTests
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var received = Task.Run(async () =>
-        {
-            using var accepted = await listener.AcceptTcpClientAsync(ct);
-            var stream = accepted.GetStream();
-            using var buffer = new MemoryStream();
-            var chunk = new byte[1024];
-            while (true)
-            {
-                var read = await stream.ReadAsync(chunk, ct);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                buffer.Write(chunk, 0, read);
-            }
-
-            return Encoding.ASCII.GetString(buffer.ToArray());
-        }, ct);
+        var received = Task.Run(async () => await ServeOnceAsync(listener, "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}", ct), ct);
 
         var request = new HttpRequestData("GET", "http", $"127.0.0.1:{port}", "/ping", string.Empty, "HTTP/1.1", new HttpHeaders(), BodyPayload.Empty, Start);
         var service = new ReplayService(new PacketSender(), host.Store, host.Inspection, host.Query);
@@ -118,8 +82,44 @@ public sealed class ReplayResendServiceTests
         Assert.True(result.IsSuccess, result.Error?.Message);
         Assert.Equal(port, result.Target!.Value.Port);
         Assert.Equal(1, result.Summary!.Succeeded);
+        Assert.NotNull(result.Response);
+        Assert.Equal(201, result.Response!.StatusCode);
+        Assert.Equal("Created", result.Response.ReasonPhrase);
+        Assert.Equal(11, result.Response.BodyBytes);
+        Assert.Contains("{\"ok\":true}", result.Response.BodyPreview, StringComparison.Ordinal);
+        Assert.False(result.Response.Truncated);
         var text = await received;
         Assert.Contains("GET /ping HTTP/1.1", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ResendRequestAsync_PeerClosesWithoutResponse_StillSucceedsWithNullResponse()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new TestHost();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var received = Task.Run(async () =>
+        {
+            using var accepted = await listener.AcceptTcpClientAsync(ct);
+            var stream = accepted.GetStream();
+            var text = await ReadRequestAsync(stream, ct);
+            // 读完请求后直接关闭，不回任何字节。
+            return text;
+        }, ct);
+
+        var request = new HttpRequestData("GET", "http", "api.example.com", "/close", string.Empty, "HTTP/1.1", new HttpHeaders(), BodyPayload.Empty, Start);
+        var service = new ReplayService(new PacketSender(), host.Store, host.Inspection, host.Query);
+
+        var result = await service.ResendRequestAsync(
+            new ReplayResendRequest(request, new Endpoint(IPAddress.Loopback, port), new ReplayOptions()),
+            ct);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Null(result.Response);
+        Assert.Contains("未回包", result.Summary!.Warning, StringComparison.Ordinal);
+        Assert.Contains("GET /close HTTP/1.1", await received, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -149,17 +149,23 @@ public sealed class ReplayResendServiceTests
     {
         var ct = TestContext.Current.CancellationToken;
         using var host = new TestHost();
-        var service = new ReplayService(new FailingSender(), host.Store, host.Inspection, host.Query);
+        var service = new ReplayService(new PacketSender(), host.Store, host.Inspection, host.Query);
         var request = new HttpRequestData("GET", "http", "api.example.com", "/api", string.Empty, "HTTP/1.1", new HttpHeaders(), BodyPayload.Empty, Start);
 
+        // 先占一个端口再释放，后续连接会被拒绝。
+        var closed = new TcpListener(IPAddress.Loopback, 0);
+        closed.Start();
+        var port = ((IPEndPoint)closed.LocalEndpoint).Port;
+        closed.Stop();
+
         var result = await service.ResendRequestAsync(
-            new ReplayResendRequest(request, new Endpoint(IPAddress.Loopback, 8080), new ReplayOptions(RepeatCount: 2)),
+            new ReplayResendRequest(request, new Endpoint(IPAddress.Loopback, port), new ReplayOptions(RepeatCount: 2)),
             ct);
 
         Assert.False(result.IsSuccess);
         Assert.NotNull(result.Error);
         Assert.Equal(ErrorKind.Network, result.Error!.Kind);
-        Assert.Equal("send.connect_failed", result.Error.Code);
+        Assert.Equal("replay.exchange_failed", result.Error.Code);
         Assert.NotNull(result.Send);
         Assert.Equal(0, result.Send!.SentCount);
         Assert.Equal(2, result.Send.FailedCount);
@@ -168,12 +174,67 @@ public sealed class ReplayResendServiceTests
         Assert.Equal(0, result.Summary.Succeeded);
         Assert.Equal(1, result.Summary.Failed);
         Assert.Equal(0, result.Summary.BytesSent);
-        Assert.Contains("connection refused", result.Summary.Warning, StringComparison.Ordinal);
+        Assert.Null(result.Response);
+        Assert.Contains("重放发送失败", result.Summary.Warning, StringComparison.Ordinal);
     }
 
-    private sealed class FailingSender : IPacketSender
+    /// <summary>读一次请求（头 + 按 Content-Length 补齐正文），随后回写响应并关闭。</summary>
+    private static async Task<string> ServeOnceAsync(TcpListener listener, string responseText, CancellationToken ct)
     {
-        public Task<Result<SendResult>> SendAsync(SendPlan plan, CancellationToken ct) =>
-            Task.FromResult(Result<SendResult>.Failure(new ErrorInfo(ErrorKind.Network, "send.connect_failed", "connection refused")));
+        using var accepted = await listener.AcceptTcpClientAsync(ct);
+        var stream = accepted.GetStream();
+        var requestText = await ReadRequestAsync(stream, ct);
+        await stream.WriteAsync(Encoding.ASCII.GetBytes(responseText), ct);
+        await stream.FlushAsync(ct);
+        return requestText;
+    }
+
+    private static async Task<string> ReadRequestAsync(NetworkStream stream, CancellationToken ct)
+    {
+        using var buffer = new MemoryStream();
+        var chunk = new byte[1024];
+        int headerEnd;
+        while (true)
+        {
+            var read = await stream.ReadAsync(chunk, ct);
+            if (read == 0)
+            {
+                return Encoding.ASCII.GetString(buffer.ToArray());
+            }
+
+            buffer.Write(chunk, 0, read);
+            var text = Encoding.ASCII.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
+            headerEnd = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+            if (headerEnd >= 0)
+            {
+                var length = ParseContentLength(text[..headerEnd]);
+                while (buffer.Length < headerEnd + 4 + length)
+                {
+                    var more = await stream.ReadAsync(chunk, ct);
+                    if (more == 0)
+                    {
+                        break;
+                    }
+
+                    buffer.Write(chunk, 0, more);
+                }
+
+                return Encoding.ASCII.GetString(buffer.ToArray());
+            }
+        }
+    }
+
+    private static int ParseContentLength(string head)
+    {
+        foreach (var line in head.Split("\r\n"))
+        {
+            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(line["Content-Length:".Length..].Trim(), out var length))
+            {
+                return length;
+            }
+        }
+
+        return 0;
     }
 }

@@ -113,6 +113,96 @@ public sealed class ScanMiniProgramRisksUseCase
             ct);
 }
 
+/// <summary>用例：扫描本机常见位置的小程序包（只读，不复制、不改微信目录）。</summary>
+public sealed class DiscoverMiniProgramSourcesUseCase
+{
+    private readonly UseCaseRunner _runner;
+    private readonly MiniProgramSourceService _sources;
+
+    /// <summary>构造用例。</summary>
+    /// <param name="runner">用例执行器。</param>
+    /// <param name="sources">来源发现服务。</param>
+    public DiscoverMiniProgramSourcesUseCase(UseCaseRunner runner, MiniProgramSourceService sources)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        ArgumentNullException.ThrowIfNull(sources);
+        _runner = runner;
+        _sources = sources;
+    }
+
+    /// <summary>扫描并返回候选包（按修改时间倒序）。</summary>
+    /// <param name="roots">扫描根目录；空或 <c>null</c> 时用常见位置。</param>
+    /// <param name="maxFiles">最多返回数量（≤0 用默认值）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public Task<Result<IReadOnlyList<MiniProgramSourceDto>>> ExecuteAsync(IReadOnlyList<string>? roots, int maxFiles, CancellationToken ct) =>
+        _runner.RunAsync(
+            "wechat-sources",
+            token =>
+            {
+                var items = _sources.Discover(roots, maxFiles <= 0 ? 200 : maxFiles, token)
+                    .Select(source => new MiniProgramSourceDto(
+                        source.Path,
+                        Path.GetFileName(source.Path),
+                        source.AppId,
+                        source.Version,
+                        source.SizeBytes,
+                        source.ModifiedAt,
+                        source.Format))
+                    .ToList();
+                return Task.FromResult(Result<IReadOnlyList<MiniProgramSourceDto>>.Success(items));
+            },
+            ct);
+}
+
+/// <summary>用例：按 Referer 把抓包事务归属到小程序（只读；未带 <c>servicewechat.com</c> Referer 的请求不猜归属）。</summary>
+public sealed class FindMiniProgramTrafficUseCase
+{
+    private readonly UseCaseRunner _runner;
+    private readonly MiniProgramTrafficService _traffic;
+
+    /// <summary>构造用例。</summary>
+    /// <param name="runner">用例执行器。</param>
+    /// <param name="traffic">流量归属服务。</param>
+    public FindMiniProgramTrafficUseCase(UseCaseRunner runner, MiniProgramTrafficService traffic)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        ArgumentNullException.ThrowIfNull(traffic);
+        _runner = runner;
+        _traffic = traffic;
+    }
+
+    /// <summary>查询归属到小程序的事务。</summary>
+    /// <param name="sessionId">会话 ID（可空 = 最近会话）。</param>
+    /// <param name="appId">限定 appid（可空 = 所有小程序）。</param>
+    /// <param name="maxHits">最多返回条数（≤0 用默认值）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public Task<Result<IReadOnlyList<MiniProgramTrafficHitDto>>> ExecuteAsync(long? sessionId, string? appId, int maxHits, CancellationToken ct) =>
+        _runner.RunAsync(
+            "wechat-traffic",
+            async token =>
+            {
+                var hits = await _traffic.FindAsync(
+                    sessionId,
+                    string.IsNullOrWhiteSpace(appId) ? null : appId.Trim(),
+                    maxHits <= 0 ? 50 : maxHits,
+                    token).ConfigureAwait(false);
+                IReadOnlyList<MiniProgramTrafficHitDto> items =
+                [
+                    .. hits.Select(hit => new MiniProgramTrafficHitDto(
+                        hit.ExchangeId,
+                        hit.SessionId,
+                        hit.AppId,
+                        hit.Version,
+                        hit.Method,
+                        hit.Url,
+                        hit.StatusCode,
+                        hit.Timestamp)),
+                ];
+                return Result<IReadOnlyList<MiniProgramTrafficHitDto>>.Success(items);
+            },
+            ct);
+}
+
 /// <summary>用例：按保留策略清理旧包（超量或超龄的包记录与产物一并删除，返回被删包标识）。</summary>
 public sealed class ApplyMiniProgramRetentionUseCase
 {

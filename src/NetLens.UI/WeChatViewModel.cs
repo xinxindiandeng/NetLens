@@ -25,6 +25,8 @@ public sealed class WeChatViewModel : ObservableObject
     private readonly ReadDecodedMiniProgramFileUseCase _readDecoded;
     private readonly ScanMiniProgramRisksUseCase _scanRisks;
     private readonly ApplyMiniProgramRetentionUseCase _retention;
+    private readonly DiscoverMiniProgramSourcesUseCase _discoverSources;
+    private readonly FindMiniProgramTrafficUseCase _findTraffic;
 
     private bool _loaded;
     private bool _isConsentAccepted;
@@ -49,7 +51,9 @@ public sealed class WeChatViewModel : ObservableObject
         ReadMiniProgramFileUseCase readFile,
         ReadDecodedMiniProgramFileUseCase readDecoded,
         ScanMiniProgramRisksUseCase scanRisks,
-        ApplyMiniProgramRetentionUseCase retention)
+        ApplyMiniProgramRetentionUseCase retention,
+        DiscoverMiniProgramSourcesUseCase discoverSources,
+        FindMiniProgramTrafficUseCase findTraffic)
     {
         ArgumentNullException.ThrowIfNull(consent);
         ArgumentNullException.ThrowIfNull(list);
@@ -61,6 +65,8 @@ public sealed class WeChatViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(readDecoded);
         ArgumentNullException.ThrowIfNull(scanRisks);
         ArgumentNullException.ThrowIfNull(retention);
+        ArgumentNullException.ThrowIfNull(discoverSources);
+        ArgumentNullException.ThrowIfNull(findTraffic);
         _consent = consent;
         _list = list;
         _import = import;
@@ -71,16 +77,24 @@ public sealed class WeChatViewModel : ObservableObject
         _readDecoded = readDecoded;
         _scanRisks = scanRisks;
         _retention = retention;
+        _discoverSources = discoverSources;
+        _findTraffic = findTraffic;
     }
 
     /// <summary>已导入的小程序包。</summary>
     public ObservableCollection<MiniProgramPackageDto> Packages { get; } = [];
+
+    /// <summary>本机发现的小程序包候选（仅「扫描本机」后填充）。</summary>
+    public ObservableCollection<MiniProgramSourceDto> Sources { get; } = [];
 
     /// <summary>当前选中包的产物文件（仅已解包时加载）。</summary>
     public ObservableCollection<MiniProgramFileDto> Files { get; } = [];
 
     /// <summary>当前选中包的静态风险命中（仅「风险扫描」后填充）。</summary>
     public ObservableCollection<MiniProgramRiskDto> Risks { get; } = [];
+
+    /// <summary>归属到小程序抓包流量（仅「关联流量」后填充；来源是 Referer 中的 appid）。</summary>
+    public ObservableCollection<MiniProgramTrafficHitDto> Traffic { get; } = [];
 
     /// <summary>是否已确认合规授权（未授权时不渲染任何包/文件数据）。</summary>
     public bool IsConsentAccepted
@@ -93,6 +107,7 @@ public sealed class WeChatViewModel : ObservableObject
                 OnPropertyChanged(nameof(NeedsConsent));
                 OnPropertyChanged(nameof(CanManage));
                 OnPropertyChanged(nameof(CanUnpackSelected));
+                NotifyEnvironment();
             }
         }
     }
@@ -201,6 +216,15 @@ public sealed class WeChatViewModel : ObservableObject
         private set => SetProperty(ref _previewNotice, value);
     }
 
+    /// <summary>是否已扫描出本机候选包。</summary>
+    public bool HasSources => Sources.Count > 0;
+
+    /// <summary>本机候选摘要。</summary>
+    public string SourceSummary =>
+        Sources.Count == 0
+            ? "尚未扫描"
+            : $"发现 {Sources.Count} 个候选包（默认位置：我的文档下微信 Applet 目录；只读，不复制）";
+
     /// <summary>是否已扫描出静态风险条目。</summary>
     public bool HasRisks => Risks.Count > 0;
 
@@ -209,6 +233,26 @@ public sealed class WeChatViewModel : ObservableObject
         Risks.Count == 0
             ? "尚未扫描"
             : $"命中 {Risks.Count} 条 · 高 {Risks.Count(risk => risk.Level == "High")} / 中 {Risks.Count(risk => risk.Level == "Medium")} / 其余 {Risks.Count(risk => risk.Level is not ("High" or "Medium"))}";
+
+    /// <summary>是否已关联到小程序流量。</summary>
+    public bool HasTraffic => Traffic.Count > 0;
+
+    /// <summary>关联流量摘要。</summary>
+    public string TrafficSummary =>
+        Traffic.Count == 0
+            ? "尚未关联"
+            : $"{Traffic.Count} 条流量 · {Traffic.Select(hit => hit.AppId).Distinct(StringComparer.OrdinalIgnoreCase).Count()} 个小程序";
+
+    /// <summary>顶部环境条（授权态 / 包 / 候选 / 高危 / 关联流量的一行总览）。</summary>
+    public string EnvironmentText
+    {
+        get
+        {
+            var unpacked = Packages.Count(package => string.Equals(package.Status, MiniProgramPackageStatus.Unpacked, StringComparison.Ordinal));
+            var highRisks = Risks.Count(risk => risk.Level == "High");
+            return $"授权{(IsConsentAccepted ? "已确认" : "未确认")} · 包 {Packages.Count}（已解包 {unpacked}） · 候选 {Sources.Count} · 高危 {highRisks} · 关联流量 {Traffic.Count}";
+        }
+    }
 
     /// <summary>是否可对当前包做风险扫描（已授权、已选中且已解包）。</summary>
     public bool CanScanRisks => IsConsentAccepted
@@ -487,6 +531,59 @@ public sealed class WeChatViewModel : ObservableObject
         }
     }
 
+    /// <summary>扫描本机常见位置的小程序包（只读；找到后由用户点选导入）。</summary>
+    /// <param name="roots">自定义扫描根目录（空 = 常见位置；测试用）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<bool> DiscoverSourcesAsync(IReadOnlyList<string>? roots = null, CancellationToken ct = default)
+    {
+        try
+        {
+            var result = await _discoverSources.ExecuteAsync(roots, 200, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = $"失败：扫描本机：{FormatError(result.Error)}";
+                return false;
+            }
+
+            Sources.Clear();
+            foreach (var source in result.Value)
+            {
+                Sources.Add(source);
+            }
+
+            OnPropertyChanged(nameof(HasSources));
+            OnPropertyChanged(nameof(SourceSummary));
+            NotifyEnvironment();
+            StatusText = Sources.Count == 0
+                ? "扫描完成：常见位置未找到 .wxapkg；可用「导入」手动选择文件。"
+                : $"扫描完成：{SourceSummary}";
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：扫描本机异常：{ex.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>导入一条本机候选（appid 用路径推断值；推断不到则留空由用户补填）。</summary>
+    /// <param name="source">候选包。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<MiniProgramPackageDto?> ImportSourceAsync(MiniProgramSourceDto source, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var imported = await ImportAsync(source.Path, source.AppId, ct).ConfigureAwait(true);
+        if (imported is not null)
+        {
+            Sources.Remove(source);
+            OnPropertyChanged(nameof(HasSources));
+            OnPropertyChanged(nameof(SourceSummary));
+            NotifyEnvironment();
+        }
+
+        return imported;
+    }
+
     /// <summary>打开当前文件的「美化视图」（JSON / WXML / WXSS 排版；JS / WXS 原样并说明原因）。</summary>
     /// <param name="ct">取消令牌。</param>
     public async Task<bool> BeautifyAsync(CancellationToken ct = default)
@@ -557,6 +654,7 @@ public sealed class WeChatViewModel : ObservableObject
 
             OnPropertyChanged(nameof(HasRisks));
             OnPropertyChanged(nameof(RiskSummary));
+            NotifyEnvironment();
             StatusText = Risks.Count == 0
                 ? $"已扫描：{package.DisplayName} 未命中规则（仅静态提示，不等于安全结论）。"
                 : $"已扫描：{package.DisplayName} {RiskSummary}（仅静态提示，不等于安全结论）。";
@@ -565,6 +663,51 @@ public sealed class WeChatViewModel : ObservableObject
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             StatusText = $"失败：风险扫描异常：{ex.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>把最近抓包会话里归属到小程序的事务关联出来（只读；appid 来自 Referer，不做启发式猜测）。</summary>
+    /// <param name="sessionId">指定会话；空 = 最近几个会话。</param>
+    /// <param name="appId">限定 appid；空 = 当前选中包的 appid。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<bool> MatchTrafficAsync(long? sessionId = null, string? appId = null, CancellationToken ct = default)
+    {
+        if (!IsConsentAccepted)
+        {
+            StatusText = "失败：请先确认合规授权再关联流量。";
+            return false;
+        }
+
+        var target = string.IsNullOrWhiteSpace(appId) ? SelectedPackage?.AppId : appId.Trim();
+        try
+        {
+            var result = await _findTraffic.ExecuteAsync(sessionId, target, 50, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                StatusText = $"失败：关联流量：{FormatError(result.Error)}";
+                return false;
+            }
+
+            Traffic.Clear();
+            foreach (var hit in result.Value)
+            {
+                Traffic.Add(hit);
+            }
+
+            OnPropertyChanged(nameof(HasTraffic));
+            OnPropertyChanged(nameof(TrafficSummary));
+            NotifyEnvironment();
+            StatusText = Traffic.Count == 0
+                ? string.IsNullOrWhiteSpace(target)
+                    ? "未找到归属到小程序的流量：最近会话里没有带 servicewechat.com Referer 的请求。"
+                    : $"未找到 appid「{target}」的流量：请确认抓包时小程序走的是本机代理。"
+                : $"已关联 {TrafficSummary}（来源：Referer 中的 appid）。";
+            return true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：关联流量异常：{ex.Message}";
             return false;
         }
     }
@@ -654,6 +797,8 @@ public sealed class WeChatViewModel : ObservableObject
                 ? "已授权 · 尚无小程序包，可点击「导入…」选择 wxapkg / V1MMWX 包文件。"
                 : $"已授权 · 共 {items.Count} 个包（已解包 {unpacked} 个）";
         }
+
+        NotifyEnvironment();
     }
 
     private async Task LoadFilesAsync(MiniProgramPackageDto package, CancellationToken ct)
@@ -683,6 +828,7 @@ public sealed class WeChatViewModel : ObservableObject
         Risks.Clear();
         OnPropertyChanged(nameof(HasRisks));
         OnPropertyChanged(nameof(RiskSummary));
+        NotifyEnvironment();
     }
 
     private void ClearData()
@@ -690,8 +836,13 @@ public sealed class WeChatViewModel : ObservableObject
         Packages.Clear();
         SelectedPackage = null;
         AppIdInput = string.Empty;
+        Traffic.Clear();
+        OnPropertyChanged(nameof(HasTraffic));
+        OnPropertyChanged(nameof(TrafficSummary));
         ClearFiles();
     }
+
+    private void NotifyEnvironment() => OnPropertyChanged(nameof(EnvironmentText));
 
     private static string FormatError(ErrorInfo? error) =>
         error is null ? "未知错误" : $"{error.Message}（{error.Code}）";

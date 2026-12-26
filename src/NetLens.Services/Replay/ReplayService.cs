@@ -122,17 +122,7 @@ public sealed class ReplayService : IReplayEngine
         }
 
         var payload = BuildHttpRequestBytes(request.Request);
-        var plan = new SendPlan(
-            $"replay-resend-{Guid.NewGuid():N}",
-            SendTransport.Tcp,
-            DefaultSource,
-            target,
-            payload,
-            options.RepeatCount,
-            options.Interval,
-            options.StopOnError,
-            Guid.NewGuid());
-        var send = await SendAsync(plan, ct).ConfigureAwait(false);
+        var (send, response) = await ExchangeHttpAsync(target, payload, options, ct).ConfigureAwait(false);
         var elapsed = _clock.UtcNow - startedAt;
         var warnings = new List<string>();
         var proxyWarning = BuildProxyWarning();
@@ -144,6 +134,10 @@ public sealed class ReplayService : IReplayEngine
         if (!send.IsSuccess)
         {
             warnings.Add($"重放发送失败：{send.Error?.Message ?? "发送失败"}");
+        }
+        else if (response is null)
+        {
+            warnings.Add("对端未回包或响应无法解析（已发送成功）。");
         }
 
         var summary = new ReplaySummary(
@@ -157,10 +151,56 @@ public sealed class ReplayService : IReplayEngine
             false,
             [],
             warnings.Count == 0 ? null : string.Join(" ", warnings));
-        return new ReplayResendResult(send.IsSuccess, summary, send, target, send.Error);
+        return new ReplayResendResult(send.IsSuccess, summary, send, target, send.Error, response);
 
         ReplayResendResult Rejected(string code, string message) =>
             new(false, null, null, null, new ErrorInfo(ErrorKind.Validation, code, message));
+    }
+
+    /// <summary>
+    /// 明文 HTTP 单次交换（F255）：同一条连接上写请求并读响应快照；连接 / 读写失败返回结构化错误，
+    /// 不抛异常（取消除外）。响应读不到不算失败，只把 <c>Response</c> 留空。
+    /// </summary>
+    private async Task<(SendResult Send, ReplayHttpResponse? Response)> ExchangeHttpAsync(
+        Endpoint target,
+        byte[] payload,
+        ReplayOptions options,
+        CancellationToken ct)
+    {
+        var planId = Guid.NewGuid();
+        var startedAt = _clock.UtcNow;
+        using var client = new TcpClient();
+        try
+        {
+            await client.ConnectAsync(target.Address!, target.Port, ct).ConfigureAwait(false);
+            var stream = client.GetStream();
+            await stream.WriteAsync(payload, ct).ConfigureAwait(false);
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+            var response = await HttpResponseCapture.TryReadAsync(stream, ct).ConfigureAwait(false);
+            return (new SendResult(
+                planId,
+                SendTransport.Tcp,
+                SentCount: 1,
+                FailedCount: 0,
+                BytesSent: payload.Length,
+                _clock.UtcNow - startedAt,
+                StoppedOnError: false,
+                _clock.UtcNow,
+                Error: null), response);
+        }
+        catch (Exception ex) when ((ex is SocketException or IOException or OperationCanceledException) && !ct.IsCancellationRequested)
+        {
+            return (new SendResult(
+                planId,
+                SendTransport.Tcp,
+                SentCount: 0,
+                FailedCount: Math.Max(1, options.RepeatCount),
+                BytesSent: 0,
+                _clock.UtcNow - startedAt,
+                StoppedOnError: true,
+                _clock.UtcNow,
+                new ErrorInfo(ErrorKind.Network, "replay.exchange_failed", $"重放交换失败：{ex.Message}")), null);
+        }
     }
 
     /// <summary>按包 ID 列表重放各包的应用层载荷（TCP/UDP），返回汇总。</summary>

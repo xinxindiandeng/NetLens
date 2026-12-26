@@ -67,6 +67,54 @@ internal static class ProxyRewriteBridge
     }
 
     /// <summary>
+    /// 规则直接回包（F256 / F251）：命中时把合成响应写给客户端并返回 <c>true</c>；
+    /// 请求无法解析、未命中或规则执行异常返回 <c>false</c>，由调用方照旧转发（fail-open）。
+    /// </summary>
+    /// <param name="blocker">直接回包器。</param>
+    /// <param name="requestHead">请求字节（含头）。</param>
+    /// <param name="client">客户端流。</param>
+    /// <param name="warn">跳过原因回调（可空）。</param>
+    /// <param name="ct">取消令牌。</param>
+    internal static async ValueTask<bool> TryServeMockResponseAsync(
+        IRequestBlocker blocker,
+        ReadOnlyMemory<byte> requestHead,
+        Stream client,
+        Action<string>? warn,
+        CancellationToken ct)
+    {
+        var request = TryParse(requestHead);
+        if (request is null)
+        {
+            return false;
+        }
+
+        HttpResponseData? response;
+        try
+        {
+            response = await blocker.EvaluateAsync(new HttpExchangeContext(null, null, null, request, null), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            warn?.Invoke($"规则执行失败（{ex.GetType().Name}），已照旧转发。");
+            return false;
+        }
+
+        if (response is null)
+        {
+            return false;
+        }
+
+        await client.WriteAsync(Serialize(response), ct).ConfigureAwait(false);
+        if (response.Body.RawLength > 0)
+        {
+            await client.WriteAsync(response.Body.Raw, ct).ConfigureAwait(false);
+        }
+
+        await client.FlushAsync(ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
     /// 读上游响应头并按响应阶段规则改写，返回「应写给客户端的字节」（改写后的头 + 已读到的正文前缀）。
     /// 读不到数据返回空数组；头不完整、解析失败或改写条件不满足时返回已读字节原样转发（fail-open）。
     /// </summary>

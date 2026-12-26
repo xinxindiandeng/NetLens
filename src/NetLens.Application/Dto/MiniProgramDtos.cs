@@ -78,3 +78,39 @@ public sealed record MiniProgramRiskDto(
     string File,
     string Summary,
     string? Evidence = null);
+
+/// <summary>本机发现的小程序包候选（F318）：只读扫描，导入与否由用户决定。</summary>
+/// <param name="Path">包文件绝对路径。</param>
+/// <param name="FileName">文件名（展示用）。</param>
+/// <param name="AppId">路径中推断出的 appid（可空）。</param>
+/// <param name="Version">推断出的版本号（可空）。</param>
+/// <param name="SizeBytes">字节数。</param>
+/// <param name="ModifiedAt">最后修改时间（UTC）。</param>
+/// <param name="Format">文件头探测出的格式名称。</param>
+public sealed record MiniProgramSourceDto(
+    string Path,
+    string FileName,
+    string? AppId,
+    int? Version,
+    long SizeBytes,
+    DateTimeOffset ModifiedAt,
+    string Format);
+
+/// <summary>归属到小程序的一条抓包事务（F325）：来源是 Referer 中的 appid，不做启发式猜测。</summary>
+/// <param name="ExchangeId">事务 ID（会话内）。</param>
+/// <param name="SessionId">所属抓包会话。</param>
+/// <param name="AppId">小程序 appid。</param>
+/// <param name="Version">小程序版本（可空）。</param>
+/// <param name="Method">请求方法。</param>
+/// <param name="Url">请求 URL。</param>
+/// <param name="StatusCode">响应状态码（未抓到响应为 <c>null</c>）。</param>
+/// <param name="Timestamp">请求时间。</param>
+public sealed record MiniProgramTrafficHitDto(
+    long ExchangeId,
+    long SessionId,
+    string AppId,
+    int? Version,
+    string Method,
+    string Url,
+    int? StatusCode,
+    DateTimeOffset Timestamp);

@@ -302,6 +302,105 @@ public sealed class HttpProxyServerTests
     }
 
     [Fact]
+    public async Task HttpForward_ServesMockResponseWithoutTouchingUpstream()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var upstream = new TcpListener(IPAddress.Loopback, 0);
+        upstream.Start();
+        var upstreamPort = ((IPEndPoint)upstream.LocalEndpoint).Port;
+
+        var store = new InMemoryRuleStore();
+        await store.UpsertAsync(
+            new RuleDefinition
+            {
+                Id = Guid.NewGuid(),
+                Name = "回复器",
+                Enabled = true,
+                Priority = 10,
+                Scope = RuleScope.AppPlane,
+                Phase = RulePhase.Request,
+                Condition = new RuleCondition { PathRegex = "/mock" },
+                Actions =
+                [
+                    new ActionDescriptor(
+                        "mock-response",
+                        JsonSerializer.SerializeToElement(new { statusCode = 201, body = "已由本地规则回包" })),
+                ],
+            },
+            ct);
+
+        using var proxy = new HttpProxyServer(blocker: new RuleRequestBlocker(store));
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                ConnectTimeout = TimeSpan.FromSeconds(5),
+                IdleTimeout = TimeSpan.FromSeconds(5),
+            },
+            ct);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var clientStream = client.GetStream();
+        var request = $"GET http://127.0.0.1:{upstreamPort}/mock HTTP/1.1\r\nHost: 127.0.0.1:{upstreamPort}\r\n\r\n";
+        await clientStream.WriteAsync(Encoding.ASCII.GetBytes(request), ct);
+        await clientStream.FlushAsync(ct);
+        var responseText = Encoding.UTF8.GetString(await ReadToEndAsync(clientStream, ct));
+
+        await proxy.StopAsync(ct);
+        Assert.Contains("201", responseText, StringComparison.Ordinal);
+        Assert.Contains("已由本地规则回包", responseText, StringComparison.Ordinal);
+        // 命中直接回包时不应建立上游连接。
+        using var acceptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var acceptTask = upstream.AcceptTcpClientAsync(acceptCts.Token).AsTask();
+        var accepted = await Task.WhenAny(acceptTask, Task.Delay(TimeSpan.FromMilliseconds(300), ct)) == acceptTask;
+        await acceptCts.CancelAsync();
+        Assert.False(accepted);
+    }
+
+    [Fact]
+    public async Task RequestBlocker_IgnoresDisabledResponsePhaseAndUnmatchedRules()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = new InMemoryRuleStore();
+        var blocker = new RuleRequestBlocker(store);
+        var request = new HttpRequestData("GET", "http", "example.com", "/mock", string.Empty, "HTTP/1.1", new HttpHeaders(), BodyPayload.Empty, DateTimeOffset.UnixEpoch);
+        var context = new HttpExchangeContext(null, null, null, request, null);
+
+        // 条件不命中。
+        await store.UpsertAsync(BlockRule("/other", enabled: true, RulePhase.Request), ct);
+        Assert.Null(await blocker.EvaluateAsync(context, ct));
+
+        // 停用时不生效。
+        await store.UpsertAsync(BlockRule("/mock", enabled: false, RulePhase.Request), ct);
+        Assert.Null(await blocker.EvaluateAsync(context, ct));
+
+        // 仅响应阶段的规则不参与请求回包。
+        await store.UpsertAsync(BlockRule("/mock", enabled: true, RulePhase.Response), ct);
+        Assert.Null(await blocker.EvaluateAsync(context, ct));
+
+        // 启用 + 请求阶段 + 命中 → 直接回包。
+        await store.UpsertAsync(BlockRule("/mock", enabled: true, RulePhase.Request), ct);
+        var response = await blocker.EvaluateAsync(context, ct);
+        Assert.NotNull(response);
+        Assert.Equal(200, response.StatusCode);
+        Assert.True(response.Body.RawLength > 0);
+
+        static RuleDefinition BlockRule(string path, bool enabled, RulePhase phase) => new()
+        {
+            Id = Guid.NewGuid(),
+            Name = "回复器",
+            Enabled = enabled,
+            Priority = 10,
+            Scope = RuleScope.AppPlane,
+            Phase = phase,
+            Condition = new RuleCondition { PathRegex = path },
+            Actions = [new ActionDescriptor("mock-response", JsonSerializer.SerializeToElement(new { body = "ok" }))],
+        };
+    }
+
+    [Fact]
     public async Task HttpForward_AppliesRewriteRuleBeforeSendingUpstream()
     {
         var ct = TestContext.Current.CancellationToken;

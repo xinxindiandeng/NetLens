@@ -330,6 +330,65 @@ public sealed class WeChatViewModelTests
         });
     }
 
+    [Fact]
+    public async Task WeChat_DiscoversLocalSourcesAndImportsByInferredAppId()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await RunAsync(async (shell, temp) =>
+        {
+            var vm = shell.WeChat;
+            Assert.True(await vm.AcceptConsentAsync(ct));
+
+            // 模拟微信目录结构：<root>/<appid>/<版本>/__APP__.wxapkg
+            const string appId = "wx0123456789abcdef";
+            var versionDir = Path.Combine(temp, "wxsrc", appId, "3");
+            Directory.CreateDirectory(versionDir);
+            await File.WriteAllBytesAsync(Path.Combine(versionDir, "__APP__.wxapkg"), BuildPlain(("app.js", "console.log(1);"u8.ToArray())), ct);
+
+            Assert.False(vm.HasSources);
+            Assert.True(await vm.DiscoverSourcesAsync([Path.Combine(temp, "wxsrc")], ct));
+            Assert.True(vm.HasSources);
+            var source = Assert.Single(vm.Sources);
+            Assert.Equal(appId, source.AppId);
+            Assert.Equal(3, source.Version);
+
+            // 点选即导入（appid 用路径推断值），导入成功后从候选列表移除。
+            Assert.NotNull(await vm.ImportSourceAsync(source, ct));
+            Assert.False(vm.HasSources);
+            Assert.Equal(appId, Assert.Single(vm.Packages).AppId);
+        });
+    }
+
+    [Fact]
+    public async Task WeChat_MatchTraffic_GatesOnConsentAndReportsEmptySessionsInChinese()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await RunAsync(async (shell, _) =>
+        {
+            var vm = shell.WeChat;
+            Assert.Equal("授权未确认 · 包 0（已解包 0） · 候选 0 · 高危 0 · 关联流量 0", vm.EnvironmentText);
+
+            // 未授权：直接拒绝，不清空也不请求。
+            Assert.False(await vm.MatchTrafficAsync(ct: ct));
+            Assert.Contains("请先确认合规授权", vm.StatusText, StringComparison.Ordinal);
+            Assert.False(vm.HasTraffic);
+
+            Assert.True(await vm.AcceptConsentAsync(ct));
+            Assert.Contains("关联流量 0", vm.EnvironmentText, StringComparison.Ordinal);
+
+            // 授权后但会话库为空：给出「未找到」而不是报失败。
+            Assert.True(await vm.MatchTrafficAsync(ct: ct));
+            Assert.Contains("未找到", vm.StatusText, StringComparison.Ordinal);
+            Assert.Empty(vm.Traffic);
+            Assert.False(vm.HasTraffic);
+            Assert.Equal("尚未关联", vm.TrafficSummary);
+
+            // 指定 appid 的提示带上 appid 本身，便于用户核对筛选条件。
+            Assert.True(await vm.MatchTrafficAsync(appId: AppId, ct: ct));
+            Assert.Contains(AppId, vm.StatusText, StringComparison.Ordinal);
+        });
+    }
+
     private static async Task RunAsync(Func<ShellViewModel, string, Task> body)
     {
         var temp = Path.Combine(Path.GetTempPath(), $"netlens-ui-wx-{Guid.NewGuid():N}");

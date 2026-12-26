@@ -179,7 +179,8 @@ public static class AppComposition
             ctx.Get<ICertificateAuthority>(),
             ctx.Get<ProxySessionRecorder>(),
             ctx.Get<ExchangeBatchPump>(),
-            ctx.Get<IRewriteEngine>()));
+            ctx.Get<IRewriteEngine>(),
+            ctx.Get<IRequestBlocker>()));
         registry.AddSingleton<ProxySessionRecorder>(ctx => new ProxySessionRecorder(
             ctx.Get<ISessionStore>(),
             ctx.Get<PacketBufferPool>(),
@@ -193,6 +194,7 @@ public static class AppComposition
             : new UnsupportedSystemProxy());
         registry.AddSingleton<IRuleStore>(_ => new InMemoryRuleStore());
         registry.AddSingleton<IRewriteEngine>(ctx => new RewriteEngine(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
+        registry.AddSingleton<IRequestBlocker>(ctx => new RuleRequestBlocker(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
         registry.AddSingleton<IBreakpointController>(ctx => new BreakpointManager(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
         registry.AddSingleton<IPacketSender>(ctx => new PacketSender(ctx.Get<IClock>()));
         registry.AddSingleton<SequenceAdjustmentTable>(_ => new SequenceAdjustmentTable());
@@ -473,6 +475,10 @@ public static class AppComposition
         registry.AddSingleton<MiniProgramInspector>(ctx => new MiniProgramInspector(ctx.Get<MiniProgramPackageService>()));
         registry.AddSingleton<ScanMiniProgramRisksUseCase>(ctx => new ScanMiniProgramRisksUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramInspector>()));
         registry.AddSingleton<ApplyMiniProgramRetentionUseCase>(ctx => new ApplyMiniProgramRetentionUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramPackageService>()));
+        registry.AddSingleton<MiniProgramSourceService>(_ => new MiniProgramSourceService());
+        registry.AddSingleton<DiscoverMiniProgramSourcesUseCase>(ctx => new DiscoverMiniProgramSourcesUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramSourceService>()));
+        registry.AddSingleton<MiniProgramTrafficService>(ctx => new MiniProgramTrafficService(ctx.Get<TrafficQueryService>(), ctx.Get<ISessionStore>()));
+        registry.AddSingleton<FindMiniProgramTrafficUseCase>(ctx => new FindMiniProgramTrafficUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<MiniProgramTrafficService>()));
         registry.AddSingleton<ManageWeChatConsentUseCase>(ctx => new ManageWeChatConsentUseCase(ctx.Get<UseCaseRunner>(), ctx.Get<IWeChatComplianceGate>()));
     }
 
@@ -536,7 +542,9 @@ public static class AppComposition
             ctx.Get<ReadMiniProgramFileUseCase>(),
             ctx.Get<ReadDecodedMiniProgramFileUseCase>(),
             ctx.Get<ScanMiniProgramRisksUseCase>(),
-            ctx.Get<ApplyMiniProgramRetentionUseCase>()));
+            ctx.Get<ApplyMiniProgramRetentionUseCase>(),
+            ctx.Get<DiscoverMiniProgramSourcesUseCase>(),
+            ctx.Get<FindMiniProgramTrafficUseCase>()));
         registry.AddSingleton<AppPickerViewModel>(ctx => new AppPickerViewModel(ctx.Get<ListCapturableAppsUseCase>()));
         registry.AddSingleton<CaptureTargetsBarViewModel>(ctx => new CaptureTargetsBarViewModel(
             ctx.Get<UpdateCaptureTargetsUseCase>(),
