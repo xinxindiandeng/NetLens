@@ -51,7 +51,7 @@ public sealed class GetPacketHexUseCase
                     value.PacketId,
                     value.Sequence,
                     value.TotalBytes,
-                    value.Unavailable ? string.Empty : ProtocolToolbox.ToHex(value.Bytes),
+                    value.Unavailable ? string.Empty : ToolboxFacade.ToHex(value.Bytes),
                     value.Truncated,
                     value.Source,
                     Unavailable: value.Unavailable,

@@ -461,7 +461,9 @@ internal sealed class RuleShellPanel
             return;
         }
 
-        var result = await _rules.ValidateAndSaveAsync(rule!, CancellationToken.None).ConfigureAwait(true);
+        // 编辑既有规则保留启停状态；新建规则默认启用。
+        rule = rule! with { Enabled = _editing?.Enabled ?? true };
+        var result = await _rules.ValidateAndSaveAsync(rule, CancellationToken.None).ConfigureAwait(true);
         if (!result.IsSuccess)
         {
             Status($"失败：{result.Error!.Message}", failed: true);
@@ -625,7 +627,9 @@ internal sealed class RuleShellPanel
                 continue;
             }
 
-            var result = await _rules.ValidateAndSaveAsync(rule!, CancellationToken.None).ConfigureAwait(true);
+            // 编辑既有规则保留启停状态；新建规则默认启用。
+        rule = rule! with { Enabled = _editing?.Enabled ?? true };
+        var result = await _rules.ValidateAndSaveAsync(rule, CancellationToken.None).ConfigureAwait(true);
             if (result.IsSuccess)
             {
                 item.SetPriority(priority);

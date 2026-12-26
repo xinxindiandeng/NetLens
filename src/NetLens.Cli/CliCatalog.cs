@@ -258,6 +258,26 @@ public static class CliCatalog
                 "netlens wx consent --revoke",
             ]),
         new CliCommandSpec(
+            "knowledge",
+            "Cmd.Knowledge.Summary",
+            [
+                new CliArgumentSpec("action", Required: true, HelpKey: "Arg.Knowledge.Action"),
+                new CliArgumentSpec("target", Required: false, HelpKey: "Arg.Knowledge.Target"),
+            ],
+            [
+                new("--protocol", ValueName: "<proto>", HelpKey: "Opt.Knowledge.Protocol"),
+                new("--value", ValueName: "<text>", HelpKey: "Opt.Knowledge.Value"),
+                new("--llm", IsFlag: true, HelpKey: "Opt.Knowledge.Llm"),
+            ],
+            [
+                "netlens knowledge ask \"TCP 三次握手是什么\"",
+                "netlens knowledge search dns --protocol dns",
+                "netlens knowledge traits 12",
+                "netlens knowledge field tcp.flags --protocol tcp",
+                "netlens knowledge paths tcp",
+                "netlens knowledge gaps",
+            ]),
+        new CliCommandSpec(
             "help",
             "Cmd.Help.Summary",
             [new CliArgumentSpec("command", Required: false, HelpKey: "Arg.Command")],

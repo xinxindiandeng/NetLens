@@ -23,5 +23,7 @@
     <ProjectReference Include="..\NetLens.Modules.Realtime\NetLens.Modules.Realtime.csproj" />
     <ProjectReference Include="..\NetLens.Modules.Update\NetLens.Modules.Update.csproj" />
     <ProjectReference Include="..\NetLens.Modules.WeChat\NetLens.Modules.WeChat.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Knowledge\NetLens.Modules.Knowledge.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.Toolbox\NetLens.Modules.Toolbox.csproj" />
   </ItemGroup>
 </Project>

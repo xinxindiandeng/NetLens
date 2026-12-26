@@ -398,4 +398,31 @@ public static class LogEvents
 
     /// <summary>PLG-3001：进程外插件宿主崩溃（Error）。</summary>
     public const string PluginHostCrashed = "PLG-3001";
+
+    /// <summary>KNW-1001：知识查询完成（Info；仅记模式与耗时）。</summary>
+    public const string KnowledgeQueryCompleted = "KNW-1001";
+
+    /// <summary>KNW-1002：包特性匹配（Info；仅记包 ID 与命中数）。</summary>
+    public const string KnowledgeTraitsMatched = "KNW-1002";
+
+    /// <summary>KNW-1003：知识库 / 知识包加载（Info）。</summary>
+    public const string KnowledgeBaseLoaded = "KNW-1003";
+
+    /// <summary>KNW-2001：知识包提供者异常（已隔离，继续其他来源）。</summary>
+    public const string KnowledgeProviderFailed = "KNW-2001";
+
+    /// <summary>KNW-2002：特性 / 检索规则解析失败已跳过。</summary>
+    public const string KnowledgeRuleFailed = "KNW-2002";
+
+    /// <summary>KNW-2003：引用校验剔除无效引用。</summary>
+    public const string KnowledgeCitationRemoved = "KNW-2003";
+
+    /// <summary>KNW-2004：LLM 润色失败 / 超时 / 校验不通过，已回退离线答案。</summary>
+    public const string KnowledgeLlmFallback = "KNW-2004";
+
+    /// <summary>KNW-2005：知识缺口已记录。</summary>
+    public const string KnowledgeGapRecorded = "KNW-2005";
+
+    /// <summary>KNW-3001：知识内容包校验 / 签名失败（Error）。</summary>
+    public const string KnowledgePackInvalid = "KNW-3001";
 }

@@ -18,7 +18,7 @@ public sealed class RunProtocolToolUseCase
         _runner = runner;
     }
 
-    /// <summary>执行工具：<paramref name="toolId"/> 见 <see cref="ProtocolToolCatalog"/>。</summary>
+    /// <summary>执行工具：<paramref name="toolId"/> 见 <see cref="ToolboxFacade"/>。</summary>
     public Task<Result<ProtocolToolResultDto>> ExecuteAsync(string toolId, string? input, CancellationToken ct) =>
         _runner.RunAsync(
             "run-protocol-tool",
@@ -26,7 +26,7 @@ public sealed class RunProtocolToolUseCase
             {
                 try
                 {
-                    var output = ProtocolToolbox.Execute(toolId, input ?? string.Empty);
+                    var output = ToolboxFacade.Execute(toolId, input ?? string.Empty);
                     return Task.FromResult(Result<ProtocolToolResultDto>.Success(new ProtocolToolResultDto(toolId, output)));
                 }
                 catch (FormatException ex)

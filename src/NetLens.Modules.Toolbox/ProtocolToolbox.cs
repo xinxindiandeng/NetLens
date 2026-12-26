@@ -67,7 +67,7 @@ public static partial class ProtocolToolbox
     }
 
     /// <summary>把 Hex 串（允许空格、冒号、0x 前缀、换行）解析为字节；非法字符给出中文原因。</summary>
-    internal static byte[] ParseHex(string text)
+    public static byte[] ParseHex(string text)
     {
         var raw = (text ?? string.Empty)
             .Replace("0x", string.Empty, StringComparison.OrdinalIgnoreCase)

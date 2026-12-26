@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Toolbox</RootNamespace>
+    <AssemblyName>NetLens.Modules.Toolbox</AssemblyName>
+    <Description>协议工具箱模块（M22）：纯 BCL 工具目录与执行（实现沿用 NetLens.Services.Toolbox 命名空间以保持既有调用方兼容）。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

@@ -8,6 +8,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
+using NetLens.Application.Dto;
+using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
@@ -231,6 +233,68 @@ internal static class ComposerInput
         return true;
     }
 
+    /// <summary>由表单构造发送方案（空名称 / 表单非法返回中文原因）。</summary>
+    /// <param name="name">方案名称。</param>
+    /// <param name="existingId">已有方案 Id（为空表示新建）。</param>
+    /// <param name="transportText">传输文本（TCP / UDP，空 = TCP）。</param>
+    /// <param name="targetText">目标（host:port）。</param>
+    /// <param name="payloadText">载荷 Hex。</param>
+    /// <param name="repeatText">次数（空 = 1）。</param>
+    /// <param name="intervalText">间隔毫秒（空 = 0）。</param>
+    /// <param name="scheme">构造结果。</param>
+    /// <param name="error">失败原因（中文）。</param>
+    public static bool TrySchemeFromInput(
+        string? name,
+        string? existingId,
+        string? transportText,
+        string? targetText,
+        string? payloadText,
+        string? repeatText,
+        string? intervalText,
+        out SenderSchemeDto? scheme,
+        out string? error)
+    {
+        scheme = null;
+        var trimmed = (name ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            error = "方案名称不能为空。";
+            return false;
+        }
+
+        if (!TryBuildDraft(transportText, targetText, payloadText, repeatText, intervalText, out var draft, out error))
+        {
+            return false;
+        }
+
+        scheme = new SenderSchemeDto(
+            existingId ?? string.Empty,
+            trimmed,
+            draft!.Transport.ToString().ToLowerInvariant(),
+            draft.Host,
+            draft.Port,
+            Convert.ToHexString(draft.Payload),
+            draft.RepeatCount,
+            (int)draft.Interval.TotalMilliseconds);
+        return true;
+    }
+
+    /// <summary>把发送方案回填到 TCP / UDP 表单（传输 / 目标 / 载荷 Hex / 次数 / 间隔）。</summary>
+    /// <param name="scheme">发送方案。</param>
+    public static (string Transport, string Target, string PayloadHex, string Repeat, string Interval) FillFields(SenderSchemeDto scheme)
+    {
+        ArgumentNullException.ThrowIfNull(scheme);
+        var target = scheme.Host.Contains(':', StringComparison.Ordinal) && !scheme.Host.StartsWith('[')
+            ? $"[{scheme.Host}]:{scheme.Port}"
+            : $"{scheme.Host}:{scheme.Port}";
+        return (
+            scheme.Transport.ToUpperInvariant(),
+            target,
+            scheme.PayloadHex,
+            scheme.RepeatCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            scheme.IntervalMs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
     /// <summary>解析 <c>host:port</c>（IPv6 写 <c>[::1]:80</c>）。</summary>
     /// <param name="text">目标文本。</param>
     /// <param name="host">主机。</param>
@@ -333,6 +397,10 @@ internal sealed class ComposerPanel
     private readonly ComposerSpec _spec;
     private readonly ComposerService? _composer;
     private readonly ReplayService? _replay;
+    private readonly ManageSenderSchemesUseCase? _schemes;
+    private readonly TextBox? _schemeName;
+    private readonly StackPanel? _schemeList;
+    private readonly TextBlock? _schemeStatus;
     private readonly TextBlock _status;
     private readonly List<TextBox> _inputs = [];
 
@@ -340,12 +408,14 @@ internal sealed class ComposerPanel
     /// <param name="spec">面板定义。</param>
     /// <param name="composer">发送器服务（TCP/UDP；未装配为 <c>null</c>）。</param>
     /// <param name="replay">重放服务（HTTP；未装配为 <c>null</c>）。</param>
-    public ComposerPanel(ComposerSpec spec, ComposerService? composer, ReplayService? replay)
+    /// <param name="schemes">发送方案管理用例（可选；提供时 TCP/UDP 面板可保存 / 填入 / 删除方案）。</param>
+    public ComposerPanel(ComposerSpec spec, ComposerService? composer, ReplayService? replay, ManageSenderSchemesUseCase? schemes = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
         _spec = spec;
         _composer = composer;
         _replay = replay;
+        _schemes = schemes;
         var palette = Ui.P;
 
         var hint = Ui.Text(spec.Hint, 10.5, palette.Muted);
@@ -408,6 +478,33 @@ internal sealed class ComposerPanel
                 _status,
             },
         };
+
+        if (!spec.Http)
+        {
+            _schemeStatus = Ui.Text(string.Empty, 10.5, palette.Muted, ellipsis: true);
+            _schemeStatus.TextWrapping = TextWrapping.Wrap;
+            var schemeHeader = Ui.Text("发送方案（TCP / UDP）", 12, palette.Text, FontWeight.SemiBold);
+            body.Children.Add(schemeHeader);
+            if (schemes is null)
+            {
+                _schemeStatus.Text = "发送方案管理未接入：当前宿主没有 ManageSenderSchemesUseCase。";
+                body.Children.Add(_schemeStatus);
+            }
+            else
+            {
+                _schemeName = Ui.Input(watermark: "方案名称（保存当前表单）");
+                _schemeName.Width = 240;
+                _schemeList = new StackPanel { Spacing = 4 };
+                var schemeActions = Ui.HStack(6);
+                schemeActions.Children.Add(_schemeName);
+                schemeActions.Children.Add(Button("保存当前为方案", SaveSchemeAsync, accent: true));
+                schemeActions.Children.Add(Button("刷新方案", ReloadSchemesAsync));
+                body.Children.Add(schemeActions);
+                body.Children.Add(_schemeList);
+                body.Children.Add(_schemeStatus);
+                _ = ReloadSchemesAsync();
+            }
+        }
 
         Root = new ScrollViewer
         {
@@ -550,6 +647,165 @@ internal sealed class ComposerPanel
     {
         var flat = string.Join(' ', text.Split(['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         return flat.Length <= 200 ? flat : flat[..200] + "…";
+    }
+
+    /// <summary>读取并重建发送方案列表（未接入方案用例时仅提示，不抛异常）。</summary>
+    internal async Task ReloadSchemesAsync()
+    {
+        if (_schemes is null || _schemeList is null || _schemeStatus is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var result = await _schemes.ListAsync(CancellationToken.None).ConfigureAwait(true);
+            if (!result.IsSuccess)
+            {
+                _schemeStatus.Text = "读取发送方案失败：" + (result.Error?.Message ?? "未知原因");
+                return;
+            }
+
+            _schemeList.Children.Clear();
+            var list = result.Value ?? [];
+            if (list.Count == 0)
+            {
+                _schemeStatus.Text = "暂无发送方案：填好表单并输入方案名称后点「保存当前为方案」。";
+                return;
+            }
+
+            foreach (var scheme in list)
+            {
+                _schemeList.Children.Add(BuildSchemeRow(scheme));
+            }
+
+            _schemeStatus.Text = $"共 {list.Count} 个发送方案（保存后写入 config/composer-schemes.json）。";
+        }
+        catch (Exception ex)
+        {
+            _schemeStatus.Text = "读取发送方案失败：" + ex.Message;
+        }
+    }
+
+    private Border BuildSchemeRow(SenderSchemeDto scheme)
+    {
+        var palette = Ui.P;
+        var label = Ui.Text(
+            $"{scheme.Name} · {scheme.Transport.ToUpperInvariant()} {scheme.Host}:{scheme.Port} · {scheme.RepeatCount} 次 / {scheme.IntervalMs} ms",
+            10.5,
+            palette.Text,
+            ellipsis: true);
+        label.Width = 360;
+        var row = Ui.HStack(6);
+        row.Children.Add(label);
+        row.Children.Add(Button("填入", () =>
+        {
+            ApplyScheme(scheme);
+            return Task.CompletedTask;
+        }));
+        row.Children.Add(Button("删除", () => DeleteSchemeAsync(scheme)));
+        return new Border
+        {
+            Background = palette.Surface,
+            BorderBrush = palette.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(8, 4, 8, 4),
+            Child = row,
+        };
+    }
+
+    private void ApplyScheme(SenderSchemeDto scheme)
+    {
+        var fields = ComposerInput.FillFields(scheme);
+        var values = new[] { fields.Transport, fields.Target, fields.PayloadHex, fields.Repeat, fields.Interval };
+        for (var i = 0; i < _inputs.Count && i < values.Length; i++)
+        {
+            _inputs[i].Text = values[i];
+        }
+
+        if (_schemeStatus is not null)
+        {
+            _schemeStatus.Text = $"已填入方案：{scheme.Name}（点「发送」才会真正发包）。";
+        }
+    }
+
+    private async Task SaveSchemeAsync()
+    {
+        if (_schemes is null || _schemeStatus is null)
+        {
+            return;
+        }
+
+        if (!ComposerInput.TrySchemeFromInput(
+                _schemeName?.Text,
+                existingId: null,
+                Value(0),
+                Value(1),
+                Value(2),
+                Value(3),
+                Value(4),
+                out var scheme,
+                out var error))
+        {
+            _schemeStatus.Text = "⚠ " + error;
+            return;
+        }
+
+        try
+        {
+            var result = await _schemes.SaveAsync(new SaveSenderSchemeCommand(scheme!), CancellationToken.None).ConfigureAwait(true);
+            if (!result.IsSuccess)
+            {
+                _schemeStatus.Text = "⚠ 保存发送方案失败：" + (result.Error?.Message ?? "未知原因");
+                return;
+            }
+
+            if (_schemeName is not null)
+            {
+                _schemeName.Text = string.Empty;
+            }
+
+            await ReloadSchemesAsync().ConfigureAwait(true);
+            if (_schemeStatus is not null)
+            {
+                _schemeStatus.Text = $"已保存方案：{result.Value?.Name ?? scheme!.Name}。";
+            }
+        }
+        catch (Exception ex)
+        {
+            _schemeStatus.Text = "⚠ 保存发送方案失败：" + ex.Message;
+        }
+    }
+
+    private async Task DeleteSchemeAsync(SenderSchemeDto scheme)
+    {
+        if (_schemes is null || _schemeStatus is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var result = await _schemes.DeleteAsync(new DeleteSenderSchemeCommand(scheme.Id), CancellationToken.None).ConfigureAwait(true);
+            if (!result.IsSuccess)
+            {
+                _schemeStatus.Text = "⚠ 删除发送方案失败：" + (result.Error?.Message ?? "未知原因");
+                return;
+            }
+
+            await ReloadSchemesAsync().ConfigureAwait(true);
+            if (_schemeStatus is not null)
+            {
+                _schemeStatus.Text = result.Value
+                    ? $"已删除方案：{scheme.Name}。"
+                    : $"方案不存在或已删除：{scheme.Name}。";
+            }
+        }
+        catch (Exception ex)
+        {
+            _schemeStatus.Text = "⚠ 删除发送方案失败：" + ex.Message;
+        }
     }
 
     private string? Value(int index) => index < _inputs.Count ? _inputs[index].Text : null;

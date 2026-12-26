@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Remote</RootNamespace>
+    <AssemblyName>NetLens.Modules.Remote</AssemblyName>
+    <Description>远程抓包模块（M12）：远程源工厂与 Agent / SSH tshark / rpcap 源适配壳（当前为结构化 Unsupported，不静默降级）；真实传输待后续批次。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

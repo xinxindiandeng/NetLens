@@ -149,6 +149,7 @@ public static class CliRunner
                 graph.Get<GetAppCaptureSummaryUseCase>(),
                 graph.Get<UpdateCaptureTargetsUseCase>(),
                 graph.Get<ListSessionsUseCase>()).RunAsync(invocation, ctx, ct),
+            "knowledge" => new KnowledgeCommand(graph.Get<QueryPacketKnowledgeUseCase>()).RunAsync(invocation, ctx, ct),
             "wx" => new WeChatCommand(
                 graph.Get<ManageWeChatConsentUseCase>(),
                 graph.Get<ListMiniProgramPackagesUseCase>(),

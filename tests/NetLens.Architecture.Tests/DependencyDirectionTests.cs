@@ -8,6 +8,8 @@ using NetLens.Modules.Ai;
 using NetLens.Modules.Automation;
 using NetLens.Modules.Capture;
 using NetLens.Modules.Classification;
+using NetLens.Modules.Codecs;
+using NetLens.Modules.DeviceBridge;
 using NetLens.Modules.Dissection;
 using NetLens.Modules.Filtering;
 using NetLens.Modules.Flows;
@@ -15,9 +17,13 @@ using NetLens.Modules.Knowledge;
 using NetLens.Modules.Plugins;
 using NetLens.Modules.Proxy;
 using NetLens.Modules.Realtime;
+using NetLens.Modules.Remote;
 using NetLens.Modules.Rules;
+using NetLens.Modules.Scripts;
 using NetLens.Modules.Storage;
+using NetLens.Modules.Toolbox;
 using NetLens.Modules.TShark;
+using NetLens.Modules.Tunnel;
 using NetLens.Modules.Update;
 using NetLens.Modules.WeChat;
 using NetLens.Services.Session;
@@ -32,6 +38,8 @@ public sealed class DependencyDirectionTests
     private static readonly Assembly Automation = typeof(AutomationModule).Assembly;
     private static readonly Assembly Capture = typeof(FileCaptureSourceFactory).Assembly;
     private static readonly Assembly Classification = typeof(ClassificationModule).Assembly;
+    private static readonly Assembly Codecs = typeof(CodecsModule).Assembly;
+    private static readonly Assembly DeviceBridge = typeof(DeviceBridgeModule).Assembly;
     private static readonly Assembly Dissection = typeof(DissectorPipeline).Assembly;
     private static readonly Assembly Filtering = typeof(FilteringModule).Assembly;
     private static readonly Assembly Flows = typeof(FlowTable).Assembly;
@@ -42,6 +50,10 @@ public sealed class DependencyDirectionTests
     private static readonly Assembly Proxy = typeof(ProxyModule).Assembly;
     private static readonly Assembly Rules = typeof(RulesModule).Assembly;
     private static readonly Assembly Realtime = typeof(RealtimeModule).Assembly;
+    private static readonly Assembly Remote = typeof(RemoteModule).Assembly;
+    private static readonly Assembly Scripts = typeof(ScriptsModule).Assembly;
+    private static readonly Assembly Toolbox = typeof(ToolboxModule).Assembly;
+    private static readonly Assembly Tunnel = typeof(TunnelModule).Assembly;
     private static readonly Assembly Update = typeof(UpdateModule).Assembly;
     private static readonly Assembly WeChat = typeof(WxapkgFormatHandler).Assembly;
     private static readonly Assembly Services = typeof(SessionService).Assembly;
@@ -66,6 +78,12 @@ public sealed class DependencyDirectionTests
     [InlineData("Automation")]
     [InlineData("Capture")]
     [InlineData("Classification")]
+    [InlineData("Codecs")]
+    [InlineData("Tunnel")]
+    [InlineData("DeviceBridge")]
+    [InlineData("Remote")]
+    [InlineData("Scripts")]
+    [InlineData("Toolbox")]
     [InlineData("Dissection")]
     [InlineData("Filtering")]
     [InlineData("Flows")]
@@ -86,6 +104,12 @@ public sealed class DependencyDirectionTests
             "Automation" => Automation,
             "Capture" => Capture,
             "Classification" => Classification,
+            "Codecs" => Codecs,
+            "Tunnel" => Tunnel,
+            "DeviceBridge" => DeviceBridge,
+            "Remote" => Remote,
+            "Scripts" => Scripts,
+            "Toolbox" => Toolbox,
             "Dissection" => Dissection,
             "Filtering" => Filtering,
             "Flows" => Flows,
@@ -127,7 +151,7 @@ public sealed class DependencyDirectionTests
     [Fact]
     public void OnlyHost_ReferencesApplicationAndCli()
     {
-        foreach (var assembly in new[] { Kernel, Ai, Automation, Capture, Classification, Dissection, Filtering, Flows, Plugins, Knowledge, Storage, TShark, Proxy, Rules, Realtime, Update, Services, Application, Ui })
+        foreach (var assembly in new[] { Kernel, Ai, Automation, Capture, Classification, Codecs, DeviceBridge, Dissection, Filtering, Flows, Plugins, Knowledge, Remote, Scripts, Storage, TShark, Toolbox, Tunnel, Proxy, Rules, Realtime, Update, WeChat, Services, Application, Ui })
         {
             Assert.DoesNotContain("NetLens.Cli", ReferencedNames(assembly));
         }

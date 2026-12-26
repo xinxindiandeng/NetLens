@@ -134,6 +134,15 @@ public static class LogEventIdRegistry
         new(LogEvents.PluginAutoDisabled, "PLG", LogLevel.Warn, "插件连续失败已自动禁用：{PluginId} 累计 {Failures} 次", false, "Modules.Plugins"),
         new(LogEvents.PluginAnalyzerIsolated, "PLG", LogLevel.Warn, "插件分析器异常隔离：{PluginId} {Reason}", true, "Modules.Plugins"),
         new(LogEvents.PluginHostCrashed, "PLG", LogLevel.Error, "插件进程外宿主崩溃：{PluginId} {Reason}", false, "Modules.Plugins"),
+        new(LogEvents.KnowledgeQueryCompleted, "KNW", LogLevel.Info, "知识查询完成：{Mode} 耗时 {ElapsedMs}ms，引用 {Citations} 条", false, "Services.Knowledge"),
+        new(LogEvents.KnowledgeTraitsMatched, "KNW", LogLevel.Info, "包特性匹配：包 {PacketId} 命中 {Count} 条", false, "Services.Knowledge"),
+        new(LogEvents.KnowledgeBaseLoaded, "KNW", LogLevel.Info, "知识库加载：{Source} 文章 {Articles} 篇，提供者 {Providers} 个", false, "Services.Knowledge"),
+        new(LogEvents.KnowledgeProviderFailed, "KNW", LogLevel.Warn, "知识提供者异常已隔离：{ProviderId} {Reason}", true, "Modules.Knowledge"),
+        new(LogEvents.KnowledgeRuleFailed, "KNW", LogLevel.Warn, "知识规则解析失败已跳过：{RuleId} {Reason}", true, "Modules.Knowledge"),
+        new(LogEvents.KnowledgeCitationRemoved, "KNW", LogLevel.Warn, "引用校验剔除 {Removed} 条无效引用：{Mode}", false, "Modules.Knowledge"),
+        new(LogEvents.KnowledgeLlmFallback, "KNW", LogLevel.Warn, "LLM 润色不可用已回退离线：{Reason}", false, "Modules.Knowledge"),
+        new(LogEvents.KnowledgeGapRecorded, "KNW", LogLevel.Debug, "知识缺口已记录：{Question}", true, "Modules.Knowledge"),
+        new(LogEvents.KnowledgePackInvalid, "KNW", LogLevel.Error, "知识内容包校验失败：{Reason}", false, "Modules.Knowledge"),
     ];
 
     /// <summary>全部已登记事件码。</summary>

@@ -24,6 +24,12 @@
     <ProjectReference Include="..\..\src\NetLens.Modules.Rules\NetLens.Modules.Rules.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Realtime\NetLens.Modules.Realtime.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Update\NetLens.Modules.Update.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Codecs\NetLens.Modules.Codecs.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Tunnel\NetLens.Modules.Tunnel.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.DeviceBridge\NetLens.Modules.DeviceBridge.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Remote\NetLens.Modules.Remote.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Scripts\NetLens.Modules.Scripts.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Toolbox\NetLens.Modules.Toolbox.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Services\NetLens.Services.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Application\NetLens.Application.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Cli\NetLens.Cli.csproj" />

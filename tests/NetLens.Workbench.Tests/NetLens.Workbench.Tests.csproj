@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>NetLens.Workbench.Tests</RootNamespace>
+    <AssemblyName>NetLens.Workbench.Tests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\NetLens.Kernel\NetLens.Kernel.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Codecs\NetLens.Modules.Codecs.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Tunnel\NetLens.Modules.Tunnel.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.DeviceBridge\NetLens.Modules.DeviceBridge.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Remote\NetLens.Modules.Remote.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Scripts\NetLens.Modules.Scripts.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Toolbox\NetLens.Modules.Toolbox.csproj" />
+  </ItemGroup>
+</Project>

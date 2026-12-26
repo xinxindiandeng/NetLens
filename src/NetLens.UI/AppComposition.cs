@@ -24,7 +24,10 @@ using NetLens.Modules.Realtime;
 using NetLens.Modules.Rules;
 using NetLens.Modules.Storage;
 using NetLens.Modules.Storage.Sqlite;
+using NetLens.Modules.Knowledge;
+using NetLens.Modules.Plugins;
 using NetLens.Modules.TShark;
+using NetLens.Modules.Toolbox;
 using NetLens.Modules.Update;
 using NetLens.Modules.WeChat;
 using NetLens.Services.Ai;
@@ -41,10 +44,12 @@ using NetLens.Services.Diagnostics;
 using NetLens.Services.Exporting;
 using NetLens.Services.Filtering;
 using NetLens.Services.Follow;
+using NetLens.Services.Knowledge;
 using NetLens.Services.Lineage;
 using NetLens.Services.LocalServices;
 using NetLens.Services.Modification;
 using NetLens.Services.Notes;
+using NetLens.Services.Plugins;
 using NetLens.Services.Proxy;
 using NetLens.Services.Query;
 using NetLens.Services.Realtime;
@@ -311,6 +316,23 @@ public static class AppComposition
             ctx.Get<IProxyServer>(),
             ctx.Get<IClock>()));
         registry.AddSingleton<IReplayEngine>(ctx => ctx.Get<ReplayService>());
+        registry.AddSingleton<IPackKnowledgeBase>(_ => new BuiltInKnowledgeBase());
+        registry.AddSingleton<IPackTraitCatalog>(ctx => new PacketTraitCatalog(ctx.Get<ISessionStore>()));
+        registry.AddSingleton<PackKnowledgeService>(ctx => new PackKnowledgeService(
+            ctx.Get<IPackKnowledgeBase>(),
+            ctx.Get<IPackTraitCatalog>(),
+            ai: null,
+            ctx.Get<IClock>(),
+            ctx.Get<ILogSink>()));
+        registry.AddSingleton<PluginManager>(ctx => new PluginManager(
+            Path.Combine(Path.GetDirectoryName(DefaultDatabasePath()) ?? AppContext.BaseDirectory, "plugins"),
+            log: ctx.Get<ILogSink>(),
+            clock: ctx.Get<IClock>()));
+        registry.AddSingleton<PluginService>(ctx => new PluginService(ctx.Get<PluginManager>()));
+        registry.AddSingleton<PacketFormatRegistry>(_ => new PacketFormatRegistry());
+        registry.AddSingleton<IPacketFormatHub>(ctx => new PluginFormatHub(ctx.Get<PacketFormatRegistry>(), ctx.Get<PluginManager>()));
+        registry.AddSingleton<PacketAnalyzerRegistry>(ctx => new PacketAnalyzerRegistry(ctx.Get<PluginManager>()));
+        registry.AddSingleton<IPacketAnalyzerRegistry>(ctx => ctx.Get<PacketAnalyzerRegistry>());
     }
 
     private static void RegisterSchedulingAndUpdate(ComponentRegistry registry, string databasePath)
@@ -510,6 +532,18 @@ public static class AppComposition
         registry.AddSingleton<ManageSenderSchemesUseCase>(ctx => new ManageSenderSchemesUseCase(ctx.Get<ComposerService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<SendPacketsUseCase>(ctx => new SendPacketsUseCase(ctx.Get<ComposerService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ComparePacketsUseCase>(ctx => new ComparePacketsUseCase(ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ManageInterceptRulesUseCase>(ctx => new ManageInterceptRulesUseCase(ctx.Get<RuleService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ManageModifierRulesUseCase>(ctx => new ManageModifierRulesUseCase(ctx.Get<RuleService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ManageResponderRulesUseCase>(ctx => new ManageResponderRulesUseCase(ctx.Get<RuleService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ManageRedirectRulesUseCase>(ctx => new ManageRedirectRulesUseCase(ctx.Get<RuleService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ManageValueLibraryUseCase>(ctx => new ManageValueLibraryUseCase(ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<GetTrafficStatsUseCase>(ctx => new GetTrafficStatsUseCase(ctx.Get<StatisticsService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ControlLocalServiceUseCase>(ctx => new ControlLocalServiceUseCase(ctx.Get<LocalApiService>(), ctx.Get<McpServerService>(), ctx.Get<ProxyService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<IToolboxCatalog>(_ => new ModuleToolboxCatalog());
+        registry.AddSingleton<IToolInvoker>(_ => new ModuleToolInvoker());
+        registry.AddSingleton<RunToolUseCase>(ctx => new RunToolUseCase(ctx.Get<IToolInvoker>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<QueryPacketKnowledgeUseCase>(ctx => new QueryPacketKnowledgeUseCase(ctx.Get<PackKnowledgeService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ManagePluginsUseCase>(ctx => new ManagePluginsUseCase(ctx.Get<PluginService>(), ctx.Get<UseCaseRunner>()));
     }
 
     /// <summary>微信与小程序（M23）：合规门禁、包门面服务与用例；数据根目录为会话库同目录下 <c>data/wechat</c>。</summary>
@@ -590,7 +624,10 @@ public static class AppComposition
             ctx.Get<HotSwapService>(),
             ctx.Get<AiProviderSettingsService>(),
             ctx.Get<AutomationService>(),
-            ctx.Get<ComposerService>()));
+            ctx.Get<ComposerService>(),
+            ctx.Get<ManageSenderSchemesUseCase>(),
+            ctx.Get<QueryPacketKnowledgeUseCase>()));
+        registry.AddSingleton<PluginCenterViewModel>(ctx => new PluginCenterViewModel(ctx.Get<ManagePluginsUseCase>()));
         registry.AddSingleton<DecoderViewModel>(ctx => new DecoderViewModel(ctx.Get<DecoderCatalogService>()));
         registry.AddSingleton<WeChatViewModel>(ctx => new WeChatViewModel(
             ctx.Get<ManageWeChatConsentUseCase>(),
@@ -625,7 +662,8 @@ public static class AppComposition
             ctx.Get<WeChatViewModel>(),
             ctx.Get<CaptureTargetsBarViewModel>(),
             ctx.Get<AppPickerViewModel>(),
-            ctx.Get<AttributionDiagnosticsViewModel>()));
+            ctx.Get<AttributionDiagnosticsViewModel>(),
+            ctx.Get<PluginCenterViewModel>()));
     }
 
     /// <summary>

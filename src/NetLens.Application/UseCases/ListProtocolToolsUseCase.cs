@@ -22,6 +22,6 @@ public sealed class ListProtocolToolsUseCase
         _runner.RunAsync<IReadOnlyList<ProtocolToolDto>>(
             "list-protocol-tools",
             _ => Task.FromResult(Result<IReadOnlyList<ProtocolToolDto>>.Success(
-                [.. ProtocolToolCatalog.All.Select(tool => new ProtocolToolDto(tool.Id, tool.Family, tool.Name, tool.Hint, tool.Implemented))])),
+                [.. ToolboxFacade.ListTools().Select(tool => new ProtocolToolDto(tool.Id, tool.Family, tool.Name, tool.Hint, tool.Implemented))])),
             ct);
 }

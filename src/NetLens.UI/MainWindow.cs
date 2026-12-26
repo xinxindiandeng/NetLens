@@ -36,6 +36,7 @@ public sealed class MainWindow : Window
     private readonly LibraryPage _libraryPage;
     private readonly PanelWorkbenchPage _panelsPage;
     private readonly WeChatPage _weChatPage;
+    private readonly PluginCenterPage? _pluginCenterPage;
     private readonly Border _sessBar;
     private readonly Grid _targetHost;
     private readonly Border _nicBar;
@@ -96,6 +97,7 @@ public sealed class MainWindow : Window
         var toolboxPage = new ToolboxPage(shell, this);
         // 面板工作台先于配置中心构造：把工作区 20 面板登记进 ui.Panels，配置中心才能统一开关显隐
         _panelsPage = new PanelWorkbenchPage(shell, this, ui, shell.Panels);
+        _pluginCenterPage = shell.PluginCenter is { } pluginCenter ? new PluginCenterPage(this, pluginCenter) : null;
         var configPage = new ConfigPage(shell.Capture, this, ui);
 
         _pageRoots[ShellPage.Nic] = _nicPage.Root;
@@ -107,6 +109,12 @@ public sealed class MainWindow : Window
         _pageRoots[ShellPage.Toolbox] = toolboxPage.Root;
         _pageRoots[ShellPage.Config] = configPage.Root;
         _pageRoots[ShellPage.Panels] = _panelsPage.Root;
+        _pageRoots[ShellPage.Plugins] = _pluginCenterPage?.Root ?? new Border
+        {
+            Child = Ui.Text("插件中心未接入：当前宿主没有 PluginCenterViewModel。", 12, Ui.P.Muted),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
 
         _sessBar = BuildSessBar(out _sessDot, out _sessName, out _sessTags, out _sessInfo);
         _targetHost = new Grid();
@@ -279,6 +287,7 @@ public sealed class MainWindow : Window
         stack.Children.Add(spacer);
         AddNav(stack, ShellPage.Sessions, "会话管理", "clock", "0");
         AddNav(stack, ShellPage.Config, "配置中心", "gear");
+        AddNav(stack, ShellPage.Plugins, "插件中心", "cube");
 
         footDot = new Border
         {
@@ -702,6 +711,11 @@ public sealed class MainWindow : Window
         if (page == ShellPage.WeChat)
         {
             _ = RunSafeAsync(_weChatPage.ActivateAsync);
+        }
+
+        if (page == ShellPage.Plugins && _pluginCenterPage is { } pluginCenterPage)
+        {
+            _ = RunSafeAsync(pluginCenterPage.ActivateAsync);
         }
 
         if (page == ShellPage.Diag && _shell.AttributionDiagnostics is { } diagnostics)

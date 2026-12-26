@@ -1,5 +1,6 @@
 namespace NetLens.UI;
 
+using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Primitives;
@@ -45,6 +46,8 @@ public sealed class PanelWorkbenchViewModel
     /// <param name="ai">AI Provider 设置服务（可选；提供时 AI Provider 面板可编辑 Provider、Key 与测试连接）。</param>
     /// <param name="automation">自动化服务（可选；提供时 WebHook / 转发器面板可启停、测试并管理规则）。</param>
     /// <param name="composer">发送器服务（可选；提供时发送器面板经其校验、解析并发送 TCP / UDP）。</param>
+    /// <param name="schemes">发送方案管理用例（可选；提供时发送器面板可保存 / 填入 / 删除发送方案）。</param>
+    /// <param name="knowledge">包知识查询用例（可选；提供时知识面板可查特性 / 问答 / 字段帮助 / 学习路径）。</param>
     public PanelWorkbenchViewModel(
         IWorkspacePanelRegistry registry,
         WorkspaceLayoutService layout,
@@ -62,7 +65,9 @@ public sealed class PanelWorkbenchViewModel
         HotSwapService? hotSwap = null,
         AiProviderSettingsService? ai = null,
         AutomationService? automation = null,
-        ComposerService? composer = null)
+        ComposerService? composer = null,
+        ManageSenderSchemesUseCase? schemes = null,
+        QueryPacketKnowledgeUseCase? knowledge = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(layout);
@@ -86,6 +91,8 @@ public sealed class PanelWorkbenchViewModel
         Ai = ai;
         Automation = automation;
         Composer = composer;
+        Schemes = schemes;
+        Knowledge = knowledge;
         _capabilities = WorkspacePanelCatalog.CreateCapabilities();
         _layout.Track(_registry.All.Select(static panel => panel.Id));
     }
@@ -122,6 +129,12 @@ public sealed class PanelWorkbenchViewModel
 
     /// <summary>发送器服务（发送器面板的校验、解析与发送入口；未装配时为 <c>null</c>）。</summary>
     public ComposerService? Composer { get; }
+
+    /// <summary>发送方案管理用例（发送器面板的方案保存 / 填入 / 删除入口；未装配时为 <c>null</c>）。</summary>
+    public ManageSenderSchemesUseCase? Schemes { get; }
+
+    /// <summary>包知识查询用例（知识面板的查询入口；未装配时为 <c>null</c>）。</summary>
+    public QueryPacketKnowledgeUseCase? Knowledge { get; }
 
     /// <summary>全部面板（按分组 → 顺序 → Id 排序）。</summary>
     public IReadOnlyList<WorkspacePanelDescriptor> Panels => _registry.All;

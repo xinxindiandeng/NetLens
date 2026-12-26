@@ -24,6 +24,7 @@ using NetLens.Modules.Storage;
 using NetLens.Modules.Storage.Sqlite;
 using NetLens.Modules.TShark;
 using NetLens.Modules.Update;
+using NetLens.Modules.Knowledge;
 using NetLens.Modules.WeChat;
 using NetLens.Services.Applications;
 using NetLens.Services.Binary;
@@ -31,6 +32,7 @@ using NetLens.Services.Capture;
 using NetLens.Services.Classification;
 using NetLens.Services.Exporting;
 using NetLens.Services.Filtering;
+using NetLens.Services.Knowledge;
 using NetLens.Services.Follow;
 using NetLens.Services.Lineage;
 using NetLens.Services.Modification;
@@ -422,6 +424,15 @@ public static class CliComposition
             ctx.Get<ProxyService>(),
             ctx.Get<AppCaptureService>()));
         registry.AddSingleton<EnsureCertificateUseCase>(ctx => new EnsureCertificateUseCase(ctx.Get<ProxyService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<IPackKnowledgeBase>(_ => new BuiltInKnowledgeBase());
+        registry.AddSingleton<IPackTraitCatalog>(ctx => new PacketTraitCatalog(ctx.Get<ISessionStore>()));
+        registry.AddSingleton<PackKnowledgeService>(ctx => new PackKnowledgeService(
+            ctx.Get<IPackKnowledgeBase>(),
+            ctx.Get<IPackTraitCatalog>(),
+            ai: null,
+            ctx.Get<IClock>(),
+            ctx.Get<ILogSink>()));
+        registry.AddSingleton<QueryPacketKnowledgeUseCase>(ctx => new QueryPacketKnowledgeUseCase(ctx.Get<PackKnowledgeService>(), ctx.Get<UseCaseRunner>()));
     }
 
     /// <summary>微信与小程序（M23）：合规门禁、包门面服务与用例；数据根目录为会话库同目录下 <c>data/wechat</c>。</summary>

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.DeviceBridge</RootNamespace>
+    <AssemblyName>NetLens.Modules.DeviceBridge</AssemblyName>
+    <Description>设备桥模块（M11）：局域网端点选择、配对邀请（二维码载荷 / 令牌 10 分钟有效 / 上限 32 台）与设备吊销；ADB 与证书门户为后续。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

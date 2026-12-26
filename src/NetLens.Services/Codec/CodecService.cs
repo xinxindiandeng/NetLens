@@ -15,22 +15,30 @@ public sealed record CodecStep(string CodecId, string Output, int InputLength, i
 /// <param name="Steps">按执行顺序的步骤记录。</param>
 public sealed record CodecChainResult(string FinalOutput, IReadOnlyList<CodecStep> Steps);
 
+/// <summary>解码器元数据（服务层视图，应用层不直接引用工具箱模块类型）。</summary>
+/// <param name="Id">解码器标识。</param>
+/// <param name="Name">展示名称。</param>
+/// <param name="Description">说明。</param>
+/// <param name="CanEncode">是否支持编码。</param>
+/// <param name="CanDecode">是否支持解码。</param>
+public sealed record DecoderInfo(string Id, string Name, string Description, bool CanEncode, bool CanDecode);
+
 /// <summary>
 /// 编解码服务（主文档 §5 <c>CodecService</c>）：包装内置可逆编解码器目录、链式解码与行级 Diff；
 /// 全部本地纯计算（不联网、不执行脚本），输入非法抛 <see cref="FormatException"/>（中文原因，由用例映射为校验失败）。
 /// </summary>
 public sealed class CodecService
 {
-    private readonly IReadOnlyList<DecoderDefinition> _codecs;
+    private readonly IReadOnlyList<DecoderInfo> _codecs;
 
     /// <summary>构造编解码服务（按当前内置目录建立实例快照）。</summary>
     public CodecService()
     {
-        _codecs = [.. DecoderCatalog.All];
+        _codecs = [.. DecoderCatalog.All.Select(decoder => new DecoderInfo(decoder.Id, decoder.Name, decoder.Description, decoder.CanEncode, decoder.CanDecode))];
     }
 
     /// <summary>列出全部内置编解码器（顺序即界面展示顺序）。</summary>
-    public IReadOnlyList<DecoderDefinition> ListCodecs() => _codecs;
+    public IReadOnlyList<DecoderInfo> ListCodecs() => _codecs;
 
     /// <summary>执行单次解码（编码形式 → 文本）。</summary>
     /// <param name="codecId">编解码器标识（见 <see cref="ListCodecs"/>）。</param>
@@ -97,7 +105,7 @@ public sealed class CodecService
 
     /// <summary>按标识查找编解码器；未找到返回 <c>null</c>。</summary>
     /// <param name="codecId">编解码器标识。</param>
-    public DecoderDefinition? Find(string codecId)
+    public DecoderInfo? Find(string codecId)
     {
         if (string.IsNullOrWhiteSpace(codecId))
         {
@@ -123,6 +131,6 @@ public sealed class CodecService
         return string.Create(CultureInfo.InvariantCulture, $"{_codecs.Count} 个编解码器：{names}");
     }
 
-    private DecoderDefinition Resolve(string codecId) =>
+    private DecoderInfo Resolve(string codecId) =>
         Find(codecId) ?? throw new FormatException($"未知解码器：{codecId}。");
 }

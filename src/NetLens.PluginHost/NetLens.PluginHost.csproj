@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>NetLens.PluginHost</RootNamespace>
+    <AssemblyName>NetLens.PluginHost</AssemblyName>
+    <Description>进程外插件宿主（M15）：行分隔 JSON 协议（ping / load / unload / shutdown），承载 ProcessIsolated 插件；当前只做协议与清单存在性检查，不执行插件代码。</Description>
+  </PropertyGroup>
+</Project>

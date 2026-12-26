@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Scripts</RootNamespace>
+    <AssemblyName>NetLens.Modules.Scripts</AssemblyName>
+    <Description>脚本宿主模块（M17）：脚本引擎（语言路由 / 超时 / 异常转失败结果 / 失败可放行）与 C# / Python / JavaScript 宿主声明；当前仅宿主骨架，Roslyn / Python / Jint 依赖未接入。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

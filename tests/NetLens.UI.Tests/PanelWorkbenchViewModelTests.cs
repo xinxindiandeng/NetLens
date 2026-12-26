@@ -6,17 +6,17 @@ using NetLens.Kernel.Workspaces;
 using NetLens.UI;
 using Xunit;
 
-/// <summary>面板工作台视图模型测试（21 面板清单与排序、能力门控、布局记忆落盘、日志筛选与事件码）。</summary>
+/// <summary>面板工作台视图模型测试（22 面板清单与排序、能力门控、布局记忆落盘、日志筛选与事件码）。</summary>
 public sealed class PanelWorkbenchViewModelTests
 {
     [Fact]
-    public void Catalog_RegistersTwentyOnePanelsInSevenGroups_OrderedByGroupThenOrder()
+    public void Catalog_RegistersTwentyTwoPanelsInSevenGroups_OrderedByGroupThenOrder()
     {
         var registry = WorkspacePanelCatalog.CreateRegistry();
         var panels = registry.All;
 
-        Assert.Equal(21, panels.Count);
-        Assert.Equal(21, panels.Select(static panel => panel.Id).Distinct(StringComparer.Ordinal).Count());
+        Assert.Equal(22, panels.Count);
+        Assert.Equal(22, panels.Select(static panel => panel.Id).Distinct(StringComparer.Ordinal).Count());
         Assert.Equal(7, panels.Select(static panel => panel.Group).Distinct().Count());
         Assert.Equal(panels.OrderBy(static panel => panel.Group).ThenBy(static panel => panel.Order).ThenBy(static panel => panel.Id, StringComparer.Ordinal).Select(static panel => panel.Id), panels.Select(static panel => panel.Id));
 
@@ -33,8 +33,8 @@ public sealed class PanelWorkbenchViewModelTests
     {
         var harness = new Harness();
 
-        Assert.Equal(21, harness.Vm.Panels.Count);
-        Assert.Contains("21 个面板", harness.Vm.StatusText, StringComparison.Ordinal);
+        Assert.Equal(22, harness.Vm.Panels.Count);
+        Assert.Contains("22 个面板", harness.Vm.StatusText, StringComparison.Ordinal);
         Assert.Equal(WorkspacePanelGroup.Analyze, harness.Vm.Find("stats")!.Group);
         Assert.Null(harness.Vm.Find("no-such-panel"));
     }
@@ -56,6 +56,8 @@ public sealed class PanelWorkbenchViewModelTests
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("decoder", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("home", hasSelection: false));
 
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("knowledge", hasSelection: false));
+        Assert.Equal("knowledge", harness.Vm.Find("knowledge")!.ModuleId);
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("composer", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("http-composer", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("intercept", hasSelection: true));

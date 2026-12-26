@@ -69,6 +69,7 @@ internal sealed class PanelWorkbenchPage
     private readonly AiProviderPanel _aiPanel;
     private readonly WebHookPanel _webHookPanel;
     private readonly ForwarderPanel _forwarderPanel;
+    private readonly KnowledgePanel? _knowledgePanel;
     private readonly Dictionary<string, RuleShellPanel> _ruleShells = [];
     private readonly Dictionary<string, ComposerPanel> _composerPanels = [];
     private readonly Grid _unavailablePanel;
@@ -238,6 +239,11 @@ internal sealed class PanelWorkbenchPage
         _aiPanel = new AiProviderPanel(host, new AiProviderViewModel(vm.Ai));
         _webHookPanel = new WebHookPanel(host, new WebHookViewModel(vm.Automation));
         _forwarderPanel = new ForwarderPanel(host, new ForwarderViewModel(vm.Automation));
+        if (vm.Knowledge is { } knowledge)
+        {
+            _knowledgePanel = new KnowledgePanel(knowledge, () => _currentPacket?.Id);
+            _contentHost.Children.Add(_knowledgePanel.Root);
+        }
 
         // 不可用面板（empty / error 三态：原因 + 下一步动作 + 重试）
         _unavailableReason = new TextBlock
@@ -796,6 +802,15 @@ internal sealed class PanelWorkbenchPage
                     _forwarderPanel.Activate();
                     ShowOnly(_forwarderPanel.Root);
                     return;
+                case "knowledge":
+                    if (_knowledgePanel is null)
+                    {
+                        ShowUnavailable(panel, WorkspacePanelAvailability.RequiresCapability);
+                        return;
+                    }
+
+                    ShowOnly(_knowledgePanel.Root);
+                    return;
             }
         }
 
@@ -811,7 +826,7 @@ internal sealed class PanelWorkbenchPage
             return existing;
         }
 
-        var panel = new ComposerPanel(ComposerSpec.For(panelId)!, _vm.Composer, _vm.Replay);
+        var panel = new ComposerPanel(ComposerSpec.For(panelId)!, _vm.Composer, _vm.Replay, _vm.Schemes);
         _composerPanels[panelId] = panel;
         _contentHost.Children.Add(panel.Root);
         return panel;

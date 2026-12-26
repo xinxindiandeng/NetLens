@@ -31,6 +31,9 @@ public enum ShellPage
 
     /// <summary>面板工作台（§26.4：7 组面板、能力门控与布局记忆）。</summary>
     Panels,
+
+    /// <summary>插件中心（M15：插件列表 / 权限授权 / 加载与启停）。</summary>
+    Plugins,
 }
 
 /// <summary>外壳视图模型：左侧导航页面（一页一条通道）+ 统一状态栏文本。</summary>
@@ -50,7 +53,8 @@ public sealed class ShellViewModel : ObservableObject
         WeChatViewModel weChat,
         CaptureTargetsBarViewModel targetsBar,
         AppPickerViewModel? picker = null,
-        AttributionDiagnosticsViewModel? attributionDiagnostics = null)
+        AttributionDiagnosticsViewModel? attributionDiagnostics = null,
+        PluginCenterViewModel? pluginCenter = null)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(library);
@@ -70,6 +74,7 @@ public sealed class ShellViewModel : ObservableObject
         TargetsBar = targetsBar;
         Picker = picker;
         AttributionDiagnostics = attributionDiagnostics;
+        PluginCenter = pluginCenter;
         Capture.PropertyChanged += OnChildChanged;
         Library.PropertyChanged += OnChildChanged;
         Toolbox.PropertyChanged += OnChildChanged;
@@ -105,6 +110,9 @@ public sealed class ShellViewModel : ObservableObject
 
     /// <summary>归属诊断视图模型（§5：组件可用性 / 过滤计数 / 未归属率 / 流归属表 / 组件指南与诊断包导出；可空表示宿主未接入）。</summary>
     public AttributionDiagnosticsViewModel? AttributionDiagnostics { get; }
+
+    /// <summary>插件中心视图模型（可空表示宿主未接入）。</summary>
+    public PluginCenterViewModel? PluginCenter { get; }
 
     /// <summary>当前导航页面。</summary>
     public ShellPage Page
@@ -144,6 +152,7 @@ public sealed class ShellViewModel : ObservableObject
         ShellPage.Toolbox => Toolbox.StatusText,
         ShellPage.Config => "配置中心：抓包环境与运行中应用",
         ShellPage.Panels => Panels.StatusText,
+        ShellPage.Plugins => PluginCenter?.StatusText ?? "插件中心未接入",
         ShellPage.WeChat => WeChat.StatusText,
         _ => WeChat.StatusText,
     };

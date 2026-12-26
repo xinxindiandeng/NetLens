@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Codecs</RootNamespace>
+    <AssemblyName>NetLens.Modules.Codecs</AssemblyName>
+    <Description>编解码链模块（M09）：内置编解码器注册表、链式解码/重编码、字符集检测与字节 Diff，纯 BCL。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>
