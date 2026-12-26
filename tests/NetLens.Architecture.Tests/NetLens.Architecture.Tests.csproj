@@ -16,6 +16,7 @@
     <ProjectReference Include="..\..\src\NetLens.Modules.Dissection\NetLens.Modules.Dissection.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Filtering\NetLens.Modules.Filtering.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Flows\NetLens.Modules.Flows.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Plugins\NetLens.Modules.Plugins.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Storage\NetLens.Modules.Storage.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.TShark\NetLens.Modules.TShark.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Proxy\NetLens.Modules.Proxy.csproj" />

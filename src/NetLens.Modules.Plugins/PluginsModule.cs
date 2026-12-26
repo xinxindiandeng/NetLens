@@ -4,15 +4,16 @@ using NetLens.Kernel.Capabilities;
 using NetLens.Kernel.Contracts;
 
 /// <summary>
-/// 插件模块（M15）装配入口：可选懒加载。当前只落地清单层骨架（发现 + 校验 + 兼容性判定），
-/// 装载器（<c>PluginLoadContext</c> / 进程外宿主 / 声明式扩展点注册）与权限授权仍未实现。
+/// 插件模块（M15）装配入口：可选懒加载。已落地清单发现与校验、权限门控与授权持久化、
+/// 声明式扩展点加载、进程内 DotNet 可卸载加载（<see cref="PluginLoadContext"/>）与 LIFO 卸载回滚、
+/// 失败计数自动禁用；进程外宿主、格式中心 / 分析器表 / 数据访问门禁仍为后续。
 /// </summary>
 public sealed class PluginsModule : IModule
 {
     /// <inheritdoc />
     public IModuleDescriptor Descriptor { get; } = new ModuleDescriptor(
         "plugins",
-        "插件模块（清单发现与校验骨架）",
+        "插件模块（发现 / 权限 / 装载器 / 扩展点注册）",
         "NetLens.Modules.Plugins",
         Required: false,
         ModuleLoadTrigger.OnFeatureUse,

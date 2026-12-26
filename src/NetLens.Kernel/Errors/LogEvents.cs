@@ -377,4 +377,25 @@ public static class LogEvents
 
     /// <summary>FWD-2003：转发目标连续失败熔断 30 秒（Warn）。</summary>
     public const string ForwarderCircuitOpen = "FWD-2003";
+
+    /// <summary>PLG-1001：插件加载 / 卸载（Info；仅记 id 与动作）。</summary>
+    public const string PluginLoadUnload = "PLG-1001";
+
+    /// <summary>PLG-1002：插件权限授予 / 撤销审计（Info；仅记 id 与权限位，不含内容）。</summary>
+    public const string PluginPermissionAudit = "PLG-1002";
+
+    /// <summary>PLG-1003：插件扩展点注册 / 卸载回滚（Warn；单项回滚失败仅记日志不阻塞）。</summary>
+    public const string PluginRegistrationRollback = "PLG-1003";
+
+    /// <summary>PLG-2001：插件清单校验 / 加载失败（Warn）。</summary>
+    public const string PluginLoadFailed = "PLG-2001";
+
+    /// <summary>PLG-2002：插件连续失败达阈值已自动禁用（Warn）。</summary>
+    public const string PluginAutoDisabled = "PLG-2002";
+
+    /// <summary>PLG-2003：插件分析器异常已隔离（Warn）。</summary>
+    public const string PluginAnalyzerIsolated = "PLG-2003";
+
+    /// <summary>PLG-3001：进程外插件宿主崩溃（Error）。</summary>
+    public const string PluginHostCrashed = "PLG-3001";
 }

@@ -127,6 +127,13 @@ public static class LogEventIdRegistry
         new(LogEvents.ForwarderTargetFailed, "FWD", LogLevel.Warn, "转发目标失败：{Target} {Reason}", false, "Modules.Automation"),
         new(LogEvents.ForwarderQueueDropped, "FWD", LogLevel.Warn, "转发队列已满，丢弃：{Dropped}", false, "Modules.Automation"),
         new(LogEvents.ForwarderCircuitOpen, "FWD", LogLevel.Warn, "转发目标连续失败，熔断 {Seconds} 秒：{Target}", false, "Modules.Automation"),
+        new(LogEvents.PluginLoadUnload, "PLG", LogLevel.Info, "插件{Action}：{PluginId}", false, "Modules.Plugins"),
+        new(LogEvents.PluginPermissionAudit, "PLG", LogLevel.Info, "插件权限变更：{PluginId} {Permissions}", false, "Modules.Plugins"),
+        new(LogEvents.PluginRegistrationRollback, "PLG", LogLevel.Warn, "插件扩展点回滚：{PluginId} {ExtensionPoint}/{Key}", false, "Modules.Plugins"),
+        new(LogEvents.PluginLoadFailed, "PLG", LogLevel.Warn, "插件清单/加载失败：{PluginId} {Reason}", false, "Modules.Plugins"),
+        new(LogEvents.PluginAutoDisabled, "PLG", LogLevel.Warn, "插件连续失败已自动禁用：{PluginId} 累计 {Failures} 次", false, "Modules.Plugins"),
+        new(LogEvents.PluginAnalyzerIsolated, "PLG", LogLevel.Warn, "插件分析器异常隔离：{PluginId} {Reason}", true, "Modules.Plugins"),
+        new(LogEvents.PluginHostCrashed, "PLG", LogLevel.Error, "插件进程外宿主崩溃：{PluginId} {Reason}", false, "Modules.Plugins"),
     ];
 
     /// <summary>全部已登记事件码。</summary>

@@ -89,7 +89,7 @@ src/
   NetLens.Modules.WeChat/       微信小程序包（wxapkg / V1MMWX）读取、解密画像与解包
   NetLens.Modules.Classification/ 应用协议分类与风险判定
   NetLens.Modules.TShark/       未知协议 tshark 兜底（可选）
-  NetLens.Modules.Plugins/      插件清单骨架（plugin.json 解析、发现与兼容判定，可选懒加载）
+  NetLens.Modules.Plugins/      插件发现 / 权限授权 / 声明式与进程内装载器 / 卸载回滚（可选懒加载）
   NetLens.Modules.Proxy/        本地 HTTP/SOCKS5 代理、HTTPS MITM 与 CA 管理
   NetLens.Modules.Realtime/     实时媒体（WebRTC / SRTP 密钥来源与会话存储）
   NetLens.Modules.Rules/        规则存储、重写引擎、断点管理与请求直接回包
@@ -115,7 +115,7 @@ docs/adr/                       架构决策记录
 | [docs/UI设计与交互规范-v3.8.md](docs/UI设计与交互规范-v3.8.md) | 桌面/移动界面规范、MVVM 与 Arc 接入 |
 | [docs/功能归属总表.md](docs/功能归属总表.md) | F01–F345 功能与层级归属 |
 | [docs/事件码总表.md](docs/事件码总表.md) | 事件码与失败策略 |
-| [docs/架构审计报告-v3.9.md](docs/架构审计报告-v3.9.md) | 架构审计与复核（当前内容 v6.17：完整度、文档一致性、遗留项） |
+| [docs/架构审计报告-v3.9.md](docs/架构审计报告-v3.9.md) | 架构审计与复核（当前内容 v6.18：完整度、文档一致性、遗留项） |
 | [docs/依赖选型预研与依据.md](docs/依赖选型预研与依据.md) | 依赖与许可证依据（A/B/C 证据等级） |
 | [docs/adr/](docs/adr) | 架构决策记录（桌面技术栈、Arc 接入） |
 | [docs/ui-prototype/](docs/ui-prototype) | HTML 交互原型（仅原型，不参与构建与发布） |

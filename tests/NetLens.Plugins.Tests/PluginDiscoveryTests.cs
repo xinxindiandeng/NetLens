@@ -44,7 +44,7 @@ public sealed class PluginDiscoveryTests : IDisposable
         Assert.Equal(PluginState.Incompatible, Find(result, "acme.future").State);
         Assert.Contains("低于插件要求", Find(result, "acme.future").LastError, StringComparison.Ordinal);
         Assert.Equal(PluginState.Failed, Find(result, "acme.dotnet").State);
-        Assert.Contains("装载器未实现", Find(result, "acme.dotnet").LastError, StringComparison.Ordinal);
+        Assert.Contains("入口程序集不存在", Find(result, "acme.dotnet").LastError, StringComparison.Ordinal);
         Assert.Equal(PluginState.Failed, Find(result, "acme.broken").State);
         Assert.Contains("PLG-2001", Find(result, "acme.broken").LastError, StringComparison.Ordinal);
         Assert.True(manager.List().Select(p => p.Id).SequenceEqual(result.Select(p => p.Id)));
