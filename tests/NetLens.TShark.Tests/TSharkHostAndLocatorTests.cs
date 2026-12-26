@@ -79,7 +79,9 @@ public sealed class TSharkHostAndLocatorTests
         }
 
         var host = new TSharkProcessHost(TimeSpan.FromMilliseconds(150));
-        var result = host.Run("cmd.exe", ["/c", "ping", "-n", "6", "127.0.0.1"], TimeSpan.FromMilliseconds(150));
+        // 直接调用系统 ping.exe（约 5 秒），不经 cmd.exe 中转：部分受限环境会拦截 cmd.exe 子进程。
+        var ping = Path.Combine(Environment.SystemDirectory, "ping.exe");
+        var result = host.Run(ping, ["-n", "6", "127.0.0.1"], TimeSpan.FromMilliseconds(150));
 
         Assert.True(result.Started, result.Error);
         Assert.True(result.TimedOut);

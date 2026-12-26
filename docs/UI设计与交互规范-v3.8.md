@@ -1,11 +1,11 @@
-# NetLens UI 设计与交互规范 v3.61（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.62（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
 > 不在本文范围：内核契约、模块、服务、应用层、日志与异常、许可证、依赖选型 → 见《架构设计-v2-内核模块服务应用UI.md》**§0–§22、§30**。
 > 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，零构建，`node docs/ui-prototype/tests/channels.check.js` 与 `node docs/ui-prototype/tests/wechat.check.js` 自检）。
 
-> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.61 跨层条目已回填主文档版本记录，细节以主文档为准）
+> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.62 跨层条目已回填主文档版本记录，细节以主文档为准）
 > - **v2.8**：多平台支持与跨端 UI 规范（§23）。
 > - **v2.9 / v2.9.1**：上下文菜单与包二进制 / 文本查看、行号标尺 / 查找 / 选区备注（§24）。
 > - **v3.0**：参考 Fatbeans Creater 的工作台信息架构与 18 面板（§26）。
@@ -64,6 +64,7 @@
 > - **v3.59**：**目标条独立「含未来实例」chip · 版本对齐**：① 应用抓包目标条在「含子进程」右侧新增独立 chip，文案「含未来实例：开/关」（`FutureInstancesToggleText`，选中态高亮），点击 `ToggleFutureInstancesCommand` → `ToggleFutureInstancesAsync`：开 = 全部目标按应用身份归一（固定实例转身份、同 AppId 去重），关 = 身份目标按当前运行实例固定为 `pid:<PID>`（多实例全保留）；任一身份目标无运行实例则整体拒绝并提示，排除项与含子进程开关保留；开关不持久化。② 文档地图与版本对齐架构主文档 v3.59；CLI 侧 `capture --app-id` / `--exclude-app-id` / `--scope-file` 属边界能力，界面无新增页面。
 > - **v3.60**：**规则面板接入真实规则存储与试跑**：① 拦截器 / 修改器 / 回复器 / 重定向 4 面板改为经 `RuleService` 读写真实规则存储（保存 / 启停 / 上下移 / 删除 / 热加载），新规则当场分配 Id，失败与拒绝原因以中文写入状态栏；② 表单与规则双向映射收进 `RulePanelMapping`（拦截器 → `breakpoint`、修改器 → `rewrite-request`、回复器 → `mock-response`、重定向 → `redirect`）；③ 新增「试跑当前会话」：经 `TrafficQueryService` 读取当前会话事务（最多 500 条）评估启用规则，刷新「命中」列并给出去重摘要，只评估不改真实流量；④ 顶部横幅保留「转发侧断点 / 改写 / 自动应答 / 连接目标改写尚未接入」，不伪造已生效；⑤ 4 个规则面板的门控键统一为 `rules`（`Features` / `Modules` 同步），不再显示「需要模块 automation」。
 > - **v3.61**：**发送器 / HTTP 发送器面板落地真实发送**：① `composer` 组两个面板不再是「能力未启用」空页——`ComposerPanel` 注入 `IPacketSender`（TCP / UDP）与 `ReplayService`（明文 http），表单校验收进 `ComposerInput`（方法 / URL / 头 / 体；传输 / 目标 / Hex 载荷 / 次数 / 间隔），失败原因中文写在状态行；② 发送后显示 成功次数 / 失败次数 / 字节数 / 耗时 / 目标端点，域名走 DNS 解析（优先 IPv4），超时 30 秒；③ 状态行如实标注「不回抓响应」「https 请走代理抓包」「原始帧 Raw 未实现」；④ `Features` 增 `composer` / `http-composer`，组合根注入 `IPacketSender` 与 `ReplayService`，面板按 Id 惰性创建并保留上次输入；⑤ 循环次数与间隔仅对 TCP / UDP 开放，HTTP 发送器固定单次。
+> - **v3.62**：**请求直接回包生效 · HTTP 发送器响应查看 · 微信环境条与关联流量**：① 回复器面板产出的 `mock-response` 规则在明文 HTTP 转发侧命中即直接回包（`IRequestBlocker` / `RuleRequestBlocker`，记 `PRX-2005`，未命中 fail-open 照旧转发并记 `PRX-2004`）；② `ComposerPanel` HTTP 发送状态行改为展示响应码 / 原因 / 字节数与正文预览（`ReplayService` 同连接「写请求 → 读响应」，响应头 ≤16 KB、正文 ≤64 KB、读等待 5 秒）；③ `WeChatPage` 增顶部环境条、「关联流量」工具条按钮与关联卡片（时间 / 方法 / URL / 状态 / AppID / 版本，无 Referer 不猜归属）；④ 服务层新增 `AiProviderRegistry` / `PromptRedactor` / `RedactingAiEngine`，Provider 设置界面与断路器仍待做；⑤ 面板工作台落地现状：20 面板中 15 个为真实内容（详情 / 封包 / 主页 / 流量统计 / 封包比对 / 日志 / 工具箱 / 解码器 / 取值器 / 发送器 / HTTP 发送器 + 拦截 / 修改 / 回复 / 重定向 4 个规则面板），其余 5 个（API / WebHook / 转发器 / MCP / 更新）按能力与模块门控显示原因与下一步。细节见主文档 v3.62。
 
 ---
 
@@ -844,7 +845,7 @@ public interface IWorkspacePanelStateStore
 | W7 | 激活面板切换 P95 ≤ 50 ms（已加载模块） | 懒加载首次 ≤ 400 ms，先显示骨架 |
 | W8 | 布局持久化失败不阻塞启动 | 回退默认布局，`WKS-2001` Warn |
 
-**落地现状（`v3.43`，Kernel 契约 + 面板工作台）**：面板注册、能力门控与布局持久化已上收到 `NetLens.Kernel.Workspaces`，界面层只做渲染与门控展示。
+**落地现状（`v3.43`，Kernel 契约 + 面板工作台）**：面板注册、能力门控与布局持久化已上收到 `NetLens.Kernel.Workspaces`，界面层只做渲染与门控展示。**面板落地（`v3.62`）**：20 面板中 15 个为真实内容（详情 / 封包 / 主页 / 流量统计 / 封包比对 / 日志 / 工具箱 / 解码器 / 取值器 / 发送器 / HTTP 发送器 + 拦截 / 修改 / 回复 / 重定向 4 个规则面板），其余 5 个（`api` / `webhook` / `forwarder` / `mcp` / `update`）按能力与模块门控显示原因与下一步。
 
 | 层 | 现状 | 说明 |
 |---|---|---|
@@ -1400,7 +1401,7 @@ public interface ISettingsValidator        // 保存前校验：端口范围、�
 | 15 | 筛选栏四组 chips + 清空 | 模块 Filtering + UI | `QuickFilterComposer` / `PacketListFilterViewModel` | F248 | 覆盖 |
 | 16 | 列表页签（封包列表 / 批量解码） | 服务 + UI | `PacketListViewModel` / `BatchDecodeService` | F247 / F249 | 覆盖 |
 | 17 | 包表格 8 列 + 状态列 | 服务 + UI | `PacketListProjectionService` | F247 | 覆盖 |
-| 18 | 20 面板内容与规则/发送/工具 | 见 §26.4 | 各面板 VM 与服务 | F250–F274 | 覆盖（v3.0；v3.44 落地 9 个真实内容面板，其余按门控） |
+| 18 | 20 面板内容与规则/发送/工具 | 见 §26.4 | 各面板 VM 与服务 | F250–F274 | 覆盖（v3.0；v3.62 落地 15 个真实内容面板（含 4 个规则面板），其余 5 个按门控） |
 | 19 | 状态栏计数 + 4 个服务开关 | UI + 服务 | `WorkspaceShellViewModel` / `LocalServiceViewModel` | F271 | 覆盖 |
 | 20 | 捕获/代理/二级代理/关于对话框 | 模块 + UI | `CaptureConfigViewModel` / `ProxyConfigViewModel` | F275 / F276 | 覆盖 |
 | 21 | 上下文菜单与字节/文本查看器 | 服务 + 应用 + UI | §24 全套 | F221–F244 | 覆盖 |
@@ -2166,7 +2167,7 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 | 显示过滤输入（`v3.24`） | `FilterBar` 表达式输入 + 应用 / 清除 | 位于筛选栏最左（chips 之前），回车或「应用」提交；网卡 / 应用通道走 `CaptureViewModel.ApplyDisplayFilterAsync`（查询层过滤并重查包表，`PollAsync` 沿用已生效表达式），Web 通道走 `MainViewModel.FilterExpression` / `ApplyFilterAsync`；表达式非法时保留上次生效结果并回写「失败：」状态 |
 | 界面服务（`v3.25` 落地 / `v3.26` 起接线） | §30.3 的 13 个契约与实现已落地，12 个已接线 | `src/NetLens.UI/Services/UiServiceContracts.cs`（无 Avalonia）+ `UiServices.cs`（Avalonia 实现 + `UiServices` 聚合）；`AppComposition.RegisterUiServices` 显式注册。已接线：`IUiDispatcher`（三处工作台 `_posted` 去抖）、`IClipboardService`（主窗口 / 追踪流复制）、`INavigationService`（左侧导航）、`IFilePickerService`（会话管理导入 / 导出「浏览」）、`IShortcutService`（4 个手势 + 启动冲突告警）、`IDialogService`（抓包中清空确认）、`INotificationService` + `IUiErrorPresenter`（状态栏右侧通知位）、`IShellBusyService`（导入 / 导出）、`IThemeService`（配置中心外观三档）、`ILocalizationService`（壳级标题 / 确认文案）、`IPanelService`（工作台面板注册 / 显隐 + 配置中心开关，v3.43 起 `DockWidth` / `Layout` 直读 Kernel `WorkspaceLayoutService`）；未接线：`IOverlayService`（右键菜单 / 抽屉尚无宿主） |
 | 代理与 HTTP/2（`v3.49`） | 抓包页代理端口 + 代理/系统代理开关 + 安装根证书；会话模式筛选 | `CaptureViewModel.ProxyEnabled/ProxyPortText/SystemProxyEnabled/InstallCertificateAsync`，`MainViewModel.SessionModeFilter/SessionModeCounts`；会话管理页增模式 chips 与「模式」列；结束状态追加代理明文摘要（含 HTTP/2 连接/事务） |
-| 原型边界 | `docs/ui-prototype/` 仅作交互原型 | 正式实现是 `NetLens.UI` 的 9 个页面 + 对应 ViewModel，HTML 不再演进；§26.4 的 20 面板中 7 个已有真实内容、其余按门控显示原因 |
+| 原型边界 | `docs/ui-prototype/` 仅作交互原型 | 正式实现是 `NetLens.UI` 的 9 个页面 + 对应 ViewModel，HTML 不再演进；§26.4 的 20 面板中 15 个已有真实内容（含解码器 / 取值器 / 发送器 / HTTP 发送器 / 4 个规则面板）、其余 5 个（API / WebHook / 转发器 / MCP / 更新）按门控显示原因 |
 
 **必须**：此后新增界面能力先补 ViewModel 与用例，再改 `NetLens.UI`；不得把 HTML 原型当作交付物。
 
