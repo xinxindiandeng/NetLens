@@ -143,6 +143,17 @@ public static class LogEventIdRegistry
         new(LogEvents.KnowledgeLlmFallback, "KNW", LogLevel.Warn, "LLM 润色不可用已回退离线：{Reason}", false, "Modules.Knowledge"),
         new(LogEvents.KnowledgeGapRecorded, "KNW", LogLevel.Debug, "知识缺口已记录：{Question}", true, "Modules.Knowledge"),
         new(LogEvents.KnowledgePackInvalid, "KNW", LogLevel.Error, "知识内容包校验失败：{Reason}", false, "Modules.Knowledge"),
+        new(LogEvents.TunnelDeviceConnected, "TUN", LogLevel.Info, "隧道设备{Action}：{DeviceId} @ {Address}", false, "Services.Tunnel"),
+        new(LogEvents.TunnelHeartbeatMissed, "TUN", LogLevel.Warn, "隧道心跳超时 / 设备掉线：{DeviceId} {Reason}", false, "Services.Tunnel"),
+        new(LogEvents.TunnelFrameInvalid, "TUN", LogLevel.Warn, "隧道帧格式错误：{Reason}", true, "Modules.Tunnel"),
+        new(LogEvents.TunnelConverterFailed, "TUN", LogLevel.Warn, "隧道转换器异常：{Reason}", true, "Modules.Tunnel"),
+        new(LogEvents.TunnelDeviceCreateFailed, "TUN", LogLevel.Error, "TUN 设备创建失败：{Reason}", false, "Modules.Tunnel"),
+        new(LogEvents.DevicePairingActivity, "BRG", LogLevel.Info, "设备配对{Action}：{DeviceName}", false, "Services.Device"),
+        new(LogEvents.AdbCommandFailed, "BRG", LogLevel.Warn, "ADB 命令失败：{Serial} {Reason}", true, "Modules.DeviceBridge"),
+        new(LogEvents.CertificatePortalFailed, "BRG", LogLevel.Warn, "证书门户{Action}失败：{Reason}", false, "Services.Device"),
+        new(LogEvents.RemoteAgentActivity, "RMT", LogLevel.Info, "远程 Agent {Action}：{AgentId} @ {Endpoint}", false, "Services.Remote"),
+        new(LogEvents.RemoteAgentDisconnected, "RMT", LogLevel.Warn, "远程 Agent 断开：{AgentId} {Reason}", false, "Services.Remote"),
+        new(LogEvents.RemoteAuthFailed, "RMT", LogLevel.Error, "远程源认证失败：{Kind} {Endpoint}", false, "Modules.Remote"),
     ];
 
     /// <summary>全部已登记事件码。</summary>

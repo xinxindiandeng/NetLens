@@ -96,3 +96,32 @@ public interface IDevicePairing
     /// <summary>吊销已配对设备。</summary>
     ValueTask<bool> RevokeAsync(Guid deviceId, CancellationToken ct = default);
 }
+
+/// <summary>证书门户选项（M11）：监听端口（0 为自动）、是否绑定局域网地址与门户主机名。</summary>
+public sealed record PortalOptions(int Port = 0, bool BindLan = true, string HostName = "netlens.local");
+
+/// <summary>证书门户启动结果：监听状态、入口地址、可达端点与支持平台。</summary>
+public sealed record PortalInfo(
+    bool Running,
+    string HostName,
+    int Port,
+    string BaseUrl,
+    IReadOnlyList<LanEndpoint> Endpoints,
+    IReadOnlyList<DevicePlatform> SupportedPlatforms,
+    string? Note = null);
+
+/// <summary>证书门户按平台生成的可下载配置包。</summary>
+public sealed record CertificateBundle(string FileName, string MediaType, byte[] Content);
+
+/// <summary>ADB 命令输出（退出码 + 标准输出 + 标准错误）。</summary>
+public sealed record AdbCommandResult(int ExitCode, string StandardOutput, string StandardError)
+{
+    /// <summary>是否成功（退出码 0）。</summary>
+    public bool Succeeded => ExitCode == 0;
+}
+
+/// <summary>ADB 设备条目（<c>adb devices -l</c> 的行摘要）。</summary>
+public sealed record AdbDevice(string Serial, string State, string? Model = null);
+
+/// <summary>ADB 代理设置结果：ADB 或设备不可用时以结构化原因返回（<see cref="Supported"/> = false）。</summary>
+public sealed record AdbProxySetupResult(bool Supported, AdbProxySetup? Setup = null, string? Reason = null);

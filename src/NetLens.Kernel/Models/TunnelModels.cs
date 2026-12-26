@@ -121,3 +121,32 @@ public interface ITunnelServer : IAsyncDisposable
     /// <summary>停止监听并关闭会话。</summary>
     Task StopAsync(CancellationToken ct = default);
 }
+
+/// <summary>移动网关服务端选项（M10）：监听端口、传输、设备上限、虚拟网段与开关。</summary>
+public sealed record TunnelServerOptions(
+    int Port = 8443,
+    TunnelTransport Transport = TunnelTransport.Quic,
+    int MaxDevices = 16,
+    int DefaultMtu = 1400,
+    string TunnelNetworkCidr = "10.66.0.0/24",
+    bool EnableGatewayForwarding = true,
+    bool EnableMitmRedirect = true,
+    bool AllowLanClients = true);
+
+/// <summary>移动网关启动结果：运行状态、端口、传输与说明。</summary>
+public sealed record TunnelServerInfo(
+    bool Running,
+    int Port,
+    TunnelTransport Transport,
+    int MaxDevices,
+    string TunnelNetworkCidr,
+    string? Note = null);
+
+/// <summary>已连接的隧道设备（会话 ID、设备标识、虚拟地址与最近下发的策略快照）。</summary>
+public sealed record ConnectedDevice(
+    Guid ConnectionId,
+    string DeviceId,
+    TunnelTransport Transport,
+    string AssignedAddress,
+    DateTimeOffset ConnectedAt,
+    TunnelPolicyUpdate? Policy = null);

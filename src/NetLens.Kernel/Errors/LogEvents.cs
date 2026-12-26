@@ -425,4 +425,37 @@ public static class LogEvents
 
     /// <summary>KNW-3001：知识内容包校验 / 签名失败（Error）。</summary>
     public const string KnowledgePackInvalid = "KNW-3001";
+
+    /// <summary>TUN-1001：隧道设备连接 / 断开（Info）。</summary>
+    public const string TunnelDeviceConnected = "TUN-1001";
+
+    /// <summary>TUN-2001：隧道心跳超时 / 设备掉线（Warn）。</summary>
+    public const string TunnelHeartbeatMissed = "TUN-2001";
+
+    /// <summary>TUN-2002：隧道帧格式 / 校验错误（Warn）。</summary>
+    public const string TunnelFrameInvalid = "TUN-2002";
+
+    /// <summary>TUN-2003：隧道转换器异常（Warn）。</summary>
+    public const string TunnelConverterFailed = "TUN-2003";
+
+    /// <summary>TUN-3001：TUN 设备创建失败（Error，不静默降级）。</summary>
+    public const string TunnelDeviceCreateFailed = "TUN-3001";
+
+    /// <summary>BRG-1001：设备配对创建 / 兑换（Info，不记录令牌）。</summary>
+    public const string DevicePairingActivity = "BRG-1001";
+
+    /// <summary>BRG-2001：ADB 命令失败（Warn，含脱敏后的 stderr 摘要）。</summary>
+    public const string AdbCommandFailed = "BRG-2001";
+
+    /// <summary>BRG-2002：证书门户启动失败（Warn）。</summary>
+    public const string CertificatePortalFailed = "BRG-2002";
+
+    /// <summary>RMT-1001：远程 Agent 连接 / 认证 / 源创建（Info）。</summary>
+    public const string RemoteAgentActivity = "RMT-1001";
+
+    /// <summary>RMT-2001：远程 Agent 断开（Warn），指数退避重连。</summary>
+    public const string RemoteAgentDisconnected = "RMT-2001";
+
+    /// <summary>RMT-2002：SSH / rpcap 认证失败（Error，凭据脱敏）。</summary>
+    public const string RemoteAuthFailed = "RMT-2002";
 }

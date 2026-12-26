@@ -20,5 +20,8 @@
     <ProjectReference Include="..\..\src\NetLens.Modules.Rules\NetLens.Modules.Rules.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Realtime\NetLens.Modules.Realtime.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Update\NetLens.Modules.Update.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.DeviceBridge\NetLens.Modules.DeviceBridge.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Tunnel\NetLens.Modules.Tunnel.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Remote\NetLens.Modules.Remote.csproj" />
   </ItemGroup>
 </Project>

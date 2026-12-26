@@ -58,3 +58,52 @@ public interface IRemoteSourceFactory
     /// <summary>创建 rpcap 抓包源。</summary>
     Contracts.ICaptureSource CreateRpcap(RpcapOptions options);
 }
+
+/// <summary>远程抓包源类型（M12）。</summary>
+public enum RemoteSourceKind
+{
+    /// <summary>远程 Agent（QUIC / TLS / WebSocket 隧道）。</summary>
+    Agent,
+
+    /// <summary>SSH 执行远端 tshark。</summary>
+    SshTShark,
+
+    /// <summary>rpcapd 远程抓包。</summary>
+    Rpcap,
+}
+
+/// <summary>远程源创建请求：统一入参，按类型组装对应源选项（端口为 null 时用该类型默认端口）。</summary>
+public sealed record RemoteSourceRequest(
+    RemoteSourceKind Kind,
+    string Host,
+    int? Port = null,
+    string? Token = null,
+    string? User = null,
+    string? RemoteInterface = null,
+    string? BpfFilter = null,
+    string? ServerCertFingerprint = null,
+    TunnelTransport Transport = TunnelTransport.Quic);
+
+/// <summary>远程 Agent 服务端选项（M12）：监听端口、传输、连接上限与令牌校验。</summary>
+public sealed record AgentServerOptions(
+    int Port = 8443,
+    TunnelTransport Transport = TunnelTransport.Quic,
+    int MaxAgents = 8,
+    bool RequireToken = true,
+    string? Token = null);
+
+/// <summary>远程 Agent 服务端启动结果：运行状态、端口、传输、连接上限与说明。</summary>
+public sealed record AgentServerInfo(
+    bool Running,
+    int Port,
+    TunnelTransport Transport,
+    int MaxAgents,
+    string? Note = null);
+
+/// <summary>已连接的远程 Agent（连接 ID、Agent 标识、版本、平台与连接时间）。</summary>
+public sealed record ConnectedAgent(
+    Guid ConnectionId,
+    string AgentId,
+    string Version,
+    string Platform,
+    DateTimeOffset ConnectedAt);
