@@ -4,6 +4,7 @@ using System.Reflection;
 using NetLens.Application.UseCases;
 using NetLens.Cli.Composition;
 using NetLens.Kernel.Models;
+using NetLens.Modules.Ai;
 using NetLens.Modules.Capture;
 using NetLens.Modules.Classification;
 using NetLens.Modules.Dissection;
@@ -24,6 +25,7 @@ using Xunit;
 public sealed class DependencyDirectionTests
 {
     private static readonly Assembly Kernel = typeof(PacketBuffer).Assembly;
+    private static readonly Assembly Ai = typeof(AiModule).Assembly;
     private static readonly Assembly Capture = typeof(FileCaptureSourceFactory).Assembly;
     private static readonly Assembly Classification = typeof(ClassificationModule).Assembly;
     private static readonly Assembly Dissection = typeof(DissectorPipeline).Assembly;
@@ -54,6 +56,7 @@ public sealed class DependencyDirectionTests
     }
 
     [Theory]
+    [InlineData("Ai")]
     [InlineData("Capture")]
     [InlineData("Classification")]
     [InlineData("Dissection")]
@@ -70,6 +73,7 @@ public sealed class DependencyDirectionTests
     {
         var assembly = moduleName switch
         {
+            "Ai" => Ai,
             "Capture" => Capture,
             "Classification" => Classification,
             "Dissection" => Dissection,
@@ -111,7 +115,7 @@ public sealed class DependencyDirectionTests
     [Fact]
     public void OnlyHost_ReferencesApplicationAndCli()
     {
-        foreach (var assembly in new[] { Kernel, Capture, Classification, Dissection, Filtering, Flows, Storage, TShark, Proxy, Rules, Realtime, Update, Services, Application, Ui })
+        foreach (var assembly in new[] { Kernel, Ai, Capture, Classification, Dissection, Filtering, Flows, Storage, TShark, Proxy, Rules, Realtime, Update, Services, Application, Ui })
         {
             Assert.DoesNotContain("NetLens.Cli", ReferencedNames(assembly));
         }

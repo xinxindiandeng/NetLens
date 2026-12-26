@@ -4,6 +4,7 @@ using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Primitives;
 using NetLens.Kernel.Workspaces;
+using NetLens.Services.Ai;
 using NetLens.Services.Diagnostics;
 using NetLens.Services.LocalServices;
 using NetLens.Services.Query;
@@ -40,6 +41,7 @@ public sealed class PanelWorkbenchViewModel
     /// <param name="mcp">本地 MCP 服务（可选；提供时 MCP 面板可启停 JSON-RPC 服务并生成配置片段）。</param>
     /// <param name="update">更新服务（可选；提供时更新面板可读取状态、切换渠道、检查更新与生成计划）。</param>
     /// <param name="hotSwap">热插拔服务（可选；提供时更新面板可列出可热插拔组件）。</param>
+    /// <param name="ai">AI Provider 设置服务（可选；提供时 AI Provider 面板可编辑 Provider、Key 与测试连接）。</param>
     public PanelWorkbenchViewModel(
         IWorkspacePanelRegistry registry,
         WorkspaceLayoutService layout,
@@ -54,7 +56,8 @@ public sealed class PanelWorkbenchViewModel
         LocalApiService? api = null,
         McpServerService? mcp = null,
         UpdateService? update = null,
-        HotSwapService? hotSwap = null)
+        HotSwapService? hotSwap = null,
+        AiProviderSettingsService? ai = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(layout);
@@ -75,6 +78,7 @@ public sealed class PanelWorkbenchViewModel
         Mcp = mcp;
         Update = update;
         HotSwap = hotSwap;
+        Ai = ai;
         _capabilities = WorkspacePanelCatalog.CreateCapabilities();
         _layout.Track(_registry.All.Select(static panel => panel.Id));
     }
@@ -102,6 +106,9 @@ public sealed class PanelWorkbenchViewModel
 
     /// <summary>热插拔服务（更新面板的组件列表入口；未装配时为 <c>null</c>）。</summary>
     public HotSwapService? HotSwap { get; }
+
+    /// <summary>AI Provider 设置服务（AI Provider 面板的配置 / Key / 测试入口；未装配时为 <c>null</c>）。</summary>
+    public AiProviderSettingsService? Ai { get; }
 
     /// <summary>全部面板（按分组 → 顺序 → Id 排序）。</summary>
     public IReadOnlyList<WorkspacePanelDescriptor> Panels => _registry.All;

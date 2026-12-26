@@ -10,6 +10,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\NetLens.Kernel\NetLens.Kernel.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Ai\NetLens.Modules.Ai.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Capture\NetLens.Modules.Capture.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Dissection\NetLens.Modules.Dissection.csproj" />
     <ProjectReference Include="..\..\src\NetLens.Modules.Filtering\NetLens.Modules.Filtering.csproj" />

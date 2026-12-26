@@ -18,7 +18,7 @@ using NetLens.UI.Services;
 
 /// <summary>
 /// 面板工作台页（UI 规范 §26.3 / §26.4）：左侧 7 组面板清单（折叠与显隐按布局记忆），
-/// 右侧当前面板内容（三态：loading / empty / error）。已具备能力的 18 个面板落真实内容
+/// 右侧当前面板内容（三态：loading / empty / error）。已具备能力的 19 个面板落真实内容
 /// （详情 / 封包 / 主页 / 流量统计 / 封包比对 / 日志 / 工具箱 / 解码器 / 取值器 / 发送器 / HTTP 发送器 / API / MCP / 更新
 /// + 拦截 / 修改 / 回复 / 重定向 4 个规则面板），其余 2 个（WebHook / 转发器）按能力与模块门控显示原因与下一步。
 /// </summary>
@@ -66,6 +66,7 @@ internal sealed class PanelWorkbenchPage
     private readonly ApiPanel _apiPanel;
     private readonly McpPanel _mcpPanel;
     private readonly UpdatePanel _updatePanel;
+    private readonly AiProviderPanel _aiPanel;
     private readonly Dictionary<string, RuleShellPanel> _ruleShells = [];
     private readonly Dictionary<string, ComposerPanel> _composerPanels = [];
     private readonly Grid _unavailablePanel;
@@ -232,6 +233,7 @@ internal sealed class PanelWorkbenchPage
         _apiPanel = new ApiPanel(host, ui, new ApiViewModel(vm.Api));
         _mcpPanel = new McpPanel(host, new McpViewModel(vm.Mcp));
         _updatePanel = new UpdatePanel(host, new UpdateViewModel(vm.Update, vm.HotSwap));
+        _aiPanel = new AiProviderPanel(host, new AiProviderViewModel(vm.Ai));
 
         // 不可用面板（empty / error 三态：原因 + 下一步动作 + 重试）
         _unavailableReason = new TextBlock
@@ -314,6 +316,7 @@ internal sealed class PanelWorkbenchPage
         _contentHost.Children.Add(_apiPanel.Root);
         _contentHost.Children.Add(_mcpPanel.Root);
         _contentHost.Children.Add(_updatePanel.Root);
+        _contentHost.Children.Add(_aiPanel.Root);
         _contentHost.Children.Add(_unavailablePanel);
         _contentHost.Children.Add(_errorPanel);
         _contentHost.Children.Add(_loadingPanel);
@@ -774,6 +777,10 @@ internal sealed class PanelWorkbenchPage
                 case "update":
                     _updatePanel.Activate();
                     ShowOnly(_updatePanel.Root);
+                    return;
+                case "ai":
+                    _aiPanel.Activate();
+                    ShowOnly(_aiPanel.Root);
                     return;
             }
         }

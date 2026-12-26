@@ -12,6 +12,7 @@ using NetLens.Kernel.Models;
 using NetLens.Kernel.Scheduling;
 using NetLens.Kernel.WeChat;
 using NetLens.Kernel.Workspaces;
+using NetLens.Modules.Ai;
 using NetLens.Modules.Capture;
 using NetLens.Modules.Classification;
 using NetLens.Modules.Dissection;
@@ -25,6 +26,7 @@ using NetLens.Modules.Storage.Sqlite;
 using NetLens.Modules.TShark;
 using NetLens.Modules.Update;
 using NetLens.Modules.WeChat;
+using NetLens.Services.Ai;
 using NetLens.Services.Applications;
 using NetLens.Services.Binary;
 using NetLens.Services.Capture;
@@ -315,6 +317,7 @@ public static class AppComposition
             new RealtimeModule(),
             new UpdateModule(),
             new WeChatModule(),
+            new AiModule(),
         ], ctx.Get<ILogSink>()));
         registry.AddSingleton<IModuleRegistry>(ctx => ctx.Get<InMemoryModuleRegistry>());
         var stateDirectory = UpdateStateDirectory(databasePath);
@@ -331,6 +334,11 @@ public static class AppComposition
         registry.AddSingleton<IUpdaterLauncher>(_ => new UnsupportedUpdaterLauncher());
         registry.AddSingleton<IRollbackManager>(ctx => new InMemoryRollbackManager(ctx.Get<IClock>()));
         registry.AddSingleton<ISecretStore>(_ => new InMemorySecretStore());
+        registry.AddSingleton<AiProviderSettingsService>(ctx => new AiProviderSettingsService(
+            AiProviderSettingsPath(databasePath),
+            ctx.Get<ISecretStore>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>()));
         registry.AddSingleton<IHotSwapCoordinator>(ctx => new BasicHotSwapCoordinator(
             ctx.Get<IComponentHostRegistry>(),
             ctx.Get<IModuleRegistry>(),
@@ -538,7 +546,8 @@ public static class AppComposition
             ctx.Get<LocalApiService>(),
             ctx.Get<McpServerService>(),
             ctx.Get<UpdateService>(),
-            ctx.Get<HotSwapService>()));
+            ctx.Get<HotSwapService>(),
+            ctx.Get<AiProviderSettingsService>()));
         registry.AddSingleton<DecoderViewModel>(ctx => new DecoderViewModel(ctx.Get<DecoderCatalogService>()));
         registry.AddSingleton<WeChatViewModel>(ctx => new WeChatViewModel(
             ctx.Get<ManageWeChatConsentUseCase>(),
@@ -591,6 +600,14 @@ public static class AppComposition
             ctx.Get<IWorkspacePanelStateStore>(),
             ctx.Get<ILogSink>(),
             ctx.Get<IClock>()));
+    }
+
+    /// <summary>AI Provider 设置文件路径：会话库同目录下 <c>config/ai-providers.json</c>。</summary>
+    /// <param name="databasePath">SQLite 会话库路径。</param>
+    public static string AiProviderSettingsPath(string databasePath)
+    {
+        var root = Path.GetDirectoryName(Path.GetFullPath(databasePath));
+        return Path.Combine(string.IsNullOrEmpty(root) ? AppContext.BaseDirectory : root, "config", "ai-providers.json");
     }
 
     /// <summary>布局文件路径：会话库同目录下 <c>config/workspace.json</c>。</summary>

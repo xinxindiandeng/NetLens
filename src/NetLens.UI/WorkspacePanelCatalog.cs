@@ -4,7 +4,7 @@ using NetLens.Kernel.Workspaces;
 using NetLens.UI.Services;
 
 /// <summary>
-/// 工作台面板清单（UI 规范 §26.4，7 组 20 面板）：组合根显式注册（W1，无反射），
+/// 工作台面板清单（UI 规范 §26.4，7 组 21 面板）：组合根显式注册（W1，无反射），
 /// 分组顺序固定、不随能力动态增删；能力 / 模块 / 选中门控由 <see cref="WorkspacePanelRegistry.Resolve"/> 解析。
 /// </summary>
 internal static class WorkspacePanelCatalog
@@ -29,6 +29,7 @@ internal static class WorkspacePanelCatalog
         "api",
         "mcp",
         "update",
+        "ai",
     ];
 
     /// <summary>当前已加载模块 Id（与各 <c>*Module</c> 描述符一致）。</summary>
@@ -45,9 +46,10 @@ internal static class WorkspacePanelCatalog
         "api",
         "mcp",
         "update",
+        "ai",
     ];
 
-    /// <summary>全部面板描述符（§26.4：7 组 20 面板）。</summary>
+    /// <summary>全部面板描述符（§26.4：7 组 21 面板）。</summary>
     public static IReadOnlyList<WorkspacePanelDescriptor> Descriptors { get; } =
     [
         // 检查（Inspect）
@@ -82,6 +84,7 @@ internal static class WorkspacePanelCatalog
         // 系统（System）
         new("mcp", "MCP", "cube", 10, WorkspacePanelGroup.System, "mcp", "mcp", WorkspacePanelPlacement.Dock, MobileAvailable: false),
         new("update", "更新", "share", 20, WorkspacePanelGroup.System, "update", "update", WorkspacePanelPlacement.Dock, MobileAvailable: false),
+        new("ai", "AI Provider", "sliders", 25, WorkspacePanelGroup.System, "ai", "ai", WorkspacePanelPlacement.Dock, MobileAvailable: false),
         new("home", "主页", "apps", 30, WorkspacePanelGroup.System, null, "home", WorkspacePanelPlacement.Dock, MobileAvailable: true),
     ];
 

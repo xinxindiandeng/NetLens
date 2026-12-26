@@ -1,11 +1,11 @@
-# NetLens UI 设计与交互规范 v3.63（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.64（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
 > 不在本文范围：内核契约、模块、服务、应用层、日志与异常、许可证、依赖选型 → 见《架构设计-v2-内核模块服务应用UI.md》**§0–§22、§30**。
 > 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，零构建，`node docs/ui-prototype/tests/channels.check.js` 与 `node docs/ui-prototype/tests/wechat.check.js` 自检）。
 
-> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.63 跨层条目已回填主文档版本记录，细节以主文档为准）
+> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.64 跨层条目已回填主文档版本记录，细节以主文档为准）
 > - **v2.8**：多平台支持与跨端 UI 规范（§23）。
 > - **v2.9 / v2.9.1**：上下文菜单与包二进制 / 文本查看、行号标尺 / 查找 / 选区备注（§24）。
 > - **v3.0**：参考 Fatbeans Creater 的工作台信息架构与 18 面板（§26）。
@@ -66,6 +66,7 @@
 > - **v3.61**：**发送器 / HTTP 发送器面板落地真实发送**：① `composer` 组两个面板不再是「能力未启用」空页——`ComposerPanel` 注入 `IPacketSender`（TCP / UDP）与 `ReplayService`（明文 http），表单校验收进 `ComposerInput`（方法 / URL / 头 / 体；传输 / 目标 / Hex 载荷 / 次数 / 间隔），失败原因中文写在状态行；② 发送后显示 成功次数 / 失败次数 / 字节数 / 耗时 / 目标端点，域名走 DNS 解析（优先 IPv4），超时 30 秒；③ 状态行如实标注「不回抓响应」「https 请走代理抓包」「原始帧 Raw 未实现」；④ `Features` 增 `composer` / `http-composer`，组合根注入 `IPacketSender` 与 `ReplayService`，面板按 Id 惰性创建并保留上次输入；⑤ 循环次数与间隔仅对 TCP / UDP 开放，HTTP 发送器固定单次。
 > - **v3.62**：**请求直接回包生效 · HTTP 发送器响应查看 · 微信环境条与关联流量**：① 回复器面板产出的 `mock-response` 规则在明文 HTTP 转发侧命中即直接回包（`IRequestBlocker` / `RuleRequestBlocker`，记 `PRX-2005`，未命中 fail-open 照旧转发并记 `PRX-2004`）；② `ComposerPanel` HTTP 发送状态行改为展示响应码 / 原因 / 字节数与正文预览（`ReplayService` 同连接「写请求 → 读响应」，响应头 ≤16 KB、正文 ≤64 KB、读等待 5 秒）；③ `WeChatPage` 增顶部环境条、「关联流量」工具条按钮与关联卡片（时间 / 方法 / URL / 状态 / AppID / 版本，无 Referer 不猜归属）；④ 服务层新增 `AiProviderRegistry` / `PromptRedactor` / `RedactingAiEngine`，Provider 设置界面与断路器仍待做；⑤ 面板工作台落地现状：20 面板中 15 个为真实内容（详情 / 封包 / 主页 / 流量统计 / 封包比对 / 日志 / 工具箱 / 解码器 / 取值器 / 发送器 / HTTP 发送器 + 拦截 / 修改 / 回复 / 重定向 4 个规则面板），其余 5 个（API / WebHook / 转发器 / MCP / 更新）按能力与模块门控显示原因与下一步。细节见主文档 v3.62。
 > - **v3.63**：**API / MCP / 更新 3 个门控面板落地真实内容**：① 服务层新增 `NetLens.Services.LocalServices`（`LoopbackHttpListener` 回环单请求 HTTP、`LocalApiService` 3 个只读 GET 端点 `/api/v1/health` · `/api/v1/tools` · `/api/v1/version` + 可选 Token（`Authorization: Bearer` / `X-Api-Token` / `?token=`，只回 `HasToken`，新 Token 仅显示一次）+ 最近 50 条请求日志（不记载荷与查询串）、`McpServerService` POST `/mcp` JSON-RPC 2.0（`initialize` / `notifications/initialized` / `ping` / `tools/list` / `tools/call`，3 个只读工具 `netlens_health` / `netlens_tool_catalog` / `netlens_run_tool`）+ `McpConfigExporter` 生成 `mcp.json` 片段）；② UI 新增 `ApiViewModel` / `ApiPanel`（端口 1024–65535、仅回环默认开、关闭需显式确认、启停、Token 生成 / 复制 / 清除、端点目录、Python / C# 示例（不含 Token）、请求日志）、`McpViewModel` / `McpPanel`（启停、连接地址、工具清单、`mcp.json` 复制、本地帮助）、`UpdateViewModel` / `UpdatePanel`（版本 / 渠道 chips Stable·Beta·Nightly、检查更新、生成计划、回滚最近、热插拔组件表；版本源未接入时如实显示「版本源不可用」）；③ `WorkspacePanelCatalog` 的 `Features` / `Modules` 增 `api` / `mcp` / `update`，面板工作台 20 面板中 **18 个真实内容 + 2 个门控**（WebHook / 转发器）；④ 组合根显式注册 `LocalApiService` / `McpServerService` 并注入 `PanelWorkbenchViewModel`；新增 `LocalServicesTests`（5）与 `LocalServicePanelsTests`（5）。细节见主文档 v3.63。
+> - **v3.64**：**AI 模块工程落地 · AI Provider 设置面板**：① 新建 `NetLens.Modules.Ai`（`AiModule` 描述符 `ai` 可选懒加载、`AiProviderCatalog` 4 个内置 Provider、`OpenAiCompatibleProvider` 调 `{BaseUrl}/chat/completions` 且失败返回 `FromAi=false` + `AI-2001`、`AiToolRegistry` 只读工具注册表）；② 服务层新增 `AiProviderSettingsService`：持久化 `config/ai-providers.json`（地址 / 模型 / 当前选择，不含 Key）、API Key 只写 `ISecretStore` 且只回布尔、校验 `ai.invalid_base_url` / `ai.unknown_provider` / `ai.invalid_model` / `ai.invalid_api_key`、`AskAsync` / `TestAsync` 经 `AiEngineRouter` 降级离线并写 `AI-2001`；③ UI 新增 `AiProviderViewModel` / `AiProviderPanel`（Provider 列表、配置表单、Key 保存 / 清除、设为当前 / 关闭 AI、测试连接、说明），面板工作台增 `ai` 面板（System 组）——21 面板中 19 真实内容 + 2 门控（WebHook / 转发器），`Features` / `Modules` 增 `ai`，`AppComposition` 注册 `AiModule` 与 `AiProviderSettingsService`；④ 测试：新增 `AiProviderSettingsTests`（5）与 `AiProviderPanelsTests`（2），`PanelWorkbenchViewModelTests` 改 21 面板并断言 `ai` 可用，架构测试纳入 `Ai` 模块；Services 476、UI 142、Architecture 22 全绿，Release 0 代码警告，`doc-lint` 通过。细节见主文档 v3.64。
 
 ---
 
@@ -846,21 +847,21 @@ public interface IWorkspacePanelStateStore
 | W7 | 激活面板切换 P95 ≤ 50 ms（已加载模块） | 懒加载首次 ≤ 400 ms，先显示骨架 |
 | W8 | 布局持久化失败不阻塞启动 | 回退默认布局，`WKS-2001` Warn |
 
-**落地现状（`v3.43`，Kernel 契约 + 面板工作台）**：面板注册、能力门控与布局持久化已上收到 `NetLens.Kernel.Workspaces`，界面层只做渲染与门控展示。**面板落地（`v3.63`）**：20 面板中 18 个为真实内容（详情 / 封包 / 主页 / 流量统计 / 封包比对 / 日志 / 工具箱 / 解码器 / 取值器 / 发送器 / HTTP 发送器 + 拦截 / 修改 / 回复 / 重定向 4 个规则面板 + `api` / `mcp` / `update`），其余 2 个（`webhook` / `forwarder`）按能力与模块门控显示原因与下一步。
+**落地现状（`v3.43`，Kernel 契约 + 面板工作台）**：面板注册、能力门控与布局持久化已上收到 `NetLens.Kernel.Workspaces`，界面层只做渲染与门控展示。**面板落地（`v3.64`）**：21 面板中 19 个为真实内容（详情 / 封包 / 主页 / 流量统计 / 封包比对 / 日志 / 工具箱 / 解码器 / 取值器 / 发送器 / HTTP 发送器 + 拦截 / 修改 / 回复 / 重定向 4 个规则面板 + `api` / `mcp` / `update` / `ai`），其余 2 个（`webhook` / `forwarder`）按能力与模块门控显示原因与下一步。
 
 | 层 | 现状 | 说明 |
 |---|---|---|
-| 内核契约 | `NetLens.Kernel.Workspaces`：`IWorkspacePanelRegistry` + `WorkspacePanelRegistry`（显式注册 20 面板，按分组 → 顺序 → Id 排序）、`WorkspaceLayoutState` / `WorkspaceLayoutDefaults`、`WorkspaceCapabilitySnapshot`、`IWorkspacePanelStateStore` + `JsonWorkspacePanelStateStore`（`config/workspace.json`，去抖 500ms、原子写、坏文件备份 `.bad` + `WKS-2001`）+ `InMemoryWorkspacePanelStateStore`、`WorkspaceLayoutService`（`DockWidth` / `ActivePanelId` / `FilterPresetId` / `Track` / 显隐 / 分组折叠 / `FlushAsync` / `Changed`） | 门控顺序：`NeedsSelection` → `ModuleId` → `RequiredCapability`；`Resolve` 仅用于展示，执行时用例仍重新校验（W2） |
-| 注册 | `WorkspacePanelCatalog`（7 组 20 个描述符：检查 2 / 改写 4 / 发送 2 / 分析 3 / 工具 2 / 服务 4 / 系统 3）经 `ToUiPanel` + `IPanelService`（§30.3）显式注册；各工作台页仍在构造期**显式注册** | 应用 / Web 工作台各 5 个：请求列表 · 会话 · 统计分析 · 改写 · 详情坞，Id 形如 `workbench.app.req` / `workbench.web.dock`，Region 为「应用工作台 / Web 工作台」；`UiPanelDescriptor` 已扩 `Group` / `Order` / `ModuleId` / `RequiredCapability` / `Placement` / `MobileAvailable` / `Closeable` / `DefaultWidth` / `NeedsSelection` |
+| 内核契约 | `NetLens.Kernel.Workspaces`：`IWorkspacePanelRegistry` + `WorkspacePanelRegistry`（显式注册 21 面板，按分组 → 顺序 → Id 排序）、`WorkspaceLayoutState` / `WorkspaceLayoutDefaults`、`WorkspaceCapabilitySnapshot`、`IWorkspacePanelStateStore` + `JsonWorkspacePanelStateStore`（`config/workspace.json`，去抖 500ms、原子写、坏文件备份 `.bad` + `WKS-2001`）+ `InMemoryWorkspacePanelStateStore`、`WorkspaceLayoutService`（`DockWidth` / `ActivePanelId` / `FilterPresetId` / `Track` / 显隐 / 分组折叠 / `FlushAsync` / `Changed`） | 门控顺序：`NeedsSelection` → `ModuleId` → `RequiredCapability`；`Resolve` 仅用于展示，执行时用例仍重新校验（W2） |
+| 注册 | `WorkspacePanelCatalog`（7 组 21 个描述符：检查 2 / 改写 4 / 发送 2 / 分析 3 / 工具 2 / 服务 4 / 系统 4）经 `ToUiPanel` + `IPanelService`（§30.3）显式注册；各工作台页仍在构造期**显式注册** | 应用 / Web 工作台各 5 个：请求列表 · 会话 · 统计分析 · 改写 · 详情坞，Id 形如 `workbench.app.req` / `workbench.web.dock`，Region 为「应用工作台 / Web 工作台」；`UiPanelDescriptor` 已扩 `Group` / `Order` / `ModuleId` / `RequiredCapability` / `Placement` / `MobileAvailable` / `Closeable` / `DefaultWidth` / `NeedsSelection` |
 | 编排 | `TxnWorkbenchPage.ApplyPanelLayout`（订阅 `Changed`）：页签显隐、详情坞 `IsVisible` + 列宽 274→0（`v3.33` 起坞前插 `Ui.DockSplitter()`，显隐随之同步；`v3.37` 起该分隔条为自绘 `DockSplitterBar`，10 px 命中区、拖动或 `←/→` 调右邻坞列宽；`v3.40` 起列宽取自 `UiLayout.DockWidth`（落盘记忆），显隐不再重置回默认 274；`v3.41` 起面板显隐本身也落盘（`ui-layout.json` 的 `panel.<id>`，注册时按记忆恢复））、隐藏当前视图时切到第一个可见视图 | 隐藏全部视图时兜底回「请求列表」，页签至少可点 |
-| 面板工作台 | `PanelWorkbenchPage` + `PanelWorkbenchViewModel`（`ShellPage.Panels`，侧栏「面板工作台」）：左栏 7 组折叠（`CollapsedGroups`）与显隐记忆，右栏三态（loading / empty / error），激活面板与分组折叠写 `config/workspace.json` | 面板切换写 `WKS-1001`（Debug），不可用写 `WKS-2002`（Warn）；`detail` / `packet` 复用 `DetailDock` + 封包选择器；`home` / `stats` / `compare` / `log` / `toolbox` / `decoder`（v3.44） / `values`（v3.44）为真实内容，`intercept` / `modifier` / `responder` / `redirect`（v3.48 壳、v3.60 接真实规则存储）为规则面板，`composer` / `http-composer`（v3.61）为真实发送，`api` / `mcp` / `update`（v3.63）为真实服务控制与状态；其余 2 个面板（WebHook / 转发器）按 `Resolve` 显示原因与下一步动作 |
+| 面板工作台 | `PanelWorkbenchPage` + `PanelWorkbenchViewModel`（`ShellPage.Panels`，侧栏「面板工作台」）：左栏 7 组折叠（`CollapsedGroups`）与显隐记忆，右栏三态（loading / empty / error），激活面板与分组折叠写 `config/workspace.json` | 面板切换写 `WKS-1001`（Debug），不可用写 `WKS-2002`（Warn）；`detail` / `packet` 复用 `DetailDock` + 封包选择器；`home` / `stats` / `compare` / `log` / `toolbox` / `decoder`（v3.44） / `values`（v3.44）为真实内容，`intercept` / `modifier` / `responder` / `redirect`（v3.48 壳、v3.60 接真实规则存储）为规则面板，`composer` / `http-composer`（v3.61）为真实发送，`api` / `mcp` / `update`（v3.63）为真实服务控制与状态，`ai`（v3.64）为 AI Provider 设置；其余 2 个面板（WebHook / 转发器）按 `Resolve` 显示原因与下一步动作 |
 | 操作入口 | 配置中心「工作台面板」分区（按 Region 分组芯片开关，芯片容器 `WrapPanel` 换行）+ 面板工作台左栏点击激活 | 关掉某 Region 最后一个可见面板时拒绝并提示 `UI-2001`（每个工作台至少一个面板）；工作台面板可全部隐藏并在右栏提示到配置中心重新勾选 |
 | 未做 | WebHook / 转发器 2 个面板的**真实内容**（依赖 M21 `Automation`，当前按门控显示原因与下一步动作）；移动端面板布局与 `MobileAvailable` 子集渲染；布局跨设备同步（取值器已于 `v3.47`、4 个规则面板已于 `v3.48` 落壳 / `v3.60` 接规则存储、发送器 / HTTP 发送器已于 `v3.61`、API / MCP / 更新已于 `v3.63` 落地真实内容） | 能力键未接线时 `Resolve` 返回 `RequiresCapability`；`decoder` / `values` 两个键已在 v3.44 接线（`WorkspacePanelCatalog.Features`）；`WorkspaceLayoutService` 的布局落盘为 `config/workspace.json`，`UiLayout` 的 `ui-layout.json` 仅保留页签面板开关兼容 |
 
-### 26.4 逐面板功能与按钮清单（工作台 20 面板）
+### 26.4 逐面板功能与按钮清单（工作台 21 面板）
 
 > 说明：每行 = 一个可点击控件/按钮的**明确行为**。所有写操作都走应用用例；表格中的“失败”列是 UI 必须可见的反馈（不是静默）。
-> **落地现状（`v3.44`）**：20 个面板全部在 `WorkspacePanelCatalog` 登记并经 `IPanelService` 暴露（见 §26.3）；`PanelWorkbenchPage` 已落地真实内容的面板 9 个：`detail`（详情树 + 字节，复用 `DetailDock`）、`packet`（封包字节，含封包选择器与 `HexTextView`）、`home`（欢迎 / 近期会话 / 快捷键）、`stats`（`TrafficStatsSummary` 指标卡 + 按协议 / 流排行）、`compare`（`ComparePanel` + `PacketDiff` 行差异与统一 diff）、`log`（`LogPanel` 级别 / 来源 / 搜索筛选、暂停、清空视图、复制、导出 `.log`）、`toolbox`（复用 `ToolboxPage`）、`decoder`（`DecoderPanel`：清单 + 编解码 + 中文失败原因）、`values`（`ValuesPanel`：封包 / 简单值 / 表达式三类取值 + 分类管理与方案导入导出，行内错误与复制 / 删除）。其余 11 个面板中，拦截器 / 修改器 / 回复器 / 重定向 4 个（v3.48）由 `RuleShellPanel` 承接：顶部保留不可用横幅（原因 + 缺什么），下方规则可新增 / 编辑 / 勾选 / 启停 / 上下移 / 删除（仅本地草稿，状态栏明示不会生效），详见 §26.4.3 / §26.4.4 / §26.4.7 / §26.4.9。后续：发送器 / HTTP 发送器于 `v3.61`、API / MCP / 更新于 `v3.63` 落地真实内容，剩余 WebHook / 转发器 2 个按 `Resolve` 门控显示「不可用 + 原因 + 下一步动作」（`WKS-2002`），不显示禁用按钮堆（W6）。
+> **落地现状（`v3.44`）**：21 个面板全部在 `WorkspacePanelCatalog` 登记并经 `IPanelService` 暴露（见 §26.3）；`PanelWorkbenchPage` 已落地真实内容的面板 9 个：`detail`（详情树 + 字节，复用 `DetailDock`）、`packet`（封包字节，含封包选择器与 `HexTextView`）、`home`（欢迎 / 近期会话 / 快捷键）、`stats`（`TrafficStatsSummary` 指标卡 + 按协议 / 流排行）、`compare`（`ComparePanel` + `PacketDiff` 行差异与统一 diff）、`log`（`LogPanel` 级别 / 来源 / 搜索筛选、暂停、清空视图、复制、导出 `.log`）、`toolbox`（复用 `ToolboxPage`）、`decoder`（`DecoderPanel`：清单 + 编解码 + 中文失败原因）、`values`（`ValuesPanel`：封包 / 简单值 / 表达式三类取值 + 分类管理与方案导入导出，行内错误与复制 / 删除）。其余 11 个面板中，拦截器 / 修改器 / 回复器 / 重定向 4 个（v3.48）由 `RuleShellPanel` 承接：顶部保留不可用横幅（原因 + 缺什么），下方规则可新增 / 编辑 / 勾选 / 启停 / 上下移 / 删除（仅本地草稿，状态栏明示不会生效），详见 §26.4.3 / §26.4.4 / §26.4.7 / §26.4.9。后续：发送器 / HTTP 发送器于 `v3.61`、API / MCP / 更新于 `v3.63`、AI Provider 于 `v3.64` 落地真实内容，剩余 WebHook / 转发器 2 个按 `Resolve` 门控显示「不可用 + 原因 + 下一步动作」（`WKS-2002`），不显示禁用按钮堆（W6）。
 
 #### 26.4.1 详情（Inspect · `detail`）
 
@@ -1097,6 +1098,19 @@ public interface IWorkspacePanelStateStore
 
 > **落地现状（`v3.63`）**：MCP 侧 `McpServerService` + `McpPanel` / `McpViewModel` 已落地启停、连接地址、工具清单、`mcp.json` 复制与本地帮助（POST `/mcp` JSON-RPC 2.0，3 个只读工具，仅回环）；更新侧 `UpdateViewModel` / `UpdatePanel` 已落地版本 / 渠道切换（Stable·Beta·Nightly）、检查更新、生成计划、回滚最近与热插拔组件表，组合根 `IReleaseFeed` 为 `UnsupportedReleaseFeed` 时如实显示「版本源不可用」；下载 / 应用按钮待真实版本源接入。
 
+#### 26.4.19 AI Provider（System · `ai`）
+
+| 控件/按钮 | 行为 | 归属与失败 |
+|---|---|---|
+| Provider 列表 | 列出内置 Provider（OpenAI 兼容 / DeepSeek / 本地 Ollama / 自定义）与是否已设 Key、是否当前生效；点行回填表单 | `AiProviderSettingsService.GetSummariesAsync`；失败写状态行 |
+| 地址 / 模型编辑 + 保存配置 | 校验 http/https 绝对 URL 与非空模型；保存到 `config/ai-providers.json`（不含 Key） | `AiProviderCatalog` / `AiProviderSettingsService.SaveProviderAsync`；非法 → 中文原因 |
+| API Key（保存 / 空白清除） | Key 只写 `ISecretStore`（当前内存实现），界面只回是否已设置、不回显 | `SetApiKeyAsync` / `HasApiKeyAsync`；超长拒绝 |
+| 设为当前 / 关闭 AI（离线） | 设置当前生效 Provider 或置空走离线回退 | `SetActiveAsync`；未知标识拒绝 |
+| 测试连接 | 用选中 Provider 发一条脱敏后的真实请求，显示耗时、模型与回答或失败原因 | `TestAsync` + `AiEngineRouter`；未配置 / 失败 → 降级离线并记 `AI-2001` |
+| 说明 | 脱敏范围、Key 不落盘、离线回退不伪装模型结论、仅支持 OpenAI Chat Completions 兼容单轮问答 | 静态内容 |
+
+> **落地现状（`v3.64`）**：`NetLens.Modules.Ai`（`AiModule` / `AiProviderCatalog` / `OpenAiCompatibleProvider` / `AiToolRegistry`）+ `AiProviderSettingsService` + `AiProviderPanel` / `AiProviderViewModel` 已落地；`WorkspacePanelCatalog` 的 `Features` / `Modules` 增 `ai`，面板工作台 **21 面板中 19 个真实内容 + 2 个门控**（WebHook / 转发器）；`AssistantEngine`、流式与工具调用、包分析洞察管线仍为后续。
+
 ### 26.5 新增服务、用例与视图模型
 
 | 层 | 新增项 | 职责 |
@@ -1115,7 +1129,8 @@ public interface IWorkspacePanelStateStore
 | 应用 | `ComparePacketsUseCase` / `RunToolUseCase` / `GetTrafficStatsUseCase` | 比对/工具执行/统计查询 |
 | 应用 | `ControlLocalServiceUseCase` | 代理/API/WebHook/MCP 启停、端口与 token 配置 |
 | UI | `WorkspaceShellViewModel` | 工具栏/筛选/状态栏/服务开关 |
-| UI | `PanelWorkbenchViewModel`（v3.43） | 面板工作台：20 面板清单、能力门控解析、布局记忆（`WorkspaceLayoutService`）、日志快照与 `WKS-1001` / `WKS-2002` |
+| UI | `PanelWorkbenchViewModel`（v3.43） | 面板工作台：21 面板清单、能力门控解析、布局记忆（`WorkspaceLayoutService`）、日志快照与 `WKS-1001` / `WKS-2002` |
+| UI | `AiProviderViewModel` / `AiProviderPanel`（v3.64） | AI Provider 设置：列表 / 地址模型 / Key（只回状态）/ 当前生效 / 测试连接 |
 | UI | `PanelDockViewModel` | 面板页签、显隐、宽度、三态 |
 | UI | `ComposerViewModel` / `HttpComposerViewModel` | 发送器与 HTTP 发送器 |
 | UI | `InterceptRulesViewModel` / `ModifierRulesViewModel` / `ResponderRulesViewModel` / `RedirectRulesViewModel` | 规则面板 |
@@ -1218,7 +1233,7 @@ public interface IWorkspacePanelStateStore
 
 **落地步骤**
 
-1. Kernel：`NetLens.Kernel.Workspaces` 模型/契约 + `WorkspaceLayoutService`（v3.43 已落地：显式注册 20 面板，`MobileAvailable` 子集）。
+1. Kernel：`NetLens.Kernel.Workspaces` 模型/契约 + `WorkspaceLayoutService`（v3.43 已落地：显式注册 21 面板，`MobileAvailable` 子集）。
 2. 规则面板：`IRuleStore` 增 `kind`，迁移/新增拦截、修改、回复、重定向规则存储；`InterceptRuleEngine`/`ResponderEngine`/`RedirectStage` 接入管线。
 3. 发送：`SenderSchemeStore` + `ComposerService` + `PacketComposer`/`HttpRequestComposer`；`SendPacketsUseCase` 串联 §13 发送通道。
 4. 工具与本地服务：M22 Toolbox、M21 Automation、`NetLens.Api`；`ControlLocalServiceUseCase` 与状态栏开关。
@@ -1230,7 +1245,7 @@ public interface IWorkspacePanelStateStore
 1. 主工具栏 8 个按钮均有明确行为；捕获中「启动」禁用、「停止」可用；「重新开始」二次确认并清空会话（序号重新从 1 开始）。
 2. 顶部筛选栏任一 chip 点击后列表即时更新，计数与状态栏一致；筛选不改变包序号、不丢包；“清空筛选”恢复全量。
 3. 列表页签「批量解码」只对勾选包执行，失败行内标注，不影响其他行。
-4. 20 个面板全部可打开；未安装模块/缺能力时显示原因而非空白；面板切换不丢当前包选中与滚动位置。
+4. 21 个面板全部可打开；未安装模块/缺能力时显示原因而非空白；面板切换不丢当前包选中与滚动位置。
 5. 拦截/修改/回复/重定向四个规则面板的 添加/删除/启用/停用/全选/导入/导出 均生效；规则写入失败时列表回滚原状态。
 6. 发送器与 HTTP 发送器可保存方案、按循环模式/次数/间隔发送；F8/F9 对应开始/停止；发送后的包出现在列表尾部且序号递增。
 7. 取值器支持简单值/从封包取值/表达式/合并；循环引用被拒绝并标注；表达式无 IO/反射能力。
@@ -1389,7 +1404,7 @@ public interface ISettingsValidator        // 保存前校验：端口范围、�
 
 | # | UI 功能组（原型位置） | 归属层 | 契约 / 服务 / VM | 编号 | 结论 |
 |---|---|---|---|---|---|
-| 1 | 左侧分组面板导航（20 面板 7 组） | 内核 + UI | `IWorkspacePanelRegistry`（`Order/Group`）+ `PanelDockViewModel` | F245 | 覆盖（v3.1 仅换呈现，L1） |
+| 1 | 左侧分组面板导航（21 面板 7 组） | 内核 + UI | `IWorkspacePanelRegistry`（`Order/Group`）+ `PanelDockViewModel` | F245 | 覆盖（v3.1 仅换呈现，L1） |
 | 2 | 功能坞标题/页脚（面板名 + 分组 + 序号） | UI | `PanelDockViewModel` | F245 | 覆盖（descriptor 字段足够） |
 | 3 | 会话条（名称/状态/开始/包数/体积 + 4 动作） | 服务 + UI | `SessionBarViewModel` / `ManageSessionsUseCase` | **F277** | 补齐（§27.2） |
 | 4 | 会话管理对话框（切换/改名/删除） | 应用 + UI | `SessionManagerViewModel` / `ISessionAdminGateway` | **F278** | 补齐 |
@@ -1406,7 +1421,7 @@ public interface ISettingsValidator        // 保存前校验：端口范围、�
 | 15 | 筛选栏四组 chips + 清空 | 模块 Filtering + UI | `QuickFilterComposer` / `PacketListFilterViewModel` | F248 | 覆盖 |
 | 16 | 列表页签（封包列表 / 批量解码） | 服务 + UI | `PacketListViewModel` / `BatchDecodeService` | F247 / F249 | 覆盖 |
 | 17 | 包表格 8 列 + 状态列 | 服务 + UI | `PacketListProjectionService` | F247 | 覆盖 |
-| 18 | 20 面板内容与规则/发送/工具 | 见 §26.4 | 各面板 VM 与服务 | F250–F274 | 覆盖（v3.0；v3.63 落地 18 个真实内容面板（含 4 个规则面板与 API / MCP / 更新），其余 2 个（WebHook / 转发器）按门控） |
+| 18 | 21 面板内容与规则/发送/工具 | 见 §26.4 | 各面板 VM 与服务 | F250–F274 | 覆盖（v3.0；v3.64 落地 19 个真实内容面板（含 4 个规则面板、API / MCP / 更新与 AI Provider），其余 2 个（WebHook / 转发器）按门控） |
 | 19 | 状态栏计数 + 4 个服务开关 | UI + 服务 | `WorkspaceShellViewModel` / `LocalServiceViewModel` | F271 | 覆盖 |
 | 20 | 捕获/代理/二级代理/关于对话框 | 模块 + UI | `CaptureConfigViewModel` / `ProxyConfigViewModel` | F275 / F276 | 覆盖 |
 | 21 | 上下文菜单与字节/文本查看器 | 服务 + 应用 + UI | §24 全套 | F221–F244 | 覆盖 |
@@ -2172,7 +2187,7 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 | 显示过滤输入（`v3.24`） | `FilterBar` 表达式输入 + 应用 / 清除 | 位于筛选栏最左（chips 之前），回车或「应用」提交；网卡 / 应用通道走 `CaptureViewModel.ApplyDisplayFilterAsync`（查询层过滤并重查包表，`PollAsync` 沿用已生效表达式），Web 通道走 `MainViewModel.FilterExpression` / `ApplyFilterAsync`；表达式非法时保留上次生效结果并回写「失败：」状态 |
 | 界面服务（`v3.25` 落地 / `v3.26` 起接线） | §30.3 的 13 个契约与实现已落地，12 个已接线 | `src/NetLens.UI/Services/UiServiceContracts.cs`（无 Avalonia）+ `UiServices.cs`（Avalonia 实现 + `UiServices` 聚合）；`AppComposition.RegisterUiServices` 显式注册。已接线：`IUiDispatcher`（三处工作台 `_posted` 去抖）、`IClipboardService`（主窗口 / 追踪流复制）、`INavigationService`（左侧导航）、`IFilePickerService`（会话管理导入 / 导出「浏览」）、`IShortcutService`（4 个手势 + 启动冲突告警）、`IDialogService`（抓包中清空确认）、`INotificationService` + `IUiErrorPresenter`（状态栏右侧通知位）、`IShellBusyService`（导入 / 导出）、`IThemeService`（配置中心外观三档）、`ILocalizationService`（壳级标题 / 确认文案）、`IPanelService`（工作台面板注册 / 显隐 + 配置中心开关，v3.43 起 `DockWidth` / `Layout` 直读 Kernel `WorkspaceLayoutService`）；未接线：`IOverlayService`（右键菜单 / 抽屉尚无宿主） |
 | 代理与 HTTP/2（`v3.49`） | 抓包页代理端口 + 代理/系统代理开关 + 安装根证书；会话模式筛选 | `CaptureViewModel.ProxyEnabled/ProxyPortText/SystemProxyEnabled/InstallCertificateAsync`，`MainViewModel.SessionModeFilter/SessionModeCounts`；会话管理页增模式 chips 与「模式」列；结束状态追加代理明文摘要（含 HTTP/2 连接/事务） |
-| 原型边界 | `docs/ui-prototype/` 仅作交互原型 | 正式实现是 `NetLens.UI` 的 9 个页面 + 对应 ViewModel，HTML 不再演进；§26.4 的 20 面板中 18 个已有真实内容（含解码器 / 取值器 / 发送器 / HTTP 发送器 / 4 个规则面板 / API / MCP / 更新）、其余 2 个（WebHook / 转发器）按门控显示原因 |
+| 原型边界 | `docs/ui-prototype/` 仅作交互原型 | 正式实现是 `NetLens.UI` 的 9 个页面 + 对应 ViewModel，HTML 不再演进；§26.4 的 21 面板中 19 个已有真实内容（含解码器 / 取值器 / 发送器 / HTTP 发送器 / 4 个规则面板 / API / MCP / 更新 / AI Provider）、其余 2 个（WebHook / 转发器）按门控显示原因 |
 
 **必须**：此后新增界面能力先补 ViewModel 与用例，再改 `NetLens.UI`；不得把 HTML 原型当作交付物。
 

@@ -30,6 +30,21 @@ public sealed class AiProviderRegistry
         return _engines.TryAdd(id.Trim(), engine);
     }
 
+    /// <summary>登记或替换 Provider（设置保存后重建引擎时使用）；标识为空返回 <c>false</c>。</summary>
+    /// <param name="id">稳定标识（不区分大小写）。</param>
+    /// <param name="engine">Provider 实现。</param>
+    public bool RegisterOrReplace(string id, IAiEngine engine)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return false;
+        }
+
+        _engines[id.Trim()] = engine;
+        return true;
+    }
+
     /// <summary>按标识取 Provider；标识为空或未登记返回 <c>false</c>。</summary>
     /// <param name="id">标识（不区分大小写）。</param>
     /// <param name="engine">取到的 Provider。</param>
