@@ -28,6 +28,7 @@ using NetLens.Modules.TShark;
 using NetLens.Modules.Update;
 using NetLens.Modules.WeChat;
 using NetLens.Services.Ai;
+using NetLens.Services.Ai.Tools;
 using NetLens.Services.Applications;
 using NetLens.Services.Automation;
 using NetLens.Services.Binary;
@@ -350,11 +351,20 @@ public static class AppComposition
         registry.AddSingleton<IUpdaterLauncher>(_ => new UnsupportedUpdaterLauncher());
         registry.AddSingleton<IRollbackManager>(ctx => new InMemoryRollbackManager(ctx.Get<IClock>()));
         registry.AddSingleton<ISecretStore>(_ => new InMemorySecretStore());
+        registry.AddSingleton<AiCircuitBreaker>(ctx => new AiCircuitBreaker(clock: ctx.Get<IClock>()));
         registry.AddSingleton<AiProviderSettingsService>(ctx => new AiProviderSettingsService(
             AiProviderSettingsPath(databasePath),
             ctx.Get<ISecretStore>(),
             ctx.Get<ILogSink>(),
-            ctx.Get<IClock>()));
+            ctx.Get<IClock>(),
+            breaker: ctx.Get<AiCircuitBreaker>()));
+        registry.AddSingleton<AiToolRegistry>(ctx =>
+        {
+            var tools = new AiToolRegistry();
+            AiToolCatalog.RegisterDefaults(tools, ctx.Get<TrafficQueryService>(), ctx.Get<FollowStreamService>(), ctx.Get<ISessionStore>());
+            return tools;
+        });
+        registry.AddSingleton<AssistantEngine>(ctx => new AssistantEngine(ctx.Get<AiProviderSettingsService>()));
         registry.AddSingleton<AutomationService>(ctx => new AutomationService(
             ctx.Get<IAutomationGate>(),
             ctx.Get<IWebHookDispatcher>(),
@@ -492,6 +502,7 @@ public static class AppComposition
             ctx.Get<IClock>(),
             ctx.Get<IAppEventBus>()));
         registry.AddSingleton<ManagePacketNotesUseCase>(ctx => new ManagePacketNotesUseCase(ctx.Get<PacketNoteService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ManageProvidersUseCase>(ctx => new ManageProvidersUseCase(ctx.Get<AiProviderSettingsService>(), ctx.Get<UseCaseRunner>()));
     }
 
     /// <summary>微信与小程序（M23）：合规门禁、包门面服务与用例；数据根目录为会话库同目录下 <c>data/wechat</c>。</summary>

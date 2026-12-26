@@ -77,6 +77,7 @@ public sealed class AiProviderSettingsService : IDisposable
     private readonly IClock _clock;
     private readonly AiProviderRegistry _registry;
     private readonly Func<AiProviderConfig, string?, IAiEngine> _engineFactory;
+    private readonly AiCircuitBreaker _breaker;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private AiProviderSettings _current = Defaults();
     private bool _loaded;
@@ -88,13 +89,15 @@ public sealed class AiProviderSettingsService : IDisposable
     /// <param name="clock">时钟。</param>
     /// <param name="registry">Provider 注册表（可空，新建）。</param>
     /// <param name="engineFactory">引擎工厂（可空，默认 OpenAI 兼容 Provider + 脱敏装饰器；测试可注入桩）。</param>
+    /// <param name="breaker">Provider 断路器（可空，新建：3 次 / 30 秒）。</param>
     public AiProviderSettingsService(
         string settingsPath,
         ISecretStore secrets,
         ILogSink log,
         IClock clock,
         AiProviderRegistry? registry = null,
-        Func<AiProviderConfig, string?, IAiEngine>? engineFactory = null)
+        Func<AiProviderConfig, string?, IAiEngine>? engineFactory = null,
+        AiCircuitBreaker? breaker = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsPath);
         ArgumentNullException.ThrowIfNull(secrets);
@@ -107,6 +110,7 @@ public sealed class AiProviderSettingsService : IDisposable
         _registry = registry ?? new AiProviderRegistry();
         _engineFactory = engineFactory ?? ((config, apiKey) =>
             new RedactingAiEngine(new OpenAiCompatibleProvider(config.Id, config.BaseUrl, config.Model, apiKey)));
+        _breaker = breaker ?? new AiCircuitBreaker(clock: clock);
     }
 
     /// <summary>释放内部信号量（进程退出或测试清理时调用）。</summary>
@@ -117,6 +121,9 @@ public sealed class AiProviderSettingsService : IDisposable
 
     /// <summary>Provider 注册表（按当前配置重建）。</summary>
     public AiProviderRegistry Registry => _registry;
+
+    /// <summary>Provider 断路器（按 Provider 记录连续失败并在阈值后熔断）。</summary>
+    public AiCircuitBreaker CircuitBreaker => _breaker;
 
     /// <summary>最近一次加载 / 保存后的设置快照。</summary>
     public AiProviderSettings Current => _current;
@@ -290,11 +297,26 @@ public sealed class AiProviderSettingsService : IDisposable
         }
     }
 
-    /// <summary>向当前生效 Provider 提问；未配置 / 失败时经路由器降级离线并记 <c>AI-2001</c>。</summary>
+    /// <summary>指定 Provider 的断路器是否处于打开状态。</summary>
+    /// <param name="providerId">Provider 标识。</param>
+    public bool IsCircuitOpen(string providerId) => _breaker.IsOpen(providerId);
+
+    /// <summary>手动重置断路器（用户排查后可立即重试）。</summary>
+    /// <param name="providerId">Provider 标识（可空 = 全部重置）。</param>
+    public void ResetCircuit(string? providerId = null) => _breaker.Reset(providerId);
+
+    /// <summary>向当前生效 Provider 提问；未配置 / 失败 / 断路器打开时经路由器降级离线并记 <c>AI-2001</c>。</summary>
     /// <param name="prompt">问题文本（会先经 <see cref="PromptRedactor"/> 脱敏）。</param>
     /// <param name="ct">取消令牌。</param>
-    public async Task<AiAnswer> AskAsync(string prompt, CancellationToken ct = default)
+    public Task<AiAnswer> AskAsync(string prompt, CancellationToken ct = default) =>
+        AskAsync(new AiQuestion(prompt ?? string.Empty), ct);
+
+    /// <summary>向当前生效 Provider 提问（保留上下文引用）；未配置 / 失败 / 断路器打开时降级离线并记 <c>AI-2001</c>。</summary>
+    /// <param name="question">提问（含可选上下文引用）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<AiAnswer> AskAsync(AiQuestion question, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(question);
         var warned = false;
         void Warn(string message)
         {
@@ -307,14 +329,14 @@ public sealed class AiProviderSettingsService : IDisposable
         try
         {
             await EnsureLoadedCoreAsync(ct).ConfigureAwait(false);
-            router = new AiEngineRouter(_registry, _current.ActiveProviderId, OfflineAiEngine.Instance, Warn);
+            router = new AiEngineRouter(_registry, _current.ActiveProviderId, OfflineAiEngine.Instance, Warn, _breaker);
         }
         finally
         {
             _gate.Release();
         }
 
-        var answer = await router.AskAsync(new AiQuestion(prompt ?? string.Empty), ct).ConfigureAwait(false);
+        var answer = await router.AskAsync(question, ct).ConfigureAwait(false);
         if (!answer.FromAi && !warned)
         {
             LogDegraded("AI Provider 未生成回答，已降级离线回退。");
@@ -346,7 +368,7 @@ public sealed class AiProviderSettingsService : IDisposable
         try
         {
             await EnsureLoadedCoreAsync(ct).ConfigureAwait(false);
-            router = new AiEngineRouter(_registry, definition.Id, OfflineAiEngine.Instance, Warn);
+            router = new AiEngineRouter(_registry, definition.Id, OfflineAiEngine.Instance, Warn, _breaker);
         }
         finally
         {

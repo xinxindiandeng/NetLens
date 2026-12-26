@@ -1,11 +1,11 @@
-# NetLens UI 设计与交互规范 v3.65（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.66（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
 > 不在本文范围：内核契约、模块、服务、应用层、日志与异常、许可证、依赖选型 → 见《架构设计-v2-内核模块服务应用UI.md》**§0–§22、§30**。
 > 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，零构建，`node docs/ui-prototype/tests/channels.check.js` 与 `node docs/ui-prototype/tests/wechat.check.js` 自检）。
 
-> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.65 跨层条目已回填主文档版本记录，细节以主文档为准）
+> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.66 跨层条目已回填主文档版本记录，细节以主文档为准）
 > - **v2.8**：多平台支持与跨端 UI 规范（§23）。
 > - **v2.9 / v2.9.1**：上下文菜单与包二进制 / 文本查看、行号标尺 / 查找 / 选区备注（§24）。
 > - **v3.0**：参考 Fatbeans Creater 的工作台信息架构与 18 面板（§26）。
@@ -68,6 +68,7 @@
 > - **v3.63**：**API / MCP / 更新 3 个门控面板落地真实内容**：① 服务层新增 `NetLens.Services.LocalServices`（`LoopbackHttpListener` 回环单请求 HTTP、`LocalApiService` 3 个只读 GET 端点 `/api/v1/health` · `/api/v1/tools` · `/api/v1/version` + 可选 Token（`Authorization: Bearer` / `X-Api-Token` / `?token=`，只回 `HasToken`，新 Token 仅显示一次）+ 最近 50 条请求日志（不记载荷与查询串）、`McpServerService` POST `/mcp` JSON-RPC 2.0（`initialize` / `notifications/initialized` / `ping` / `tools/list` / `tools/call`，3 个只读工具 `netlens_health` / `netlens_tool_catalog` / `netlens_run_tool`）+ `McpConfigExporter` 生成 `mcp.json` 片段）；② UI 新增 `ApiViewModel` / `ApiPanel`（端口 1024–65535、仅回环默认开、关闭需显式确认、启停、Token 生成 / 复制 / 清除、端点目录、Python / C# 示例（不含 Token）、请求日志）、`McpViewModel` / `McpPanel`（启停、连接地址、工具清单、`mcp.json` 复制、本地帮助）、`UpdateViewModel` / `UpdatePanel`（版本 / 渠道 chips Stable·Beta·Nightly、检查更新、生成计划、回滚最近、热插拔组件表；版本源未接入时如实显示「版本源不可用」）；③ `WorkspacePanelCatalog` 的 `Features` / `Modules` 增 `api` / `mcp` / `update`，面板工作台 20 面板中 **18 个真实内容 + 2 个门控**（WebHook / 转发器）；④ 组合根显式注册 `LocalApiService` / `McpServerService` 并注入 `PanelWorkbenchViewModel`；新增 `LocalServicesTests`（5）与 `LocalServicePanelsTests`（5）。细节见主文档 v3.63。
 > - **v3.64**：**AI 模块工程落地 · AI Provider 设置面板**：① 新建 `NetLens.Modules.Ai`（`AiModule` 描述符 `ai` 可选懒加载、`AiProviderCatalog` 4 个内置 Provider、`OpenAiCompatibleProvider` 调 `{BaseUrl}/chat/completions` 且失败返回 `FromAi=false` + `AI-2001`、`AiToolRegistry` 只读工具注册表）；② 服务层新增 `AiProviderSettingsService`：持久化 `config/ai-providers.json`（地址 / 模型 / 当前选择，不含 Key）、API Key 只写 `ISecretStore` 且只回布尔、校验 `ai.invalid_base_url` / `ai.unknown_provider` / `ai.invalid_model` / `ai.invalid_api_key`、`AskAsync` / `TestAsync` 经 `AiEngineRouter` 降级离线并写 `AI-2001`；③ UI 新增 `AiProviderViewModel` / `AiProviderPanel`（Provider 列表、配置表单、Key 保存 / 清除、设为当前 / 关闭 AI、测试连接、说明），面板工作台增 `ai` 面板（System 组）——21 面板中 19 真实内容 + 2 门控（WebHook / 转发器），`Features` / `Modules` 增 `ai`，`AppComposition` 注册 `AiModule` 与 `AiProviderSettingsService`；④ 测试：新增 `AiProviderSettingsTests`（5）与 `AiProviderPanelsTests`（2），`PanelWorkbenchViewModelTests` 改 21 面板并断言 `ai` 可用，架构测试纳入 `Ai` 模块；Services 476、UI 142、Architecture 22 全绿，Release 0 代码警告，`doc-lint` 通过。细节见主文档 v3.64。
 > - **v3.65**：**WebHook / 转发器面板落地真实内容（面板工作台 21/21）**：① 服务层新增 `NetLens.Services.Automation.AutomationService`（包装 M21 互斥门 / WebHook / 转发器 / 规则存储：启停、测试、接管域、一键恢复内置规则、规则 CRUD / 排序 / 批量启停 / 导入导出、状态快照，`config/automation.json` 原子持久化）；② UI 新增 `WebHookViewModel` / `WebHookPanel`（接口地址校验、启动 / 停止（目标未配置禁用）、测试回调并展示响应（失败标注 `HOK-2001`）、接管域与让位规则、一键恢复内置规则、规则表增删启停排序、本地静态帮助）与 `ForwarderViewModel` / `ForwarderPanel`（启用 / 停止、并发数 1–16 与队列上限 ≤100000 校验保存、测试转发、规则表增删启停排序 / 全选与批量启停删除 / JSON 导入导出、丢弃计数只读、本地静态帮助）；③ `WorkspacePanelCatalog` 的 `Features` 增 `webhook` / `forwarder`、`Modules` 增 `automation`，`PanelWorkbenchViewModel` 增可选 `automation`，`AppComposition` 注册 `AutomationGate` / `AutomationBudget` / `WebHookDispatcher` / `ForwarderDispatcher` / `InMemoryAutomationRuleStore` / `AutomationService` 与 `AutomationModule` 并注入，`PanelWorkbenchPage` 接入两面板（21 面板全部真实内容）；④ 测试：新增 `AutomationTests`（6）与 `AutomationPanelsTests`（4），`PanelWorkbenchViewModelTests` 改断言 `webhook` / `forwarder` 可用；Services 482、UI 146、Architecture 23、Kernel 73 全绿，Release 0 代码警告，`doc-lint` 通过。细节见主文档 v3.65。
+> - **v3.66**：**AI 续做（断路器 / 助手引擎 / 内置只读工具 / `ManageProvidersUseCase`）**：① 模块 `NetLens.Modules.Ai` 新增 `AiCircuitBreaker`（连续失败 3 次打开 30 秒，冷却后自动半开、成功清零），`AiEngineRouter` 打开期间不调用 Provider 直接降级离线并记 `AI-2001`，`AiProviderSettingsService` 持有断路器并暴露 `IsCircuitOpen` / `ResetCircuit` 与 `AskAsync(AiQuestion)`；② 服务 `AssistantEngine`（问 / 解释包 / 诊断 / 总结 / 生成过滤建议，诊断始终返回离线启发式结论）与 8 个内置只读工具（`AiToolCatalog.RegisterDefaults`：会话概览 / 搜索包 / 包详情 / 流列表 / HTTP 事务 / 追踪流 / 统计 / 过滤建议）；③ 应用层新增 `ManageProvidersUseCase`（保存 / 测试 / 切换 / Key / 断路器重置）与 `AiProviderDto`，`AppComposition` 注册断路器 / 工具注册表 / 助手引擎 / 用例；④ 界面 `AiProviderPanel` / `AiProviderViewModel` 不变（仍经服务直连），面板工作台 21/21 真实内容不变；⑤ 测试：新增 `AiAssistantTests`（9），Services 500、UI 146、Architecture 23 全绿，Release 0 代码警告，`doc-lint` 通过。细节见主文档 v3.66。
 
 ---
 
@@ -1111,7 +1112,7 @@ public interface IWorkspacePanelStateStore
 | 测试连接 | 用选中 Provider 发一条脱敏后的真实请求，显示耗时、模型与回答或失败原因 | `TestAsync` + `AiEngineRouter`；未配置 / 失败 → 降级离线并记 `AI-2001` |
 | 说明 | 脱敏范围、Key 不落盘、离线回退不伪装模型结论、仅支持 OpenAI Chat Completions 兼容单轮问答 | 静态内容 |
 
-> **落地现状（`v3.64`）**：`NetLens.Modules.Ai`（`AiModule` / `AiProviderCatalog` / `OpenAiCompatibleProvider` / `AiToolRegistry`）+ `AiProviderSettingsService` + `AiProviderPanel` / `AiProviderViewModel` 已落地；`WorkspacePanelCatalog` 的 `Features` / `Modules` 增 `ai`，面板工作台 **21 面板全部为真实内容**（v3.65 起 WebHook / 转发器落地）；`AssistantEngine`、流式与工具调用、包分析洞察管线仍为后续。
+> **落地现状（`v3.66`）**：`NetLens.Modules.Ai`（`AiModule` / `AiProviderCatalog` / `OpenAiCompatibleProvider` / `AiToolRegistry` / `AiCircuitBreaker`）+ `AiProviderSettingsService` + `AssistantEngine` + `AiToolCatalog`（8 个只读工具）+ `ManageProvidersUseCase` + `AiProviderPanel` / `AiProviderViewModel` 已落地；`WorkspacePanelCatalog` 的 `Features` / `Modules` 增 `ai`，面板工作台 **21 面板全部为真实内容**（v3.65 起 WebHook / 转发器落地）；流式 SSE、工具自动调用闭环、包分析洞察管线仍为后续。
 
 ### 26.5 新增服务、用例与视图模型
 
@@ -1120,6 +1121,7 @@ public interface IWorkspacePanelStateStore
 | 服务 | `WorkspaceLayoutService`（v3.43 落 `NetLens.Kernel.Workspaces`） | 面板注册解析、布局加载/保存（去抖 + 原子写）、能力门控 |
 | 服务 | `ComposerService` | 方案执行（循环/间隔/停止）、发送进度、失败聚合 |
 | 服务 | `AutomationService`（v3.65 落 `NetLens.Services.Automation`） | WebHook/转发器启停、接管域、预算与计数快照、规则 CRUD / 导入导出、`config/automation.json` 持久化 |
+| 服务 | `AssistantEngine` / `AiToolCatalog`（v3.66 落 `NetLens.Services.Ai`） | 问 / 解释包 / 诊断 / 总结 / 生成过滤建议（离线启发式兜底），8 个内置只读工具登记 |
 | 服务 | `TrafficStatsService` | 周期聚合、按进程/端点分组、环形历史 |
 | 服务 | `PacketCompareService` | 两侧输入装配、调用 `Algorithms.Diff`、差异块分页 |
 | 服务 | `ToolboxService` | 工具目录解析与执行门面（超时/体积上限） |
