@@ -1,0 +1,38 @@
+[
+  {
+    "id": "path.http.basic",
+    "title": "HTTP 入门",
+    "protocol": "Http1",
+    "level": "Intro",
+    "description": "从请求-响应模型到常见状态码与分块传输的入门路径。",
+    "steps": [
+      { "topicId": "proto.http", "title": "HTTP 协议概览", "goal": "理解请求-响应模型与持久连接", "prerequisites": [], "exercises": ["抓一个 HTTP GET 请求，指出请求行、头与体"] },
+      { "topicId": "field.http.status.502", "title": "常见状态码", "goal": "区分 4xx 与 5xx 的语义与排查方向", "prerequisites": ["proto.http"], "exercises": ["找一个 502 响应并列出可能原因"] },
+      { "topicId": "pkt.http.chunked", "title": "分块传输", "goal": "按块长度解析 chunked 消息体", "prerequisites": ["proto.http"], "exercises": ["在抓包中找到 Transfer-Encoding: chunked 并还原正文"] }
+    ]
+  },
+  {
+    "id": "path.tls.basic",
+    "title": "TLS 入门",
+    "protocol": "Tls",
+    "level": "Intro",
+    "description": "理解 TLS 握手、SNI 与证书校验，能定位常见握手失败。",
+    "steps": [
+      { "topicId": "proto.tls", "title": "TLS 协议概览", "goal": "理解握手与记录层", "prerequisites": [], "exercises": ["抓一个 ClientHello 并读出 SNI"] },
+      { "topicId": "field.tls.sni", "title": "SNI 与证书选择", "goal": "理解 SNI 与服务端证书的关系", "prerequisites": ["proto.tls"], "exercises": ["对比两个不同域名的 ClientHello"] },
+      { "topicId": "trouble.tls.handshake", "title": "握手失败排查", "goal": "按 Alert 记录定位握手失败原因", "prerequisites": ["proto.tls"], "exercises": ["构造证书过期场景并观察 Alert"] }
+    ]
+  },
+  {
+    "id": "path.tcp.basic",
+    "title": "TCP 入门",
+    "protocol": "Tcp",
+    "level": "Intro",
+    "description": "从三次握手到重传与窗口，建立 TCP 排障基础。",
+    "steps": [
+      { "topicId": "proto.tcp", "title": "TCP 协议概览", "goal": "理解三次握手与四次挥手", "prerequisites": [], "exercises": ["抓一次完整建连与关闭过程"] },
+      { "topicId": "field.tcp.flags.syn", "title": "标志位", "goal": "区分 SYN / ACK / RST / FIN", "prerequisites": ["proto.tcp"], "exercises": ["在握手包中标注各标志位"] },
+      { "topicId": "trouble.tcp.retrans", "title": "重传排查", "goal": "统计重传率并判断网络质量", "prerequisites": ["proto.tcp"], "exercises": ["统计一个流的重传率"] }
+    ]
+  }
+]

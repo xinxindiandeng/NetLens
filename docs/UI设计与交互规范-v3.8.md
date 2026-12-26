@@ -1,11 +1,11 @@
-# NetLens UI 设计与交互规范 v3.68（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.69（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
 > 不在本文范围：内核契约、模块、服务、应用层、日志与异常、许可证、依赖选型 → 见《架构设计-v2-内核模块服务应用UI.md》**§0–§22、§30**。
 > 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，零构建，`node docs/ui-prototype/tests/channels.check.js` 与 `node docs/ui-prototype/tests/wechat.check.js` 自检）。
 
-> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.68 跨层条目已回填主文档版本记录，细节以主文档为准）
+> **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.69 跨层条目已回填主文档版本记录，细节以主文档为准）
 > - **v2.8**：多平台支持与跨端 UI 规范（§23）。
 > - **v2.9 / v2.9.1**：上下文菜单与包二进制 / 文本查看、行号标尺 / 查找 / 选区备注（§24）。
 > - **v3.0**：参考 Fatbeans Creater 的工作台信息架构与 18 面板（§26）。
@@ -71,6 +71,7 @@
 > - **v3.66**：**AI 续做（断路器 / 助手引擎 / 内置只读工具 / `ManageProvidersUseCase`）**：① 模块 `NetLens.Modules.Ai` 新增 `AiCircuitBreaker`（连续失败 3 次打开 30 秒，冷却后自动半开、成功清零），`AiEngineRouter` 打开期间不调用 Provider 直接降级离线并记 `AI-2001`，`AiProviderSettingsService` 持有断路器并暴露 `IsCircuitOpen` / `ResetCircuit` 与 `AskAsync(AiQuestion)`；② 服务 `AssistantEngine`（问 / 解释包 / 诊断 / 总结 / 生成过滤建议，诊断始终返回离线启发式结论）与 8 个内置只读工具（`AiToolCatalog.RegisterDefaults`：会话概览 / 搜索包 / 包详情 / 流列表 / HTTP 事务 / 追踪流 / 统计 / 过滤建议）；③ 应用层新增 `ManageProvidersUseCase`（保存 / 测试 / 切换 / Key / 断路器重置）与 `AiProviderDto`，`AppComposition` 注册断路器 / 工具注册表 / 助手引擎 / 用例；④ 界面 `AiProviderPanel` / `AiProviderViewModel` 不变（仍经服务直连），面板工作台 21/21 真实内容不变；⑤ 测试：新增 `AiAssistantTests`（9），Services 500、UI 146、Architecture 23 全绿，Release 0 代码警告，`doc-lint` 通过。细节见主文档 v3.66。
 > - **v3.67**：**应用层与领域服务补齐（`ComposerService` · `PacketCompareService` 上移 · 发送 / 方案 / 比对用例）**：① 服务层新增 `NetLens.Services.Replay.ComposerService`（校验传输 / 主机 / 端口 / Hex 载荷 / 次数 1–1000 / 间隔 0–600000，解析 IP 或 DNS，组装 `SendPlan` 委托 `IPacketSender`，发送方案 CRUD 与 `config/composer-schemes.json` 原子持久化）；② `PacketCompareService` 从 UI 内部类上移为 `NetLens.Services.Codec.PacketCompareService`（`Compare` / `Page` / `DiffPage` 公开，`ComparePanel` 复用）；③ 应用层新增 `ManageSenderSchemesUseCase` / `SendPacketsUseCase` / `ComparePacketsUseCase` 与 `SenderSchemeDto` / `SendResultDto` / `DiffBlockDto` / `PacketCompareDto`；④ `ComposerPanel` 改经 `ComposerService` 发送 TCP / UDP，`PanelWorkbenchViewModel` 增可选 `Composer`，`AppComposition` 注册服务与 3 个用例；⑤ 测试：新增 `ComposerAndCompareTests`（4），Services 504、UI 146、Architecture 23 全绿，Release 0 代码警告，`doc-lint` 通过。发送方案管理 UI 与规则 / 取值器 / 统计 / 本地服务用例仍为后续。细节见主文档 v3.67。
 > - **v3.68**：**插件装载器（M15）落地（无界面改动）**：`NetLens.Kernel` 增 `PluginPermissions` / `PluginQuota` / `PluginState.Unloaded` / `PluginExtension` / `IPluginRegistration` / `IPluginEntry`，`IPluginHost` 增加载 / 卸载 / 重载 / 授权 / 启停 / 失败上报；`NetLens.Modules.Plugins` 落地可卸载 `PluginLoadContext`、`PluginRegistration`（LIFO 回滚）、`DeclarativePluginLoader`、权限门控与 `plugin-grants.json` 持久化、单飞加载、失败自动禁用；`LogEvents` 登记 `PLG-1001`–`1003` / `PLG-2001`–`2003` / `PLG-3001`。插件设置页与 `ManagePluginsUseCase` 仍为后续，面板工作台 21/21 不变。细节见主文档 v3.68。
+> - **v3.69**：**包知识助手模块（M18）落地（无界面改动）**：新增 `NetLens.Kernel.Contracts.KnowledgeContracts`（`PacketTrait` / `TraitMatch` / `KnowledgeArticle` / `KnowledgeQuery` / `KnowledgeAnswer` / `LearningPath` / `IPackTraitCatalog` / `IPackKnowledgeBase` / `IKnowledgeProvider` 等）与 `NetLens.Modules.Knowledge`（内嵌 `kb/*.json` 离线知识库、`PacketTraitCatalog` 规则匹配、`KnowledgeAssistant` 五模式离线问答、`OfflineAnswerComposer`、`KnowledgeCitationVerifier`、`KnowledgeGapRecorder`）；知识面板 / 字段悬停 / CLI 命令仍为后续，面板工作台 21/21 不变。细节见主文档 v3.69。
 
 ---
 

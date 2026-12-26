@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Knowledge</RootNamespace>
+    <AssemblyName>NetLens.Modules.Knowledge</AssemblyName>
+    <Description>包知识助手模块（M18）：内嵌离线知识库（协议 / 字段 / 常见包 / 故障 / 特性 / 学习路径）、包特性确定性匹配、离线引用式问答组装与引用校验、知识缺口记录。纯 BCL，仅依赖 Kernel。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="kb\*.json" />
+  </ItemGroup>
+</Project>

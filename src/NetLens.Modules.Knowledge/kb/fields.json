@@ -1,0 +1,90 @@
+[
+  {
+    "id": "field.http.status.502",
+    "title": "HTTP 502 网关错误",
+    "protocol": "Http1",
+    "fieldName": "http.response.code",
+    "category": "field",
+    "tags": ["http", "状态码", "502", "网关"],
+    "sections": [
+      { "id": "field.http.status.502.meaning", "heading": "含义", "body": "502 Bad Gateway 表示网关或代理从上游服务器收到无效响应。常见原因：上游进程崩溃、端口未监听、协议不匹配或超时。", "order": 1 }
+    ]
+  },
+  {
+    "id": "field.http.status.504",
+    "title": "HTTP 504 网关超时",
+    "protocol": "Http1",
+    "fieldName": "http.response.code",
+    "category": "field",
+    "tags": ["http", "状态码", "504", "超时"],
+    "sections": [
+      { "id": "field.http.status.504.meaning", "heading": "含义", "body": "504 Gateway Timeout 表示网关在等待上游响应时超时，需检查上游服务耗时、连接池与网络连通性。", "order": 1 }
+    ]
+  },
+  {
+    "id": "field.tcp.flags.syn",
+    "title": "TCP SYN 标志位",
+    "protocol": "Tcp",
+    "fieldName": "tcp.flags.syn",
+    "category": "field",
+    "tags": ["tcp", "标志位", "握手"],
+    "sections": [
+      { "id": "field.tcp.flags.syn.meaning", "heading": "含义", "body": "SYN=1 表示同步序号。SYN=1 且 ACK=0 为主动建连第一步；SYN=1 且 ACK=1 为服务端接受连接。", "order": 1 }
+    ]
+  },
+  {
+    "id": "field.tcp.flags.rst",
+    "title": "TCP RST 标志位",
+    "protocol": "Tcp",
+    "fieldName": "tcp.flags.rst",
+    "category": "field",
+    "tags": ["tcp", "标志位", "重置"],
+    "sections": [
+      { "id": "field.tcp.flags.rst.meaning", "heading": "含义", "body": "RST=1 表示强制重置连接，常见于目标端口未监听、连接已被对端关闭或中间设备（防火墙 / 负载均衡）主动重置。", "order": 1 }
+    ]
+  },
+  {
+    "id": "field.tls.sni",
+    "title": "TLS SNI 扩展",
+    "protocol": "Tls",
+    "fieldName": "tls.handshake.extensions_server_name",
+    "category": "field",
+    "tags": ["tls", "sni", "握手", "域名"],
+    "sections": [
+      { "id": "field.tls.sni.meaning", "heading": "含义", "body": "ClientHello 中的 server_name 扩展（SNI）明文携带目标域名，服务端据此选择证书；SNI 不匹配会导致证书校验失败。", "order": 1 }
+    ]
+  },
+  {
+    "id": "field.dns.rcode",
+    "title": "DNS 响应码 RCODE",
+    "protocol": "Dns",
+    "fieldName": "dns.flags.rcode",
+    "category": "field",
+    "tags": ["dns", "rcode", "nxdomain"],
+    "sections": [
+      { "id": "field.dns.rcode.meaning", "heading": "含义", "body": "RCODE=0 成功；RCODE=2 SERVFAIL（上游解析失败）；RCODE=3 NXDOMAIN（域名不存在，检查拼写、搜索域与缓存）。", "order": 1 }
+    ]
+  },
+  {
+    "id": "field.http.transfer_encoding",
+    "title": "Transfer-Encoding 分块传输",
+    "protocol": "Http1",
+    "fieldName": "http.transfer_encoding",
+    "category": "field",
+    "tags": ["http", "chunked", "分块"],
+    "sections": [
+      { "id": "field.http.transfer_encoding.meaning", "heading": "含义", "body": "Transfer-Encoding: chunked 表示消息体按块传输，每块以十六进制长度开头；解析时不能依赖 Content-Length。", "order": 1 }
+    ]
+  },
+  {
+    "id": "field.tcp.window",
+    "title": "TCP 接收窗口",
+    "protocol": "Tcp",
+    "fieldName": "tcp.window_size",
+    "category": "field",
+    "tags": ["tcp", "窗口", "性能"],
+    "sections": [
+      { "id": "field.tcp.window.meaning", "heading": "含义", "body": "窗口为 0（ZeroWindow）表示接收方缓冲区已满或应用读取过慢，发送方应暂停发送并等待窗口更新。", "order": 1 }
+    ]
+  }
+]

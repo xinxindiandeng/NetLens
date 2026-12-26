@@ -1,0 +1,46 @@
+[
+  {
+    "id": "trouble.http.502",
+    "title": "HTTP 502 可能是什么原因",
+    "protocol": "Http1",
+    "category": "troubleshooting",
+    "tags": ["http", "502", "故障", "网关"],
+    "sections": [
+      { "id": "trouble.http.502.causes", "heading": "可能原因", "body": "1）上游服务进程崩溃或端口未监听；2）上游返回非法 HTTP 响应；3）网关到上游协议不匹配（如 HTTPS 后端用明文访问）；4）上游处理超时被网关判定失败。", "order": 1 },
+      { "id": "trouble.http.502.check", "heading": "排查步骤", "body": "先确认 502 响应来自网关还是上游；抓包查看网关到上游的连接是否建立成功、是否有 RST 或超时；核对上游健康检查与日志。", "order": 2 }
+    ]
+  },
+  {
+    "id": "trouble.tls.handshake",
+    "title": "TLS 握手失败排查",
+    "protocol": "Tls",
+    "category": "troubleshooting",
+    "tags": ["tls", "握手失败", "证书", "故障"],
+    "sections": [
+      { "id": "trouble.tls.handshake.causes", "heading": "可能原因", "body": "证书过期或域名不匹配、SNI 与服务端证书不一致、客户端与服务端无共同套件、协议版本过低被拒绝、中间设备阻断。", "order": 1 },
+      { "id": "trouble.tls.handshake.check", "heading": "排查步骤", "body": "查看 ClientHello 的 SNI 与版本；检查 ServerHello 选择的套件；若出现 Alert 记录，按 AlertDescription 定位（如 certificate_expired、handshake_failure）。", "order": 2 }
+    ]
+  },
+  {
+    "id": "trouble.tcp.retrans",
+    "title": "TCP 大量重传排查",
+    "protocol": "Tcp",
+    "category": "troubleshooting",
+    "tags": ["tcp", "重传", "超时", "性能"],
+    "sections": [
+      { "id": "trouble.tcp.retrans.causes", "heading": "可能原因", "body": "链路丢包、网络拥塞、对端接收窗口为 0、MTU 不匹配或中间设备丢包。", "order": 1 },
+      { "id": "trouble.tcp.retrans.check", "heading": "排查步骤", "body": "统计流的重传率与 RTO；观察是否伴随 ZeroWindow；对比同路径其他流；必要时调整抓包点定位丢包位置。", "order": 2 }
+    ]
+  },
+  {
+    "id": "trouble.dns.nxdomain",
+    "title": "DNS 解析失败排查",
+    "protocol": "Dns",
+    "category": "troubleshooting",
+    "tags": ["dns", "nxdomain", "解析失败", "故障"],
+    "sections": [
+      { "id": "trouble.dns.nxdomain.causes", "heading": "可能原因", "body": "域名拼写错误、搜索域配置不当、记录未生效或缓存污染、内网 DNS 与公网视图不一致。", "order": 1 },
+      { "id": "trouble.dns.nxdomain.check", "heading": "排查步骤", "body": "查看 DNS 响应 RCODE（3=NXDOMAIN，2=SERVFAIL）；核对查询域名与搜索域；用其他解析器对比结果；检查 TTL 与缓存。", "order": 2 }
+    ]
+  }
+]

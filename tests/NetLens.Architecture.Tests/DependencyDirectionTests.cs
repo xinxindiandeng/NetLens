@@ -11,6 +11,7 @@ using NetLens.Modules.Classification;
 using NetLens.Modules.Dissection;
 using NetLens.Modules.Filtering;
 using NetLens.Modules.Flows;
+using NetLens.Modules.Knowledge;
 using NetLens.Modules.Plugins;
 using NetLens.Modules.Proxy;
 using NetLens.Modules.Realtime;
@@ -35,6 +36,7 @@ public sealed class DependencyDirectionTests
     private static readonly Assembly Filtering = typeof(FilteringModule).Assembly;
     private static readonly Assembly Flows = typeof(FlowTable).Assembly;
     private static readonly Assembly Plugins = typeof(PluginsModule).Assembly;
+    private static readonly Assembly Knowledge = typeof(KnowledgeModule).Assembly;
     private static readonly Assembly Storage = typeof(InMemorySessionStore).Assembly;
     private static readonly Assembly TShark = typeof(TSharkModule).Assembly;
     private static readonly Assembly Proxy = typeof(ProxyModule).Assembly;
@@ -68,6 +70,7 @@ public sealed class DependencyDirectionTests
     [InlineData("Filtering")]
     [InlineData("Flows")]
     [InlineData("Plugins")]
+    [InlineData("Knowledge")]
     [InlineData("Storage")]
     [InlineData("TShark")]
     [InlineData("Proxy")]
@@ -87,6 +90,7 @@ public sealed class DependencyDirectionTests
             "Filtering" => Filtering,
             "Flows" => Flows,
             "Plugins" => Plugins,
+            "Knowledge" => Knowledge,
             "TShark" => TShark,
             "Proxy" => Proxy,
             "Rules" => Rules,
@@ -123,7 +127,7 @@ public sealed class DependencyDirectionTests
     [Fact]
     public void OnlyHost_ReferencesApplicationAndCli()
     {
-        foreach (var assembly in new[] { Kernel, Ai, Automation, Capture, Classification, Dissection, Filtering, Flows, Plugins, Storage, TShark, Proxy, Rules, Realtime, Update, Services, Application, Ui })
+        foreach (var assembly in new[] { Kernel, Ai, Automation, Capture, Classification, Dissection, Filtering, Flows, Plugins, Knowledge, Storage, TShark, Proxy, Rules, Realtime, Update, Services, Application, Ui })
         {
             Assert.DoesNotContain("NetLens.Cli", ReferencedNames(assembly));
         }

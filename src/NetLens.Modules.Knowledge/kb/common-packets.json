@@ -1,0 +1,42 @@
+[
+  {
+    "id": "pkt.tcp.handshake",
+    "title": "TCP 三次握手包",
+    "protocol": "Tcp",
+    "category": "common-packet",
+    "tags": ["tcp", "握手", "syn"],
+    "sections": [
+      { "id": "pkt.tcp.handshake.pattern", "heading": "识别特征", "body": "客户端 SYN（SYN=1, ACK=0）→ 服务端 SYN/ACK（SYN=1, ACK=1）→ 客户端 ACK。SYN/ACK 重传通常提示对端未收到握手包。", "order": 1 }
+    ]
+  },
+  {
+    "id": "pkt.tcp.retrans",
+    "title": "TCP 重传包",
+    "protocol": "Tcp",
+    "category": "common-packet",
+    "tags": ["tcp", "重传", "retransmission", "超时"],
+    "sections": [
+      { "id": "pkt.tcp.retrans.pattern", "heading": "识别特征", "body": "同一五元组内相同 Seq 且载荷长度大于 0 的重复报文，或 ExpertInfo 标记重传。需结合流重传率与 RTO 判断网络质量。", "order": 1 }
+    ]
+  },
+  {
+    "id": "pkt.http.chunked",
+    "title": "HTTP 分块响应包",
+    "protocol": "Http1",
+    "category": "common-packet",
+    "tags": ["http", "chunked", "分块"],
+    "sections": [
+      { "id": "pkt.http.chunked.pattern", "heading": "识别特征", "body": "响应头包含 Transfer-Encoding: chunked，消息体由若干『长度\\r\\n数据\\r\\n』块与结尾 0 块组成。", "order": 1 }
+    ]
+  },
+  {
+    "id": "pkt.tls.client_hello",
+    "title": "TLS ClientHello 包",
+    "protocol": "Tls",
+    "category": "common-packet",
+    "tags": ["tls", "clienthello", "sni", "握手"],
+    "sections": [
+      { "id": "pkt.tls.client_hello.pattern", "heading": "识别特征", "body": "TLS 记录类型 22（Handshake），握手类型 1（ClientHello），包含版本、随机数、套件列表与扩展（含 SNI）。", "order": 1 }
+    ]
+  }
+]

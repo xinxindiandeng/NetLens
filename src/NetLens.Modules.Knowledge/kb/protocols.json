@@ -1,0 +1,50 @@
+[
+  {
+    "id": "proto.tcp",
+    "title": "TCP 传输控制协议",
+    "protocol": "Tcp",
+    "category": "protocol",
+    "tags": ["tcp", "传输层", "可靠传输"],
+    "rfc": "RFC 9293",
+    "sections": [
+      { "id": "proto.tcp.overview", "heading": "概述", "body": "TCP 是面向连接的可靠字节流协议，通过三次握手建连、序号与确认保证有序可靠、四次挥手释放连接。", "order": 1 },
+      { "id": "proto.tcp.handshake", "heading": "握手与挥手", "body": "SYN → SYN/ACK → ACK 完成建连；FIN/ACK 完成关闭。RST 表示强制重置连接，常见于端口未监听或中间设备重置。", "order": 2, "reference": "RFC 9293 §3.5" }
+    ]
+  },
+  {
+    "id": "proto.tls",
+    "title": "TLS 传输层安全协议",
+    "protocol": "Tls",
+    "category": "protocol",
+    "tags": ["tls", "ssl", "加密", "证书"],
+    "rfc": "RFC 8446",
+    "sections": [
+      { "id": "proto.tls.overview", "heading": "概述", "body": "TLS 在传输层之上提供加密、完整性与身份认证。握手阶段协商版本、套件与密钥，随后使用记录层加密应用数据。", "order": 1 },
+      { "id": "proto.tls.handshake", "heading": "握手要点", "body": "ClientHello 携带 SNI 扩展（明文可见）；ServerHello 选择套件；证书链用于校验服务端身份；Alert 记录（类型 21）用于通告握手或证书错误。", "order": 2 }
+    ]
+  },
+  {
+    "id": "proto.http",
+    "title": "HTTP/1.1 超文本传输协议",
+    "protocol": "Http1",
+    "category": "protocol",
+    "tags": ["http", "应用层", "请求", "响应"],
+    "rfc": "RFC 9112",
+    "sections": [
+      { "id": "proto.http.overview", "heading": "概述", "body": "HTTP/1.1 是基于请求-响应模型的文本协议，使用方法与状态码表达语义，默认持久连接（keep-alive）。", "order": 1 },
+      { "id": "proto.http.body", "heading": "消息体", "body": "消息体长度由 Content-Length 或 Transfer-Encoding: chunked 决定；chunked 需按块长度解析，不能与 Content-Length 混用。", "order": 2 }
+    ]
+  },
+  {
+    "id": "proto.dns",
+    "title": "DNS 域名系统",
+    "protocol": "Dns",
+    "category": "protocol",
+    "tags": ["dns", "域名", "解析"],
+    "rfc": "RFC 1035",
+    "sections": [
+      { "id": "proto.dns.overview", "heading": "概述", "body": "DNS 将域名解析为 IP 地址，常用 UDP 53 端口（响应过大或区域传送时使用 TCP 53）。", "order": 1 },
+      { "id": "proto.dns.rcode", "heading": "响应码", "body": "RCODE=0 表示成功（NOERROR），RCODE=2 表示 SERVFAIL，RCODE=3 表示 NXDOMAIN（域名不存在）。", "order": 2 }
+    ]
+  }
+]

@@ -1,0 +1,15 @@
+[
+  { "id": "trait.tcp.stream", "protocol": "Tcp", "category": "Connection", "title": "TCP 流", "description": "面向连接的可靠字节流，关注握手、序号、确认与窗口。", "tags": ["tcp"], "topicId": "proto.tcp", "reference": "RFC 9293" },
+  { "id": "trait.tcp.rst", "protocol": "Tcp", "category": "Anomaly", "title": "TCP 连接被重置", "description": "出现 RST 标志或专家信息提示连接重置，常见于端口未监听或中间设备重置。", "tags": ["tcp", "rst", "重置"], "topicId": "field.tcp.flags.rst" },
+  { "id": "trait.tcp.retransmission", "protocol": "Tcp", "category": "Anomaly", "title": "TCP 重传", "description": "同流重复序号或专家信息标记重传，需结合重传率与 RTO 判断。", "tags": ["tcp", "重传", "retransmission"], "topicId": "pkt.tcp.retrans" },
+  { "id": "trait.tcp.zero_window", "protocol": "Tcp", "category": "Performance", "title": "TCP 零窗口", "description": "接收窗口为 0，表示接收方缓冲已满或应用读取过慢。", "tags": ["tcp", "zero_window", "窗口"], "topicId": "field.tcp.window" },
+  { "id": "trait.udp.datagram", "protocol": "Udp", "category": "Connection", "title": "UDP 数据报", "description": "无连接数据报，不保证顺序与可靠，需应用层自行处理重传。", "tags": ["udp"], "topicId": "proto.tcp" },
+  { "id": "trait.arp.gratuitous", "protocol": "Arp", "category": "Routing", "title": "ARP 地址解析", "description": "ARP 用于 IPv4 地址到 MAC 地址解析；免费 ARP 可用于通告或冲突检测。", "tags": ["arp"], "topicId": "proto.tcp" },
+  { "id": "trait.tls.client_hello_sni", "protocol": "Tls", "category": "Security", "title": "TLS ClientHello 含 SNI", "description": "握手类型 ClientHello 且含 SNI 扩展；服务端按 SNI 选择证书，SNI 明文可见。", "tags": ["tls", "clienthello", "sni"], "topicId": "field.tls.sni" },
+  { "id": "trait.tls.alert", "protocol": "Tls", "category": "Anomaly", "title": "TLS Alert 记录", "description": "记录类型 21（Alert），用于通告握手失败、证书或协议错误。", "tags": ["tls", "alert", "证书"], "topicId": "trouble.tls.handshake" },
+  { "id": "trait.http.chunked", "protocol": "Http1", "category": "Application", "title": "HTTP 分块传输", "description": "Transfer-Encoding: chunked，按块长度解析消息体，不是 Content-Length。", "tags": ["http", "chunked"], "topicId": "pkt.http.chunked" },
+  { "id": "trait.http.keepalive", "protocol": "Http1", "category": "Connection", "title": "HTTP 长连接", "description": "Connection: keep-alive 或 HTTP/1.1 默认保持连接，复用 TCP 连接。", "tags": ["http", "keepalive"], "topicId": "proto.http" },
+  { "id": "trait.http.status_5xx", "protocol": "Http1", "category": "Anomaly", "title": "HTTP 5xx 服务端错误", "description": "响应状态码为 5xx，表示服务端或网关错误。", "tags": ["http", "5xx", "状态码"], "topicId": "field.http.status.502" },
+  { "id": "trait.dns.query", "protocol": "Dns", "category": "Application", "title": "DNS 查询", "description": "DNS 域名解析请求 / 响应，关注 RCODE 与查询域名。", "tags": ["dns", "域名"], "topicId": "proto.dns" },
+  { "id": "trait.websocket.frame", "protocol": "WebSocket", "category": "Application", "title": "WebSocket 帧", "description": "WebSocket 数据帧；FIN=0 表示分片消息，需重组后查看完整内容。", "tags": ["websocket", "分片"], "topicId": "proto.http" }
+]
