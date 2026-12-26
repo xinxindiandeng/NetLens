@@ -11,6 +11,7 @@ public sealed partial class InMemoryLineageStore : ILineageStore
     private readonly object _gate = new();
     private readonly Dictionary<Guid, TrafficLineage> _lineages = new();
     private readonly List<ModificationRecord> _modifications = new();
+    private readonly List<(long? SessionId, AnalysisInsight Insight)> _insights = [];
     private readonly IClock _clock;
     private long _nextNodeId;
     private long _nextLinkId;

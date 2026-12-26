@@ -56,4 +56,17 @@ public interface ILineageStore
     /// <param name="record">改包记录。</param>
     /// <param name="ct">取消令牌。</param>
     ValueTask SaveModificationAsync(ModificationRecord record, CancellationToken ct);
+
+    /// <summary>保存分析洞察（按会话归档，可空表示未关联会话）；默认实现丢弃。</summary>
+    /// <param name="sessionId">会话 ID（可空）。</param>
+    /// <param name="insights">洞察列表。</param>
+    /// <param name="ct">取消令牌。</param>
+    ValueTask SaveInsightsAsync(long? sessionId, IReadOnlyList<AnalysisInsight> insights, CancellationToken ct) => ValueTask.CompletedTask;
+
+    /// <summary>读取分析洞察（按会话，最近优先）；默认实现返回空。</summary>
+    /// <param name="sessionId">会话 ID（可空）。</param>
+    /// <param name="limit">最多返回条数。</param>
+    /// <param name="ct">取消令牌。</param>
+    ValueTask<IReadOnlyList<AnalysisInsight>> LoadInsightsAsync(long? sessionId, int limit, CancellationToken ct) =>
+        ValueTask.FromResult<IReadOnlyList<AnalysisInsight>>([]);
 }

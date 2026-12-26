@@ -458,4 +458,43 @@ public static class LogEvents
 
     /// <summary>RMT-2002：SSH / rpcap 认证失败（Error，凭据脱敏）。</summary>
     public const string RemoteAuthFailed = "RMT-2002";
+
+    /// <summary>ANL-1001：包分析开始（Info）。</summary>
+    public const string AnalysisStarted = "ANL-1001";
+
+    /// <summary>ANL-1002：包分析完成（Info，含耗时与分析器数）。</summary>
+    public const string AnalysisCompleted = "ANL-1002";
+
+    /// <summary>ANL-2001：单个分析器异常 / 超时，已跳过（Warn，聚合）。</summary>
+    public const string AnalyzerFailed = "ANL-2001";
+
+    /// <summary>ANL-2002：LLM 失败 / 超时 / 断路器打开，回退离线（Warn）。</summary>
+    public const string AnalysisLlmFailed = "ANL-2002";
+
+    /// <summary>ANL-2003：证据校验剔除洞察（Warn，仅计数与 Code）。</summary>
+    public const string InsightDropped = "ANL-2003";
+
+    /// <summary>ANL-2004：分析输入超预算已裁剪（Warn）。</summary>
+    public const string AnalysisInputTrimmed = "ANL-2004";
+
+    /// <summary>ANL-2005：分析范围为空（Info）。</summary>
+    public const string AnalysisScopeEmpty = "ANL-2005";
+
+    /// <summary>CTX-1001：上下文菜单打开成功采样（Debug）。</summary>
+    public const string ContextMenuOpened = "CTX-1001";
+
+    /// <summary>CTX-1002：上下文菜单命令执行完成（Info，不含内容）。</summary>
+    public const string ContextMenuCommandExecuted = "CTX-1002";
+
+    /// <summary>CTX-1003：上下文菜单构建超预算（Debug 采样）。</summary>
+    public const string ContextMenuOverBudget = "CTX-1003";
+
+    /// <summary>CTX-2001：插件 provider 异常 / 超时 / 与核心 CommandId 冲突（Warn 聚合）。</summary>
+    public const string ContextMenuProviderFailed = "CTX-2001";
+
+    /// <summary>CTX-2002：插件命令执行失败 / 超时（Warn）。</summary>
+    public const string ContextMenuPluginCommandFailed = "CTX-2002";
+
+    /// <summary>CTX-3001：未知命令 / 无权限 / 目标失效（Warn）。</summary>
+    public const string ContextMenuInvalidCommand = "CTX-3001";
 }

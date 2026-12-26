@@ -84,4 +84,37 @@ public sealed partial class InMemoryLineageStore
             return ValueTask.CompletedTask;
         }
     }
+
+    /// <inheritdoc />
+    public ValueTask SaveInsightsAsync(long? sessionId, IReadOnlyList<AnalysisInsight> insights, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(insights);
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            foreach (var insight in insights)
+            {
+                _insights.RemoveAll(item => item.SessionId == sessionId && string.Equals(item.Insight.Id, insight.Id, StringComparison.Ordinal));
+                _insights.Add((sessionId, insight));
+            }
+
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    /// <inheritdoc />
+    public ValueTask<IReadOnlyList<AnalysisInsight>> LoadInsightsAsync(long? sessionId, int limit, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            IReadOnlyList<AnalysisInsight> result = _insights
+                .Where(item => item.SessionId == sessionId)
+                .Select(item => item.Insight)
+                .Reverse()
+                .Take(Math.Max(0, limit))
+                .ToList();
+            return ValueTask.FromResult(result);
+        }
+    }
 }

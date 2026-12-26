@@ -32,8 +32,10 @@ using NetLens.Modules.Update;
 using NetLens.Modules.WeChat;
 using NetLens.Services.Ai;
 using NetLens.Services.Ai.Tools;
+using NetLens.Services.Analysis;
 using NetLens.Services.Applications;
 using NetLens.Services.Automation;
+using NetLens.Services.ContextMenu;
 using NetLens.Services.Binary;
 using NetLens.Services.Capture;
 using NetLens.Services.Classification;
@@ -387,6 +389,30 @@ public static class AppComposition
             return tools;
         });
         registry.AddSingleton<AssistantEngine>(ctx => new AssistantEngine(ctx.Get<AiProviderSettingsService>()));
+        registry.AddSingleton<AiConversationStore>(_ => new AiConversationStore());
+        registry.AddSingleton<AiService>(ctx => new AiService(
+            ctx.Get<AssistantEngine>(),
+            providers: ctx.Get<AiProviderSettingsService>(),
+            tools: ctx.Get<AiToolRegistry>(),
+            conversations: ctx.Get<AiConversationStore>(),
+            sessions: ctx.Get<ISessionStore>(),
+            clock: ctx.Get<IClock>()));
+        registry.AddSingleton<ContextMenuService>(ctx => new ContextMenuService(
+            [
+                new PacketContextMenuProvider(),
+                new PayloadSelectionContextMenuProvider(),
+                new AppContextMenuProvider(),
+                new ExchangeContextMenuProvider(),
+            ],
+            loadedModulesAccessor: () => ctx.Get<IModuleRegistry>().Loaded,
+            log: ctx.Get<ILogSink>(),
+            clock: ctx.Get<IClock>()));
+        registry.AddSingleton<PacketAnalysisService>(ctx => new PacketAnalysisService(
+            engine: null,
+            lineage: ctx.Get<ILineageStore>(),
+            bus: ctx.Get<IAppEventBus>(),
+            log: ctx.Get<ILogSink>(),
+            clock: ctx.Get<IClock>()));
         registry.AddSingleton<AutomationService>(ctx => new AutomationService(
             ctx.Get<IAutomationGate>(),
             ctx.Get<IWebHookDispatcher>(),

@@ -154,6 +154,19 @@ public static class LogEventIdRegistry
         new(LogEvents.RemoteAgentActivity, "RMT", LogLevel.Info, "远程 Agent {Action}：{AgentId} @ {Endpoint}", false, "Services.Remote"),
         new(LogEvents.RemoteAgentDisconnected, "RMT", LogLevel.Warn, "远程 Agent 断开：{AgentId} {Reason}", false, "Services.Remote"),
         new(LogEvents.RemoteAuthFailed, "RMT", LogLevel.Error, "远程源认证失败：{Kind} {Endpoint}", false, "Modules.Remote"),
+        new(LogEvents.AnalysisStarted, "ANL", LogLevel.Info, "包分析开始：{Kind} 范围 {Scope}", false, "Services.Analysis"),
+        new(LogEvents.AnalysisCompleted, "ANL", LogLevel.Info, "包分析完成：{Kind} 耗时 {ElapsedMs}ms 洞察 {Count} 条 引擎 {Engine}", false, "Services.Analysis"),
+        new(LogEvents.AnalyzerFailed, "ANL", LogLevel.Warn, "分析器异常/超时已跳过：{AnalyzerId} {Reason}", true, "Modules.Ai"),
+        new(LogEvents.AnalysisLlmFailed, "ANL", LogLevel.Warn, "LLM 分析失败已回退离线：{Playbook} {Reason}", false, "Modules.Ai"),
+        new(LogEvents.InsightDropped, "ANL", LogLevel.Warn, "证据校验剔除洞察 {Dropped} 条：{Playbook}", false, "Modules.Ai"),
+        new(LogEvents.AnalysisInputTrimmed, "ANL", LogLevel.Warn, "分析输入超预算已裁剪：{Before}→{After}", false, "Services.Analysis"),
+        new(LogEvents.AnalysisScopeEmpty, "ANL", LogLevel.Info, "分析范围为空，返回空报告：{Kind}", false, "Services.Analysis"),
+        new(LogEvents.ContextMenuOpened, "CTX", LogLevel.Debug, "菜单打开：{TargetKind} 项 {ItemCount} 插件项 {PluginItemCount} 降级 {Degraded} 耗时 {ElapsedMs}ms", true, "Services.ContextMenu"),
+        new(LogEvents.ContextMenuCommandExecuted, "CTX", LogLevel.Info, "菜单命令执行完成：{CommandId} 目标 {TargetKind} 成功 {Success} 耗时 {ElapsedMs}ms", false, "Application.ContextMenu"),
+        new(LogEvents.ContextMenuOverBudget, "CTX", LogLevel.Debug, "菜单构建超预算：核心 {CoreMs}ms 插件 {PluginMs}ms 截断 {TruncatedCount}", true, "Services.ContextMenu"),
+        new(LogEvents.ContextMenuProviderFailed, "CTX", LogLevel.Warn, "插件菜单 provider 失败/冲突已跳过：{ProviderId} {Reason}", true, "Services.ContextMenu"),
+        new(LogEvents.ContextMenuPluginCommandFailed, "CTX", LogLevel.Warn, "插件菜单命令执行失败：{CommandId} {ErrorKind}", false, "Application.ContextMenu"),
+        new(LogEvents.ContextMenuInvalidCommand, "CTX", LogLevel.Warn, "菜单命令被拒绝：{CommandId} {Reason}", false, "Application.ContextMenu"),
     ];
 
     /// <summary>全部已登记事件码。</summary>

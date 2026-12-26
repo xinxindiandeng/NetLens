@@ -154,7 +154,7 @@ public sealed class PacketTraitCatalog : IPackTraitCatalog
 
     private TraitMatch? Create(string traitId, double confidence, string summary, string evidenceKind, string evidenceValue) =>
         _traitsById.TryGetValue(traitId, out var trait)
-            ? new TraitMatch(trait, confidence, summary, new EvidenceRef(evidenceKind, evidenceValue))
+            ? new TraitMatch(trait, confidence, summary, new KnowledgeEvidenceRef(evidenceKind, evidenceValue))
             : null;
 
     private static ReadOnlySpan<byte> PayloadSpan(PacketRecord packet)

@@ -113,6 +113,12 @@ internal sealed class ThrowingLineageStore : ILineageStore
 
     public ValueTask SaveModificationAsync(ModificationRecord record, CancellationToken ct) => _inner.SaveModificationAsync(record, ct);
 
+    public ValueTask SaveInsightsAsync(long? sessionId, IReadOnlyList<AnalysisInsight> insights, CancellationToken ct) =>
+        _inner.SaveInsightsAsync(sessionId, insights, ct);
+
+    public ValueTask<IReadOnlyList<AnalysisInsight>> LoadInsightsAsync(long? sessionId, int limit, CancellationToken ct) =>
+        _inner.LoadInsightsAsync(sessionId, limit, ct);
+
     private static NetLensException Failure() =>
         new(new ErrorInfo(ErrorKind.Storage, "lineage.persist_failed", "Simulated lineage persist failure."));
 }

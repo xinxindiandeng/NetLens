@@ -33,6 +33,9 @@ public interface IAiTool
     /// <summary>工具说明（给模型看的能力描述）。</summary>
     string Description { get; }
 
+    /// <summary>是否为写操作工具（写操作必须经调用方确认，本接口不直接执行写）。</summary>
+    bool IsMutating => false;
+
     /// <summary>执行工具；只读，不得改包、不得发网络请求。</summary>
     /// <param name="arguments">入参 JSON。</param>
     /// <param name="ct">取消令牌。</param>

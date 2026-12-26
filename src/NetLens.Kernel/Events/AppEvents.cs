@@ -40,3 +40,20 @@ public sealed record CaptureScopeChanged(
     long SessionId,
     AppCaptureScope Scope,
     DateTimeOffset UpdatedAtUtc);
+
+/// <summary>包分析完成事件（v3.72）：由 <c>PacketAnalysisService</c> 在报告生成后发布，洞察面板据此刷新。</summary>
+/// <param name="ReportId">报告 Id。</param>
+/// <param name="SessionId">会话 Id（可空）。</param>
+/// <param name="Kind">分析类型。</param>
+/// <param name="InsightCount">洞察条数。</param>
+/// <param name="UsedLlm">是否使用了 LLM。</param>
+/// <param name="ElapsedMs">耗时（毫秒）。</param>
+/// <param name="At">完成时间。</param>
+public sealed record AnalysisCompleted(
+    long ReportId,
+    long? SessionId,
+    AnalysisKind Kind,
+    int InsightCount,
+    bool UsedLlm,
+    long ElapsedMs,
+    DateTimeOffset At);

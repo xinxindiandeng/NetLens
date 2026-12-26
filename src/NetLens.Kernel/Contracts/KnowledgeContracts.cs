@@ -63,7 +63,7 @@ public enum KnowledgeAnswerSource
 }
 
 /// <summary>证据引用（字段 / 专家信息 / 载荷特征）。</summary>
-public sealed record EvidenceRef(string Kind, string Value);
+public sealed record KnowledgeEvidenceRef(string Kind, string Value);
 
 /// <summary>包特性条目（“这个包具备什么特性”）。</summary>
 public sealed record PacketTrait(
@@ -81,7 +81,7 @@ public sealed record TraitMatch(
     PacketTrait Trait,
     double Confidence,
     string EvidenceSummary,
-    EvidenceRef Evidence);
+    KnowledgeEvidenceRef Evidence);
 
 /// <summary>知识文章小节。</summary>
 public sealed record KnowledgeSection(

@@ -226,6 +226,7 @@ public enum RecaptureVerdict
 /// <param name="EvidenceIds">证据 ID 列表。</param>
 /// <param name="Summary">摘要。</param>
 /// <param name="At">时间。</param>
+/// <param name="Insights">改包影响分析产出的洞察（可空；v3.72 加性）。</param>
 public sealed record RecaptureVerification(
     Guid LineageId,
     RecaptureVerdict Verdict,
@@ -233,7 +234,8 @@ public sealed record RecaptureVerification(
     IReadOnlyList<FieldChange> ActualChanges,
     IReadOnlyList<string> EvidenceIds,
     string Summary,
-    DateTimeOffset At);
+    DateTimeOffset At,
+    IReadOnlyList<AnalysisInsight>? Insights = null);
 
 /// <summary>回抓期望登记计数快照。</summary>
 /// <param name="Active">当前活跃期望数。</param>
