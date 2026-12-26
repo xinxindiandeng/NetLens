@@ -13,6 +13,7 @@ using NetLens.Kernel.Scheduling;
 using NetLens.Kernel.WeChat;
 using NetLens.Kernel.Workspaces;
 using NetLens.Modules.Ai;
+using NetLens.Modules.Automation;
 using NetLens.Modules.Capture;
 using NetLens.Modules.Classification;
 using NetLens.Modules.Dissection;
@@ -28,6 +29,7 @@ using NetLens.Modules.Update;
 using NetLens.Modules.WeChat;
 using NetLens.Services.Ai;
 using NetLens.Services.Applications;
+using NetLens.Services.Automation;
 using NetLens.Services.Binary;
 using NetLens.Services.Capture;
 using NetLens.Services.Classification;
@@ -203,6 +205,19 @@ public static class AppComposition
         // 本地服务面板（UI 规范 §26.4.15 / §26.4.18）：回环 HTTP API 与 MCP JSON-RPC 服务（仅本地、不联网）
         registry.AddSingleton<LocalApiService>(ctx => new LocalApiService(ctx.Get<IClock>()));
         registry.AddSingleton<McpServerService>(_ => new McpServerService());
+        // 自动化面板（UI 规范 §26.4.16 / §26.4.17）：接管域互斥门、配额、WebHook / 转发器分发器与规则存储
+        registry.AddSingleton<IAutomationGate>(_ => new AutomationGate());
+        registry.AddSingleton<AutomationBudget>(ctx => new AutomationBudget(clock: ctx.Get<IClock>()));
+        registry.AddSingleton<IWebHookDispatcher>(ctx => new WebHookDispatcher(
+            ctx.Get<IClock>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IAutomationGate>(),
+            ctx.Get<AutomationBudget>()));
+        registry.AddSingleton<IForwarderDispatcher>(ctx => new ForwarderDispatcher(
+            ctx.Get<IClock>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IAutomationGate>()));
+        registry.AddSingleton<IAutomationRuleStore>(_ => new InMemoryAutomationRuleStore());
         registry.AddSingleton<SequenceAdjustmentTable>(_ => new SequenceAdjustmentTable());
         registry.AddSingleton<TcpSequenceCompensator>(ctx => new TcpSequenceCompensator(ctx.Get<SequenceAdjustmentTable>(), ctx.Get<IClock>()));
     }
@@ -318,6 +333,7 @@ public static class AppComposition
             new UpdateModule(),
             new WeChatModule(),
             new AiModule(),
+            new AutomationModule(),
         ], ctx.Get<ILogSink>()));
         registry.AddSingleton<IModuleRegistry>(ctx => ctx.Get<InMemoryModuleRegistry>());
         var stateDirectory = UpdateStateDirectory(databasePath);
@@ -339,6 +355,13 @@ public static class AppComposition
             ctx.Get<ISecretStore>(),
             ctx.Get<ILogSink>(),
             ctx.Get<IClock>()));
+        registry.AddSingleton<AutomationService>(ctx => new AutomationService(
+            ctx.Get<IAutomationGate>(),
+            ctx.Get<IWebHookDispatcher>(),
+            ctx.Get<IForwarderDispatcher>(),
+            ctx.Get<IAutomationRuleStore>(),
+            ctx.Get<ILogSink>(),
+            AutomationSettingsPath(databasePath)));
         registry.AddSingleton<IHotSwapCoordinator>(ctx => new BasicHotSwapCoordinator(
             ctx.Get<IComponentHostRegistry>(),
             ctx.Get<IModuleRegistry>(),
@@ -547,7 +570,8 @@ public static class AppComposition
             ctx.Get<McpServerService>(),
             ctx.Get<UpdateService>(),
             ctx.Get<HotSwapService>(),
-            ctx.Get<AiProviderSettingsService>()));
+            ctx.Get<AiProviderSettingsService>(),
+            ctx.Get<AutomationService>()));
         registry.AddSingleton<DecoderViewModel>(ctx => new DecoderViewModel(ctx.Get<DecoderCatalogService>()));
         registry.AddSingleton<WeChatViewModel>(ctx => new WeChatViewModel(
             ctx.Get<ManageWeChatConsentUseCase>(),
@@ -608,6 +632,14 @@ public static class AppComposition
     {
         var root = Path.GetDirectoryName(Path.GetFullPath(databasePath));
         return Path.Combine(string.IsNullOrEmpty(root) ? AppContext.BaseDirectory : root, "config", "ai-providers.json");
+    }
+
+    /// <summary>自动化配置文件路径：会话库同目录下 <c>config/automation.json</c>。</summary>
+    /// <param name="databasePath">SQLite 会话库路径。</param>
+    public static string AutomationSettingsPath(string databasePath)
+    {
+        var root = Path.GetDirectoryName(Path.GetFullPath(databasePath));
+        return Path.Combine(string.IsNullOrEmpty(root) ? AppContext.BaseDirectory : root, "config", "automation.json");
     }
 
     /// <summary>布局文件路径：会话库同目录下 <c>config/workspace.json</c>。</summary>

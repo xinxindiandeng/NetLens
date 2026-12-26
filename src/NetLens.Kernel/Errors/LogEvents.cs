@@ -353,4 +353,28 @@ public static class LogEvents
 
     /// <summary>AI-2001：AI Provider 超时 / 鉴权失败 / 未配置，降级为离线回退（Warn）。</summary>
     public const string AiProviderDegraded = "AI-2001";
+
+    /// <summary>HOK-1001：WebHook 服务启动 / 停止（Info）。</summary>
+    public const string WebHookStateChanged = "HOK-1001";
+
+    /// <summary>HOK-2001：WebHook 目标 5xx / 超时 / 网络错误，按策略放行（Warn）。</summary>
+    public const string WebHookTargetFailed = "HOK-2001";
+
+    /// <summary>HOK-2002：WebHook 超出每秒配额或并发上限，丢弃回调（Warn）。</summary>
+    public const string WebHookBudgetExceeded = "HOK-2002";
+
+    /// <summary>HOK-2003：WebHook 返回协议非法或回调载荷无法解析（Warn）。</summary>
+    public const string WebHookProtocolInvalid = "HOK-2003";
+
+    /// <summary>FWD-1001：转发器启动 / 停止（Info）。</summary>
+    public const string ForwarderStateChanged = "FWD-1001";
+
+    /// <summary>FWD-2001：转发目标错误 / 5xx / 超时（Warn）。</summary>
+    public const string ForwarderTargetFailed = "FWD-2001";
+
+    /// <summary>FWD-2002：转发队列已满，丢弃新项并计数（Warn）。</summary>
+    public const string ForwarderQueueDropped = "FWD-2002";
+
+    /// <summary>FWD-2003：转发目标连续失败熔断 30 秒（Warn）。</summary>
+    public const string ForwarderCircuitOpen = "FWD-2003";
 }

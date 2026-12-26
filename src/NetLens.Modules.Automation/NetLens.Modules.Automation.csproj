@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>NetLens.Modules.Automation</RootNamespace>
+    <AssemblyName>NetLens.Modules.Automation</AssemblyName>
+    <Description>自动化模块（M21）：WebHook 回调与转发器分发、有界队列与配额、自动化互斥门与规则存储。纯 BCL，仅依赖 Kernel。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
+  </ItemGroup>
+</Project>

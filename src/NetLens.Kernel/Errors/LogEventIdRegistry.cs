@@ -119,6 +119,14 @@ public static class LogEventIdRegistry
         new(LogEvents.LineagePersistFailed, "LIN", LogLevel.Warn, "轨迹/改包记录持久化失败：{Reason}", false, "Services.Lineage"),
         new(LogEvents.RecaptureMatchSkipped, "LIN", LogLevel.Debug, "回抓匹配跳过：{Reason}", true, "Services.Recapture"),
         new(LogEvents.RecaptureVerified, "LIN", LogLevel.Info, "回抓验证完成：{LineageId} 判定 {Verdict} 相似度 {Similarity}", false, "Services.Lineage"),
+        new(LogEvents.WebHookStateChanged, "HOK", LogLevel.Info, "WebHook 服务{Action}：{Target}", false, "Modules.Automation"),
+        new(LogEvents.WebHookTargetFailed, "HOK", LogLevel.Warn, "WebHook 目标失败：{Target} {Reason}", false, "Modules.Automation"),
+        new(LogEvents.WebHookBudgetExceeded, "HOK", LogLevel.Warn, "WebHook 超出配额/并发上限，已丢弃：{Reason}", false, "Modules.Automation"),
+        new(LogEvents.WebHookProtocolInvalid, "HOK", LogLevel.Warn, "WebHook 返回协议非法：{Reason}", false, "Modules.Automation"),
+        new(LogEvents.ForwarderStateChanged, "FWD", LogLevel.Info, "转发器{Action}：{Target} 并发 {Concurrency} 队列 {Capacity}", false, "Modules.Automation"),
+        new(LogEvents.ForwarderTargetFailed, "FWD", LogLevel.Warn, "转发目标失败：{Target} {Reason}", false, "Modules.Automation"),
+        new(LogEvents.ForwarderQueueDropped, "FWD", LogLevel.Warn, "转发队列已满，丢弃：{Dropped}", false, "Modules.Automation"),
+        new(LogEvents.ForwarderCircuitOpen, "FWD", LogLevel.Warn, "转发目标连续失败，熔断 {Seconds} 秒：{Target}", false, "Modules.Automation"),
     ];
 
     /// <summary>全部已登记事件码。</summary>

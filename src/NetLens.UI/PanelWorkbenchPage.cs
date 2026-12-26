@@ -18,9 +18,9 @@ using NetLens.UI.Services;
 
 /// <summary>
 /// 面板工作台页（UI 规范 §26.3 / §26.4）：左侧 7 组面板清单（折叠与显隐按布局记忆），
-/// 右侧当前面板内容（三态：loading / empty / error）。已具备能力的 19 个面板落真实内容
-/// （详情 / 封包 / 主页 / 流量统计 / 封包比对 / 日志 / 工具箱 / 解码器 / 取值器 / 发送器 / HTTP 发送器 / API / MCP / 更新
-/// + 拦截 / 修改 / 回复 / 重定向 4 个规则面板），其余 2 个（WebHook / 转发器）按能力与模块门控显示原因与下一步。
+/// 右侧当前面板内容（三态：loading / empty / error）。已具备能力的 21 个面板全部落真实内容
+/// （详情 / 封包 / 主页 / 流量统计 / 封包比对 / 日志 / 工具箱 / 解码器 / 取值器 / 发送器 / HTTP 发送器 / API / MCP / 更新 / AI Provider / WebHook / 转发器
+/// + 拦截 / 修改 / 回复 / 重定向 4 个规则面板）。
 /// </summary>
 internal sealed class PanelWorkbenchPage
 {
@@ -67,6 +67,8 @@ internal sealed class PanelWorkbenchPage
     private readonly McpPanel _mcpPanel;
     private readonly UpdatePanel _updatePanel;
     private readonly AiProviderPanel _aiPanel;
+    private readonly WebHookPanel _webHookPanel;
+    private readonly ForwarderPanel _forwarderPanel;
     private readonly Dictionary<string, RuleShellPanel> _ruleShells = [];
     private readonly Dictionary<string, ComposerPanel> _composerPanels = [];
     private readonly Grid _unavailablePanel;
@@ -234,6 +236,8 @@ internal sealed class PanelWorkbenchPage
         _mcpPanel = new McpPanel(host, new McpViewModel(vm.Mcp));
         _updatePanel = new UpdatePanel(host, new UpdateViewModel(vm.Update, vm.HotSwap));
         _aiPanel = new AiProviderPanel(host, new AiProviderViewModel(vm.Ai));
+        _webHookPanel = new WebHookPanel(host, new WebHookViewModel(vm.Automation));
+        _forwarderPanel = new ForwarderPanel(host, new ForwarderViewModel(vm.Automation));
 
         // 不可用面板（empty / error 三态：原因 + 下一步动作 + 重试）
         _unavailableReason = new TextBlock
@@ -317,6 +321,8 @@ internal sealed class PanelWorkbenchPage
         _contentHost.Children.Add(_mcpPanel.Root);
         _contentHost.Children.Add(_updatePanel.Root);
         _contentHost.Children.Add(_aiPanel.Root);
+        _contentHost.Children.Add(_webHookPanel.Root);
+        _contentHost.Children.Add(_forwarderPanel.Root);
         _contentHost.Children.Add(_unavailablePanel);
         _contentHost.Children.Add(_errorPanel);
         _contentHost.Children.Add(_loadingPanel);
@@ -781,6 +787,14 @@ internal sealed class PanelWorkbenchPage
                 case "ai":
                     _aiPanel.Activate();
                     ShowOnly(_aiPanel.Root);
+                    return;
+                case "webhook":
+                    _webHookPanel.Activate();
+                    ShowOnly(_webHookPanel.Root);
+                    return;
+                case "forwarder":
+                    _forwarderPanel.Activate();
+                    ShowOnly(_forwarderPanel.Root);
                     return;
             }
         }

@@ -30,6 +30,8 @@ internal static class WorkspacePanelCatalog
         "mcp",
         "update",
         "ai",
+        "webhook",
+        "forwarder",
     ];
 
     /// <summary>当前已加载模块 Id（与各 <c>*Module</c> 描述符一致）。</summary>
@@ -47,6 +49,7 @@ internal static class WorkspacePanelCatalog
         "mcp",
         "update",
         "ai",
+        "automation",
     ];
 
     /// <summary>全部面板描述符（§26.4：7 组 21 面板）。</summary>

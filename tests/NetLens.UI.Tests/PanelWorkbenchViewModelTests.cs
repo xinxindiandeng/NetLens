@@ -66,8 +66,8 @@ public sealed class PanelWorkbenchViewModelTests
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("mcp", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("update", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("ai", hasSelection: false));
-        Assert.Equal(WorkspacePanelAvailability.RequiresModule, harness.Vm.Resolve("webhook", hasSelection: false));
-        Assert.Equal(WorkspacePanelAvailability.RequiresModule, harness.Vm.Resolve("forwarder", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("webhook", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("forwarder", hasSelection: false));
 
         Assert.Equal(WorkspacePanelAvailability.Hidden, harness.Vm.Resolve("no-such-panel", hasSelection: true));
     }
@@ -134,7 +134,7 @@ public sealed class PanelWorkbenchViewModelTests
         var webhook = harness.Vm.Find("webhook")!;
 
         harness.Vm.ReportPanelSwitched(stats, harness.Vm.Resolve(stats.Id, hasSelection: false));
-        harness.Vm.ReportPanelUnavailable(webhook, harness.Vm.Resolve(webhook.Id, hasSelection: false));
+        harness.Vm.ReportPanelUnavailable(webhook, WorkspacePanelAvailability.RequiresModule);
 
         Assert.Equal(2, harness.Vm.LogCount);
 

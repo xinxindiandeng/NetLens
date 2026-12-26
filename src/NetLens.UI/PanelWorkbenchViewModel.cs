@@ -5,6 +5,7 @@ using NetLens.Kernel.Errors;
 using NetLens.Kernel.Primitives;
 using NetLens.Kernel.Workspaces;
 using NetLens.Services.Ai;
+using NetLens.Services.Automation;
 using NetLens.Services.Diagnostics;
 using NetLens.Services.LocalServices;
 using NetLens.Services.Query;
@@ -42,6 +43,7 @@ public sealed class PanelWorkbenchViewModel
     /// <param name="update">更新服务（可选；提供时更新面板可读取状态、切换渠道、检查更新与生成计划）。</param>
     /// <param name="hotSwap">热插拔服务（可选；提供时更新面板可列出可热插拔组件）。</param>
     /// <param name="ai">AI Provider 设置服务（可选；提供时 AI Provider 面板可编辑 Provider、Key 与测试连接）。</param>
+    /// <param name="automation">自动化服务（可选；提供时 WebHook / 转发器面板可启停、测试并管理规则）。</param>
     public PanelWorkbenchViewModel(
         IWorkspacePanelRegistry registry,
         WorkspaceLayoutService layout,
@@ -57,7 +59,8 @@ public sealed class PanelWorkbenchViewModel
         McpServerService? mcp = null,
         UpdateService? update = null,
         HotSwapService? hotSwap = null,
-        AiProviderSettingsService? ai = null)
+        AiProviderSettingsService? ai = null,
+        AutomationService? automation = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(layout);
@@ -79,6 +82,7 @@ public sealed class PanelWorkbenchViewModel
         Update = update;
         HotSwap = hotSwap;
         Ai = ai;
+        Automation = automation;
         _capabilities = WorkspacePanelCatalog.CreateCapabilities();
         _layout.Track(_registry.All.Select(static panel => panel.Id));
     }
@@ -109,6 +113,9 @@ public sealed class PanelWorkbenchViewModel
 
     /// <summary>AI Provider 设置服务（AI Provider 面板的配置 / Key / 测试入口；未装配时为 <c>null</c>）。</summary>
     public AiProviderSettingsService? Ai { get; }
+
+    /// <summary>自动化服务（WebHook / 转发器面板的启停、接管域与规则入口；未装配时为 <c>null</c>）。</summary>
+    public AutomationService? Automation { get; }
 
     /// <summary>全部面板（按分组 → 顺序 → Id 排序）。</summary>
     public IReadOnlyList<WorkspacePanelDescriptor> Panels => _registry.All;
