@@ -44,6 +44,7 @@ public sealed class PanelWorkbenchViewModel
     /// <param name="hotSwap">热插拔服务（可选；提供时更新面板可列出可热插拔组件）。</param>
     /// <param name="ai">AI Provider 设置服务（可选；提供时 AI Provider 面板可编辑 Provider、Key 与测试连接）。</param>
     /// <param name="automation">自动化服务（可选；提供时 WebHook / 转发器面板可启停、测试并管理规则）。</param>
+    /// <param name="composer">发送器服务（可选；提供时发送器面板经其校验、解析并发送 TCP / UDP）。</param>
     public PanelWorkbenchViewModel(
         IWorkspacePanelRegistry registry,
         WorkspaceLayoutService layout,
@@ -60,7 +61,8 @@ public sealed class PanelWorkbenchViewModel
         UpdateService? update = null,
         HotSwapService? hotSwap = null,
         AiProviderSettingsService? ai = null,
-        AutomationService? automation = null)
+        AutomationService? automation = null,
+        ComposerService? composer = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(layout);
@@ -83,6 +85,7 @@ public sealed class PanelWorkbenchViewModel
         HotSwap = hotSwap;
         Ai = ai;
         Automation = automation;
+        Composer = composer;
         _capabilities = WorkspacePanelCatalog.CreateCapabilities();
         _layout.Track(_registry.All.Select(static panel => panel.Id));
     }
@@ -116,6 +119,9 @@ public sealed class PanelWorkbenchViewModel
 
     /// <summary>自动化服务（WebHook / 转发器面板的启停、接管域与规则入口；未装配时为 <c>null</c>）。</summary>
     public AutomationService? Automation { get; }
+
+    /// <summary>发送器服务（发送器面板的校验、解析与发送入口；未装配时为 <c>null</c>）。</summary>
+    public ComposerService? Composer { get; }
 
     /// <summary>全部面板（按分组 → 顺序 → Id 排序）。</summary>
     public IReadOnlyList<WorkspacePanelDescriptor> Panels => _registry.All;

@@ -372,6 +372,10 @@ public static class AppComposition
             ctx.Get<IAutomationRuleStore>(),
             ctx.Get<ILogSink>(),
             AutomationSettingsPath(databasePath)));
+        registry.AddSingleton<ComposerService>(ctx => new ComposerService(
+            ctx.Get<IPacketSender>(),
+            ctx.Get<IClock>(),
+            ComposerSchemesPath(databasePath)));
         registry.AddSingleton<IHotSwapCoordinator>(ctx => new BasicHotSwapCoordinator(
             ctx.Get<IComponentHostRegistry>(),
             ctx.Get<IModuleRegistry>(),
@@ -503,6 +507,9 @@ public static class AppComposition
             ctx.Get<IAppEventBus>()));
         registry.AddSingleton<ManagePacketNotesUseCase>(ctx => new ManagePacketNotesUseCase(ctx.Get<PacketNoteService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ManageProvidersUseCase>(ctx => new ManageProvidersUseCase(ctx.Get<AiProviderSettingsService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ManageSenderSchemesUseCase>(ctx => new ManageSenderSchemesUseCase(ctx.Get<ComposerService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<SendPacketsUseCase>(ctx => new SendPacketsUseCase(ctx.Get<ComposerService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ComparePacketsUseCase>(ctx => new ComparePacketsUseCase(ctx.Get<UseCaseRunner>()));
     }
 
     /// <summary>微信与小程序（M23）：合规门禁、包门面服务与用例；数据根目录为会话库同目录下 <c>data/wechat</c>。</summary>
@@ -582,7 +589,8 @@ public static class AppComposition
             ctx.Get<UpdateService>(),
             ctx.Get<HotSwapService>(),
             ctx.Get<AiProviderSettingsService>(),
-            ctx.Get<AutomationService>()));
+            ctx.Get<AutomationService>(),
+            ctx.Get<ComposerService>()));
         registry.AddSingleton<DecoderViewModel>(ctx => new DecoderViewModel(ctx.Get<DecoderCatalogService>()));
         registry.AddSingleton<WeChatViewModel>(ctx => new WeChatViewModel(
             ctx.Get<ManageWeChatConsentUseCase>(),
@@ -643,6 +651,14 @@ public static class AppComposition
     {
         var root = Path.GetDirectoryName(Path.GetFullPath(databasePath));
         return Path.Combine(string.IsNullOrEmpty(root) ? AppContext.BaseDirectory : root, "config", "ai-providers.json");
+    }
+
+    /// <summary>发送方案持久化路径：会话库同目录下 <c>config/composer-schemes.json</c>。</summary>
+    /// <param name="databasePath">SQLite 会话库路径。</param>
+    public static string ComposerSchemesPath(string databasePath)
+    {
+        var root = Path.GetDirectoryName(Path.GetFullPath(databasePath));
+        return Path.Combine(string.IsNullOrEmpty(root) ? AppContext.BaseDirectory : root, "config", "composer-schemes.json");
     }
 
     /// <summary>自动化配置文件路径：会话库同目录下 <c>config/automation.json</c>。</summary>

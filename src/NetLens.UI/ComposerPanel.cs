@@ -331,20 +331,20 @@ internal sealed class ComposerPanel
     private static readonly Endpoint DefaultSource = new(IPAddress.Any, 0);
 
     private readonly ComposerSpec _spec;
-    private readonly IPacketSender? _sender;
+    private readonly ComposerService? _composer;
     private readonly ReplayService? _replay;
     private readonly TextBlock _status;
     private readonly List<TextBox> _inputs = [];
 
     /// <summary>构建发送器面板。</summary>
     /// <param name="spec">面板定义。</param>
-    /// <param name="sender">发送器（TCP/UDP；未装配为 <c>null</c>）。</param>
+    /// <param name="composer">发送器服务（TCP/UDP；未装配为 <c>null</c>）。</param>
     /// <param name="replay">重放服务（HTTP；未装配为 <c>null</c>）。</param>
-    public ComposerPanel(ComposerSpec spec, IPacketSender? sender, ReplayService? replay)
+    public ComposerPanel(ComposerSpec spec, ComposerService? composer, ReplayService? replay)
     {
         ArgumentNullException.ThrowIfNull(spec);
         _spec = spec;
-        _sender = sender;
+        _composer = composer;
         _replay = replay;
         var palette = Ui.P;
 
@@ -455,9 +455,9 @@ internal sealed class ComposerPanel
 
     private async Task SendPacketAsync()
     {
-        if (_sender is not { } sender)
+        if (_composer is not { } composer)
         {
-            Status("发送器未接入：当前宿主没有 IPacketSender。", failed: true);
+            Status("发送器未接入：当前宿主没有 ComposerService。", failed: true);
             return;
         }
 
@@ -475,43 +475,16 @@ internal sealed class ComposerPanel
         }
 
         Status($"正在解析 {draft!.Host} …");
-        IPAddress? address;
-        try
-        {
-            if (IPAddress.TryParse(draft.Host, out var parsed))
-            {
-                address = parsed;
-            }
-            else
-            {
-                var addresses = await Dns.GetHostAddressesAsync(draft.Host).ConfigureAwait(true);
-                address = addresses.FirstOrDefault(item => item.AddressFamily == AddressFamily.InterNetwork)
-                    ?? addresses.FirstOrDefault();
-            }
-        }
-        catch (SocketException ex)
-        {
-            Status($"解析失败：{draft.Host}（{ex.Message}）", failed: true);
-            return;
-        }
-
-        if (address is null)
-        {
-            Status($"解析失败：{draft.Host} 没有可用地址。", failed: true);
-            return;
-        }
-
-        var plan = new SendPlan(
-            $"composer-{Guid.NewGuid():N}",
-            draft.Transport,
-            DefaultSource,
-            new Endpoint(address, draft.Port),
-            draft.Payload,
-            draft.RepeatCount,
-            draft.Interval,
-            Id: Guid.NewGuid());
         using var cts = new CancellationTokenSource(SendTimeout);
-        var result = await sender.SendAsync(plan, cts.Token).ConfigureAwait(true);
+        var result = await composer.SendAsync(
+            new ComposerSendRequest(
+                draft.Transport,
+                draft.Host,
+                draft.Port,
+                Convert.ToHexString(draft.Payload),
+                draft.RepeatCount,
+                (int)draft.Interval.TotalMilliseconds),
+            cts.Token).ConfigureAwait(true);
         if (!result.IsSuccess)
         {
             Status($"发送失败：{result.Error!.Message}", failed: true);

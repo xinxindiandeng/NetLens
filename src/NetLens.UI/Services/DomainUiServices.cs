@@ -3,7 +3,6 @@ namespace NetLens.UI.Services;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
 using NetLens.Kernel.Primitives;
-using NetLens.Services.Codec;
 
 // UI 领域界面服务（UI 规范 §26.5）：只做界面侧编排（目录/执行门面、统计聚合与历史、比对与分页、展示投影），
 // 不引用 Avalonia 类型、不访问存储/解析模块；具体计算委托应用层用例与既有纯函数。
@@ -153,35 +152,4 @@ internal sealed class TrafficStatsService
 
     /// <summary>清空历史。</summary>
     public void Clear() => _history.Clear();
-}
-
-/// <summary>封包比对界面服务（UI 规范 §26.5）：封装差异计算与差异块分页（纯函数，无状态）。</summary>
-internal static class PacketCompareService
-{
-    /// <summary>差异块默认分页大小。</summary>
-    public const int DefaultPageSize = 20;
-
-    /// <summary>比对（按行 LCS 差异）。</summary>
-    public static LineDiff.DiffResult Compare(string? left, string? right) => LineDiff.Compare(left, right);
-
-    /// <summary>按页切分差异块（页号从 0 起，越界自动夹取）。</summary>
-    public static DiffPage Page(LineDiff.DiffResult result, int pageIndex, int pageSize = DefaultPageSize)
-    {
-        ArgumentNullException.ThrowIfNull(result);
-        if (pageSize <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(pageSize), "每页条数必须为正整数。");
-        }
-
-        var total = result.Blocks.Count;
-        var pageCount = total == 0 ? 1 : (total + pageSize - 1) / pageSize;
-        var index = Math.Clamp(pageIndex, 0, pageCount - 1);
-        var blocks = total == 0
-            ? Array.Empty<LineDiff.DiffBlock>()
-            : result.Blocks.Skip(index * pageSize).Take(pageSize).ToArray();
-        return new DiffPage(blocks, index, pageCount, total);
-    }
-
-    /// <summary>差异块分页结果。</summary>
-    internal sealed record DiffPage(IReadOnlyList<LineDiff.DiffBlock> Blocks, int PageIndex, int PageCount, int TotalBlocks);
 }
