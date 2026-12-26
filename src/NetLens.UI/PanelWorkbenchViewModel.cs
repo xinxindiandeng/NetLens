@@ -5,9 +5,11 @@ using NetLens.Kernel.Errors;
 using NetLens.Kernel.Primitives;
 using NetLens.Kernel.Workspaces;
 using NetLens.Services.Diagnostics;
+using NetLens.Services.LocalServices;
 using NetLens.Services.Query;
 using NetLens.Services.Replay;
 using NetLens.Services.Rules;
+using NetLens.Services.Update;
 
 /// <summary>
 /// 面板工作台视图模型（UI 规范 §26.3 / §26.4）：面板清单、能力门控解析、布局记忆（激活 / 折叠 / 显隐）与日志快照。
@@ -34,6 +36,10 @@ public sealed class PanelWorkbenchViewModel
     /// <param name="query">会话查询服务（可选；提供时规则试跑可读取当前会话的 HTTP 事务）。</param>
     /// <param name="sender">发送器（可选；提供时发送器面板可真实发送 TCP / UDP）。</param>
     /// <param name="replay">重放服务（可选；提供时 HTTP 发送器面板可真实发送明文 http 请求）。</param>
+    /// <param name="api">本地 API 服务（可选；提供时 API 面板可启停服务并显示端点目录与请求日志）。</param>
+    /// <param name="mcp">本地 MCP 服务（可选；提供时 MCP 面板可启停 JSON-RPC 服务并生成配置片段）。</param>
+    /// <param name="update">更新服务（可选；提供时更新面板可读取状态、切换渠道、检查更新与生成计划）。</param>
+    /// <param name="hotSwap">热插拔服务（可选；提供时更新面板可列出可热插拔组件）。</param>
     public PanelWorkbenchViewModel(
         IWorkspacePanelRegistry registry,
         WorkspaceLayoutService layout,
@@ -44,7 +50,11 @@ public sealed class PanelWorkbenchViewModel
         RuleService? rules = null,
         TrafficQueryService? query = null,
         IPacketSender? sender = null,
-        ReplayService? replay = null)
+        ReplayService? replay = null,
+        LocalApiService? api = null,
+        McpServerService? mcp = null,
+        UpdateService? update = null,
+        HotSwapService? hotSwap = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(layout);
@@ -61,6 +71,10 @@ public sealed class PanelWorkbenchViewModel
         Query = query;
         Sender = sender;
         Replay = replay;
+        Api = api;
+        Mcp = mcp;
+        Update = update;
+        HotSwap = hotSwap;
         _capabilities = WorkspacePanelCatalog.CreateCapabilities();
         _layout.Track(_registry.All.Select(static panel => panel.Id));
     }
@@ -76,6 +90,18 @@ public sealed class PanelWorkbenchViewModel
 
     /// <summary>重放服务（HTTP 发送器面板的发送入口；未装配时为 <c>null</c>）。</summary>
     public ReplayService? Replay { get; }
+
+    /// <summary>本地 API 服务（API 面板的启停与请求日志入口；未装配时为 <c>null</c>）。</summary>
+    public LocalApiService? Api { get; }
+
+    /// <summary>本地 MCP 服务（MCP 面板的启停与配置入口；未装配时为 <c>null</c>）。</summary>
+    public McpServerService? Mcp { get; }
+
+    /// <summary>更新服务（更新面板的状态 / 检查 / 计划入口；未装配时为 <c>null</c>）。</summary>
+    public UpdateService? Update { get; }
+
+    /// <summary>热插拔服务（更新面板的组件列表入口；未装配时为 <c>null</c>）。</summary>
+    public HotSwapService? HotSwap { get; }
 
     /// <summary>全部面板（按分组 → 顺序 → Id 排序）。</summary>
     public IReadOnlyList<WorkspacePanelDescriptor> Panels => _registry.All;

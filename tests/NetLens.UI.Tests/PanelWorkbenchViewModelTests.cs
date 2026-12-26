@@ -62,8 +62,11 @@ public sealed class PanelWorkbenchViewModelTests
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("modifier", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("responder", hasSelection: false));
         Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("redirect", hasSelection: false));
-        Assert.Equal(WorkspacePanelAvailability.RequiresModule, harness.Vm.Resolve("api", hasSelection: false));
-        Assert.Equal(WorkspacePanelAvailability.RequiresModule, harness.Vm.Resolve("mcp", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("api", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("mcp", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.Available, harness.Vm.Resolve("update", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.RequiresModule, harness.Vm.Resolve("webhook", hasSelection: false));
+        Assert.Equal(WorkspacePanelAvailability.RequiresModule, harness.Vm.Resolve("forwarder", hasSelection: false));
 
         Assert.Equal(WorkspacePanelAvailability.Hidden, harness.Vm.Resolve("no-such-panel", hasSelection: true));
     }
@@ -127,10 +130,10 @@ public sealed class PanelWorkbenchViewModelTests
     {
         var harness = new Harness();
         var stats = harness.Vm.Find("stats")!;
-        var api = harness.Vm.Find("api")!;
+        var webhook = harness.Vm.Find("webhook")!;
 
         harness.Vm.ReportPanelSwitched(stats, harness.Vm.Resolve(stats.Id, hasSelection: false));
-        harness.Vm.ReportPanelUnavailable(api, harness.Vm.Resolve(api.Id, hasSelection: false));
+        harness.Vm.ReportPanelUnavailable(webhook, harness.Vm.Resolve(webhook.Id, hasSelection: false));
 
         Assert.Equal(2, harness.Vm.LogCount);
 
@@ -149,7 +152,7 @@ public sealed class PanelWorkbenchViewModelTests
             {
                 Assert.Equal(LogEvents.WorkspacePanelUnavailable, entry.EventId);
                 Assert.Equal(LogLevel.Warn, entry.Level);
-                Assert.Contains("api", entry.Message, StringComparison.Ordinal);
+                Assert.Contains("webhook", entry.Message, StringComparison.Ordinal);
                 Assert.Contains("模块未加载", entry.Message, StringComparison.Ordinal);
             });
 
@@ -163,7 +166,7 @@ public sealed class PanelWorkbenchViewModelTests
         Assert.Equal(2, byCategory.Count);
         Assert.Empty(harness.Vm.SnapshotLogs(source: "CAP"));
 
-        var byKeyword = harness.Vm.SnapshotLogs(search: "api");
+        var byKeyword = harness.Vm.SnapshotLogs(search: "webhook");
         Assert.Single(byKeyword);
         var byKeywordCaseInsensitive = harness.Vm.SnapshotLogs(search: "WKS-1001");
         Assert.Single(byKeywordCaseInsensitive);

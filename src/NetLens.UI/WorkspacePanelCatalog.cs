@@ -26,6 +26,9 @@ internal static class WorkspacePanelCatalog
         "rules",
         "composer",
         "http-composer",
+        "api",
+        "mcp",
+        "update",
     ];
 
     /// <summary>当前已加载模块 Id（与各 <c>*Module</c> 描述符一致）。</summary>
@@ -39,6 +42,9 @@ internal static class WorkspacePanelCatalog
         "storage",
         "tshark",
         "rules",
+        "api",
+        "mcp",
+        "update",
     ];
 
     /// <summary>全部面板描述符（§26.4：7 组 20 面板）。</summary>

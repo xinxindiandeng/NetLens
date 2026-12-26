@@ -37,6 +37,7 @@ using NetLens.Services.Exporting;
 using NetLens.Services.Filtering;
 using NetLens.Services.Follow;
 using NetLens.Services.Lineage;
+using NetLens.Services.LocalServices;
 using NetLens.Services.Modification;
 using NetLens.Services.Notes;
 using NetLens.Services.Proxy;
@@ -197,6 +198,9 @@ public static class AppComposition
         registry.AddSingleton<IRequestBlocker>(ctx => new RuleRequestBlocker(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
         registry.AddSingleton<IBreakpointController>(ctx => new BreakpointManager(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
         registry.AddSingleton<IPacketSender>(ctx => new PacketSender(ctx.Get<IClock>()));
+        // 本地服务面板（UI 规范 §26.4.15 / §26.4.18）：回环 HTTP API 与 MCP JSON-RPC 服务（仅本地、不联网）
+        registry.AddSingleton<LocalApiService>(ctx => new LocalApiService(ctx.Get<IClock>()));
+        registry.AddSingleton<McpServerService>(_ => new McpServerService());
         registry.AddSingleton<SequenceAdjustmentTable>(_ => new SequenceAdjustmentTable());
         registry.AddSingleton<TcpSequenceCompensator>(ctx => new TcpSequenceCompensator(ctx.Get<SequenceAdjustmentTable>(), ctx.Get<IClock>()));
     }
@@ -530,7 +534,11 @@ public static class AppComposition
             ctx.Get<RuleService>(),
             ctx.Get<TrafficQueryService>(),
             ctx.Get<IPacketSender>(),
-            ctx.Get<ReplayService>()));
+            ctx.Get<ReplayService>(),
+            ctx.Get<LocalApiService>(),
+            ctx.Get<McpServerService>(),
+            ctx.Get<UpdateService>(),
+            ctx.Get<HotSwapService>()));
         registry.AddSingleton<DecoderViewModel>(ctx => new DecoderViewModel(ctx.Get<DecoderCatalogService>()));
         registry.AddSingleton<WeChatViewModel>(ctx => new WeChatViewModel(
             ctx.Get<ManageWeChatConsentUseCase>(),
