@@ -56,7 +56,7 @@ public sealed class PacketAnalysisService : IDisposable
     private readonly ISessionStore? _store;
     private readonly PacketAnalysisOptions _options;
     private readonly SemaphoreSlim _gate;
-    private readonly InsightFeedbackStore _feedback = new();
+    private readonly InsightFeedbackStore _feedback;
     private readonly Dictionary<ulong, CacheEntry> _cache = [];
     private readonly object _cacheGate = new();
     private long _nextReportId;
@@ -70,6 +70,7 @@ public sealed class PacketAnalysisService : IDisposable
     /// <param name="log">日志接收器（可空，缺省空日志）。</param>
     /// <param name="clock">时钟（可空，缺省系统时钟）。</param>
     /// <param name="store">会话存储（可空；注入后缓存按会话包数变化自动失效，空时只按 TTL）。</param>
+    /// <param name="feedback">洞察反馈存储（可空，缺省新建；与引擎共用同一实例时反馈才影响排序先验）。</param>
     public PacketAnalysisService(
         IInsightEngine? engine = null,
         ILineageStore? lineage = null,
@@ -78,7 +79,8 @@ public sealed class PacketAnalysisService : IDisposable
         PacketAnalysisOptions? options = null,
         ILogSink? log = null,
         IClock? clock = null,
-        ISessionStore? store = null)
+        ISessionStore? store = null,
+        InsightFeedbackStore? feedback = null)
     {
         _engine = engine;
         _lineage = lineage;
@@ -88,6 +90,7 @@ public sealed class PacketAnalysisService : IDisposable
         _log = log ?? NullLogSink.Instance;
         _clock = clock ?? SystemClock.Instance;
         _store = store;
+        _feedback = feedback ?? new InsightFeedbackStore();
         _gate = new SemaphoreSlim(Math.Max(1, _options.MaxConcurrentAnalyses), Math.Max(1, _options.MaxConcurrentAnalyses));
     }
 

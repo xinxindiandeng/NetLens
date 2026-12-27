@@ -28,23 +28,27 @@ public sealed class InsightEngine : IInsightEngine
     private readonly InsightEngineOptions _options;
     private readonly IClock _clock;
     private readonly LlmInsightSynthesizer? _synthesizer;
+    private readonly InsightFeedbackStore? _feedback;
 
     /// <summary>构造引擎。</summary>
     /// <param name="query">流量查询服务（只读读取包记录）。</param>
     /// <param name="options">选项（可空，用默认值）。</param>
     /// <param name="clock">时钟（可空，缺省系统时钟）。</param>
     /// <param name="synthesizer">LLM 综合器（可空 = 纯离线，不调用模型）。</param>
+    /// <param name="feedback">反馈存储（可空；有则按最近一次反馈调整置信度，F113 排序先验）。</param>
     public InsightEngine(
         TrafficQueryService query,
         InsightEngineOptions? options = null,
         IClock? clock = null,
-        LlmInsightSynthesizer? synthesizer = null)
+        LlmInsightSynthesizer? synthesizer = null,
+        InsightFeedbackStore? feedback = null)
     {
         ArgumentNullException.ThrowIfNull(query);
         _query = query;
         _options = options ?? new InsightEngineOptions();
         _clock = clock ?? SystemClock.Instance;
         _synthesizer = synthesizer;
+        _feedback = feedback;
     }
 
     /// <inheritdoc />
@@ -105,7 +109,7 @@ public sealed class InsightEngine : IInsightEngine
         }
 
         insights.AddRange(llmInsights);
-        var ranked = Rank(insights).Select(insight => insight with { PlaybookId = playbook.Id }).ToList();
+        var ranked = Rank(await ApplyPriorAsync(insights, ct).ConfigureAwait(false)).Select(insight => insight with { PlaybookId = playbook.Id }).ToList();
         var limit = Limit(request, playbook);
         var capped = ranked.Take(limit).ToList();
         if (capped.Count < ranked.Count)
@@ -209,7 +213,7 @@ public sealed class InsightEngine : IInsightEngine
 
         var limit = Limit(request, playbook);
         var emitted = 0;
-        foreach (var insight in Rank([.. offline, .. llm]).Select(item => item with { PlaybookId = playbook.Id }).Take(limit))
+        foreach (var insight in Rank(await ApplyPriorAsync([.. offline, .. llm], ct).ConfigureAwait(false)).Select(item => item with { PlaybookId = playbook.Id }).Take(limit))
         {
             ct.ThrowIfCancellationRequested();
             emitted++;
@@ -292,7 +296,7 @@ public sealed class InsightEngine : IInsightEngine
             : related.Max(expert => ToSeverity(expert.Severity));
 
         return new AnalysisInsight(
-            Guid.NewGuid().ToString("N"),
+            StableId(AnalysisKind.FieldExplain, $"字段解释：{filterName}"),
             AnalysisKind.FieldExplain,
             severity,
             $"字段解释：{filterName}",
@@ -358,7 +362,7 @@ public sealed class InsightEngine : IInsightEngine
         var summary = $"轨迹 {lineage.Title}：改包 {lineage.Modifications.Count} 条，回抓边 {lineage.Links.Count} 条，"
             + $"最高置信度 {confidence:P0}，判定 {verdict}。";
         var insight = new AnalysisInsight(
-            Guid.NewGuid().ToString("N"),
+            StableId(AnalysisKind.ModificationImpact, title),
             AnalysisKind.ModificationImpact,
             severity,
             title,
@@ -535,7 +539,7 @@ public sealed class InsightEngine : IInsightEngine
                 ? $"包 #{hits[0].Id}：{sample.Detail ?? sample.Summary}"
                 : $"共 {hits.Count} 个包命中（首个包 #{hits[0].Id}）：{sample.Detail ?? sample.Summary}";
             insights.Add(new AnalysisInsight(
-                Guid.NewGuid().ToString("N"),
+                StableId(kind, sample.Summary),
                 kind,
                 severity,
                 sample.Summary,
@@ -577,7 +581,7 @@ public sealed class InsightEngine : IInsightEngine
         }
 
         return new AnalysisInsight(
-            Guid.NewGuid().ToString("N"),
+            StableId(AnalysisKind.General, $"范围概览：{packets.Count} 包 / {bytes} 字节"),
             AnalysisKind.General,
             InsightSeverity.Info,
             $"范围概览：{packets.Count} 包 / {bytes} 字节",
@@ -591,6 +595,37 @@ public sealed class InsightEngine : IInsightEngine
             AnalysisRunKind.Heuristic,
             null,
             _clock.UtcNow);
+    }
+
+    /// <summary>
+    /// 稳定洞察 Id（`an-` + `Kind|Title` 的 SHA-256 前 16 位）：同一结论跨多次分析得到同一 Id，
+    /// 反馈才能命中（F113）；标题带包号 / 计数的概览类洞察会随范围变化而换 Id。
+    /// </summary>
+    private static string StableId(AnalysisKind kind, string title) =>
+        "an-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes($"{kind}|{title}")))[..16].ToLowerInvariant();
+
+    /// <summary>按最近一次反馈调置信度（F113 排序先验）：采纳 +0.1（上限 1），拒绝 / 忽略 ×0.5，无反馈原样。</summary>
+    private async Task<List<AnalysisInsight>> ApplyPriorAsync(IReadOnlyList<AnalysisInsight> insights, CancellationToken ct)
+    {
+        if (_feedback is null)
+        {
+            return [.. insights];
+        }
+
+        var adjusted = new List<AnalysisInsight>(insights.Count);
+        foreach (var insight in insights)
+        {
+            var feedback = await _feedback.GetAsync(insight.Id, ct).ConfigureAwait(false);
+            adjusted.Add(feedback switch
+            {
+                AnalysisFeedback.Accepted => insight with { Confidence = Math.Min(1, insight.Confidence + 0.1) },
+                AnalysisFeedback.Rejected or AnalysisFeedback.Dismissed => insight with { Confidence = insight.Confidence * 0.5 },
+                _ => insight,
+            });
+        }
+
+        return adjusted;
     }
 
     /// <summary>合并同类型同标题的洞察（证据去重），按严重度、置信度降序排序（F106）。</summary>

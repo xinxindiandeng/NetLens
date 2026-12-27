@@ -475,6 +475,31 @@ public sealed class InsightEngineTests
         Assert.Equal("analysis.invalid_insight", bad.Error.Code);
     }
 
+    [Fact]
+    public async Task AnalyzeAsync_StableIds_AndFeedbackPrior_AdjustsConfidence()
+    {
+        var (store, sessionId) = await BuildStoreAsync(Packet(1, expert: Retransmit()), Packet(2, expert: Retransmit()));
+        using var _ = store;
+        var feedback = new InsightFeedbackStore();
+        var engine = new InsightEngine(new TrafficQueryService(store), clock: new FakeClock(BaseTime), feedback: feedback);
+        var request = new AnalysisRequest(AnalysisKind.General, new AnalysisScope(AnalysisScopeKind.Session, SessionId: sessionId));
+
+        var first = await engine.AnalyzeAsync(request, null, Ct);
+        var insight = first.Insights[0];
+        Assert.StartsWith("an-", insight.Id, StringComparison.Ordinal);
+
+        var again = await engine.AnalyzeAsync(request, null, Ct);
+        Assert.Equal(insight.Id, again.Insights.Single(item => item.Id == insight.Id).Id);
+
+        await feedback.RecordAsync(insight.Id, sessionId, AnalysisFeedback.Accepted, Ct);
+        var accepted = (await engine.AnalyzeAsync(request, null, Ct)).Insights.Single(item => item.Id == insight.Id);
+        Assert.Equal(Math.Min(1, insight.Confidence + 0.1), accepted.Confidence, 6);
+
+        await feedback.RecordAsync(insight.Id, sessionId, AnalysisFeedback.Rejected, Ct);
+        var rejected = (await engine.AnalyzeAsync(request, null, Ct)).Insights.Single(item => item.Id == insight.Id);
+        Assert.Equal(insight.Confidence * 0.5, rejected.Confidence, 6);
+    }
+
     private static async Task<NetLensException> CaptureAsync(AnalyzeTrafficUseCase useCase, AnalyzeTrafficCommand command)
     {
         return await Assert.ThrowsAsync<NetLensException>(async () =>

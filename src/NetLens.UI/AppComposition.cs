@@ -407,16 +407,19 @@ public static class AppComposition
             loadedModulesAccessor: () => ctx.Get<IModuleRegistry>().Loaded,
             log: ctx.Get<ILogSink>(),
             clock: ctx.Get<IClock>()));
+        registry.AddSingleton<InsightFeedbackStore>(_ => new InsightFeedbackStore());
         registry.AddSingleton<PacketAnalysisService>(ctx => new PacketAnalysisService(
             engine: new InsightEngine(
                 ctx.Get<TrafficQueryService>(),
                 clock: ctx.Get<IClock>(),
-                synthesizer: new LlmInsightSynthesizer(ctx.Get<AiProviderSettingsService>(), ctx.Get<IClock>())),
+                synthesizer: new LlmInsightSynthesizer(ctx.Get<AiProviderSettingsService>(), ctx.Get<IClock>()),
+                feedback: ctx.Get<InsightFeedbackStore>()),
             lineage: ctx.Get<ILineageStore>(),
             bus: ctx.Get<IAppEventBus>(),
             log: ctx.Get<ILogSink>(),
             clock: ctx.Get<IClock>(),
-            store: ctx.Get<ISessionStore>()));
+            store: ctx.Get<ISessionStore>(),
+            feedback: ctx.Get<InsightFeedbackStore>()));
         registry.AddSingleton<AutomationService>(ctx => new AutomationService(
             ctx.Get<IAutomationGate>(),
             ctx.Get<IWebHookDispatcher>(),
