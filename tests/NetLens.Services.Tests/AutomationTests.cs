@@ -98,6 +98,49 @@ public sealed class AutomationTests
     }
 
     [Fact]
+    public async Task WebHook_Decide_ParsesAllowDenyAndFallsBack()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 27, 9, 0, 0, TimeSpan.Zero));
+        var log = new CollectingLogSink();
+        var gate = new AutomationGate();
+        var budget = new AutomationBudget(maxPerSecond: 10, clock: clock);
+        var body = "{\"decision\":\"deny\",\"reason\":\"规则 3 拒绝\"}";
+        var status = HttpStatusCode.OK;
+        using var http = new HttpClient(new StubHttpHandler(_ => new HttpResponseMessage(status)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        }));
+        using var dispatcher = new WebHookDispatcher(clock, log, gate, budget, http, TimeSpan.FromSeconds(1));
+
+        var notRunning = await dispatcher.DecideAsync("{\"packet\":1}", Ct);
+        Assert.Equal(AutomationDecisionKind.Fallback, notRunning.Kind);
+
+        await dispatcher.StartAsync("https://example.com/hook", Ct);
+
+        var denied = await dispatcher.DecideAsync("{\"packet\":1}", Ct);
+        Assert.True(denied.Kind == AutomationDecisionKind.Deny, $"期望 Deny，实际 {denied.Kind}：{denied.Reason}（HTTP {denied.StatusCode}）");
+        Assert.Contains("拒绝", denied.Reason, StringComparison.Ordinal);
+
+        body = "{\"decision\":\"Allow\"}";
+        var allowed = await dispatcher.DecideAsync("{\"packet\":2}", Ct);
+        Assert.Equal(AutomationDecisionKind.Allow, allowed.Kind);
+
+        // 响应里没有可识别的 decision → 回落内置规则并记 RUL-2006。
+        body = "{\"verdict\":\"maybe\"}";
+        var unknown = await dispatcher.DecideAsync("{\"packet\":3}", Ct);
+        Assert.Equal(AutomationDecisionKind.Fallback, unknown.Kind);
+        Assert.True(log.HasEvent(LogEvents.RuleWebHookFallback));
+
+        status = HttpStatusCode.InternalServerError;
+        var failed = await dispatcher.DecideAsync("{\"packet\":4}", Ct);
+        Assert.Equal(AutomationDecisionKind.Fallback, failed.Kind);
+        Assert.Equal(500, failed.StatusCode);
+
+        Assert.Equal(3, dispatcher.Stats.Success);
+        Assert.Equal(1, dispatcher.Stats.Failure);
+    }
+
+    [Fact]
     public async Task WebHook_StartConflict_WithForwarder_IsRejected()
     {
         var clock = new FakeClock(new DateTimeOffset(2026, 12, 26, 9, 0, 0, TimeSpan.Zero));
@@ -343,7 +386,8 @@ public sealed class AutomationTests
         {
             cancellationToken.ThrowIfCancellationRequested();
             var response = responder(request);
-            response.Content = new StringContent("{\"ok\":true}", Encoding.UTF8, "application/json");
+            // 用例自带响应体时保留（外部决策要读回 decision），否则给默认 {"ok":true}。
+            response.Content ??= new StringContent("{\"ok\":true}", Encoding.UTF8, "application/json");
             return Task.FromResult(response);
         }
     }

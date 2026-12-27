@@ -270,6 +270,128 @@ public sealed class WebHookDispatcher : IWebHookDispatcher, IDisposable
         }
     }
 
+    /// <inheritdoc />
+    public async Task<AutomationDecision> DecideAsync(string payloadJson, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        string target;
+        lock (_sync)
+        {
+            if (!_running)
+            {
+                return AutomationDecision.Fallback("WebHook 未启动。");
+            }
+
+            target = _targetUrl;
+        }
+
+        if (!IsJson(payloadJson))
+        {
+            lock (_sync)
+            {
+                _dropped++;
+            }
+
+            Log(LogLevel.Warn, LogEvents.WebHookProtocolInvalid, "WebHook 决策请求不是合法 JSON，已回落内置规则。");
+            return AutomationDecision.Fallback("决策请求不是合法 JSON。");
+        }
+
+        if (!_budget.TryConsume())
+        {
+            lock (_sync)
+            {
+                _dropped++;
+            }
+
+            Log(LogLevel.Warn, LogEvents.WebHookBudgetExceeded, $"WebHook 超出每秒配额（{_budget.MaxPerSecond}），决策回落内置规则。");
+            return AutomationDecision.Fallback("超出每秒配额。");
+        }
+
+        if (!_inFlight.Wait(0, ct))
+        {
+            lock (_sync)
+            {
+                _dropped++;
+            }
+
+            Log(LogLevel.Warn, LogEvents.WebHookBudgetExceeded, "WebHook 并发决策已达上限 4，已回落内置规则。");
+            return AutomationDecision.Fallback("并发决策已达上限 4。");
+        }
+
+        try
+        {
+            var uri = new Uri(target);
+            var (result, body) = await AutomationHttp
+                .PostJsonForBodyAsync(_httpClient, uri, payloadJson, _timeout, ct)
+                .ConfigureAwait(false);
+            lock (_sync)
+            {
+                if (result.Ok)
+                {
+                    _success++;
+                }
+                else
+                {
+                    _failure++;
+                }
+            }
+
+            if (!result.Ok)
+            {
+                Log(LogLevel.Warn, LogEvents.WebHookTargetFailed, $"WebHook 决策失败：{AutomationHttp.SafeTarget(uri)} {result.Message}");
+                Log(LogLevel.Warn, LogEvents.RuleWebHookFallback, $"WebHook 决策回落内置规则：{result.Message}");
+                return AutomationDecision.Fallback(result.Message, result.StatusCode);
+            }
+
+            if (ParseDecision(body) is { } decision)
+            {
+                return decision;
+            }
+
+            Log(LogLevel.Warn, LogEvents.RuleWebHookFallback, "WebHook 决策响应无法识别（需 {\"decision\":\"allow|deny\"}），回落内置规则。");
+            return AutomationDecision.Fallback("决策响应无法识别。", result.StatusCode);
+        }
+        finally
+        {
+            _inFlight.Release();
+        }
+    }
+
+    /// <summary>解析 <c>{"decision":"allow|deny","reason":"..."}</c>；无法识别返回 null。</summary>
+    private static AutomationDecision? ParseDecision(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("decision", out var node)
+                || node.ValueKind != JsonValueKind.String)
+            {
+                return null;
+            }
+
+            var reason = root.TryGetProperty("reason", out var reasonNode) && reasonNode.ValueKind == JsonValueKind.String
+                ? reasonNode.GetString() ?? "外部决策"
+                : "外部决策";
+            return node.GetString()?.Trim().ToLowerInvariant() switch
+            {
+                "allow" => new AutomationDecision(AutomationDecisionKind.Allow, reason),
+                "deny" => new AutomationDecision(AutomationDecisionKind.Deny, reason),
+                _ => null,
+            };
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>释放并发信号量。</summary>
     public void Dispose() => _inFlight.Dispose();
 

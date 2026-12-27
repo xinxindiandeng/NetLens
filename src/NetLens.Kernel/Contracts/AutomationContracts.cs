@@ -88,6 +88,41 @@ public interface IWebHookDispatcher
     /// <param name="payloadJson">回调 JSON 载荷。</param>
     /// <param name="ct">取消令牌。</param>
     Task<AutomationDispatchResult> NotifyAsync(string payloadJson, CancellationToken ct = default);
+
+    /// <summary>
+    /// 外部决策（F74）：把 <paramref name="payloadJson"/> 发给回调目标，读回 <c>{"decision":"allow|deny"}</c>。
+    /// 未启动 / 载荷非法 / 超时 / 目标失败 / 决策无法识别时返回 <see cref="AutomationDecisionKind.Fallback"/>，
+    /// 由调用方回落到内置规则（事件码 RUL-2006），不抛异常。
+    /// </summary>
+    /// <param name="payloadJson">决策请求 JSON 载荷。</param>
+    /// <param name="ct">取消令牌。</param>
+    Task<AutomationDecision> DecideAsync(string payloadJson, CancellationToken ct = default);
+}
+
+/// <summary>外部决策结论（F74）：<see cref="Allow"/> / <see cref="Deny"/> 由外部给出，<see cref="Fallback"/> 表示回落内置规则。</summary>
+public enum AutomationDecisionKind
+{
+    /// <summary>外部允许。</summary>
+    Allow,
+
+    /// <summary>外部拒绝。</summary>
+    Deny,
+
+    /// <summary>回落到内置规则。</summary>
+    Fallback,
+}
+
+/// <summary>外部决策结果。</summary>
+/// <param name="Kind">决策类型。</param>
+/// <param name="Reason">原因（<see cref="AutomationDecisionKind.Fallback"/> 时必填）。</param>
+/// <param name="StatusCode">HTTP 状态码（未发出请求时为 0）。</param>
+public sealed record AutomationDecision(AutomationDecisionKind Kind, string Reason, int StatusCode = 0)
+{
+    /// <summary>构造回落决策。</summary>
+    /// <param name="reason">回落原因。</param>
+    /// <param name="statusCode">HTTP 状态码（可空）。</param>
+    public static AutomationDecision Fallback(string reason, int statusCode = 0) =>
+        new(AutomationDecisionKind.Fallback, reason, statusCode);
 }
 
 /// <summary>转发器分发器（M21）：有界队列、并发 1–16、队满丢弃计数、连续失败熔断 30 秒。</summary>
