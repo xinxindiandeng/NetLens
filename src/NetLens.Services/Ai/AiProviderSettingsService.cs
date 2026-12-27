@@ -345,6 +345,73 @@ public sealed class AiProviderSettingsService : IDisposable
         return answer;
     }
 
+    /// <summary>
+    /// 向当前生效 Provider 发起流式提问（SSE 增量）：未配置 / 断路器打开 / 内层不支持流式时退化，
+    /// 并在首个（也是唯一）分片上带 <c>AI-2001</c>；流式路径不更新断路器计数（半途取消不应记失败）。
+    /// </summary>
+    /// <param name="question">提问（含可选上下文引用）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async IAsyncEnumerable<AiAnswerChunk> AskStreamingAsync(
+        AiQuestion question,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(question);
+        IAiEngine? provider = null;
+        var warned = false;
+        void Warn(string message)
+        {
+            warned = true;
+            LogDegraded(message);
+        }
+
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await EnsureLoadedCoreAsync(ct).ConfigureAwait(false);
+            var providerKey = _current.ActiveProviderId;
+            if (providerKey is null)
+            {
+                Warn("未配置生效 AI Provider，已降级离线回退。");
+            }
+            else if (_breaker.IsOpen(providerKey))
+            {
+                Warn($"Provider「{providerKey}」已熔断，已降级离线回退。");
+            }
+            else if (!_registry.TryGet(providerKey, out provider))
+            {
+                Warn($"Provider「{providerKey}」未登记，已降级离线回退。");
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        if (provider is IStreamingAiEngine streaming)
+        {
+            await foreach (var chunk in streaming.AskStreamingAsync(question, ct).ConfigureAwait(false))
+            {
+                yield return chunk;
+            }
+
+            yield break;
+        }
+
+        var answer = provider is null
+            ? new AiAnswer("AI Provider 未配置或不可用，已降级离线回退。", FromAi: false, ErrorCode: LogEvents.AiProviderDegraded)
+            : await provider.AskAsync(question, ct).ConfigureAwait(false);
+        if (!answer.FromAi && !warned)
+        {
+            LogDegraded("AI Provider 未生成回答，已降级离线回退。");
+        }
+
+        yield return new AiAnswerChunk(
+            answer.Text,
+            IsFinal: true,
+            ErrorCode: answer.ErrorCode ?? (answer.FromAi ? null : LogEvents.AiProviderDegraded),
+            Model: answer.Model);
+    }
+
     /// <summary>测试指定 Provider（不影响当前生效选择）；返回耗时与回答 / 失败原因。</summary>
     /// <param name="providerId">Provider 标识。</param>
     /// <param name="prompt">测试问题。</param>

@@ -1,7 +1,9 @@
 namespace NetLens.Services.Codec;
 
 using System.Globalization;
+using NetLens.Modules.Codecs;
 using NetLens.Services.Toolbox;
+using NetLens.Services.Values;
 
 /// <summary>链式解码中的单步结果（只含元数据与输出，不落日志）。</summary>
 /// <param name="CodecId">解码器标识。</param>
@@ -29,12 +31,27 @@ public sealed record DecoderInfo(string Id, string Name, string Description, boo
 /// </summary>
 public sealed class CodecService
 {
+    /// <summary>
+    /// 字符集检测解码器标识：该解码器由本服务提供（模块间零互引，<c>Modules.Toolbox</c> 无法引用 <c>Modules.Codecs</c>），
+    /// 其余解码器来自 <see cref="DecoderCatalog"/>。
+    /// </summary>
+    private const string CharsetCodecId = "charset";
+
     private readonly IReadOnlyList<DecoderInfo> _codecs;
 
-    /// <summary>构造编解码服务（按当前内置目录建立实例快照）。</summary>
+    /// <summary>构造编解码服务（按当前内置目录建立实例快照，并追加字符集检测解码器）。</summary>
     public CodecService()
     {
-        _codecs = [.. DecoderCatalog.All.Select(decoder => new DecoderInfo(decoder.Id, decoder.Name, decoder.Description, decoder.CanEncode, decoder.CanDecode))];
+        _codecs =
+        [
+            .. DecoderCatalog.All.Select(decoder => new DecoderInfo(decoder.Id, decoder.Name, decoder.Description, decoder.CanEncode, decoder.CanDecode)),
+            new DecoderInfo(
+                CharsetCodecId,
+                "字符集检测",
+                "十六进制字节 → 按检测结果解码（BOM / 严格 UTF-8 / ASCII / UTF-16 启发 / Latin1 回退），输出「编码名 · 文本」",
+                CanEncode: false,
+                CanDecode: true),
+        ];
     }
 
     /// <summary>列出全部内置编解码器（顺序即界面展示顺序）。</summary>
@@ -43,12 +60,25 @@ public sealed class CodecService
     /// <summary>执行单次解码（编码形式 → 文本）。</summary>
     /// <param name="codecId">编解码器标识（见 <see cref="ListCodecs"/>）。</param>
     /// <param name="input">输入内容。</param>
-    public string Decode(string codecId, string input) => DecoderTestBench.Decode(Resolve(codecId).Id, input);
+    public string Decode(string codecId, string input)
+    {
+        var codec = Resolve(codecId);
+        return codec.Id == CharsetCodecId ? DecodeCharset(input) : DecoderTestBench.Decode(codec.Id, input);
+    }
 
     /// <summary>执行单次编码（文本 → 编码形式）。</summary>
     /// <param name="codecId">编解码器标识（见 <see cref="ListCodecs"/>）。</param>
     /// <param name="input">输入内容。</param>
-    public string Encode(string codecId, string input) => DecoderTestBench.Encode(Resolve(codecId).Id, input);
+    public string Encode(string codecId, string input)
+    {
+        var codec = Resolve(codecId);
+        if (!codec.CanEncode)
+        {
+            throw new FormatException($"「{codec.Name}」只支持解码方向（十六进制字节 → 文本）。");
+        }
+
+        return DecoderTestBench.Encode(codec.Id, input);
+    }
 
     /// <summary>按指定方向执行单次重编码。</summary>
     /// <param name="codecId">编解码器标识。</param>
@@ -129,6 +159,21 @@ public sealed class CodecService
     {
         var names = string.Join(", ", _codecs.Select(static codec => codec.Id));
         return string.Create(CultureInfo.InvariantCulture, $"{_codecs.Count} 个编解码器：{names}");
+    }
+
+    /// <summary>字符集检测解码：十六进制字节 → 检测编码 → 按检测结果解码（Latin1 回退不抛异常）。</summary>
+    /// <param name="input">十六进制文本（允许空格 / 冒号 / <c>0x</c> 前缀）。</param>
+    private static string DecodeCharset(string input)
+    {
+        var bytes = PacketValueReader.ParsePacket(input);
+        if (bytes.Length == 0)
+        {
+            throw new FormatException("请先输入要检测的十六进制字节。");
+        }
+
+        var text = CharsetDetector.DecodeToString(bytes, out var detected);
+        var bom = detected.HasBom ? "（含 BOM）" : string.Empty;
+        return $"{detected.EncodingName}{bom} · {text}";
     }
 
     private DecoderInfo Resolve(string codecId) =>

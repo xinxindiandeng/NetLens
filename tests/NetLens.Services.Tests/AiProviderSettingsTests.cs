@@ -148,13 +148,15 @@ public sealed class AiProviderSettingsTests
         Assert.Equal("openai", openai.Id);
         Assert.False(AiProviderCatalog.TryGet("nope", out _));
 
-        var handler = new StubHttpHandler(_ => JsonResponse(HttpStatusCode.OK, "{\"model\":\"resp-model\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"你好\"}}]}"));
+        var handler = new StubHttpHandler(_ => JsonResponse(HttpStatusCode.OK, "{\"model\":\"resp-model\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"你好\"}}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":7}}"));
         using var client = new HttpClient(handler);
         var provider = new OpenAiCompatibleProvider("openai", "http://127.0.0.1:9999/v1", "test-model", "sk-test", client);
         var answer = await provider.AskAsync(new AiQuestion("解释这个流", MaxTokens: 128), Ct);
         Assert.True(answer.FromAi);
         Assert.Equal("你好", answer.Text);
         Assert.Equal("resp-model", answer.Model);
+        Assert.Equal(12, answer.PromptTokens);
+        Assert.Equal(7, answer.CompletionTokens);
         Assert.Equal("http://127.0.0.1:9999/v1/chat/completions", handler.LastRequest!.RequestUri!.ToString());
         Assert.Equal("Bearer sk-test", handler.LastAuthorization);
         Assert.Contains("\"model\":\"test-model\"", handler.LastBody, StringComparison.Ordinal);
@@ -238,6 +240,47 @@ public sealed class AiProviderSettingsTests
 
             return Task.FromResult(new AiAnswer("回答：" + question.Prompt, FromAi: true, Model: model));
         }
+    }
+
+    [Fact]
+    public async Task OpenAiCompatibleProvider_StreamingParsesSseDeltas()
+    {
+        var sse = "data: {\"model\":\"m-stream\",\"choices\":[{\"delta\":{\"content\":\"{\\\"insights\\\"\"}}]}\n\n"
+            + "data: {\"choices\":[{\"delta\":{\"content\":\":[]}\"}}]}\n\n"
+            + "data: [DONE]\n\n";
+        var handler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(sse) });
+        using var client = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider("openai", "http://127.0.0.1:9999/v1", "test-model", "sk-test", client);
+
+        var chunks = new List<AiAnswerChunk>();
+        await foreach (var chunk in provider.AskStreamingAsync(new AiQuestion("综合"), Ct))
+        {
+            chunks.Add(chunk);
+        }
+
+        Assert.Equal("{\"insights\":[]}", string.Concat(chunks.Select(chunk => chunk.Text)));
+        Assert.True(chunks[^1].IsFinal);
+        Assert.Equal("m-stream", chunks[0].Model);
+        Assert.Null(chunks[^1].ErrorCode);
+        Assert.Contains("\"stream\":true", handler.LastBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OpenAiCompatibleProvider_StreamingFailure_DegradesWithCode()
+    {
+        var handler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("boom") });
+        using var client = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider("openai", "http://127.0.0.1:9999/v1", "test-model", httpClient: client);
+
+        var chunks = new List<AiAnswerChunk>();
+        await foreach (var chunk in provider.AskStreamingAsync(new AiQuestion("x"), Ct))
+        {
+            chunks.Add(chunk);
+        }
+
+        var only = Assert.Single(chunks);
+        Assert.True(only.IsFinal);
+        Assert.NotNull(only.ErrorCode);
     }
 
     private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler

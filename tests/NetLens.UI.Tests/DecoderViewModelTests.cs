@@ -17,12 +17,12 @@ public sealed class DecoderViewModelTests
             var decoder = graph.Get<DecoderViewModel>();
             await decoder.LoadAsync(ct);
 
-            Assert.Equal(7, decoder.Decoders.Count);
+            Assert.Equal(8, decoder.Decoders.Count);
             Assert.Equal("base64", decoder.SelectedDecoder?.Id);
             Assert.True(decoder.CanDecode);
             Assert.True(decoder.CanEncode);
             Assert.False(string.IsNullOrWhiteSpace(decoder.SelectedDescription));
-            Assert.Contains("7 个内置解码器", decoder.StatusText, StringComparison.Ordinal);
+            Assert.Contains("8 个内置解码器", decoder.StatusText, StringComparison.Ordinal);
 
             // Base64 编码 → 解码往返
             decoder.Input = "你好 NetLens";
@@ -41,6 +41,14 @@ public sealed class DecoderViewModelTests
             decoder.Input = decoder.Output;
             await decoder.DecodeAsync(ct);
             Assert.Equal("Hello", decoder.Output);
+
+            // 字符集检测（charset）：Hex → 按检测结果解码
+            decoder.SelectedDecoder = decoder.Decoders.First(item => item.Id == "charset");
+            Assert.False(decoder.CanEncode);
+            decoder.Input = "EF BB BF E4 BD A0 E5 A5 BD";
+            await decoder.DecodeAsync(ct);
+            Assert.Equal("UTF-8（含 BOM） · 你好", decoder.Output);
+            Assert.Contains("字符集检测」解码完成", decoder.StatusText, StringComparison.Ordinal);
         }
         finally
         {
@@ -86,7 +94,7 @@ public sealed class DecoderViewModelTests
 
             // 刷新重新加载清单
             await decoder.RefreshAsync(ct);
-            Assert.Equal(7, decoder.Decoders.Count);
+            Assert.Equal(8, decoder.Decoders.Count);
             Assert.NotNull(decoder.SelectedDecoder);
         }
         finally

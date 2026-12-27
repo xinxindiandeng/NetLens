@@ -106,7 +106,7 @@ public sealed class DomainUiServicesTests
         var decoders = new DecoderCatalogService(new ListDecodersUseCase(runner), new RunDecoderUseCase(runner));
         var list = await decoders.ListAsync(ct);
         Assert.True(list.IsSuccess);
-        Assert.Equal(7, list.Value!.Count);
+        Assert.Equal(8, list.Value!.Count);
 
         var encoded = await decoders.RunAsync("base64", "Hello", encode: true, ct);
         Assert.True(encoded.IsSuccess);

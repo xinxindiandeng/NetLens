@@ -13,7 +13,15 @@ public sealed record AiQuestion(string Prompt, IReadOnlyList<string>? ContextRef
 /// <param name="FromAi">是否由模型生成。</param>
 /// <param name="Model">模型标识（可空）。</param>
 /// <param name="ErrorCode">降级/失败事件码（可空，如 <c>AI-2001</c>）。</param>
-public sealed record AiAnswer(string Text, bool FromAi, string? Model = null, string? ErrorCode = null);
+/// <param name="PromptTokens">Prompt token 数（Provider 未下发 <c>usage</c> 时为 0）。</param>
+/// <param name="CompletionTokens">补全 token 数（同上）。</param>
+public sealed record AiAnswer(
+    string Text,
+    bool FromAi,
+    string? Model = null,
+    string? ErrorCode = null,
+    int PromptTokens = 0,
+    int CompletionTokens = 0);
 
 /// <summary>AI 引擎契约（M13）：远程 Provider、离线回退与测试桩都实现它，调用方只依赖本契约。</summary>
 public interface IAiEngine
@@ -22,6 +30,22 @@ public interface IAiEngine
     /// <param name="question">提问。</param>
     /// <param name="ct">取消令牌。</param>
     Task<AiAnswer> AskAsync(AiQuestion question, CancellationToken ct);
+}
+
+/// <summary>流式回答分片（M13 / SSE）：<see cref="IsFinal"/> 为 <c>true</c> 表示本次流结束。</summary>
+/// <param name="Text">增量文本（收尾分片可空）。</param>
+/// <param name="IsFinal">是否为最后一个分片。</param>
+/// <param name="ErrorCode">降级 / 失败码（可空，如 <c>AI-2001</c>）。</param>
+/// <param name="Model">模型标识（可空）。</param>
+public sealed record AiAnswerChunk(string Text, bool IsFinal = false, string? ErrorCode = null, string? Model = null);
+
+/// <summary>流式 AI 引擎契约（M13）：SSE 增量输出；失败以降级码结束流，不抛异常（取消除外）。</summary>
+public interface IStreamingAiEngine : IAiEngine
+{
+    /// <summary>流式提问。</summary>
+    /// <param name="question">提问。</param>
+    /// <param name="ct">取消令牌。</param>
+    IAsyncEnumerable<AiAnswerChunk> AskStreamingAsync(AiQuestion question, CancellationToken ct);
 }
 
 /// <summary>AI 工具契约（M13）：模型可调用的只读查询，入参与结果都是 JSON；写操作不通过本接口。</summary>

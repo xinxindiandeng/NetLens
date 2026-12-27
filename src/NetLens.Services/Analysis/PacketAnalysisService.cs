@@ -39,7 +39,7 @@ public sealed record PacketAnalysisOptions(
 /// <summary>
 /// 包分析服务门面（§5 / §12.5）：范围归一与空范围短路、并发上限（默认 2，超出排队并回报
 /// <c>Queued</c>）、超时控制（离线 5s / 含 LLM 45s，上限 120s，超时返回空报告 + <c>analysis_timeout</c>
-/// 警告并回退离线）、报告缓存（键 = 请求摘要）、字段解释、改包影响分析与反馈落库。
+/// 警告并回退离线）、报告缓存（键 = 请求摘要，失效 = TTL + 会话包数变化 + 按包 Id 精确失效）、字段解释、改包影响分析与反馈落库。
 /// 具体分析由模块 <c>NetLens.Modules.Ai</c> 的 <see cref="IInsightEngine"/> 执行；未注入引擎时返回
 /// <see cref="ErrorKind.Unsupported"/>，不伪造分析结果。
 /// </summary>
@@ -53,10 +53,11 @@ public sealed class PacketAnalysisService : IDisposable
     private readonly IServiceProvider? _services;
     private readonly ILogSink _log;
     private readonly IClock _clock;
+    private readonly ISessionStore? _store;
     private readonly PacketAnalysisOptions _options;
     private readonly SemaphoreSlim _gate;
     private readonly InsightFeedbackStore _feedback = new();
-    private readonly Dictionary<ulong, (AnalysisReport Report, DateTimeOffset ExpiresAt)> _cache = [];
+    private readonly Dictionary<ulong, CacheEntry> _cache = [];
     private readonly object _cacheGate = new();
     private long _nextReportId;
 
@@ -68,6 +69,7 @@ public sealed class PacketAnalysisService : IDisposable
     /// <param name="options">服务选项（可空，用默认值）。</param>
     /// <param name="log">日志接收器（可空，缺省空日志）。</param>
     /// <param name="clock">时钟（可空，缺省系统时钟）。</param>
+    /// <param name="store">会话存储（可空；注入后缓存按会话包数变化自动失效，空时只按 TTL）。</param>
     public PacketAnalysisService(
         IInsightEngine? engine = null,
         ILineageStore? lineage = null,
@@ -75,7 +77,8 @@ public sealed class PacketAnalysisService : IDisposable
         IServiceProvider? services = null,
         PacketAnalysisOptions? options = null,
         ILogSink? log = null,
-        IClock? clock = null)
+        IClock? clock = null,
+        ISessionStore? store = null)
     {
         _engine = engine;
         _lineage = lineage;
@@ -84,6 +87,7 @@ public sealed class PacketAnalysisService : IDisposable
         _options = options ?? new PacketAnalysisOptions();
         _log = log ?? NullLogSink.Instance;
         _clock = clock ?? SystemClock.Instance;
+        _store = store;
         _gate = new SemaphoreSlim(Math.Max(1, _options.MaxConcurrentAnalyses), Math.Max(1, _options.MaxConcurrentAnalyses));
     }
 
@@ -138,16 +142,27 @@ public sealed class PacketAnalysisService : IDisposable
 
         var now = _clock.UtcNow;
         var key = ComputeKey(request);
+        CacheEntry? cached;
         lock (_cacheGate)
         {
-            if (_cache.TryGetValue(key, out var hit) && hit.ExpiresAt > now)
+            _cache.TryGetValue(key, out cached);
+        }
+
+        if (cached is not null)
+        {
+            if (await IsCacheFreshAsync(cached, now, ct).ConfigureAwait(false))
             {
-                var cachedStats = hit.Report.Stats with
+                var cachedStats = cached.Report.Stats with
                 {
-                    CacheHits = hit.Report.Stats.CacheHits + 1,
+                    CacheHits = cached.Report.Stats.CacheHits + 1,
                     ElapsedMs = started.ElapsedMilliseconds,
                 };
-                return hit.Report with { Stats = cachedStats };
+                return cached.Report with { Stats = cachedStats };
+            }
+
+            lock (_cacheGate)
+            {
+                _cache.Remove(key);
             }
         }
 
@@ -161,6 +176,7 @@ public sealed class PacketAnalysisService : IDisposable
         try
         {
             progress?.Report(new AnalysisProgress("Analyzing", 10));
+            var sessionPackets = await CountSessionPacketsAsync(request.Scope.SessionId, ct).ConfigureAwait(false);
             _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Info, Category, LogEvents.AnalysisStarted, $"包分析开始：{request.Kind}（范围 {request.Scope.Kind}）。"));
 
             var offline = request.OfflineOnly || request.Run?.OfflineOnly == true;
@@ -199,14 +215,24 @@ public sealed class PacketAnalysisService : IDisposable
                 Stats = stats,
             };
 
-            PutCache(key, normalized, now.Add(_options.EffectiveCacheTtl), request.Kind);
+            PutCache(key, normalized, now.Add(_options.EffectiveCacheTtl), request, sessionPackets);
             progress?.Report(new AnalysisProgress("Done", 100, normalized.Insights.Count));
+            if (stats.DroppedByVerifier > 0)
+            {
+                _log.Write(new LogEntry(
+                    _clock.UtcNow,
+                    LogLevel.Warn,
+                    Category,
+                    LogEvents.InsightDropped,
+                    $"证据校验剔除 {stats.DroppedByVerifier} 条无有效证据的洞察（仅计数）。"));
+            }
             _log.Write(new LogEntry(
                 _clock.UtcNow,
                 LogLevel.Info,
                 Category,
                 LogEvents.AnalysisCompleted,
-                $"包分析完成：{request.Kind}，洞察 {normalized.Insights.Count} 条，耗时 {elapsedMs}ms，引擎 {normalized.Engine}。"));
+                $"包分析完成：{request.Kind}，洞察 {normalized.Insights.Count} 条，耗时 {elapsedMs}ms，引擎 {normalized.Engine}"
+                + (stats.UsedLlm ? $"，token {stats.PromptTokens}/{stats.CompletionTokens}。" : "。")));
             await PublishCompletedAsync(normalized, elapsedMs).ConfigureAwait(false);
             return normalized;
         }
@@ -365,12 +391,19 @@ public sealed class PacketAnalysisService : IDisposable
         }
     }
 
-    private void PutCache(ulong key, AnalysisReport report, DateTimeOffset expiresAt, AnalysisKind kind)
+    private void PutCache(ulong key, AnalysisReport report, DateTimeOffset expiresAt, AnalysisRequest request, long sessionPackets)
     {
-        if (kind == AnalysisKind.ModificationImpact)
+        if (request.Kind == AnalysisKind.ModificationImpact)
         {
             return;
         }
+
+        var entry = new CacheEntry(
+            report,
+            expiresAt,
+            request.Scope.SessionId,
+            sessionPackets,
+            ReferencedPacketIds(request, report));
 
         var capacity = Math.Max(1, _options.CacheCapacity);
         lock (_cacheGate)
@@ -390,9 +423,81 @@ public sealed class PacketAnalysisService : IDisposable
                 }
             }
 
-            _cache[key] = (report, expiresAt);
+            _cache[key] = entry;
         }
     }
+
+    /// <summary>按包 Id 精确失效（改包 / 重新解析后调用）：移除证据引用该包的缓存报告，返回移除条数。</summary>
+    /// <param name="packetId">包 Id。</param>
+    public int InvalidatePacket(long packetId)
+    {
+        lock (_cacheGate)
+        {
+            var keys = _cache.Where(pair => pair.Value.PacketIds.Contains(packetId)).Select(pair => pair.Key).ToList();
+            foreach (var key in keys)
+            {
+                _cache.Remove(key);
+            }
+
+            return keys.Count;
+        }
+    }
+
+    /// <summary>
+    /// 缓存是否仍可信：未过期，且（会话范围）会话包数未变——包数变化即说明有新包追加，旧报告已不是当前快照。
+    /// 未注入存储时只能按 TTL 失效。
+    /// </summary>
+    private async ValueTask<bool> IsCacheFreshAsync(CacheEntry entry, DateTimeOffset now, CancellationToken ct)
+    {
+        if (entry.ExpiresAt <= now)
+        {
+            return false;
+        }
+
+        if (entry.SessionId is { } sessionId && _store is not null)
+        {
+            return await _store.CountPacketsAsync(sessionId, ct).ConfigureAwait(false) == entry.SessionPacketCount;
+        }
+
+        return true;
+    }
+
+    /// <summary>会话当前包数（未注入存储或非会话范围时返回 0，此时缓存只看 TTL）。</summary>
+    private async ValueTask<long> CountSessionPacketsAsync(long? sessionId, CancellationToken ct) =>
+        sessionId is { } id && _store is not null
+            ? await _store.CountPacketsAsync(id, ct).ConfigureAwait(false)
+            : 0;
+
+    /// <summary>报告涉及的包 Id 集合：请求显式范围 ∪ 洞察证据引用的包。</summary>
+    private static HashSet<long> ReferencedPacketIds(AnalysisRequest request, AnalysisReport report)
+    {
+        var ids = new HashSet<long>();
+        if (request.Scope.PacketIds is { } scoped)
+        {
+            ids.UnionWith(scoped);
+        }
+
+        foreach (var insight in report.Insights)
+        {
+            foreach (var evidence in insight.Evidence)
+            {
+                if (evidence.PacketId is { } packetId)
+                {
+                    ids.Add(packetId);
+                }
+            }
+        }
+
+        return ids;
+    }
+
+    /// <summary>缓存条目：报告 + 失效指纹（会话包数快照 + 证据引用包 Id）。</summary>
+    private sealed record CacheEntry(
+        AnalysisReport Report,
+        DateTimeOffset ExpiresAt,
+        long? SessionId,
+        long SessionPacketCount,
+        IReadOnlySet<long> PacketIds);
 
     private static bool IsEmptyScope(AnalysisScope scope)
     {

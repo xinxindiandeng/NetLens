@@ -420,6 +420,59 @@ public sealed class PacketAnalysisServiceTests
         Assert.Null(await service.GetFeedbackAsync("ins-other", Ct));
     }
 
+    [Fact]
+    public async Task Cache_InvalidatesOnSessionPacketGrowth_AndByPacketId()
+    {
+        var clock = new FakeClock(BaseTime);
+        var engine = new StubInsightEngine
+        {
+            OnAnalyze = (request, _, _) => ValueTask.FromResult(new AnalysisReport(
+                0,
+                request.Scope.SessionId,
+                request,
+                [Insight("ins-1")],
+                [],
+                AnalysisRunKind.AnalyzerOnly,
+                new AnalysisStats(InputPackets: 1),
+                BaseTime)),
+        };
+        var store = new InMemorySessionStore();
+        var sessionId = await store.CreateSessionAsync("缓存失效", CaptureMode.Interface, CaptureSourceKind.RawSocket, null, Ct);
+        await store.AppendPacketsAsync(sessionId, [Packet(1, sessionId)], Ct);
+        using var service = new PacketAnalysisService(engine, clock: clock, store: store);
+        var request = new AnalysisRequest(AnalysisKind.General, new AnalysisScope(AnalysisScopeKind.Session, SessionId: sessionId));
+
+        var first = await service.AnalyzeAsync(request, null, Ct);
+        var second = await service.AnalyzeAsync(request, null, Ct);
+        Assert.Equal(1, engine.AnalyzeCalls);
+        Assert.Equal(first.Id, second.Id);
+        Assert.Equal(1, second.Stats.CacheHits);
+
+        await store.AppendPacketsAsync(sessionId, [Packet(2, sessionId)], Ct);
+        var third = await service.AnalyzeAsync(request, null, Ct);
+        Assert.Equal(2, engine.AnalyzeCalls);
+        Assert.NotEqual(second.Id, third.Id);
+        Assert.Equal(0, third.Stats.CacheHits);
+
+        Assert.Equal(1, service.InvalidatePacket(1));
+        Assert.Equal(0, service.InvalidatePacket(999));
+        var fourth = await service.AnalyzeAsync(request, null, Ct);
+        Assert.Equal(3, engine.AnalyzeCalls);
+        Assert.Equal(0, fourth.Stats.CacheHits);
+    }
+
+    private static PacketRecord Packet(long id, long sessionId) => new()
+    {
+        Id = id,
+        SessionId = sessionId,
+        Sequence = id,
+        FlowId = 10,
+        Timestamp = BaseTime.AddSeconds(id),
+        CapturedLength = 60,
+        OriginalLength = 60,
+        Direction = PacketDirection.Outbound,
+    };
+
     private static AnalysisRequest Request(AnalysisKind kind, long[] packetIds, bool offline = false) =>
         new(
             kind,

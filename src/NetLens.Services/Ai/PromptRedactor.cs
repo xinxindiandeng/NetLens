@@ -60,8 +60,9 @@ public static partial class PromptRedactor
 
 /// <summary>
 /// 脱敏装饰器（M13）：调用前把问题文本脱敏，回答原样透传；可叠在任意 Provider 外层（含注册表里的实现）。
+/// 内层支持流式时按分片透传（<see cref="IStreamingAiEngine"/>），否则退化为一次性分片。
 /// </summary>
-public sealed class RedactingAiEngine : IAiEngine
+public sealed class RedactingAiEngine : IStreamingAiEngine
 {
     private readonly IAiEngine _inner;
 
@@ -77,9 +78,31 @@ public sealed class RedactingAiEngine : IAiEngine
     public Task<AiAnswer> AskAsync(AiQuestion question, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(question);
+        return _inner.AskAsync(RedactQuestion(question), ct);
+    }
+
+    /// <inheritdoc />
+    public async IAsyncEnumerable<AiAnswerChunk> AskStreamingAsync(AiQuestion question, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(question);
+        var redacted = RedactQuestion(question);
+        if (_inner is IStreamingAiEngine streaming)
+        {
+            await foreach (var chunk in streaming.AskStreamingAsync(redacted, ct).ConfigureAwait(false))
+            {
+                yield return chunk;
+            }
+
+            yield break;
+        }
+
+        var answer = await _inner.AskAsync(redacted, ct).ConfigureAwait(false);
+        yield return new AiAnswerChunk(answer.Text, IsFinal: true, ErrorCode: answer.ErrorCode, Model: answer.Model);
+    }
+
+    private static AiQuestion RedactQuestion(AiQuestion question)
+    {
         var redacted = PromptRedactor.Redact(question.Prompt);
-        return redacted == question.Prompt
-            ? _inner.AskAsync(question, ct)
-            : _inner.AskAsync(question with { Prompt = redacted }, ct);
+        return redacted == question.Prompt ? question : question with { Prompt = redacted };
     }
 }

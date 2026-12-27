@@ -11,9 +11,9 @@ public sealed class CodecServiceTests
     {
         var service = new CodecService();
 
-        Assert.Equal(7, service.ListCodecs().Count);
-        Assert.Equal(7, service.CodecCount);
-        Assert.StartsWith("7 个编解码器：", service.Describe(), StringComparison.Ordinal);
+        Assert.Equal(8, service.ListCodecs().Count);
+        Assert.Equal(8, service.CodecCount);
+        Assert.StartsWith("8 个编解码器：", service.Describe(), StringComparison.Ordinal);
         Assert.Contains("base64", service.Describe(), StringComparison.Ordinal);
         var found = service.Find("  base64 ");
         Assert.NotNull(found);
@@ -33,6 +33,19 @@ public sealed class CodecServiceTests
         Assert.Equal("hello", service.Decode("hex", "68 65 6c 6c 6f"));
         Assert.Equal("aGVsbG8=", service.ReEncode("base64", "hello", encode: true));
         Assert.Equal("hello", service.ReEncode("base64", "aGVsbG8=", encode: false));
+    }
+
+    [Fact]
+    public void CharsetCodec_DecodesHexByDetectedCharset()
+    {
+        var service = new CodecService();
+
+        Assert.Equal("ASCII · GET / HTTP/1.1", service.Decode("charset", "47 45 54 20 2F 20 48 54 54 50 2F 31 2E 31"));
+        Assert.Equal("UTF-8（含 BOM） · 你好", service.Decode("charset", "EF BB BF E4 BD A0 E5 A5 BD"));
+        Assert.Equal("UTF-16LE（含 BOM） · AB", service.Decode("charset", "FF FE 41 00 42 00"));
+        Assert.StartsWith("Latin1 · ", service.Decode("charset", "0xB5 0xE3"), StringComparison.Ordinal);
+        Assert.Throws<FormatException>(() => service.Encode("charset", "hello"));
+        Assert.Throws<FormatException>(() => service.Decode("charset", "zz"));
     }
 
     [Fact]

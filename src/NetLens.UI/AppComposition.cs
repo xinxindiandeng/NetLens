@@ -408,11 +408,15 @@ public static class AppComposition
             log: ctx.Get<ILogSink>(),
             clock: ctx.Get<IClock>()));
         registry.AddSingleton<PacketAnalysisService>(ctx => new PacketAnalysisService(
-            engine: null,
+            engine: new InsightEngine(
+                ctx.Get<TrafficQueryService>(),
+                clock: ctx.Get<IClock>(),
+                synthesizer: new LlmInsightSynthesizer(ctx.Get<AiProviderSettingsService>(), ctx.Get<IClock>())),
             lineage: ctx.Get<ILineageStore>(),
             bus: ctx.Get<IAppEventBus>(),
             log: ctx.Get<ILogSink>(),
-            clock: ctx.Get<IClock>()));
+            clock: ctx.Get<IClock>(),
+            store: ctx.Get<ISessionStore>()));
         registry.AddSingleton<AutomationService>(ctx => new AutomationService(
             ctx.Get<IAutomationGate>(),
             ctx.Get<IWebHookDispatcher>(),
