@@ -105,8 +105,12 @@ public sealed class CaptureViewModel : ObservableObject
     /// <summary>运行中的应用（按应用抓包用）。</summary>
     public ObservableCollection<RunningAppDto> RunningApps { get; } = [];
 
-    /// <summary>实时包表（增量追加，直接绑定 <see cref="PacketRowDto"/>）。</summary>
-    public ObservableCollection<PacketRowDto> Packets { get; } = [];
+    /// <summary>
+    /// 实时包表（增量追加，直接绑定 <see cref="PacketRowDto"/>）。
+    /// F299：改用 <see cref="BatchObservableCollection{T}"/>（30 Hz 合并刷新）——轮询一轮的 N 条新包合并成 1 条通知，
+    /// 由 <see cref="PollAsync"/> / <see cref="ApplyDisplayFilterAsync"/> / <see cref="ClearPackets"/> 在批次结束时显式冲刷。
+    /// </summary>
+    public BatchObservableCollection<PacketRowDto> Packets { get; } = [];
 
     /// <summary>抓包来源模式：网卡 / 应用。</summary>
     public IReadOnlyList<string> Modes { get; } = ["网卡", "应用"];
@@ -412,6 +416,7 @@ public sealed class CaptureViewModel : ObservableObject
         _seen = 0;
         SessionId = null;
         Packets.Clear();
+        Packets.Flush();
         DetailText = "抓包进行中，选择包表中的一行查看协议树。";
         IsCapturing = true;
         StatusText = "抓包中…点击「停止」结束";
@@ -578,6 +583,7 @@ public sealed class CaptureViewModel : ObservableObject
     public void ClearPackets()
     {
         Packets.Clear();
+        Packets.Flush();
         SelectedPacket = null;
         DetailText = "选择包表中的一行查看协议树。";
         StatusText = "已清空表格显示（会话库中的包不受影响）";
@@ -630,9 +636,11 @@ public sealed class CaptureViewModel : ObservableObject
                 return;
             }
 
+            // F299：整批追加后再显式冲刷——一轮轮询的 N 条新包只发一条多元素 Add 通知。
+            Packets.AddRange(result.Value.Items);
+            Packets.Flush();
             foreach (var row in result.Value.Items)
             {
-                Packets.Add(row);
                 if (row.Sequence > _lastSequence)
                 {
                     _lastSequence = row.Sequence;
@@ -677,9 +685,12 @@ public sealed class CaptureViewModel : ObservableObject
             _appliedFilter = expression ?? string.Empty;
             Packets.Clear();
             _lastSequence = 0;
+
+            // F299：清空 + 整批追加合并为一次刷新（Reset 语义），然后显式冲刷。
+            Packets.AddRange(result.Value.Items);
+            Packets.Flush();
             foreach (var row in result.Value.Items)
             {
-                Packets.Add(row);
                 if (row.Sequence > _lastSequence)
                 {
                     _lastSequence = row.Sequence;

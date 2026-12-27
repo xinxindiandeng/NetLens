@@ -1,6 +1,7 @@
 namespace NetLens.UI.Tests;
 
 using System.Buffers.Binary;
+using System.Collections.Specialized;
 using System.Text;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
@@ -175,6 +176,41 @@ public sealed class CaptureViewModelTests
             await vm.ApplyDisplayFilterAsync(ct);
             Assert.Equal(2, vm.Packets.Count);
             Assert.Contains("已清除显示过滤器", vm.StatusText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            DeleteTempDirectory(temp);
+        }
+    }
+
+    [Fact]
+    public async Task Capture_Packets_IsBatchCollection_AndFilterReloadCoalescesNotifications()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var temp = CreateTempDirectory();
+        try
+        {
+            var pcapPath = Path.Combine(temp, "batch.pcap");
+            File.WriteAllBytes(pcapPath, BuildPcap(HttpGetFrame(), UdpFrame()));
+            using var graph = AppComposition.Build(Path.Combine(temp, "netlens.db"));
+            var library = graph.Get<MainViewModel>();
+            library.ImportPath = pcapPath;
+            await library.ImportAsync(ct);
+            var vm = graph.Get<CaptureViewModel>();
+            vm.SessionId = library.CurrentSessionId!.Value;
+
+            // F299：包表是 30 Hz 批量集合；一次筛选重载的两条追加合并为一条多元素 Add 通知。
+            Assert.IsType<BatchObservableCollection<PacketRowDto>>(vm.Packets);
+            var actions = new List<NotifyCollectionChangedAction>();
+            vm.Packets.CollectionChanged += (_, e) => actions.Add(e.Action);
+
+            vm.DisplayFilter = string.Empty;
+            await vm.ApplyDisplayFilterAsync(ct);
+
+            Assert.Equal(2, vm.Packets.Count);
+            var action = Assert.Single(actions);
+            Assert.Equal(NotifyCollectionChangedAction.Add, action);
+            Assert.False(vm.Packets.HasPendingNotifications);
         }
         finally
         {

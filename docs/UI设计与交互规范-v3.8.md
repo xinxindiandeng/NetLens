@@ -1,4 +1,4 @@
-# NetLens UI 设计与交互规范 v3.70（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.93（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
@@ -72,6 +72,7 @@
 > - **v3.67**：**应用层与领域服务补齐（`ComposerService` · `PacketCompareService` 上移 · 发送 / 方案 / 比对用例）**：① 服务层新增 `NetLens.Services.Replay.ComposerService`（校验传输 / 主机 / 端口 / Hex 载荷 / 次数 1–1000 / 间隔 0–600000，解析 IP 或 DNS，组装 `SendPlan` 委托 `IPacketSender`，发送方案 CRUD 与 `config/composer-schemes.json` 原子持久化）；② `PacketCompareService` 从 UI 内部类上移为 `NetLens.Services.Codec.PacketCompareService`（`Compare` / `Page` / `DiffPage` 公开，`ComparePanel` 复用）；③ 应用层新增 `ManageSenderSchemesUseCase` / `SendPacketsUseCase` / `ComparePacketsUseCase` 与 `SenderSchemeDto` / `SendResultDto` / `DiffBlockDto` / `PacketCompareDto`；④ `ComposerPanel` 改经 `ComposerService` 发送 TCP / UDP，`PanelWorkbenchViewModel` 增可选 `Composer`，`AppComposition` 注册服务与 3 个用例；⑤ 测试：新增 `ComposerAndCompareTests`（4），Services 504、UI 146、Architecture 23 全绿，Release 0 代码警告，`doc-lint` 通过。发送方案管理 UI 与规则 / 取值器 / 统计 / 本地服务用例仍为后续。细节见主文档 v3.67。
 > - **v3.68**：**插件装载器（M15）落地（无界面改动）**：`NetLens.Kernel` 增 `PluginPermissions` / `PluginQuota` / `PluginState.Unloaded` / `PluginExtension` / `IPluginRegistration` / `IPluginEntry`，`IPluginHost` 增加载 / 卸载 / 重载 / 授权 / 启停 / 失败上报；`NetLens.Modules.Plugins` 落地可卸载 `PluginLoadContext`、`PluginRegistration`（LIFO 回滚）、`DeclarativePluginLoader`、权限门控与 `plugin-grants.json` 持久化、单飞加载、失败自动禁用；`LogEvents` 登记 `PLG-1001`–`1003` / `PLG-2001`–`2003` / `PLG-3001`。插件设置页与 `ManagePluginsUseCase` 仍为后续，面板工作台 21/21 不变。细节见主文档 v3.68。
 > - **v3.69**：**包知识助手模块（M18）落地（无界面改动）**：新增 `NetLens.Kernel.Contracts.KnowledgeContracts`（`PacketTrait` / `TraitMatch` / `KnowledgeArticle` / `KnowledgeQuery` / `KnowledgeAnswer` / `LearningPath` / `IPackTraitCatalog` / `IPackKnowledgeBase` / `IKnowledgeProvider` 等）与 `NetLens.Modules.Knowledge`（内嵌 `kb/*.json` 离线知识库、`PacketTraitCatalog` 规则匹配、`KnowledgeAssistant` 五模式离线问答、`OfflineAnswerComposer`、`KnowledgeCitationVerifier`、`KnowledgeGapRecorder`）；知识面板 / 字段悬停 / CLI 命令仍为后续，面板工作台 21/21 不变。细节见主文档 v3.69。
+> - **v3.93**：**F299 批量视图集合落地（UI 层）**：新增 `BatchObservableCollection<T>`（`ObservableCollection<T>` 子类，33 ms ≈ 30 Hz 合并通知：尾部 `Add`/`AddRange` 合并为一条多元素 `Add`，插入/删除/覆盖/移动/清空/`ReplaceAll` 合并为一条 `Reset`，`Flush()` 冲刷尾批，`FlushInterval` / `HasPendingNotifications` / `MutationCount` / `FlushCount` 可观测，`TimeSpan.Zero` 为立即模式）；`CaptureViewModel.Packets` 接入并在 `PollAsync` / `ApplyDisplayFilterAsync` 用 `AddRange` + `Flush` 整批提交；§30.2 表新增「集合」行；新增 `BatchObservableCollectionTests` 7 项 + `CaptureViewModelTests` 1 项，全量 **1156/1156**。留白：其余视图集合未切换、尾批依赖显式 `Flush`。
 > - **v3.70**：**界面三处接线（无新增页面）**：① 发送方案管理区——`ComposerPanel` 非 HTTP 表单追加「发送方案（TCP / UDP）」区（方案名、`保存当前为方案` / `刷新方案`、方案行「填入」「删除」，`ComposerInput.TrySchemeFromInput` / `FillFields`，未注入 `ManageSenderSchemesUseCase` 时显示中文提示）；② 知识面板——新增 `KnowledgePanel`（`KnowledgePanelText` 格式化答案 / 特性 / 路径 / 缺口 / 来源标注），接入面板工作台 `knowledge` 面板（Analyze 组，面板工作台 **22 面板 / 7 组**，`WorkspacePanelCatalog.Features` / `Modules` 增 `knowledge`）；③ 插件设置页——新增 `PluginCenterViewModel`（11 权限开关、状态/形态标签、选中详情）+ `PluginCenterPage`（列表 / 详情 / 权限勾选 / 加载 / 卸载 / 重载 / 启停 / 应用权限），接入 `ShellPage.Plugins` 页面根、导航项「插件中心」与激活刷新；测试：`NetLens.Services.Tests` 新增 `WorkbenchFeatureTests`（8 项）、新建 `NetLens.Workbench.Tests`（`ModuleStubTests` 8 项）、`PanelWorkbenchViewModelTests` 改 22 面板断言、`NetLens.Cli.Tests` 期望表加 `knowledge`；Release 构建 0 错误（84 警告），全量测试通过，`doc-lint` 通过。**未做**：知识面板字段悬停独立宿主与面板内联引用跳转、LLM 在线润色在组合根注入 `IAiEngine`（默认离线回退）。细节见主文档 v3.70。
 
 ---
@@ -82,12 +83,12 @@
 
 | 文档 | 内容 | 版本 |
 |---|---|---|
-| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.70（文件名保留 v3.8） |
-| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.91 |
-| 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F345 归属 / 事件码前缀与码段 | v3.91 |
+| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.93（文件名保留 v3.8） |
+| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.93 |
+| 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F345 归属 / 事件码前缀与码段 | v3.93 |
 | 《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》 | 微信/小程序：事实基础 · 格式 · 解密画像 · 工作流 · 解码矩阵 · 安全 · 测试 · 来源 | v1.3 |
 | 《[编程与架构规范.md](./编程与架构规范.md)》 | 编码 · 契约 · 日志 · 测试 · CI 门禁 · 文档关系 | v1.6 |
-| 《[架构审计报告-v3.9.md](./架构审计报告-v3.9.md)》 | 审计发现 · 文档去重盘点 · 优化执行记录 | v6.26 |
+| 《[架构审计报告-v3.9.md](./架构审计报告-v3.9.md)》 | 审计发现 · 文档去重盘点 · 优化执行记录 | v6.28 |
 
 - **平台与设计系统**：§23 多平台支持与跨端 UI 规范（形态 · 能力矩阵 · 抽象契约 · 设计令牌 · 分发与测试）
 - **交互基础**：§24 上下文菜单与包二进制/文本查看（四类触发 · 命令目录 · Hex/文本双栏 · 查找与选区备注）
@@ -1967,7 +1968,8 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 | 基类 | 手写 `ObservableObject`（`SetProperty`/`OnPropertyChanged`）+ `AsyncCommand`（ADR-0001）；**不引** `CommunityToolkit.Mvvm`，不依赖源生成 |
 | 属性 | 私有字段 + `SetProperty(ref field, value)`（值相同不通知）；派生属性在 setter 内显式 `OnPropertyChanged(nameof(...))` |
 | 命令 | `AsyncCommand`：执行期自禁用（防重复触发），`CanExecute` 由状态派生并 `RaiseCanExecuteChanged()` 联动；**禁止** `async void`、禁止命令里 `catch` 后静默 |
-| 线程 | 只经 `IUiDispatcher.Post/InvokeAsync` 回 UI 线程；热路径批量刷新由视图合并（工作台 500 ms 轮询 + `_posted` 去抖，见主文档 §7.1） |
+| 线程 | 只经 `IUiDispatcher.Post/InvokeAsync` 回 UI 线程；热路径列表用 `BatchObservableCollection<T>`（见下行「集合」）；视图侧仍有工作台 500 ms 轮询 + `_posted` 去抖（见主文档 §7.1） |
+| 集合 | 热路径列表（每轮批量追加）用 `BatchObservableCollection<T>`（F299）：33 ms 窗口（约 30 Hz）合并通知，尾部 `Add`/`AddRange` 合并为一条多元素 `Add`，其余变更合并为一条 `Reset`，批次末尾调用 `Flush()` 冲刷尾批；低频或小列表仍可用 `ObservableCollection<T>`；已接入 `CaptureViewModel.Packets` |
 | 生命周期 | 实现 `IActivatable`（`Activate`/`Deactivate`）与 `IAsyncDisposable`；`Deactivate` 内退订 `IAppEventBus`、取消在飞任务、停定时器 |
 | 数据 | 只持有 DTO/值类型；不持有可变共享对象（会话、包数组）的引用，按需经用例取投影 |
 | 可测 | 每个 ViewModel 至少 1 个 headless 用例（`Avalonia.Headless`）：命令可执行性 + 状态迁移；UI 服务用假实现注入 |
@@ -2360,6 +2362,6 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 
 ## 25. 文档结束标记（UI 设计与交互）
 
-> 本文档为 NetLens **UI 与交互规范**（v3.70），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
+> 本文档为 NetLens **UI 与交互规范**（v3.93），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
 > 内核 / 模块 / 服务 / 应用层契约、日志与异常、许可证与依赖选型见《架构设计-v2-内核模块服务应用UI.md》§0–§22、§30；微信/小程序格式与合规细节见《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》；若与其他文档冲突，以两侧文档各自的不变量（§21 / §29 / §30）为准。
 > UI 参考原型：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，入口薄壳 + `css/` 8 个 + `js/` 28 个 + `tests/channels.check.js` 与 `tests/wechat.check.js`，零构建）；§32 微信工作台原型同步已补齐（验收第 15 项，`?page=wechat` 视图与 `tests/wechat.check.js`）。
