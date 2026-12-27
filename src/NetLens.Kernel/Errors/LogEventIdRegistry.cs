@@ -167,6 +167,7 @@ public static class LogEventIdRegistry
         new(LogEvents.ContextMenuProviderFailed, "CTX", LogLevel.Warn, "插件菜单 provider 失败/冲突已跳过：{ProviderId} {Reason}", true, "Services.ContextMenu"),
         new(LogEvents.ContextMenuPluginCommandFailed, "CTX", LogLevel.Warn, "插件菜单命令执行失败：{CommandId} {ErrorKind}", false, "Application.ContextMenu"),
         new(LogEvents.ContextMenuInvalidCommand, "CTX", LogLevel.Warn, "菜单命令被拒绝：{CommandId} {Reason}", false, "Application.ContextMenu"),
+        new(LogEvents.LogFanoutDropped, "DIA", LogLevel.Warn, "日志落点/队列丢弃 {Dropped} 条（{Sink}）", true, "Kernel.Logging"),
     ];
 
     /// <summary>全部已登记事件码。</summary>

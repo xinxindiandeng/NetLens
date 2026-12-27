@@ -607,7 +607,7 @@ public sealed class InsightEngine : IInsightEngine
             System.Text.Encoding.UTF8.GetBytes($"{kind}|{title}")))[..16].ToLowerInvariant();
 
     /// <summary>按最近一次反馈调置信度（F113 排序先验）：采纳 +0.1（上限 1），拒绝 / 忽略 ×0.5，无反馈原样。</summary>
-    private async Task<List<AnalysisInsight>> ApplyPriorAsync(IReadOnlyList<AnalysisInsight> insights, CancellationToken ct)
+    private async Task<List<AnalysisInsight>> ApplyPriorAsync(List<AnalysisInsight> insights, CancellationToken ct)
     {
         if (_feedback is null)
         {

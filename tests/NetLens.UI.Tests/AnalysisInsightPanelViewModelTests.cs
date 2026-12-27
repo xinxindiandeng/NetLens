@@ -47,14 +47,14 @@ public sealed class AnalysisInsightPanelViewModelTests
         var bus = new TypedAppEventBus();
         var vm = new AnalysisInsightPanelViewModel(null, null, bus);
 
-        await bus.PublishAsync(new AnalysisInsightStreamed(1, Insight("i-1", "第一条")));
-        await bus.PublishAsync(new AnalysisInsightStreamed(2, Insight("i-2", "第二条")));
+        await bus.PublishAsync(new AnalysisInsightStreamed(1, Insight("i-1", "第一条")), TestContext.Current.CancellationToken);
+        await bus.PublishAsync(new AnalysisInsightStreamed(2, Insight("i-2", "第二条")), TestContext.Current.CancellationToken);
 
         Assert.Equal(2, vm.Insights.Count);
         Assert.Equal("i-2", vm.Insights[0].Id);
 
         vm.Dispose();
-        await bus.PublishAsync(new AnalysisInsightStreamed(3, Insight("i-3", "释放后不再收")));
+        await bus.PublishAsync(new AnalysisInsightStreamed(3, Insight("i-3", "释放后不再收")), TestContext.Current.CancellationToken);
         Assert.Equal(2, vm.Insights.Count);
     }
 

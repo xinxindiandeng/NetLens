@@ -497,4 +497,7 @@ public static class LogEvents
 
     /// <summary>CTX-3001：未知命令 / 无权限 / 目标失效（Warn）。</summary>
     public const string ContextMenuInvalidCommand = "CTX-3001";
+
+    /// <summary>DIA-2002：日志落点/队列丢弃（Warn，按窗口自记一条，F90 LogPipeline/FileLogSink）。</summary>
+    public const string LogFanoutDropped = "DIA-2002";
 }

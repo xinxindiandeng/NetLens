@@ -115,11 +115,8 @@ public static class CliComposition
     private static void RegisterInfrastructure(ComponentRegistry registry, string databasePath)
     {
         registry.AddSingleton<IClock>(SystemClock.Instance);
-        registry.AddSingleton<ILogSink>(_ => new CompositeLogSink(
-        [
-            new ConsoleLogSink(LogLevel.Warn),
-            new RingBufferLogSink(4096, LogLevel.Info),
-        ]));
+        // F90：统一经 LogPipeline（脱敏 → 采样 → 异常聚合 → 扇出），并落盘到库目录 logs/（轮转）。
+        registry.AddSingleton<ILogSink>(_ => CreateLogSink(databasePath));
         registry.AddSingleton<IEventBus>(ctx => new TypedEventBus(log: ctx.Get<ILogSink>()));
         registry.AddSingleton<IAppEventBus>(ctx => new TypedAppEventBus(log: ctx.Get<ILogSink>()));
         registry.AddSingleton<PacketBufferPool>(_ => new PacketBufferPool());
@@ -128,6 +125,37 @@ public static class CliComposition
         registry.AddSingleton<ISearchIndex>(_ => new Fts5SearchIndex(databasePath));
     }
 
+
+    private static LogPipeline CreateLogSink(string databasePath)
+    {
+        var sinks = new List<ILogSink>
+        {
+            new ConsoleLogSink(LogLevel.Warn),
+            new RingBufferLogSink(4096, LogLevel.Info),
+        };
+        var fileSink = TryCreateFileSink(databasePath);
+        if (fileSink is not null)
+        {
+            sinks.Add(fileSink);
+        }
+
+        return new LogPipeline(
+            new LogPipelineOptions(MinLevel: LogLevel.Info, Async: false, Redact: true),
+            [new CompositeLogSink(sinks)]);
+    }
+
+    private static FileLogSink? TryCreateFileSink(string databasePath)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(databasePath));
+            return string.IsNullOrEmpty(directory) ? null : new FileLogSink(Path.Combine(directory, "logs"));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
     private static void RegisterPipeline(
         ComponentRegistry registry,
         INetworkInterfaceProvider? networkInterfaces,

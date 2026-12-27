@@ -1,5 +1,6 @@
 namespace NetLens.Modules.Ai;
 
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -123,7 +124,7 @@ public sealed class OpenAiCompatibleProvider : IStreamingAiEngine
     }
 
     /// <inheritdoc />
-    public async IAsyncEnumerable<AiAnswerChunk> AskStreamingAsync(AiQuestion question, CancellationToken ct)
+    public async IAsyncEnumerable<AiAnswerChunk> AskStreamingAsync(AiQuestion question, [EnumeratorCancellation] CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(question);
         var start = await OpenStreamAsync(question, ct).ConfigureAwait(false);

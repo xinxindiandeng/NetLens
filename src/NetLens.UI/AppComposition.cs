@@ -151,10 +151,9 @@ public static class AppComposition
     {
         registry.AddSingleton<IClock>(SystemClock.Instance);
         // 内存环形日志供「日志」面板读取（Debug 起收，WKS-1001 面板切换可见）；外部注入的 sink 仍经扇出接收全部日志。
+        // F90：统一经 LogPipeline（脱敏 → 采样 → 异常聚合 → 扇出）并落盘到库目录 logs/（轮转）。
         registry.AddSingleton<RingBufferLogSink>(_ => new RingBufferLogSink(4096, LogLevel.Debug));
-        registry.AddSingleton<ILogSink>(ctx => log is null
-            ? ctx.Get<RingBufferLogSink>()
-            : new CompositeLogSink([ctx.Get<RingBufferLogSink>(), log]));
+        registry.AddSingleton<ILogSink>(ctx => CreateLogSink(ctx.Get<RingBufferLogSink>(), log, databasePath));
         registry.AddSingleton<IEventBus>(ctx => new TypedEventBus(log: ctx.Get<ILogSink>()));
         registry.AddSingleton<IAppEventBus>(ctx => new TypedAppEventBus(log: ctx.Get<ILogSink>()));
         registry.AddSingleton<PacketBufferPool>(_ => new PacketBufferPool());
@@ -164,6 +163,39 @@ public static class AppComposition
         registry.AddSingleton<ISearchIndex>(_ => new Fts5SearchIndex(databasePath));
     }
 
+
+    private static LogPipeline CreateLogSink(RingBufferLogSink ring, ILogSink? external, string databasePath)
+    {
+        var sinks = new List<ILogSink> { ring };
+        if (external is not null)
+        {
+            sinks.Add(external);
+        }
+
+        var fileSink = TryCreateFileSink(databasePath);
+        if (fileSink is not null)
+        {
+            sinks.Add(fileSink);
+        }
+
+        // 组合根用同步扇出（Async=false）保证日志落点确定性；异步队列由 LogPipeline 默认选项提供。
+        return new LogPipeline(
+            new LogPipelineOptions(MinLevel: LogLevel.Debug, Async: false, Redact: true),
+            [new CompositeLogSink(sinks)]);
+    }
+
+    private static FileLogSink? TryCreateFileSink(string databasePath)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(databasePath));
+            return string.IsNullOrEmpty(directory) ? null : new FileLogSink(Path.Combine(directory, "logs"));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
     private static void RegisterPipeline(ComponentRegistry registry, IFallbackDissector? tSharkFallback)
     {
         registry.AddSingleton<DissectorPipeline>(ctx =>
