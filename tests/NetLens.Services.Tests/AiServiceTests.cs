@@ -1,6 +1,8 @@
 namespace NetLens.Services.Tests;
 
 using System.Text.Json;
+using NetLens.Application.Common;
+using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
@@ -189,6 +191,29 @@ public sealed class AiServiceTests
 
         var empty = await Assert.ThrowsAsync<NetLensException>(() => offline.GenerateFilterAsync("   ", Ct));
         Assert.Equal("ai.invalid_prompt", empty.Error.Code);
+    }
+
+    [Fact]
+    public async Task AiAssistUseCase_ExplainsPacketAndSuggestsFilter()
+    {
+        using var store = new InMemorySessionStore();
+        await ModificationTestData.AddPacketAsync(store, new FakeClock(DateTimeOffset.UnixEpoch), 6, [0x01]);
+        var service = new AiService(new AssistantEngine(OfflineAiEngine.Instance), sessions: store);
+        var log = new CollectingLogSink();
+        var useCase = new AiAssistUseCase(service, new UseCaseRunner(log, new FakeClock(DateTimeOffset.UnixEpoch)));
+
+        var explained = await useCase.ExplainPacketAsync(new AiExplainPacketCommand(6, OfflineOnly: true), Ct);
+        Assert.True(explained.IsSuccess);
+        Assert.Equal(6, explained.Value!.PacketId);
+        Assert.True(log.HasEvent(LogEvents.UseCaseCompleted));
+
+        var missing = await useCase.ExplainPacketAsync(new AiExplainPacketCommand(999), Ct);
+        Assert.False(missing.IsSuccess);
+        Assert.Equal(ErrorKind.NotFound, missing.Error!.Kind);
+
+        var suggest = await useCase.SuggestFilterAsync("看看 5xx 响应", Ct);
+        Assert.True(suggest.IsSuccess);
+        Assert.Equal("http.response.code >= 500", suggest.Value!.Filter);
     }
 
     [Fact]

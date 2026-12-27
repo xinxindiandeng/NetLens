@@ -579,6 +579,7 @@ public static class AppComposition
         registry.AddSingleton<ManagePluginsUseCase>(ctx => new ManagePluginsUseCase(ctx.Get<PluginService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<AnalyzeTrafficUseCase>(ctx => new AnalyzeTrafficUseCase(ctx.Get<PacketAnalysisService>(), ctx.Get<FilterSearchService>(), ctx.Get<UseCaseRunner>(), ctx.Get<IAppEventBus>()));
         registry.AddSingleton<ShowContextMenuUseCase>(ctx => new ShowContextMenuUseCase(ctx.Get<ContextMenuService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<AiAssistUseCase>(ctx => new AiAssistUseCase(ctx.Get<AiService>(), ctx.Get<UseCaseRunner>()));
     }
 
     /// <summary>微信与小程序（M23）：合规门禁、包门面服务与用例；数据根目录为会话库同目录下 <c>data/wechat</c>。</summary>
