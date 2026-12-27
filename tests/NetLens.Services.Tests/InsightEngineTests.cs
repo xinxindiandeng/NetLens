@@ -221,6 +221,15 @@ public sealed class InsightEngineTests
         Assert.Equal("fake-model", llm.ModelId);
         Assert.Equal("E1", Assert.Single(llm.Evidence).Id);
         Assert.DoesNotContain(report.Warnings, warning => warning.Contains("analysis.llm_unavailable", StringComparison.Ordinal));
+
+        // LLM 洞察 Id 同样要稳定，否则反馈对模型结论永远命不中（F113）。
+        var again = await engine.AnalyzeAsync(
+            new AnalysisRequest(AnalysisKind.RootCause, new AnalysisScope(AnalysisScopeKind.Session, SessionId: sessionId)),
+            null,
+            Ct);
+        var llmAgain = Assert.Single(again.Insights.Where(insight => insight.Engine == AnalysisRunKind.Llm));
+        Assert.Equal(llm.Id, llmAgain.Id);
+        Assert.StartsWith("an-", llmAgain.Id, StringComparison.Ordinal);
     }
 
     [Fact]

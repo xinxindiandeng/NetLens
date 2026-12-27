@@ -174,9 +174,10 @@ public sealed class LlmInsightSynthesizer
                     downgraded++;
                 }
 
+                var kind = KindOf(Text(item, "kind"), request.Kind);
                 insights.Add(new AnalysisInsight(
-                    Guid.NewGuid().ToString("N"),
-                    KindOf(Text(item, "kind"), request.Kind),
+                    InsightEngine.StableId(kind, title!.Trim()),
+                    kind,
                     SeverityOf(Text(item, "severity")),
                     title!.Trim(),
                     summary!.Trim(),

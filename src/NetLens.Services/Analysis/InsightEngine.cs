@@ -600,8 +600,9 @@ public sealed class InsightEngine : IInsightEngine
     /// <summary>
     /// 稳定洞察 Id（`an-` + `Kind|Title` 的 SHA-256 前 16 位）：同一结论跨多次分析得到同一 Id，
     /// 反馈才能命中（F113）；标题带包号 / 计数的概览类洞察会随范围变化而换 Id。
+    /// LLM 综合器产出的洞察也走这里。
     /// </summary>
-    private static string StableId(AnalysisKind kind, string title) =>
+    internal static string StableId(AnalysisKind kind, string title) =>
         "an-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes($"{kind}|{title}")))[..16].ToLowerInvariant();
 
