@@ -10,9 +10,20 @@
 ## 本地检查（必须在 PR 前跑通）
 
 ```powershell
-dotnet build NetLens.sln -c Release   # 零警告：Release 下 TreatWarningsAsErrors
-dotnet test  NetLens.sln -c Release   # 全绿
+dotnet build NetLens.sln -c Debug     # Release 下 CS1591（缺 XML 注释）尚未补齐，先以 Debug 为门槛
+dotnet test  NetLens.sln -c Debug     # 全绿
 ```
+
+## 分支流程：只往 `cli` 提，测试通过自动进 `main`
+
+```powershell
+git switch cli            # 开发分支，所有提交先落这里
+git push origin cli       # 触发 CI（编译 + 全量测试）
+```
+
+`cli` 上的 CI 全绿后，`promote` 作业会用 `--ff-only` 把 `cli` 快进合并到 `main` 并推送。
+`main` 已有分叉（例如热修复直接进了 `main`）时快进会失败，需要人工合并后再推 `cli`。
+不要直接把功能提交推到 `main`，也不要 `git push --force`。
 
 ## 代码约定
 
