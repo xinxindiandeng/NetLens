@@ -1,7 +1,10 @@
 namespace NetLens.Services.Tests;
 
+using NetLens.Application.Dto;
+using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
+using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 using NetLens.Modules.Storage;
@@ -360,8 +363,57 @@ public sealed class InsightEngineTests
         Assert.Equal("analysis.llm_invalid_json", broken.ErrorCode);
     }
 
-    private static async Task<(InMemorySessionStore Store, long SessionId)> BuildStoreAsync(params PacketRecord[] packets)
+    [Fact]
+    public async Task AnalyzeTrafficUseCase_StreamsDtos_AndPublishesInsightEvents()
     {
+        var (store, engine, sessionId) = await BuildAsync(Packet(1, expert: Retransmit()));
+        using var dispose = store;
+        var bus = new TypedAppEventBus();
+        var published = new List<AnalysisInsightStreamed>();
+        using var subscription = bus.Subscribe<AnalysisInsightStreamed>((evt, _) =>
+        {
+            published.Add(evt);
+            return ValueTask.CompletedTask;
+        });
+        using var analysis = new PacketAnalysisService(engine);
+        var useCase = new AnalyzeTrafficUseCase(analysis, bus);
+
+        var events = new List<AnalysisStreamEventDto>();
+        var command = new AnalyzeTrafficCommand(AnalysisKind.General, new AnalysisScope(AnalysisScopeKind.Session, SessionId: sessionId));
+        await foreach (var evt in useCase.AnalyzeStreamingAsync(command, Ct))
+        {
+            events.Add(evt);
+        }
+
+        Assert.Equal(AnalysisStreamEventKind.Progress, events[0].Kind);
+        Assert.Equal(AnalysisStreamEventKind.Done, events[^1].Kind);
+        var insights = events.Where(evt => evt.Kind == AnalysisStreamEventKind.AnalyzerInsight).ToList();
+        Assert.NotEmpty(insights);
+        Assert.Equal(insights.Count, published.Count);
+        Assert.Equal(1, published[0].Index);
+        Assert.Equal(insights[0].Insight!.Id, published[0].Insight.Id);
+        Assert.Equal(insights.Count, published[^1].Index);
+    }
+
+    [Fact]
+    public async Task AnalyzeTrafficUseCase_InvalidMaxInsights_ThrowsValidation()
+    {
+        using var analysis = new PacketAnalysisService();
+        var useCase = new AnalyzeTrafficUseCase(analysis);
+        var command = new AnalyzeTrafficCommand(AnalysisKind.General, new AnalysisScope(AnalysisScopeKind.Session, SessionId: 1), MaxInsights: 0);
+
+        var ex = await Assert.ThrowsAsync<NetLensException>(async () =>
+        {
+            await foreach (var _ in useCase.AnalyzeStreamingAsync(command, Ct))
+            {
+            }
+        });
+
+        Assert.Equal(ErrorKind.Validation, ex.Error.Kind);
+        Assert.Equal("app.analysis.invalid_max_insights", ex.Code);
+    }
+
+    private static async Task<(InMemorySessionStore Store, long SessionId)> BuildStoreAsync(params PacketRecord[] packets)    {
         var store = new InMemorySessionStore();
         var sessionId = await store.CreateSessionAsync("离线诊断", CaptureMode.Interface, CaptureSourceKind.RawSocket, null, Ct);
         await store.AppendPacketsAsync(

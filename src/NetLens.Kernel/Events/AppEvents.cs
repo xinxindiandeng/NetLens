@@ -41,6 +41,14 @@ public sealed record CaptureScopeChanged(
     AppCaptureScope Scope,
     DateTimeOffset UpdatedAtUtc);
 
+/// <summary>
+/// 流式分析洞察事件（v3.81 / F109）：由 <c>AnalyzeTrafficUseCase</c> 在为每条洞察投影 DTO 的同时发布，
+/// 洞察面板据此逐条追加卡片，不必等整份报告。
+/// </summary>
+/// <param name="Index">本次流内的洞察序号（从 1 起，按产出顺序）。</param>
+/// <param name="Insight">洞察（含证据 / 引擎 / 置信度）。</param>
+public sealed record AnalysisInsightStreamed(int Index, AnalysisInsight Insight);
+
 /// <summary>包分析完成事件（v3.72）：由 <c>PacketAnalysisService</c> 在报告生成后发布，洞察面板据此刷新。</summary>
 /// <param name="ReportId">报告 Id。</param>
 /// <param name="SessionId">会话 Id（可空）。</param>
