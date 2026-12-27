@@ -1,5 +1,7 @@
 namespace NetLens.Services.Tests;
 
+using NetLens.Application.Common;
+using NetLens.Application.UseCases;
 using NetLens.Kernel.Binary;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Menus;
@@ -11,6 +13,26 @@ using Xunit;
 public sealed class ContextMenuServiceTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task ShowContextMenuUseCase_BuildsModel_AndRejectsNullTarget()
+    {
+        var log = new CollectingLogSink();
+        var useCase = new ShowContextMenuUseCase(
+            new ContextMenuService([new PacketContextMenuProvider()]),
+            new UseCaseRunner(log, new FakeClock(new DateTimeOffset(2026, 12, 28, 9, 0, 0, TimeSpan.Zero))));
+
+        var result = await useCase.ExecuteAsync(
+            new ShowContextMenuCommand(new ContextMenuTarget(ContextMenuTargetKind.PacketRow, PacketId: 1)),
+            Ct);
+        Assert.True(result.IsSuccess);
+        Assert.NotEmpty(result.Value!.Items);
+        Assert.True(log.HasEvent(LogEvents.UseCaseCompleted));
+
+        var invalid = await useCase.ExecuteAsync(new ShowContextMenuCommand(null!), Ct);
+        Assert.False(invalid.IsSuccess);
+        Assert.Equal("app.context_menu.target_required", invalid.Error!.Code);
+    }
 
     [Fact]
     public async Task Catalog_ContainsCoreCommands_AndServiceLookupsIgnoreCase()
