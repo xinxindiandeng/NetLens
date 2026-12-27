@@ -70,6 +70,7 @@ internal sealed class PanelWorkbenchPage
     private readonly WebHookPanel _webHookPanel;
     private readonly ForwarderPanel _forwarderPanel;
     private readonly KnowledgePanel? _knowledgePanel;
+    private readonly AnalysisInsightPanel _analysisPanel;
     private readonly Dictionary<string, RuleShellPanel> _ruleShells = [];
     private readonly Dictionary<string, ComposerPanel> _composerPanels = [];
     private readonly Grid _unavailablePanel;
@@ -239,6 +240,12 @@ internal sealed class PanelWorkbenchPage
         _aiPanel = new AiProviderPanel(host, new AiProviderViewModel(vm.Ai));
         _webHookPanel = new WebHookPanel(host, new WebHookViewModel(vm.Automation));
         _forwarderPanel = new ForwarderPanel(host, new ForwarderViewModel(vm.Automation));
+        _analysisPanel = new AnalysisInsightPanel(
+            host,
+            new AnalysisInsightPanelViewModel(vm.Analyze, vm.AiAssist, vm.Events),
+            () => _currentPacket?.Id,
+            () => _shell.Library.CurrentSessionId);
+        _contentHost.Children.Add(_analysisPanel.Root);
         if (vm.Knowledge is { } knowledge)
         {
             _knowledgePanel = new KnowledgePanel(knowledge, () => _currentPacket?.Id);
@@ -810,6 +817,9 @@ internal sealed class PanelWorkbenchPage
                     }
 
                     ShowOnly(_knowledgePanel.Root);
+                    return;
+                case "analysis":
+                    ShowOnly(_analysisPanel.Root);
                     return;
             }
         }

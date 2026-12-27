@@ -4,7 +4,7 @@ using NetLens.Kernel.Workspaces;
 using NetLens.UI.Services;
 
 /// <summary>
-/// 工作台面板清单（UI 规范 §26.4，7 组 22 面板）：组合根显式注册（W1，无反射），
+/// 工作台面板清单（UI 规范 §26.4，7 组 23 面板）：组合根显式注册（W1，无反射），
 /// 分组顺序固定、不随能力动态增删；能力 / 模块 / 选中门控由 <see cref="WorkspacePanelRegistry.Resolve"/> 解析。
 /// </summary>
 internal static class WorkspacePanelCatalog
@@ -54,7 +54,7 @@ internal static class WorkspacePanelCatalog
         "knowledge",
     ];
 
-    /// <summary>全部面板描述符（§26.4：7 组 22 面板；knowledge 为 v3.70 新增）。</summary>
+    /// <summary>全部面板描述符（§26.4：7 组 23 面板；knowledge 为 v3.70、analysis 为 v3.90 新增）。</summary>
     public static IReadOnlyList<WorkspacePanelDescriptor> Descriptors { get; } =
     [
         // 检查（Inspect）
@@ -76,6 +76,7 @@ internal static class WorkspacePanelCatalog
         new("stats", "流量统计", "diag", 20, WorkspacePanelGroup.Analyze, null, "stats", WorkspacePanelPlacement.Dock, MobileAvailable: true),
         new("compare", "封包比对", "share", 30, WorkspacePanelGroup.Analyze, null, "compare", WorkspacePanelPlacement.Dock, MobileAvailable: true),
         new("knowledge", "知识助手", "cube", 40, WorkspacePanelGroup.Analyze, "knowledge", "knowledge", WorkspacePanelPlacement.Dock, MobileAvailable: true),
+        new("analysis", "AI 分析", "diag", 50, WorkspacePanelGroup.Analyze, "ai", "ai", WorkspacePanelPlacement.Dock, MobileAvailable: true),
 
         // 工具（Tool）
         new("decoder", "解码器", "cube", 10, WorkspacePanelGroup.Tool, null, "decoder", WorkspacePanelPlacement.Dock, MobileAvailable: true),

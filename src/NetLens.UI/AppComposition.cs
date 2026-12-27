@@ -662,7 +662,10 @@ public static class AppComposition
             ctx.Get<AutomationService>(),
             ctx.Get<ComposerService>(),
             ctx.Get<ManageSenderSchemesUseCase>(),
-            ctx.Get<QueryPacketKnowledgeUseCase>()));
+            ctx.Get<QueryPacketKnowledgeUseCase>(),
+            ctx.Get<AnalyzeTrafficUseCase>(),
+            ctx.Get<AiAssistUseCase>(),
+            ctx.Get<IAppEventBus>()));
         registry.AddSingleton<PluginCenterViewModel>(ctx => new PluginCenterViewModel(ctx.Get<ManagePluginsUseCase>()));
         registry.AddSingleton<DecoderViewModel>(ctx => new DecoderViewModel(ctx.Get<DecoderCatalogService>()));
         registry.AddSingleton<WeChatViewModel>(ctx => new WeChatViewModel(

@@ -48,6 +48,9 @@ public sealed class PanelWorkbenchViewModel
     /// <param name="composer">发送器服务（可选；提供时发送器面板经其校验、解析并发送 TCP / UDP）。</param>
     /// <param name="schemes">发送方案管理用例（可选；提供时发送器面板可保存 / 填入 / 删除发送方案）。</param>
     /// <param name="knowledge">包知识查询用例（可选；提供时知识面板可查特性 / 问答 / 字段帮助 / 学习路径）。</param>
+    /// <param name="analyze">包分析用例（可选；提供时 AI 分析面板可做流式洞察）。</param>
+    /// <param name="aiAssist">AI 辅助用例（可选；提供时 AI 分析面板可解释包与生成过滤建议）。</param>
+    /// <param name="events">应用事件总线（可选；AI 分析面板据此接收流式洞察）。</param>
     public PanelWorkbenchViewModel(
         IWorkspacePanelRegistry registry,
         WorkspaceLayoutService layout,
@@ -67,7 +70,10 @@ public sealed class PanelWorkbenchViewModel
         AutomationService? automation = null,
         ComposerService? composer = null,
         ManageSenderSchemesUseCase? schemes = null,
-        QueryPacketKnowledgeUseCase? knowledge = null)
+        QueryPacketKnowledgeUseCase? knowledge = null,
+        AnalyzeTrafficUseCase? analyze = null,
+        AiAssistUseCase? aiAssist = null,
+        IAppEventBus? events = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(layout);
@@ -93,6 +99,9 @@ public sealed class PanelWorkbenchViewModel
         Composer = composer;
         Schemes = schemes;
         Knowledge = knowledge;
+        Analyze = analyze;
+        AiAssist = aiAssist;
+        Events = events;
         _capabilities = WorkspacePanelCatalog.CreateCapabilities();
         _layout.Track(_registry.All.Select(static panel => panel.Id));
     }
@@ -135,6 +144,15 @@ public sealed class PanelWorkbenchViewModel
 
     /// <summary>包知识查询用例（知识面板的查询入口；未装配时为 <c>null</c>）。</summary>
     public QueryPacketKnowledgeUseCase? Knowledge { get; }
+
+    /// <summary>包分析用例（AI 分析面板的流式洞察入口；未装配时为 <c>null</c>）。</summary>
+    public AnalyzeTrafficUseCase? Analyze { get; }
+
+    /// <summary>AI 辅助用例（AI 分析面板的包解释 / 过滤建议入口；未装配时为 <c>null</c>）。</summary>
+    public AiAssistUseCase? AiAssist { get; }
+
+    /// <summary>应用事件总线（AI 分析面板接收流式洞察；未装配时为 <c>null</c>）。</summary>
+    public IAppEventBus? Events { get; }
 
     /// <summary>全部面板（按分组 → 顺序 → Id 排序）。</summary>
     public IReadOnlyList<WorkspacePanelDescriptor> Panels => _registry.All;
