@@ -8,6 +8,7 @@ using NetLens.Kernel.Events;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 using NetLens.Services.Analysis;
+using NetLens.Services.Filtering;
 
 /// <summary>流式分析命令（§12.6）：范围 / 剧本 / 离线开关 / 条数上限。</summary>
 /// <param name="Kind">分析目标类型。</param>
@@ -25,23 +26,27 @@ public sealed record AnalyzeTrafficCommand(
     TimeSpan? TimeBudget = null);
 
 /// <summary>
-/// 用例：包分析（§12.6 <c>AnalyzeTrafficUseCase</c>）。本轮只落流式入口（F109）：校验参数 → 交
-/// <see cref="PacketAnalysisService.AnalyzeStreamingAsync"/> → 每条洞察投影 DTO 并经
+/// 用例：包分析（§12.6 <c>AnalyzeTrafficUseCase</c>）。本轮只落流式入口（F109）+ 范围校验（F97）：校验参数
+/// → 交 <see cref="PacketAnalysisService.AnalyzeStreamingAsync"/> → 每条洞察投影 DTO 并经
 /// <see cref="IAppEventBus"/> 发布 <see cref="AnalysisInsightStreamed"/>，进度 / 增量 / 警告 / 结束原样透传。
 /// 一次性 <c>AnalyzeAsync</c> 与解释字段 / 反馈 / 应用洞察命令尚未接入。
 /// </summary>
 public sealed class AnalyzeTrafficUseCase
 {
     private readonly PacketAnalysisService _analysis;
+    private readonly FilterSearchService _filters;
     private readonly IAppEventBus? _bus;
 
     /// <summary>构造用例。</summary>
     /// <param name="analysis">包分析服务门面。</param>
+    /// <param name="filters">过滤服务（仅用于校验 <c>FilterResult</c> 范围的表达式可编译）。</param>
     /// <param name="bus">应用事件总线（可空；有则逐条发布洞察事件）。</param>
-    public AnalyzeTrafficUseCase(PacketAnalysisService analysis, IAppEventBus? bus = null)
+    public AnalyzeTrafficUseCase(PacketAnalysisService analysis, FilterSearchService filters, IAppEventBus? bus = null)
     {
         ArgumentNullException.ThrowIfNull(analysis);
+        ArgumentNullException.ThrowIfNull(filters);
         _analysis = analysis;
+        _filters = filters;
         _bus = bus;
     }
 
@@ -62,6 +67,8 @@ public sealed class AnalyzeTrafficUseCase
         {
             throw new NetLensException(new ErrorInfo(ErrorKind.Validation, "app.analysis.invalid_max_insights", "MaxInsights 必须在 1~200 之间。"));
         }
+
+        ValidateScope(command.Scope);
 
         var request = new AnalysisRequest(
             command.Kind,
@@ -85,6 +92,67 @@ public sealed class AnalyzeTrafficUseCase
             }
 
             yield return new AnalysisStreamEventDto(evt.Kind, evt.Insight, evt.Text, evt.Progress, evt.Warning, evt.Error?.Code);
+        }
+    }
+
+    /// <summary>
+    /// 范围校验（F97 / §12.6）：`MaxItems ∈ [1,200]`；`Packet` / `SelectedPackets` 必带 `PacketIds`，
+    /// `Exchange` 必带 `ExchangeIds`，`Flow` / `FlowSet` 必带 `FlowIds`，`FilterResult` 必带可编译的表达式，
+    /// `Session` 必带会话 Id。只校验不归一（不做范围求值与条目裁剪，归引擎）。
+    /// </summary>
+    private void ValidateScope(AnalysisScope scope)
+    {
+        if (scope.MaxItems is < 1 or > 200)
+        {
+            throw new NetLensException(new ErrorInfo(ErrorKind.Validation, "app.analysis.invalid_max_items", "MaxItems 必须在 1~200 之间。"));
+        }
+
+        switch (scope.Kind)
+        {
+            case AnalysisScopeKind.Packet:
+            case AnalysisScopeKind.SelectedPackets:
+                RequireIds(scope.PacketIds, "PacketIds");
+                break;
+            case AnalysisScopeKind.Exchange:
+                RequireIds(scope.ExchangeIds, "ExchangeIds");
+                break;
+            case AnalysisScopeKind.Flow:
+            case AnalysisScopeKind.FlowSet:
+                RequireIds(scope.FlowIds, "FlowIds");
+                break;
+            case AnalysisScopeKind.FilterResult:
+                if (string.IsNullOrWhiteSpace(scope.FilterExpression))
+                {
+                    throw new NetLensException(new ErrorInfo(ErrorKind.Validation, "app.analysis.invalid_filter", "过滤结果范围必须带过滤器表达式。"));
+                }
+
+                var compiled = _filters.Compile(scope.FilterExpression);
+                if (!compiled.IsSuccess)
+                {
+                    throw new NetLensException(new ErrorInfo(
+                        ErrorKind.Validation,
+                        "app.analysis.invalid_filter",
+                        $"过滤器表达式无法编译：{compiled.Error?.Message}"));
+                }
+
+                break;
+            case AnalysisScopeKind.Session:
+                if (scope.SessionId is not > 0)
+                {
+                    throw new NetLensException(new ErrorInfo(ErrorKind.Validation, "app.analysis.invalid_scope", "会话范围必须带会话 Id。"));
+                }
+
+                break;
+            default:
+                break;
+        }
+    }
+
+    private static void RequireIds(IReadOnlyList<long>? ids, string field)
+    {
+        if (ids is null || ids.Count == 0)
+        {
+            throw new NetLensException(new ErrorInfo(ErrorKind.Validation, "app.analysis.scope_missing_ids", $"范围 {field} 不能为空。"));
         }
     }
 }

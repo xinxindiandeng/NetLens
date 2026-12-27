@@ -11,6 +11,7 @@ using NetLens.Modules.Storage;
 using NetLens.Modules.Update;
 using NetLens.Services.Ai;
 using NetLens.Services.Analysis;
+using NetLens.Services.Filtering;
 using NetLens.Services.Query;
 using Xunit;
 
@@ -376,7 +377,7 @@ public sealed class InsightEngineTests
             return ValueTask.CompletedTask;
         });
         using var analysis = new PacketAnalysisService(engine);
-        var useCase = new AnalyzeTrafficUseCase(analysis, bus);
+        var useCase = new AnalyzeTrafficUseCase(analysis, new FilterSearchService(), bus);
 
         var events = new List<AnalysisStreamEventDto>();
         var command = new AnalyzeTrafficCommand(AnalysisKind.General, new AnalysisScope(AnalysisScopeKind.Session, SessionId: sessionId));
@@ -399,21 +400,52 @@ public sealed class InsightEngineTests
     public async Task AnalyzeTrafficUseCase_InvalidMaxInsights_ThrowsValidation()
     {
         using var analysis = new PacketAnalysisService();
-        var useCase = new AnalyzeTrafficUseCase(analysis);
+        var useCase = new AnalyzeTrafficUseCase(analysis, new FilterSearchService());
         var command = new AnalyzeTrafficCommand(AnalysisKind.General, new AnalysisScope(AnalysisScopeKind.Session, SessionId: 1), MaxInsights: 0);
 
-        var ex = await Assert.ThrowsAsync<NetLensException>(async () =>
-        {
-            await foreach (var _ in useCase.AnalyzeStreamingAsync(command, Ct))
-            {
-            }
-        });
+        var ex = await CaptureAsync(useCase, command);
 
         Assert.Equal(ErrorKind.Validation, ex.Error.Kind);
         Assert.Equal("app.analysis.invalid_max_insights", ex.Code);
     }
 
-    private static async Task<(InMemorySessionStore Store, long SessionId)> BuildStoreAsync(params PacketRecord[] packets)    {
+    [Fact]
+    public async Task AnalyzeTrafficUseCase_InvalidScopeIdsOrFilter_ThrowsValidation()
+    {
+        using var analysis = new PacketAnalysisService();
+        var useCase = new AnalyzeTrafficUseCase(analysis, new FilterSearchService());
+
+        var missingFlowIds = await CaptureAsync(
+            useCase,
+            new AnalyzeTrafficCommand(AnalysisKind.General, new AnalysisScope(AnalysisScopeKind.Flow)));
+        Assert.Equal(ErrorKind.Validation, missingFlowIds.Error.Kind);
+        Assert.Equal("app.analysis.scope_missing_ids", missingFlowIds.Code);
+
+        var badFilter = await CaptureAsync(
+            useCase,
+            new AnalyzeTrafficCommand(
+                AnalysisKind.General,
+                new AnalysisScope(AnalysisScopeKind.FilterResult, FilterExpression: "tcp.port ==")));
+        Assert.Equal("app.analysis.invalid_filter", badFilter.Code);
+
+        var missingSession = await CaptureAsync(
+            useCase,
+            new AnalyzeTrafficCommand(AnalysisKind.General, new AnalysisScope(AnalysisScopeKind.Session)));
+        Assert.Equal("app.analysis.invalid_scope", missingSession.Code);
+    }
+
+    private static async Task<NetLensException> CaptureAsync(AnalyzeTrafficUseCase useCase, AnalyzeTrafficCommand command)
+    {
+        return await Assert.ThrowsAsync<NetLensException>(async () =>
+        {
+            await foreach (var _ in useCase.AnalyzeStreamingAsync(command, Ct))
+            {
+            }
+        });
+    }
+
+    private static async Task<(InMemorySessionStore Store, long SessionId)> BuildStoreAsync(params PacketRecord[] packets)
+    {
         var store = new InMemorySessionStore();
         var sessionId = await store.CreateSessionAsync("离线诊断", CaptureMode.Interface, CaptureSourceKind.RawSocket, null, Ct);
         await store.AppendPacketsAsync(
