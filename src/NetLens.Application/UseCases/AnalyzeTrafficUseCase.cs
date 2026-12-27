@@ -1,6 +1,7 @@
 namespace NetLens.Application.UseCases;
 
 using System.Runtime.CompilerServices;
+using NetLens.Application.Common;
 using NetLens.Application.Dto;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
@@ -25,28 +26,38 @@ public sealed record AnalyzeTrafficCommand(
     int MaxInsights = 12,
     TimeSpan? TimeBudget = null);
 
+/// <summary>字段解释命令（F111 / §12.6）：包 Id + 字段过滤名。</summary>
+/// <param name="PacketId">包 Id。</param>
+/// <param name="FilterName">字段过滤名（如 <c>tcp.analysis.flags</c>）。</param>
+public sealed record ExplainFieldCommand(long PacketId, string FilterName);
+
 /// <summary>
-/// 用例：包分析（§12.6 <c>AnalyzeTrafficUseCase</c>）。本轮只落流式入口（F109）+ 范围校验（F97）：校验参数
-/// → 交 <see cref="PacketAnalysisService.AnalyzeStreamingAsync"/> → 每条洞察投影 DTO 并经
-/// <see cref="IAppEventBus"/> 发布 <see cref="AnalysisInsightStreamed"/>，进度 / 增量 / 警告 / 结束原样透传。
-/// 一次性 <c>AnalyzeAsync</c> 与解释字段 / 反馈 / 应用洞察命令尚未接入。
+/// 用例：包分析（§12.6 <c>AnalyzeTrafficUseCase</c>）。已落地流式入口（F109）、范围校验（F97）与字段解释（F111）：
+/// 流式 = 校验参数 → 交 <see cref="PacketAnalysisService.AnalyzeStreamingAsync"/> → 每条洞察投影 DTO 并经
+/// <see cref="IAppEventBus"/> 发布 <see cref="AnalysisInsightStreamed"/>；字段解释 = 交
+/// <see cref="PacketAnalysisService.ExplainFieldAsync"/> → <see cref="AnalysisInsightDto"/>。
+/// 一次性 <c>AnalyzeAsync</c> 与反馈 / 应用洞察命令尚未接入。
 /// </summary>
 public sealed class AnalyzeTrafficUseCase
 {
     private readonly PacketAnalysisService _analysis;
     private readonly FilterSearchService _filters;
+    private readonly UseCaseRunner _runner;
     private readonly IAppEventBus? _bus;
 
     /// <summary>构造用例。</summary>
     /// <param name="analysis">包分析服务门面。</param>
     /// <param name="filters">过滤服务（仅用于校验 <c>FilterResult</c> 范围的表达式可编译）。</param>
+    /// <param name="runner">用例执行器（结果日志与异常分类）。</param>
     /// <param name="bus">应用事件总线（可空；有则逐条发布洞察事件）。</param>
-    public AnalyzeTrafficUseCase(PacketAnalysisService analysis, FilterSearchService filters, IAppEventBus? bus = null)
+    public AnalyzeTrafficUseCase(PacketAnalysisService analysis, FilterSearchService filters, UseCaseRunner runner, IAppEventBus? bus = null)
     {
         ArgumentNullException.ThrowIfNull(analysis);
         ArgumentNullException.ThrowIfNull(filters);
+        ArgumentNullException.ThrowIfNull(runner);
         _analysis = analysis;
         _filters = filters;
+        _runner = runner;
         _bus = bus;
     }
 
@@ -93,6 +104,25 @@ public sealed class AnalyzeTrafficUseCase
 
             yield return new AnalysisStreamEventDto(evt.Kind, evt.Insight, evt.Text, evt.Progress, evt.Warning, evt.Error?.Code);
         }
+    }
+
+    /// <summary>
+    /// 解释某包某字段（F111 / §12.6）：包不存在由服务抛 <c>NotFound</c>、字段名为空抛 <c>Validation</c>，
+    /// 经执行器统一转为失败结果；成功返回 <see cref="AnalysisInsightDto"/>（必带该字段证据）。
+    /// </summary>
+    /// <param name="command">字段解释命令。</param>
+    /// <param name="ct">取消令牌。</param>
+    public Task<Result<AnalysisInsightDto>> ExplainFieldAsync(ExplainFieldCommand command, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return _runner.RunAsync(
+            "explain-field",
+            async token =>
+            {
+                var insight = await _analysis.ExplainFieldAsync(command.PacketId, command.FilterName, null, token).ConfigureAwait(false);
+                return Result<AnalysisInsightDto>.Success(ToDto(insight));
+            },
+            ct);
     }
 
     /// <summary>
@@ -155,4 +185,18 @@ public sealed class AnalyzeTrafficUseCase
             throw new NetLensException(new ErrorInfo(ErrorKind.Validation, "app.analysis.scope_missing_ids", $"范围 {field} 不能为空。"));
         }
     }
+
+    private static AnalysisInsightDto ToDto(AnalysisInsight insight) => new(
+        insight.Id,
+        insight.Kind,
+        insight.Severity,
+        insight.Title,
+        insight.Summary,
+        insight.RootCause,
+        insight.SuggestedFix,
+        insight.Confidence,
+        insight.Evidence,
+        insight.Engine,
+        insight.ModelId,
+        insight.At);
 }

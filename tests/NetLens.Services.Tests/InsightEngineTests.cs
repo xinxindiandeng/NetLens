@@ -1,5 +1,6 @@
 namespace NetLens.Services.Tests;
 
+using NetLens.Application.Common;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
 using NetLens.Kernel.Contracts;
@@ -377,7 +378,7 @@ public sealed class InsightEngineTests
             return ValueTask.CompletedTask;
         });
         using var analysis = new PacketAnalysisService(engine);
-        var useCase = new AnalyzeTrafficUseCase(analysis, new FilterSearchService(), bus);
+        var useCase = new AnalyzeTrafficUseCase(analysis, new FilterSearchService(), new UseCaseRunner(), bus);
 
         var events = new List<AnalysisStreamEventDto>();
         var command = new AnalyzeTrafficCommand(AnalysisKind.General, new AnalysisScope(AnalysisScopeKind.Session, SessionId: sessionId));
@@ -400,7 +401,7 @@ public sealed class InsightEngineTests
     public async Task AnalyzeTrafficUseCase_InvalidMaxInsights_ThrowsValidation()
     {
         using var analysis = new PacketAnalysisService();
-        var useCase = new AnalyzeTrafficUseCase(analysis, new FilterSearchService());
+        var useCase = new AnalyzeTrafficUseCase(analysis, new FilterSearchService(), new UseCaseRunner());
         var command = new AnalyzeTrafficCommand(AnalysisKind.General, new AnalysisScope(AnalysisScopeKind.Session, SessionId: 1), MaxInsights: 0);
 
         var ex = await CaptureAsync(useCase, command);
@@ -413,7 +414,7 @@ public sealed class InsightEngineTests
     public async Task AnalyzeTrafficUseCase_InvalidScopeIdsOrFilter_ThrowsValidation()
     {
         using var analysis = new PacketAnalysisService();
-        var useCase = new AnalyzeTrafficUseCase(analysis, new FilterSearchService());
+        var useCase = new AnalyzeTrafficUseCase(analysis, new FilterSearchService(), new UseCaseRunner());
 
         var missingFlowIds = await CaptureAsync(
             useCase,
@@ -432,6 +433,28 @@ public sealed class InsightEngineTests
             useCase,
             new AnalyzeTrafficCommand(AnalysisKind.General, new AnalysisScope(AnalysisScopeKind.Session)));
         Assert.Equal("app.analysis.invalid_scope", missingSession.Code);
+    }
+
+    [Fact]
+    public async Task ExplainFieldAsync_MapsInsight_AndMissingPacketToNotFound()
+    {
+        var (store, engine, _) = await BuildAsync(Packet(1, expert: Retransmit()));
+        using var dispose = store;
+        using var analysis = new PacketAnalysisService(engine);
+        var useCase = new AnalyzeTrafficUseCase(analysis, new FilterSearchService(), new UseCaseRunner());
+
+        var ok = await useCase.ExplainFieldAsync(new ExplainFieldCommand(1, "tcp.analysis.flags"), Ct);
+
+        Assert.True(ok.IsSuccess);
+        Assert.Equal(AnalysisKind.FieldExplain, ok.Value!.Kind);
+        Assert.Contains("tcp.analysis.flags", ok.Value.Title, StringComparison.OrdinalIgnoreCase);
+        Assert.NotEmpty(ok.Value.Evidence);
+        Assert.Equal(AnalysisRunKind.Heuristic, ok.Value.Engine);
+
+        var missing = await useCase.ExplainFieldAsync(new ExplainFieldCommand(9999, "tcp.seq"), Ct);
+        Assert.False(missing.IsSuccess);
+        Assert.Equal(ErrorKind.NotFound, missing.Error!.Kind);
+        Assert.Equal("analysis.packet_not_found", missing.Error.Code);
     }
 
     private static async Task<NetLensException> CaptureAsync(AnalyzeTrafficUseCase useCase, AnalyzeTrafficCommand command)
