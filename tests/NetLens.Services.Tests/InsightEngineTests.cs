@@ -457,6 +457,24 @@ public sealed class InsightEngineTests
         Assert.Equal("analysis.packet_not_found", missing.Error.Code);
     }
 
+    [Fact]
+    public async Task SubmitInsightFeedbackAsync_RecordsFeedback_AndRejectsEmptyId()
+    {
+        using var analysis = new PacketAnalysisService();
+        var useCase = new AnalyzeTrafficUseCase(analysis, new FilterSearchService(), new UseCaseRunner());
+
+        var ok = await useCase.SubmitInsightFeedbackAsync(new SubmitInsightFeedbackCommand("ins-1", AnalysisFeedback.Accepted, 7), Ct);
+
+        Assert.True(ok.IsSuccess);
+        Assert.Equal(AnalysisFeedback.Accepted, ok.Value);
+        Assert.Equal(AnalysisFeedback.Accepted, await analysis.GetFeedbackAsync("ins-1", Ct));
+
+        var bad = await useCase.SubmitInsightFeedbackAsync(new SubmitInsightFeedbackCommand(" ", AnalysisFeedback.Rejected), Ct);
+        Assert.False(bad.IsSuccess);
+        Assert.Equal(ErrorKind.Validation, bad.Error!.Kind);
+        Assert.Equal("analysis.invalid_insight", bad.Error.Code);
+    }
+
     private static async Task<NetLensException> CaptureAsync(AnalyzeTrafficUseCase useCase, AnalyzeTrafficCommand command)
     {
         return await Assert.ThrowsAsync<NetLensException>(async () =>

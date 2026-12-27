@@ -31,12 +31,18 @@ public sealed record AnalyzeTrafficCommand(
 /// <param name="FilterName">字段过滤名（如 <c>tcp.analysis.flags</c>）。</param>
 public sealed record ExplainFieldCommand(long PacketId, string FilterName);
 
+/// <summary>洞察反馈命令（F113 / §12.6）：采纳 / 拒绝 / 忽略，只更新排序先验，不训练模型。</summary>
+/// <param name="InsightId">洞察 Id。</param>
+/// <param name="Feedback">反馈类型。</param>
+/// <param name="SessionId">会话 Id（可空）。</param>
+public sealed record SubmitInsightFeedbackCommand(string InsightId, AnalysisFeedback Feedback, long? SessionId = null);
+
 /// <summary>
-/// 用例：包分析（§12.6 <c>AnalyzeTrafficUseCase</c>）。已落地流式入口（F109）、范围校验（F97）与字段解释（F111）：
-/// 流式 = 校验参数 → 交 <see cref="PacketAnalysisService.AnalyzeStreamingAsync"/> → 每条洞察投影 DTO 并经
-/// <see cref="IAppEventBus"/> 发布 <see cref="AnalysisInsightStreamed"/>；字段解释 = 交
-/// <see cref="PacketAnalysisService.ExplainFieldAsync"/> → <see cref="AnalysisInsightDto"/>。
-/// 一次性 <c>AnalyzeAsync</c> 与反馈 / 应用洞察命令尚未接入。
+/// 用例：包分析（§12.6 <c>AnalyzeTrafficUseCase</c>）。已落地流式入口（F109）、范围校验（F97）、字段解释（F111）
+/// 与洞察反馈（F113）：流式 = 校验参数 → 交 <see cref="PacketAnalysisService.AnalyzeStreamingAsync"/> → 每条洞察投影
+/// DTO 并经 <see cref="IAppEventBus"/> 发布 <see cref="AnalysisInsightStreamed"/>；字段解释 = 交
+/// <see cref="PacketAnalysisService.ExplainFieldAsync"/> → <see cref="AnalysisInsightDto"/>；反馈 = 交
+/// <see cref="PacketAnalysisService.RecordFeedbackAsync"/>。一次性 <c>AnalyzeAsync</c> 与应用洞察命令尚未接入。
 /// </summary>
 public sealed class AnalyzeTrafficUseCase
 {
@@ -104,6 +110,25 @@ public sealed class AnalyzeTrafficUseCase
 
             yield return new AnalysisStreamEventDto(evt.Kind, evt.Insight, evt.Text, evt.Progress, evt.Warning, evt.Error?.Code);
         }
+    }
+
+    /// <summary>
+    /// 提交洞察反馈（F113 / §12.6）：洞察 Id 为空由服务抛 <c>Validation</c>（`analysis.invalid_insight`），
+    /// 经执行器转失败结果；成功回传已记录的反馈类型。只落存储与排序先验，不训练模型。
+    /// </summary>
+    /// <param name="command">反馈命令。</param>
+    /// <param name="ct">取消令牌。</param>
+    public Task<Result<AnalysisFeedback>> SubmitInsightFeedbackAsync(SubmitInsightFeedbackCommand command, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return _runner.RunAsync(
+            "submit-insight-feedback",
+            async token =>
+            {
+                await _analysis.RecordFeedbackAsync(command.InsightId, command.SessionId, command.Feedback, token).ConfigureAwait(false);
+                return Result<AnalysisFeedback>.Success(command.Feedback);
+            },
+            ct);
     }
 
     /// <summary>
