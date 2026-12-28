@@ -108,7 +108,8 @@ public sealed class RemoteService
                     User: request.User ?? string.Empty,
                     RemoteInterface: request.RemoteInterface ?? "any",
                     BpfFilter: request.BpfFilter)),
-                _ => _factory.CreateRpcap(new RpcapOptions(Host: host, Port: port, User: request.User, InterfaceName: request.RemoteInterface)),
+                // rpcap 没有独立的密码字段，统一请求里用 Token 承载密码（与 Agent 令牌复用同一入参）。
+                _ => _factory.CreateRpcap(new RpcapOptions(Host: host, Port: port, User: request.User, InterfaceName: request.RemoteInterface, Password: request.Token)),
             };
         }
         catch (ArgumentException ex)

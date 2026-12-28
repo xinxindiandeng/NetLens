@@ -39,12 +39,19 @@ public sealed record SshTSharkOptions(
     TimeSpan? ConnectTimeout = null);
 
 /// <summary>rpcapd 远程抓包选项。</summary>
+/// <param name="Host">主机。</param>
+/// <param name="Port">控制端口（rpcapd 默认 2002）。</param>
+/// <param name="User">认证用户名（为空时使用 null 认证）。</param>
+/// <param name="InterfaceName">接口名（为空时取 FINDALLIF 的第一个）。</param>
+/// <param name="Timeout">连接超时（为空时只受取消令牌约束）。</param>
+/// <param name="Password">认证密码（与 <paramref name="User"/> 搭配，RFC 风格明文传输）。</param>
 public sealed record RpcapOptions(
     string Host,
     int Port = 2002,
     string? User = null,
     string? InterfaceName = null,
-    TimeSpan? Timeout = null);
+    TimeSpan? Timeout = null,
+    string? Password = null);
 
 /// <summary>远程源工厂契约（M12）：Agent / SSH tshark / rpcap。</summary>
 public interface IRemoteSourceFactory

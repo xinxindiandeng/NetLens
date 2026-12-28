@@ -2,7 +2,7 @@
   <PropertyGroup>
     <RootNamespace>NetLens.Modules.Remote</RootNamespace>
     <AssemblyName>NetLens.Modules.Remote</AssemblyName>
-    <Description>远程抓包模块（M12）：远程源工厂与 Agent / SSH tshark / rpcap 源适配壳（当前为结构化 Unsupported，不静默降级）；真实传输待后续批次。</Description>
+    <Description>远程抓包模块（M12）：远程源工厂、rpcap 明文协议客户端与 Agent / SSH tshark 源适配壳（Agent/SSH 为结构化 Unsupported，不静默降级）。</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
