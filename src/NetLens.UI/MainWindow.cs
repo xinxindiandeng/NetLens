@@ -42,6 +42,11 @@ public sealed class MainWindow : Window
     private readonly Border _nicBar;
     private readonly Border _appBar;
     private readonly Border _webBar;
+    private readonly Border _pickerHost;
+    private StackPanel? _appPickerList;
+    private const double PickerWidth = 264;
+    private bool _pickerCollapsed;
+    private string _appFilter = string.Empty;
     private readonly Grid _toolHost;
     private readonly Border _captureToolbar;
     private readonly Border _webToolbar;
@@ -124,6 +129,16 @@ public sealed class MainWindow : Window
         _targetHost.Children.Add(_nicBar);
         _targetHost.Children.Add(_appBar);
         _targetHost.Children.Add(_webBar);
+
+        // 网卡 / 应用页左侧选择列表（列表选择替代原先挤在目标条里的全部 chip）
+        _pickerHost = new Border
+        {
+            Width = PickerWidth,
+            Background = Ui.P.Surface,
+            BorderBrush = Ui.P.Divider,
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            IsVisible = false,
+        };
 
         _toolHost = new Grid();
         _captureToolbar = BuildCaptureToolbar(out _startBtn, out _stopBtn, out _restartBtn, out _clearBtn, out _captureCountText);
@@ -231,8 +246,14 @@ public sealed class MainWindow : Window
             pageHost.Children.Add(page);
         }
 
-        Grid.SetRow(pageHost, 5);
-        main.Children.Add(pageHost);
+        var pageArea = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        Grid.SetColumn(_pickerHost, 0);
+        Grid.SetColumn(pageHost, 1);
+        pageArea.Children.Add(_pickerHost);
+        pageArea.Children.Add(pageHost);
+
+        Grid.SetRow(pageArea, 5);
+        main.Children.Add(pageArea);
         Grid.SetColumn(main, 1);
         body.Children.Add(main);
         root.Children.Add(body);
@@ -691,6 +712,7 @@ public sealed class MainWindow : Window
         _toolHost.IsVisible = channel;
         _menuBar.IsVisible = channel;
         _filterHost.IsVisible = channel;
+        _pickerHost.IsVisible = channel && !_pickerCollapsed && page is (ShellPage.Nic or ShellPage.App);
         if (channel)
         {
             _filterHost.Content = page switch
@@ -742,19 +764,30 @@ public sealed class MainWindow : Window
         }
     }
 
-    private void UpdateTargetBar()
+    private void UpdateTargetBar(bool rebuildPicker = true)
     {
         var page = _shell.Page;
         _nicBar.IsVisible = page == ShellPage.Nic;
         _appBar.IsVisible = page == ShellPage.App;
         _webBar.IsVisible = page == ShellPage.Web;
+        _pickerHost.IsVisible = !_pickerCollapsed && page is (ShellPage.Nic or ShellPage.App);
         switch (page)
         {
             case ShellPage.Nic:
                 _nicBar.Child = BuildNicBar();
+                if (rebuildPicker && !_pickerCollapsed)
+                {
+                    _pickerHost.Child = BuildNicPicker();
+                }
+
                 break;
             case ShellPage.App:
                 _appBar.Child = BuildAppBar();
+                if (rebuildPicker && !_pickerCollapsed)
+                {
+                    _pickerHost.Child = BuildAppPicker();
+                }
+
                 break;
             case ShellPage.Web:
                 _webBar.Child = BuildWebBar();
@@ -764,34 +797,25 @@ public sealed class MainWindow : Window
         }
     }
 
+    private void TogglePicker()
+    {
+        _pickerCollapsed = !_pickerCollapsed;
+        UpdateTargetBar();
+    }
+
     private Grid BuildNicBar()
     {
         var palette = Ui.P;
-        var chips = Ui.HStack(6);
-        foreach (var iface in _shell.Capture.Interfaces)
-        {
-            // F199：网卡 chip 可多选（至少保留一张）；选中多张时按多源归并采集。
-            var on = _shell.Capture.SelectedInterfaces.Any(item => string.Equals(item.Id, iface.Id, StringComparison.Ordinal));
-            var content = Ui.HStack(5);
-            content.Children.Add(Ui.Icon(iface.IsUp ? "pulse" : "stop", 11, on ? palette.AccentText : palette.Muted));
-            content.Children.Add(Ui.Text(iface.Name, 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
-            var captured = iface;
-            // 抓包中点击会热增删采集源（F199 网卡增减热更新），其余场景只改启动前选择。
-            chips.Children.Add(MakeChip(content, on, () => _ = RunSafeAsync(() => _shell.Capture.ToggleInterfaceDuringCaptureAsync(captured))));
-        }
-
-        if (_shell.Capture.Interfaces.Count == 0)
-        {
-            chips.Children.Add(Ui.Text("未发现可抓包接口", 11, palette.Muted));
-        }
-
         var selected = _shell.Capture.SelectedInterfaces;
-        var addressText = selected.Count switch
+        var summaryText = selected.Count switch
         {
-            0 => "—",
-            > 1 => string.Join(" + ", selected.Select(item => item.Name)),
-            _ => selected[0].Addresses.Count == 0 ? selected[0].Id : string.Join(" · ", selected[0].Addresses.Take(2)),
+            0 => "未选网卡：在左侧列表点击选择",
+            1 => selected[0].Addresses.Count == 0
+                ? $"{selected[0].Name} · {selected[0].Id}"
+                : $"{selected[0].Name} · {string.Join(" · ", selected[0].Addresses.Take(2))}",
+            _ => $"已选 {selected.Count.ToString(CultureInfo.InvariantCulture)} 张：{string.Join(" + ", selected.Select(item => item.Name))}",
         };
+        var summary = Ui.Text(summaryText, 11.5, selected.Count == 0 ? palette.Muted : palette.Text, selected.Count == 0 ? FontWeight.Normal : FontWeight.SemiBold, ellipsis: true);
         var bpf = Ui.Input(text: _shell.Capture.BpfFilter, watermark: "BPF 过滤（如 tcp port 80）", mono: true, height: 24);
         bpf.Width = 180;
         bpf.Bind(TextBox.TextProperty, new Binding(nameof(CaptureViewModel.BpfFilter)) { Source = _shell.Capture, Mode = BindingMode.TwoWay });
@@ -801,8 +825,8 @@ public sealed class MainWindow : Window
         var driverOk = !_shell.Capture.DriverText.StartsWith("抓包驱动不可用", StringComparison.Ordinal);
         var driverTag = Ui.Tag(driverOk ? "驱动可用" : "驱动不可用", driverOk ? palette.OkBg : palette.BadBg, driverOk ? palette.OkFg : palette.BadFg, 9.5, 17, 3);
 
-        var right = Ui.HStack(8);
-        right.Children.Add(Ui.Text(addressText, 11, palette.Muted, mono: true, ellipsis: true));
+        var right = Ui.HStack(6);
+        right.Children.Add(ListToggleChip());
         right.Children.Add(proxyPort);
         right.Children.Add(bpf);
         right.Children.Add(driverTag);
@@ -814,136 +838,391 @@ public sealed class MainWindow : Window
             ColumnSpacing = 8,
             Margin = new Thickness(12, 0, 12, 0),
         };
-        var chipScroll = new ScrollViewer
-        {
-            Content = chips,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
         Grid.SetColumn(label, 0);
-        Grid.SetColumn(chipScroll, 1);
+        Grid.SetColumn(summary, 1);
         Grid.SetColumn(right, 2);
         grid.Children.Add(label);
-        grid.Children.Add(chipScroll);
+        grid.Children.Add(summary);
         grid.Children.Add(right);
         return grid;
+    }
+
+    /// <summary>网卡选择列表（左栏）：多选，抓包中点击热增删采集源（至少保留一张）。</summary>
+    private Border BuildNicPicker()
+    {
+        var palette = Ui.P;
+        var capture = _shell.Capture;
+        var capturing = capture.IsCapturing && !capture.IsAppMode;
+        var header = PickerHeader("网卡列表", $"{capture.Interfaces.Count.ToString(CultureInfo.InvariantCulture)} 张", () => _ = RunSafeAsync(() => capture.RefreshInterfacesAsync()));
+        var hint = Ui.Text(
+            capturing ? "抓包中：点击切换采集网卡（热增删，至少保留 1 张）" : "点击选择 / 取消；可多选，多张网卡按多源归并采集",
+            10.5,
+            palette.Muted);
+        hint.TextWrapping = TextWrapping.Wrap;
+        hint.LineHeight = 15;
+
+        // 已选网卡置顶（主选在前），未选按系统顺序跟随，避免已选项被长列表埋没。
+        var ordered = new List<NetworkInterfaceDto>(capture.Interfaces.Count);
+        foreach (var picked in capture.SelectedInterfaces)
+        {
+            var match = capture.Interfaces.FirstOrDefault(item => string.Equals(item.Id, picked.Id, StringComparison.Ordinal));
+            if (match is not null)
+            {
+                ordered.Add(match);
+            }
+        }
+
+        foreach (var iface in capture.Interfaces)
+        {
+            if (!ordered.Any(item => string.Equals(item.Id, iface.Id, StringComparison.Ordinal)))
+            {
+                ordered.Add(iface);
+            }
+        }
+
+        var list = new StackPanel { Spacing = 2 };
+        foreach (var iface in ordered)
+        {
+            var on = capture.SelectedInterfaces.Any(item => string.Equals(item.Id, iface.Id, StringComparison.Ordinal));
+            var captured = iface;
+            var nameRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 5 };
+            var statusIcon = Ui.Icon(iface.IsUp ? "pulse" : "stop", 11, iface.IsUp ? palette.OkFg : palette.Muted);
+            statusIcon.VerticalAlignment = VerticalAlignment.Center;
+            var nameText = Ui.Text(iface.Name, 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true);
+            Grid.SetColumn(statusIcon, 0);
+            Grid.SetColumn(nameText, 1);
+            nameRow.Children.Add(statusIcon);
+            nameRow.Children.Add(nameText);
+
+            var subText = iface.Addresses.Count > 0
+                ? string.Join(" · ", iface.Addresses.Take(2))
+                : iface.Description is { Length: > 0 } description && !string.Equals(description, iface.Name, StringComparison.Ordinal)
+                    ? description
+                    : "无地址";
+
+            var body = Ui.VStack(1);
+            body.Children.Add(nameRow);
+            body.Children.Add(Ui.Text(subText, 10, palette.Muted, ellipsis: true));
+
+            Control? trailing = null;
+            if (iface.IsPrimary)
+            {
+                trailing = Ui.Tag("主选", palette.AccentSoft, palette.AccentText, 9, 16, 3);
+            }
+            else if (!iface.IsUp)
+            {
+                trailing = Ui.Tag("离线", palette.TagSlateBg, palette.TagSlateFg, 9, 16, 3);
+            }
+
+            var row = PickerRow(on, () => _ = RunSafeAsync(() => capture.ToggleInterfaceDuringCaptureAsync(captured)), body, trailing);
+            ToolTip.SetTip(row, iface.Description is { Length: > 0 } tipDescription && !string.Equals(tipDescription, iface.Name, StringComparison.Ordinal) ? $"{iface.Name} · {tipDescription}" : iface.Name);
+            list.Children.Add(row);
+        }
+
+        if (capture.Interfaces.Count == 0)
+        {
+            list.Children.Add(PickerEmpty("未发现可抓包接口（需要 Npcap + 管理员权限）"));
+        }
+
+        return PickerLayout(header, hint, list);
     }
 
     private Grid BuildAppBar()
     {
         var palette = Ui.P;
         var bar = _shell.TargetsBar;
-        var chips = Ui.HStack(6);
+        var capture = _shell.Capture;
+        var right = Ui.HStack(6);
+        string line1;
+        string line2;
+        var line1Muted = false;
+        var line2Bad = false;
+
         if (bar.IsActive)
         {
-            // 抓包中：目标条展示当前生效范围（按 AppId 聚合的 chips）；点击 × 移除即热更新后续判定范围。
-            foreach (var chip in bar.Chips)
-            {
-                var content = Ui.HStack(5);
-                var label = chip.IsPinned
-                    ? (chip.InstanceCount > 1
-                        ? $"{chip.Name} ×{chip.InstanceCount.ToString(CultureInfo.InvariantCulture)}"
-                        : chip.Name)
-                    : $"{chip.Name} · 含未来实例";
-                content.Children.Add(Ui.Text(label, 11.5, palette.AccentText, FontWeight.SemiBold, ellipsis: true));
-                content.Children.Add(Ui.Icon("x", 9, palette.AccentText));
-                var capturedChip = chip;
-                chips.Children.Add(MakeChip(content, selected: true, () => _ = RunSafeAsync(() => bar.RemoveAppAsync(capturedChip.AppId))));
-            }
+            var targets = bar.Chips.Count == 0
+                ? "等待首个目标…"
+                : $"目标 {bar.Chips.Count.ToString(CultureInfo.InvariantCulture)} 个：{string.Join("、", bar.Chips.Take(4).Select(chip => chip.InstanceCount > 1 ? $"{chip.Name} ×{chip.InstanceCount.ToString(CultureInfo.InvariantCulture)}" : chip.Name))}{(bar.Chips.Count > 4 ? " 等" : string.Empty)}";
+            line1 = $"抓包中 · {targets}";
+            line2Bad = bar.StatusText.StartsWith("失败：", StringComparison.Ordinal);
+            var summary = line2Bad
+                ? bar.StatusText
+                : bar.IsUpdating ? "目标更新中…" : bar.AttributionSummaryText;
+            line2 = bar.Warning is { Length: > 0 } warning ? $"{summary} · 警告：{warning}" : summary;
 
-            // 运行中但尚未纳入目标的应用：虚线 chip，点击追加为固定实例目标（同样只热更新，不中断抓包）。
-            foreach (var app in _shell.Capture.RunningApps)
-            {
-                if (bar.Chips.Any(chip => chip.Pids.Contains(app.Pid)))
-                {
-                    continue;
-                }
-
-                var capturedApp = app;
-                var content = Ui.HStack(4);
-                content.Children.Add(Ui.Text($"+ {app.Name}", 11, palette.Muted, ellipsis: true));
-                chips.Children.Add(MakeChip(content, selected: false, () => _ = RunSafeAsync(() => bar.AddAppAsync(capturedApp.Pid)), dashed: true));
-            }
-
-            if (bar.Chips.Count == 0)
-            {
-                chips.Children.Add(Ui.Text("等待首个目标…", 11, palette.Muted));
-            }
-        }
-        else
-        {
-            // 未抓包：沿用运行中应用 chips 选择启动目标（选中即固定到该 PID 实例）。
-            foreach (var app in _shell.Capture.RunningApps)
-            {
-                var on = _shell.Capture.SelectedApp?.Pid == app.Pid;
-                var content = Ui.HStack(5);
-                content.Children.Add(Ui.Text(app.Name, 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
-                if (on)
-                {
-                    content.Children.Add(Ui.Icon("x", 9, palette.AccentText));
-                }
-
-                var captured = app;
-                chips.Children.Add(MakeChip(content, on, () => _shell.Capture.SelectedApp = on ? null : captured));
-            }
-
-            if (_shell.Capture.RunningApps.Count == 0)
-            {
-                chips.Children.Add(Ui.Text("未发现运行中应用（可在「配置中心」刷新环境）", 11, palette.Muted));
-            }
-        }
-
-        var right = Ui.HStack(8);
-        if (bar.IsActive)
-        {
-            var pickContent = Ui.HStack(4);
-            pickContent.Children.Add(Ui.Text("选择应用…", 10.5, palette.AccentText));
-            right.Children.Add(MakeChip(pickContent, selected: false, () => _ = RunSafeAsync(() => bar.PickAppsAsync())));
+            right.Children.Add(ListToggleChip());
+            right.Children.Add(MakeChip(ChipLabel("选择应用…", palette.AccentText), selected: false, () => _ = RunSafeAsync(() => bar.PickAppsAsync())));
 
             var childrenOn = bar.IncludeChildren;
-            var toggleContent = Ui.HStack(4);
-            toggleContent.Children.Add(Ui.Text($"含子进程：{(childrenOn ? "开" : "关")}", 10.5, childrenOn ? palette.AccentText : palette.Muted));
-            right.Children.Add(MakeChip(toggleContent, selected: childrenOn, () => _ = RunSafeAsync(() => bar.ToggleChildrenAsync())));
+            right.Children.Add(MakeChip(ChipLabel($"含子进程：{(childrenOn ? "开" : "关")}", childrenOn ? palette.AccentText : palette.Muted), childrenOn, () => _ = RunSafeAsync(() => bar.ToggleChildrenAsync())));
 
             // 独立「含未来实例」开关：关闭固定为当前运行实例，开启还原为应用身份（会话中热更新）。
             var futureOn = bar.IncludeFutureInstances;
-            var futureContent = Ui.HStack(4);
-            futureContent.Children.Add(Ui.Text(bar.FutureInstancesToggleText, 10.5, futureOn ? palette.AccentText : palette.Muted));
-            right.Children.Add(MakeChip(futureContent, selected: futureOn, () => _ = RunSafeAsync(() => bar.ToggleFutureInstancesAsync())));
-
-            var summary = bar.StatusText.StartsWith("失败：", StringComparison.Ordinal)
-                ? bar.StatusText
-                : bar.IsUpdating ? "目标更新中…" : bar.AttributionSummaryText;
-            right.Children.Add(Ui.Text(summary, 11, palette.Muted, ellipsis: true));
-            if (bar.Warning is { Length: > 0 } warning)
-            {
-                var warningText = Ui.Text($"警告：{warning}", 10.5, palette.InfFg, ellipsis: true);
-                warningText.MaxWidth = 280;
-                right.Children.Add(warningText);
-            }
+            right.Children.Add(MakeChip(ChipLabel(bar.FutureInstancesToggleText, futureOn ? palette.AccentText : palette.Muted), futureOn, () => _ = RunSafeAsync(() => bar.ToggleFutureInstancesAsync())));
 
             right.Children.Add(DiagnosticsChip(bar));
         }
         else
         {
-            // 未抓包：可打开应用选择器预先挑选多目标 / 排除项 / 含子进程（确认后应用到待启动范围）。
-            var pickContent = Ui.HStack(4);
-            pickContent.Children.Add(Ui.Text("选择应用…", 10.5, palette.AccentText));
-            right.Children.Add(MakeChip(pickContent, selected: false, () => _ = RunSafeAsync(PickStartupAppsAsync)));
-            right.Children.Add(DiagnosticsChip(bar));
-
-            var selected = _shell.Capture.SelectedApp;
-            var stat = _shell.Capture.HasAppSelection
-                ? $"{_shell.Capture.AppSelectionText} · 归属 推断（按目标应用）"
+            // 未抓包：左侧列表单选运行中应用，或「选择应用…」打开多选选择器（多目标 / 排除项 / 含子进程）。
+            var selected = capture.SelectedApp;
+            line1Muted = !capture.HasAppSelection && selected is null;
+            line1 = capture.HasAppSelection
+                ? capture.AppSelectionText
                 : selected is null
-                    ? "未选择目标应用：点击应用后启动抓包"
-                    : $"已选 {selected.Name}（PID {selected.Pid.ToString(CultureInfo.InvariantCulture)}）· 归属 推断（按目标应用）";
-            right.Children.Add(Ui.Text($"运行中应用 {_shell.Capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个", 11, palette.Muted));
-            right.Children.Add(Ui.Text(stat, 11, palette.Muted, ellipsis: true));
+                    ? "未选择目标应用：在左侧列表点击应用，或「选择应用…」多选"
+                    : $"已选 {selected.Name}（PID {selected.Pid.ToString(CultureInfo.InvariantCulture)}）";
+            line2 = $"运行中应用 {capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个 · 归属 推断（按目标应用）";
+
+            right.Children.Add(ListToggleChip());
+            right.Children.Add(MakeChip(ChipLabel("选择应用…", palette.AccentText), selected: false, () => _ = RunSafeAsync(PickStartupAppsAsync)));
+            right.Children.Add(DiagnosticsChip(bar));
         }
 
-        return BuildTargetRow("目标应用", chips, right);
+        var texts = Ui.VStack(1);
+        texts.VerticalAlignment = VerticalAlignment.Center;
+        texts.Children.Add(Ui.Text(line1, 11.5, line1Muted ? palette.Muted : palette.Text, line1Muted ? FontWeight.Normal : FontWeight.SemiBold, ellipsis: true));
+        texts.Children.Add(Ui.Text(line2, 10.5, line2Bad ? palette.BadFg : palette.Muted, ellipsis: true));
+
+        var label = Ui.Text("目标应用", 11.5, palette.Muted);
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnSpacing = 8,
+            Margin = new Thickness(12, 0, 12, 0),
+        };
+        Grid.SetColumn(label, 0);
+        Grid.SetColumn(texts, 1);
+        Grid.SetColumn(right, 2);
+        grid.Children.Add(label);
+        grid.Children.Add(texts);
+        grid.Children.Add(right);
+        return grid;
+    }
+
+    /// <summary>应用选择列表（左栏）：未抓包时单选，抓包中点击勾选/取消目标（热更新）。</summary>
+    private Grid BuildAppPicker()
+    {
+        var palette = Ui.P;
+        var capture = _shell.Capture;
+        var bar = _shell.TargetsBar;
+        var header = PickerHeader("应用列表", $"运行中 {capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个", () => _ = RunSafeAsync(() => capture.RefreshAppsAsync()));
+
+        var search = Ui.Input(text: _appFilter, watermark: "搜索应用名 / PID / 路径", height: 26);
+        search.TextChanged += (_, _) =>
+        {
+            var text = search.Text ?? string.Empty;
+            if (string.Equals(_appFilter, text, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _appFilter = text;
+            RefreshAppPickerList();
+        };
+
+        var hint = Ui.Text(
+            bar.IsActive ? "抓包中：点击勾选 / 取消目标（热更新，不中断抓包）" : "点击选择一个应用；多目标 / 排除项 / 含子进程请点「选择应用…」",
+            10.5,
+            palette.Muted);
+        hint.TextWrapping = TextWrapping.Wrap;
+        hint.LineHeight = 15;
+
+        _appPickerList = new StackPanel { Spacing = 2 };
+        var scroll = new ScrollViewer
+        {
+            Content = _appPickerList,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        RefreshAppPickerList();
+
+        var grid = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"),
+            RowSpacing = 8,
+            Margin = new Thickness(10, 10, 10, 8),
+        };
+        Grid.SetRow(header, 0);
+        Grid.SetRow(search, 1);
+        Grid.SetRow(hint, 2);
+        Grid.SetRow(scroll, 3);
+        grid.Children.Add(header);
+        grid.Children.Add(search);
+        grid.Children.Add(hint);
+        grid.Children.Add(scroll);
+        return grid;
+    }
+
+    /// <summary>刷新应用列表内容（保留搜索框与焦点，仅重建行）。</summary>
+    private void RefreshAppPickerList()
+    {
+        if (_appPickerList is null)
+        {
+            return;
+        }
+
+        var palette = Ui.P;
+        var capture = _shell.Capture;
+        var bar = _shell.TargetsBar;
+        _appPickerList.Children.Clear();
+        var filter = _appFilter.Trim();
+        var apps = capture.RunningApps
+            .Where(app => filter.Length == 0
+                || app.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || app.Pid.ToString(CultureInfo.InvariantCulture).Contains(filter, StringComparison.Ordinal)
+                || (app.Path?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false))
+            .ToList();
+        if (apps.Count == 0)
+        {
+            _appPickerList.Children.Add(PickerEmpty(capture.RunningApps.Count == 0
+                ? "未发现运行中应用（可点「刷新」）"
+                : $"没有匹配「{filter}」的应用"));
+            return;
+        }
+
+        // 已选目标置顶（未选按名称 / PID 原顺序跟随），避免已选项被 200+ 行埋没。
+        var rows = apps
+            .Select(app =>
+            {
+                AppChipVm? chip = null;
+                if (bar.IsActive)
+                {
+                    chip = bar.Chips.FirstOrDefault(item => item.Pids.Contains(app.Pid)
+                        || (!item.IsPinned && string.Equals(item.Name, app.Name, StringComparison.OrdinalIgnoreCase)));
+                }
+
+                var selected = bar.IsActive ? chip is not null : capture.SelectedApp?.Pid == app.Pid;
+                return (App: app, Chip: chip, Selected: selected);
+            })
+            .OrderByDescending(item => item.Selected)
+            .ToList();
+
+        foreach (var entry in rows)
+        {
+            var app = entry.App;
+            var selected = entry.Selected;
+            var captured = app;
+            Action onClick;
+            if (bar.IsActive)
+            {
+                var appId = entry.Chip?.AppId;
+                onClick = () => _ = RunSafeAsync(() => selected && appId is { Length: > 0 } id ? bar.RemoveAppAsync(id) : bar.AddAppAsync(captured.Pid));
+            }
+            else
+            {
+                onClick = () => capture.SelectedApp = selected ? null : captured;
+            }
+
+            var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6 };
+            var nameText = Ui.Text(app.Name, 11.5, selected ? palette.AccentText : palette.Text, selected ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true);
+            var pidText = Ui.Text($"PID {app.Pid.ToString(CultureInfo.InvariantCulture)}", 9.5, palette.Muted, mono: true);
+            pidText.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(nameText, 0);
+            Grid.SetColumn(pidText, 1);
+            top.Children.Add(nameText);
+            top.Children.Add(pidText);
+
+            var body = Ui.VStack(1);
+            body.Children.Add(top);
+            if (!string.IsNullOrWhiteSpace(app.Path))
+            {
+                body.Children.Add(Ui.Text(app.Path, 9.5, palette.Muted, ellipsis: true));
+            }
+
+            var row = PickerRow(selected, onClick, body);
+            ToolTip.SetTip(row, app.Path is { Length: > 0 } path ? $"{app.Name} · {path}" : app.Name);
+            _appPickerList.Children.Add(row);
+        }
+    }
+
+    private static Grid PickerHeader(string title, string countText, Action onRefresh)
+    {
+        var palette = Ui.P;
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), ColumnSpacing = 6 };
+        var titleText = Ui.Text(title, 12, palette.Text, FontWeight.SemiBold);
+        var countTag = Ui.Tag(countText, palette.TagSlateBg, palette.TagSlateFg, 9.5, 17, 3);
+        var refresh = SmallAction("刷新", onRefresh);
+        Grid.SetColumn(titleText, 0);
+        Grid.SetColumn(countTag, 1);
+        Grid.SetColumn(refresh, 3);
+        grid.Children.Add(titleText);
+        grid.Children.Add(countTag);
+        grid.Children.Add(refresh);
+        return grid;
+    }
+
+    private static Border PickerLayout(Control header, Control hint, StackPanel list)
+    {
+        var grid = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto,*"),
+            RowSpacing = 8,
+            Margin = new Thickness(10, 10, 10, 8),
+        };
+        var scroll = new ScrollViewer
+        {
+            Content = list,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        Grid.SetRow(header, 0);
+        Grid.SetRow(hint, 1);
+        Grid.SetRow(scroll, 2);
+        grid.Children.Add(header);
+        grid.Children.Add(hint);
+        grid.Children.Add(scroll);
+        return new Border { Child = grid };
+    }
+
+    private static Border PickerRow(bool selected, Action onClick, Control body, Control? trailing = null)
+    {
+        var palette = Ui.P;
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
+        var mark = Ui.Text(selected ? "☑" : "☐", 13, selected ? palette.AccentText : palette.Muted);
+        mark.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(mark, 0);
+        Grid.SetColumn(body, 1);
+        grid.Children.Add(mark);
+        grid.Children.Add(body);
+        if (trailing is not null)
+        {
+            trailing.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(trailing, 2);
+            grid.Children.Add(trailing);
+        }
+
+        return Ui.Clickable(
+            grid,
+            onClick,
+            bg: selected ? palette.Selected : palette.Transparent,
+            border: selected ? palette.Accent : null,
+            radius: 6,
+            padding: new Thickness(7, 5, 7, 5));
+    }
+
+    private static TextBlock PickerEmpty(string text)
+    {
+        var block = Ui.Text(text, 11, Ui.P.Muted);
+        block.TextWrapping = TextWrapping.Wrap;
+        block.LineHeight = 16;
+        return block;
+    }
+
+    private static StackPanel ChipLabel(string text, IBrush fg)
+    {
+        var content = Ui.HStack(4);
+        content.Children.Add(Ui.Text(text, 10.5, fg));
+        return content;
+    }
+
+    private Border ListToggleChip()
+    {
+        var palette = Ui.P;
+        var content = Ui.HStack(4);
+        content.Children.Add(Ui.Icon("sliders", 11, palette.AccentText));
+        content.Children.Add(Ui.Text(_pickerCollapsed ? "显示列表" : "隐藏列表", 10.5, palette.AccentText));
+        return MakeChip(content, selected: false, TogglePicker);
     }
 
     /// <summary>启动前选择应用：确认后切到按应用模式并保存完整待启动范围，供「开始抓包」直接使用。</summary>
@@ -1598,13 +1877,24 @@ public sealed class MainWindow : Window
         }
 
         // 范围事件可能来自抓包线程、统计刷新来自 UI 轮询：统一投递到 UI 线程重建目标条。
-        _ui.Dispatcher.Post(UpdateTargetBar);
+        // 只有目标范围相关变化才重建左侧列表（统计 / 状态文本每 500ms 刷新，重建会打断搜索框输入）。
+        var rebuildPicker = e.PropertyName is nameof(CaptureTargetsBarViewModel.Chips)
+            or nameof(CaptureTargetsBarViewModel.IsActive)
+            or nameof(CaptureTargetsBarViewModel.IncludeChildren)
+            or nameof(CaptureTargetsBarViewModel.IncludeFutureInstances);
+        _ui.Dispatcher.Post(() => UpdateTargetBar(rebuildPicker));
     }
 
     private void OnCaptureChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(CaptureViewModel.IsCapturing) or nameof(CaptureViewModel.SessionId) or nameof(CaptureViewModel.StatisticsText))
         {
+            // 抓包开始 / 结束会改变左侧列表的提示语义（可热增删 / 仅改选择）。
+            if (e.PropertyName == nameof(CaptureViewModel.IsCapturing) && _shell.Page is (ShellPage.Nic or ShellPage.App))
+            {
+                UpdateTargetBar();
+            }
+
             UpdateChrome();
             return;
         }

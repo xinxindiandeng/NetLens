@@ -351,6 +351,57 @@ public sealed class CaptureViewModelTests
         }
     }
 
+    [Fact]
+    public async Task RefreshInterfaces_KeepsSelection_AndRefreshApps_DoesNotResetInterfaces()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var temp = CreateTempDirectory();
+        try
+        {
+            using var graph = AppComposition.Build(Path.Combine(temp, "netlens.db"));
+            var vm = graph.Get<CaptureViewModel>();
+            await vm.LoadAsync(ct);
+
+            var nicA = new NetworkInterfaceDto("dev-a", "网卡 A", null, false, true, ["10.0.0.1"]);
+            var nicB = new NetworkInterfaceDto("dev-b", "网卡 B", null, false, true, ["10.0.0.2"]);
+            vm.SelectedMode = "网卡";
+
+            if (vm.Interfaces.Count >= 2)
+            {
+                // 有真实网卡的环境：多选真实网卡后刷新，选择按 Id 保留（不重置回主选网卡）。
+                var first = vm.Interfaces[0];
+                var second = vm.Interfaces[1];
+                vm.SelectedInterface = first;
+                vm.ToggleInterfaceSelection(second);
+                await vm.RefreshInterfacesAsync(ct);
+                Assert.Equal([first.Id, second.Id], vm.SelectedInterfaces.Select(item => item.Id));
+
+                // 应用列表刷新只重载应用候选，不影响网卡选择。
+                await vm.RefreshAppsAsync(ct);
+                Assert.Equal([first.Id, second.Id], vm.SelectedInterfaces.Select(item => item.Id));
+            }
+            else
+            {
+                // 无真实网卡 / 仅一张的环境：伪造选择刷新后不静默清空（无可用网卡时保留原选择）。
+                vm.SelectedInterface = nicA;
+                vm.ToggleInterfaceSelection(nicB);
+                await vm.RefreshInterfacesAsync(ct);
+                if (vm.Interfaces.Count == 0)
+                {
+                    Assert.Equal(["dev-a", "dev-b"], vm.SelectedInterfaces.Select(item => item.Id));
+                }
+                else
+                {
+                    Assert.Single(vm.SelectedInterfaces);
+                }
+            }
+        }
+        finally
+        {
+            DeleteTempDirectory(temp);
+        }
+    }
+
     private static string CreateTempDirectory()
     {
         var path = Path.Combine(Path.GetTempPath(), $"netlens-ui-test-{Guid.NewGuid():N}");

@@ -393,28 +393,96 @@ public sealed class CaptureViewModel : ObservableObject
     {
         try
         {
-            var interfaces = await _interfaces.ExecuteAsync(ct).ConfigureAwait(true);
-            Interfaces.Clear();
-            _interfacesAvailable = interfaces.IsSuccess && interfaces.Value is { Available: true };
-            if (interfaces.IsSuccess && interfaces.Value is { } list)
-            {
-                foreach (var item in list.Items)
-                {
-                    Interfaces.Add(item);
-                }
+            await LoadInterfacesAsync(preserveSelection: false, ct).ConfigureAwait(true);
+            await RefreshAppsAsync(ct).ConfigureAwait(true);
+            StartCommand.RaiseCanExecuteChanged();
+            OnPropertyChanged(nameof(DriverText));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：加载抓包环境异常：{ex.Message}";
+        }
+    }
 
+    /// <summary>
+    /// 刷新网卡列表并保留当前选择（按 Id 匹配；已消失的网卡从选择中移除，全部消失时回落到主选 / 在线 / 第一张）。
+    /// 列表刷新入口（网卡选择列表「刷新」）专用，避免 <see cref="LoadAsync"/> 把多选重置回主选网卡。
+    /// </summary>
+    public async Task RefreshInterfacesAsync(CancellationToken ct = default)
+    {
+        var previous = _selectedInterfaces.Select(item => item.Id).ToList();
+        try
+        {
+            await LoadInterfacesAsync(preserveSelection: true, ct).ConfigureAwait(true);
+            var restored = new List<NetworkInterfaceDto>(previous.Count);
+            foreach (var id in previous)
+            {
+                var match = Interfaces.FirstOrDefault(item => string.Equals(item.Id, id, StringComparison.Ordinal));
+                if (match is not null)
+                {
+                    restored.Add(match);
+                }
+            }
+
+            if (restored.Count > 0)
+            {
+                _selectedInterfaces.Clear();
+                _selectedInterfaces.AddRange(restored);
+                OnPropertyChanged(nameof(SelectedInterface));
+                OnPropertyChanged(nameof(SelectedInterfaces));
+            }
+            else if (previous.Count > 0 && Interfaces.Count > 0)
+            {
+                // 已选网卡全部消失：回落到主选 / 在线 / 第一张。
                 SelectedInterface = Interfaces.FirstOrDefault(item => item.IsPrimary)
                     ?? Interfaces.FirstOrDefault(item => item.IsUp)
                     ?? Interfaces.FirstOrDefault();
-                StatusText = _interfacesAvailable
-                    ? $"发现 {Interfaces.Count} 个可抓包接口"
-                    : $"抓包不可用：{list.UnavailableReason ?? "未检测到抓包驱动"}";
-            }
-            else
-            {
-                StatusText = $"失败：列出网卡：{interfaces.Error?.Message ?? "未知错误"}";
             }
 
+            StartCommand.RaiseCanExecuteChanged();
+            OnPropertyChanged(nameof(DriverText));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：加载抓包环境异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>重载网卡列表（<paramref name="preserveSelection"/> 为 true 时不动当前选择，由调用方回填）。</summary>
+    private async Task LoadInterfacesAsync(bool preserveSelection, CancellationToken ct)
+    {
+        var interfaces = await _interfaces.ExecuteAsync(ct).ConfigureAwait(true);
+        Interfaces.Clear();
+        _interfacesAvailable = interfaces.IsSuccess && interfaces.Value is { Available: true };
+        if (interfaces.IsSuccess && interfaces.Value is { } list)
+        {
+            foreach (var item in list.Items)
+            {
+                Interfaces.Add(item);
+            }
+
+            if (!preserveSelection)
+            {
+                SelectedInterface = Interfaces.FirstOrDefault(item => item.IsPrimary)
+                    ?? Interfaces.FirstOrDefault(item => item.IsUp)
+                    ?? Interfaces.FirstOrDefault();
+            }
+
+            StatusText = _interfacesAvailable
+                ? $"发现 {Interfaces.Count} 个可抓包接口"
+                : $"抓包不可用：{list.UnavailableReason ?? "未检测到抓包驱动"}";
+        }
+        else
+        {
+            StatusText = $"失败：列出网卡：{interfaces.Error?.Message ?? "未知错误"}";
+        }
+    }
+
+    /// <summary>刷新运行中应用列表（只重载应用候选，不影响网卡选择）。</summary>
+    public async Task RefreshAppsAsync(CancellationToken ct = default)
+    {
+        try
+        {
             var apps = await _apps.ExecuteAsync(ct).ConfigureAwait(true);
             RunningApps.Clear();
             if (apps.IsSuccess && apps.Value is { } appList)
@@ -424,13 +492,10 @@ public sealed class CaptureViewModel : ObservableObject
                     RunningApps.Add(item);
                 }
             }
-
-            StartCommand.RaiseCanExecuteChanged();
-            OnPropertyChanged(nameof(DriverText));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            StatusText = $"失败：加载抓包环境异常：{ex.Message}";
+            StatusText = $"失败：加载运行中应用异常：{ex.Message}";
         }
     }
 
