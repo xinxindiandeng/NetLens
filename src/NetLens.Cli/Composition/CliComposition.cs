@@ -458,6 +458,8 @@ public static class CliComposition
             ctx.Get<ProxyService>(),
             ctx.Get<AppCaptureService>()));
         registry.AddSingleton<EnsureCertificateUseCase>(ctx => new EnsureCertificateUseCase(ctx.Get<ProxyService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ComposerService>(ctx => new ComposerService(ctx.Get<IPacketSender>(), ctx.Get<IClock>()));
+        registry.AddSingleton<SendPacketsUseCase>(ctx => new SendPacketsUseCase(ctx.Get<ComposerService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<IPackKnowledgeBase>(_ => new BuiltInKnowledgeBase());
         registry.AddSingleton<IPackTraitCatalog>(ctx => new PacketTraitCatalog(ctx.Get<ISessionStore>()));
         registry.AddSingleton<PackKnowledgeService>(ctx => new PackKnowledgeService(

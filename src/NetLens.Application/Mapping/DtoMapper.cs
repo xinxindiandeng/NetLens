@@ -25,14 +25,14 @@ public static class DtoMapper
             info.SourceFile);
     }
 
-    /// <summary>映射网络接口。</summary>
-    public static NetworkInterfaceDto ToDto(NetworkInterfaceInfo info)
+    /// <summary>映射网络接口；<paramref name="isPrimary"/> 标记默认选卡（界面据此预选，避免选到虚拟网卡）。</summary>
+    public static NetworkInterfaceDto ToDto(NetworkInterfaceInfo info, bool isPrimary = false)
     {
         ArgumentNullException.ThrowIfNull(info);
         var addresses = info.SafeAddresses.Count == 0
             ? (IReadOnlyList<string>)Array.Empty<string>()
             : [.. info.SafeAddresses];
-        return new NetworkInterfaceDto(info.Id, info.Name, info.Description, info.IsLoopback, info.IsUp, addresses);
+        return new NetworkInterfaceDto(info.Id, info.Name, info.Description, info.IsLoopback, info.IsUp, addresses, isPrimary);
     }
 
     /// <summary>映射运行中进程。</summary>

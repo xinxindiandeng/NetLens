@@ -158,6 +158,56 @@ public sealed class ReplayService : IReplayEngine
     }
 
     /// <summary>
+    /// 按原始字节载荷写入目标并回读 HTTP 响应（改包后的封包验证）：复用明文 HTTP 交换实现，
+    /// 不做请求语义解析，便于发送任意编辑后的字节；失败不抛异常，返回结构化错误。
+    /// </summary>
+    /// <param name="host">目标主机（域名或 IP 字面量，可含 <c>:port</c>）。</param>
+    /// <param name="port">端口（<paramref name="host"/> 未给出端口时使用）。</param>
+    /// <param name="payload">要发送的原始字节。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async ValueTask<(SendResult Send, ReplayHttpResponse? Response)> ExchangeRawAsync(
+        string host,
+        int port,
+        byte[] payload,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(payload);
+        if (!TryParseAuthority(host, port, out var name, out var targetPort))
+        {
+            var failed = new SendResult(
+                Guid.NewGuid(),
+                SendTransport.Tcp,
+                SentCount: 0,
+                FailedCount: 1,
+                BytesSent: 0,
+                TimeSpan.Zero,
+                StoppedOnError: true,
+                _clock.UtcNow,
+                new ErrorInfo(ErrorKind.Validation, "replay.invalid_target", $"目标主机无效：{host}"));
+            return (failed, null);
+        }
+
+        var (address, error) = await ResolveHostAsync(name, ct).ConfigureAwait(false);
+        if (address is null)
+        {
+            var failed = new SendResult(
+                Guid.NewGuid(),
+                SendTransport.Tcp,
+                SentCount: 0,
+                FailedCount: 1,
+                BytesSent: 0,
+                TimeSpan.Zero,
+                StoppedOnError: true,
+                _clock.UtcNow,
+                new ErrorInfo(ErrorKind.Network, "replay.resolve_failed", error ?? $"DNS 未返回地址：{name}"));
+            return (failed, null);
+        }
+
+        return await ExchangeHttpAsync(new Endpoint(address, targetPort), payload, new ReplayOptions(), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// 明文 HTTP 单次交换（F255）：同一条连接上写请求并读响应快照；连接 / 读写失败返回结构化错误，
     /// 不抛异常（取消除外）。响应读不到不算失败，只把 <c>Response</c> 留空。
     /// </summary>

@@ -403,7 +403,9 @@ public sealed class CaptureViewModel : ObservableObject
                     Interfaces.Add(item);
                 }
 
-                SelectedInterface = Interfaces.FirstOrDefault(item => item.IsUp) ?? Interfaces.FirstOrDefault();
+                SelectedInterface = Interfaces.FirstOrDefault(item => item.IsPrimary)
+                    ?? Interfaces.FirstOrDefault(item => item.IsUp)
+                    ?? Interfaces.FirstOrDefault();
                 StatusText = _interfacesAvailable
                     ? $"发现 {Interfaces.Count} 个可抓包接口"
                     : $"抓包不可用：{list.UnavailableReason ?? "未检测到抓包驱动"}";

@@ -219,6 +219,24 @@ public static class CliCatalog
             ],
             Aliases: ["cap"]),
         new CliCommandSpec(
+            "send",
+            "Cmd.Send.Summary",
+            [],
+            [
+                new("--transport", ValueName: "<tcp|udp>", HelpKey: "Opt.Send.Transport"),
+                new("--host", ValueName: "<host>", HelpKey: "Opt.Send.Host"),
+                new("--port", ValueName: "<N>", HelpKey: "Opt.Send.Port"),
+                new("--data-hex", ValueName: "<hex>", HelpKey: "Opt.Send.DataHex"),
+                new("--data", ValueName: "<text>", HelpKey: "Opt.Send.Data"),
+                new("--repeat", ValueName: "<N>", HelpKey: "Opt.Send.Repeat"),
+                new("--interval", ValueName: "<ms>", HelpKey: "Opt.Send.Interval"),
+                new("--read-response", IsFlag: true, HelpKey: "Opt.Send.ReadResponse"),
+            ],
+            [
+                "netlens send --host 127.0.0.1 --port 9000 --data \"PING\"",
+                "netlens send --transport udp --host 127.0.0.1 --port 9001 --data-hex \"50 49 4E 47\" --repeat 3 --interval 200",
+            ]),
+        new CliCommandSpec(
             "cert",
             "Cmd.Cert.Summary",
             [],

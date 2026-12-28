@@ -9,7 +9,8 @@ public sealed record NetworkInterfaceDto(
     string? Description,
     bool IsLoopback,
     bool IsUp,
-    IReadOnlyList<string> Addresses);
+    IReadOnlyList<string> Addresses,
+    bool IsPrimary = false);
 
 /// <summary>网络接口列表 DTO：附带抓包驱动可用性与不可用原因。</summary>
 public sealed record NetworkInterfaceListDto(

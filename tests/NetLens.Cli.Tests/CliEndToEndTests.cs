@@ -1,6 +1,7 @@
 namespace NetLens.Cli.Tests;
 
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using NetLens.Cli.Composition;
 using NetLens.Kernel.Contracts;
@@ -530,8 +531,41 @@ public sealed class CliEndToEndTests
         throw new FileNotFoundException($"找不到测试样例 samples/{fileName}");
     }
 
-    private sealed class CliHarness : IDisposable
+    [Fact]
+    public async Task Send_DeliversPayloadToTcpListener_AndRejectsInvalidOptions()
     {
+        using var cli = new CliHarness();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port.ToString();
+        var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = Task.Run(async () =>
+        {
+            using var client = await listener.AcceptTcpClientAsync(TestContext.Current.CancellationToken);
+            var buffer = new byte[64];
+            var read = await client.GetStream().ReadAsync(buffer, TestContext.Current.CancellationToken);
+            received.TrySetResult(buffer[..read]);
+        }, TestContext.Current.CancellationToken);
+
+        var sent = await cli.RunAsync(["send", "--host", "127.0.0.1", "--port", port, "--data", "PING"]);
+        Assert.Equal(0, sent.Exit);
+        Assert.Contains("已发送：成功 1 次，失败 0 次，4 字节", sent.Out);
+        Assert.Equal("PING", Encoding.UTF8.GetString(await received.Task.WaitAsync(TestContext.Current.CancellationToken)));
+
+        var missingHost = await cli.RunAsync(["send", "--port", "1", "--data", "x", "--lang", "zh"]);
+        Assert.Equal(2, missingHost.Exit);
+        Assert.Contains("缺少必填选项 --host。", missingHost.Err);
+
+        var conflict = await cli.RunAsync(["send", "--host", "127.0.0.1", "--port", "1", "--data", "x", "--data-hex", "00"]);
+        Assert.Equal(2, conflict.Exit);
+        Assert.Contains("--data-hex", conflict.Err);
+
+        var badPort = await cli.RunAsync(["send", "--host", "127.0.0.1", "--port", "70000", "--data", "x"]);
+        Assert.Equal(2, badPort.Exit);
+        Assert.Contains("--port", badPort.Err);
+    }
+
+    private sealed class CliHarness : IDisposable    {
         public CliHarness()
         {
             Root = Path.Combine(Path.GetTempPath(), "netlens-cli-tests", Guid.NewGuid().ToString("N"));
