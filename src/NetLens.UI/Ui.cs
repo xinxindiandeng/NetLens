@@ -20,7 +20,8 @@ using IcoPath = Avalonia.Controls.Shapes.Path;
 /// <param name="Width">列宽。</param>
 /// <param name="Cell">单元格内容工厂。</param>
 /// <param name="Right">是否右对齐（数值列）。</param>
-internal sealed record UiColumn<T>(string Header, GridLength Width, Func<T, Control> Cell, bool Right = false);
+/// <param name="SortKey">排序键（null = 该列不支持点击排序；见 F201「UI 列头排序仅视图」）。</param>
+internal sealed record UiColumn<T>(string Header, GridLength Width, Func<T, Control> Cell, bool Right = false, string? SortKey = null);
 
 /// <summary>
 /// 桌面端视图基元（纯视图层，无业务逻辑）：颜色全部取自 <see cref="UiTheme.Palette"/>，
@@ -324,6 +325,9 @@ internal static class Ui
     /// <param name="rowHeight">行高（缺省 30）。</param>
     /// <param name="hint">表格底部说明（可空）。</param>
     /// <param name="contextMenu">行右键菜单项工厂（可空；定位与点外关闭交给平台原生 <see cref="ContextMenu"/>）。</param>
+    /// <param name="onSort">列头排序回调（可空；非空时带 <see cref="UiColumn{T}.SortKey"/> 的列头可点击，回调参数为当前排序键与是否降序，空键表示取消排序）。</param>
+    /// <param name="sortKey">初始排序列键（缺省无排序）。</param>
+    /// <param name="sortDesc">初始是否降序。</param>
     public static Control TableList<T>(
         IReadOnlyList<UiColumn<T>> columns,
         ObservableCollection<T> items,
@@ -332,7 +336,10 @@ internal static class Ui
         string? emptyHint = null,
         double rowHeight = 30,
         string? hint = null,
-        Func<T, IReadOnlyList<(string Text, Action Invoke)>>? contextMenu = null)
+        Func<T, IReadOnlyList<(string Text, Action Invoke)>>? contextMenu = null,
+        Action<string, bool>? onSort = null,
+        string? sortKey = null,
+        bool sortDesc = false)
         where T : class
     {
         ArgumentNullException.ThrowIfNull(columns);
@@ -340,26 +347,91 @@ internal static class Ui
         var palette = P;
         var defs = BuildColumns(columns);
 
+        // F201「UI 列头排序仅视图」：点击表头只改变视图排序（升序 → 降序 → 取消），不改数据与序号。
+        var activeSortKey = sortKey ?? string.Empty;
+        var activeSortDesc = sortDesc;
+        var headerCells = new List<(Border Cell, TextBlock Text, UiColumn<T> Column)>(columns.Count);
         var header = new Grid { ColumnDefinitions = defs, Height = 28, Background = palette.SurfaceAlt };
         for (var i = 0; i < columns.Count; i++)
         {
             var col = columns[i];
+            var text = new TextBlock
+            {
+                Text = col.Header,
+                FontSize = 10.5,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = palette.Muted,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = col.Right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            };
             var headerCell = new Border
             {
                 Padding = new Thickness(6, 0, 6, 0),
-                Child = new TextBlock
-                {
-                    Text = col.Header,
-                    FontSize = 10.5,
-                    FontWeight = FontWeight.SemiBold,
-                    Foreground = palette.Muted,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    HorizontalAlignment = col.Right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-                },
+                Child = text,
+                Background = palette.Transparent,
             };
+            if (onSort is not null && col.SortKey is not null)
+            {
+                var sortable = col;
+                headerCell.Cursor = new Cursor(StandardCursorType.Hand);
+                headerCell.PointerEntered += (_, _) => headerCell.Background = palette.Hover;
+                headerCell.PointerExited += (_, _) => headerCell.Background = palette.Transparent;
+                headerCell.PointerPressed += (_, e) =>
+                {
+                    if (!e.GetCurrentPoint(headerCell).Properties.IsLeftButtonPressed)
+                    {
+                        return;
+                    }
+
+                    ApplySortClick(sortable.SortKey!);
+                    e.Handled = true;
+                };
+
+                ToolTip.SetTip(headerCell, $"按「{col.Header}」排序（点击切换升序 / 降序 / 取消）");
+            }
+
             Grid.SetColumn(headerCell, i);
             header.Children.Add(headerCell);
+            headerCells.Add((headerCell, text, col));
         }
+
+        void RenderHeader()
+        {
+            foreach (var (_, text, col) in headerCells)
+            {
+                var isSortable = onSort is not null && col.SortKey is not null;
+                var active = isSortable && activeSortKey.Length > 0 && string.Equals(activeSortKey, col.SortKey, StringComparison.Ordinal);
+                text.Text = active ? col.Header + (activeSortDesc ? " ▼" : " ▲") : col.Header;
+                text.Foreground = active ? palette.Text : palette.Muted;
+            }
+        }
+
+        void ApplySortClick(string key)
+        {
+            if (string.Equals(activeSortKey, key, StringComparison.Ordinal))
+            {
+                if (activeSortDesc)
+                {
+                    // 第三次点击同一列：取消排序，回到默认序号序。
+                    activeSortKey = string.Empty;
+                    activeSortDesc = false;
+                }
+                else
+                {
+                    activeSortDesc = true;
+                }
+            }
+            else
+            {
+                activeSortKey = key;
+                activeSortDesc = false;
+            }
+
+            RenderHeader();
+            onSort?.Invoke(activeSortKey, activeSortDesc);
+        }
+
+        RenderHeader();
 
         var list = new ListBox
         {

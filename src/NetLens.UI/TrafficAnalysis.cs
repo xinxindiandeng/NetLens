@@ -170,7 +170,7 @@ internal sealed record TxnGroupRow(
 /// 包分类 / 通信会话聚合 / 统计分析 / 进程聚合 / 事务分组。不读全局状态、不改入参；
 /// 数据全部来自 <see cref="PacketRowDto"/>，解析不到的字段按 CH25 显示「—」，不伪造。
 /// </summary>
-internal static class TrafficAnalysis
+internal static partial class TrafficAnalysis
 {
     private static readonly IpGeo UnknownGeo = new("??", "未知", "未收录", "geo");
     private static readonly IpGeo LoopbackGeo = new("LAN", "局域网", "本机 · 回环地址", "lan");

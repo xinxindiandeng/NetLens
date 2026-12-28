@@ -79,6 +79,13 @@ internal sealed class CapturePage
     private string _view = "packet";
     private string _tab = "all";
     private bool _posted;
+    // F201 列头排序（仅视图）：空键表示按默认顺序；键值见 TrafficAnalysis.PacketSortKeys / FlowSortKeys。
+    private string _packetSortKey = string.Empty;
+    private bool _packetSortDesc;
+    private string _flowSortKey = string.Empty;
+    private bool _flowSortDesc;
+    // 参考 easytshark「监控网卡流量趋势」：视图栏右侧的最近 60 秒流量趋势条。
+    private readonly TrafficTrendStrip _trend = new();
 
     /// <summary>构建网卡工作台页。</summary>
     /// <param name="vm">抓包视图模型。</param>
@@ -104,6 +111,7 @@ internal sealed class CapturePage
         _vm.NotesChanged += (_, change) => _dock.RefreshNotes(change);
         _dock.SetChannel("网卡通道");
         _viewBar = new ViewBar(Views, _view, OnViewSelected);
+        _viewBar.SetRightExtra(_trend);
         _subBar = new SubBar(OnTabSelected);
 
         _packetTable = Ui.TableList(
@@ -112,14 +120,16 @@ internal sealed class CapturePage
             row => SelectPacket(row.Packet),
             "暂无数据包",
             "选择网卡后点击「启动」开始抓包；若已选分类，切回「全部数据包」可查看全部。",
-            30);
+            30,
+            onSort: OnPacketSort);
         _flowTable = Ui.TableList(
             BuildFlowColumns(),
             _flowRows,
             row => SelectPacket(row.FirstPacket),
             "当前分类无会话",
             "会话由包聚合而成（同传输层 + 同一对端点）；开始抓包或切换分类后显示。",
-            30);
+            30,
+            onSort: OnFlowSort);
         _statTable = Ui.TableList(
             BuildStatColumns(),
             _statRows,
@@ -189,16 +199,16 @@ internal sealed class CapturePage
         var palette = Ui.P;
         return
         [
-            new UiColumn<NicPacketRow>("时间", new GridLength(62), row => Ui.Text(row.Time, 10, palette.Muted, mono: true)),
-            new UiColumn<NicPacketRow>("源 IP", new GridLength(108), row => IpCell(row.Endpoints.SrcIp, row.SrcGeo)),
+            new UiColumn<NicPacketRow>("时间", new GridLength(62), row => Ui.Text(row.Time, 10, palette.Muted, mono: true), SortKey: "time"),
+            new UiColumn<NicPacketRow>("源 IP", new GridLength(108), row => IpCell(row.Endpoints.SrcIp, row.SrcGeo), SortKey: "srcIp"),
             new UiColumn<NicPacketRow>("归属地", new GridLength(74), row => Ui.Text(row.SrcGeo.Region, 10, palette.Muted, ellipsis: true)),
-            new UiColumn<NicPacketRow>("源端口", new GridLength(42), row => Ui.Text(row.Endpoints.SrcPort, 10, palette.Muted, mono: true)),
-            new UiColumn<NicPacketRow>("目的 IP", new GridLength(108), row => IpCell(row.Endpoints.DstIp, row.DstGeo)),
+            new UiColumn<NicPacketRow>("源端口", new GridLength(42), row => Ui.Text(row.Endpoints.SrcPort, 10, palette.Muted, mono: true), SortKey: "srcPort"),
+            new UiColumn<NicPacketRow>("目的 IP", new GridLength(108), row => IpCell(row.Endpoints.DstIp, row.DstGeo), SortKey: "dstIp"),
             new UiColumn<NicPacketRow>("归属地", new GridLength(74), row => Ui.Text(row.DstGeo.Region, 10, palette.Muted, ellipsis: true)),
-            new UiColumn<NicPacketRow>("目的端口", new GridLength(48), row => Ui.Text(row.Endpoints.DstPort, 10, palette.Muted, mono: true)),
-            new UiColumn<NicPacketRow>("协议", new GridLength(62), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey)),
-            new UiColumn<NicPacketRow>("大小", new GridLength(44), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
-            new UiColumn<NicPacketRow>("信息", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Info, 10.5, palette.Text, ellipsis: true)),
+            new UiColumn<NicPacketRow>("目的端口", new GridLength(48), row => Ui.Text(row.Endpoints.DstPort, 10, palette.Muted, mono: true), SortKey: "dstPort"),
+            new UiColumn<NicPacketRow>("协议", new GridLength(62), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey), SortKey: "protocol"),
+            new UiColumn<NicPacketRow>("大小", new GridLength(44), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true, SortKey: "size"),
+            new UiColumn<NicPacketRow>("信息", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Info, 10.5, palette.Text, ellipsis: true), SortKey: "info"),
             new UiColumn<NicPacketRow>("操作", new GridLength(44), row => FlowJumpButton(row)),
         ];
     }
@@ -208,14 +218,14 @@ internal sealed class CapturePage
         var palette = Ui.P;
         return
         [
-            new UiColumn<NicFlowRow>("端点 1", new GridLength(158), row => EndpointCell(row.Ep1, row.Geo1)),
-            new UiColumn<NicFlowRow>("端点 2", new GridLength(158), row => EndpointCell(row.Ep2, row.Geo2)),
-            new UiColumn<NicFlowRow>("进程", new GridLength(74), row => Ui.Text(row.ProcessName, 11, palette.Text, ellipsis: true)),
-            new UiColumn<NicFlowRow>("应用协议", new GridLength(88), row => ProtoWithTransport(row)),
-            new UiColumn<NicFlowRow>("开始", new GridLength(62), row => Ui.Text(row.Start, 10, palette.Muted, mono: true)),
+            new UiColumn<NicFlowRow>("端点 1", new GridLength(158), row => EndpointCell(row.Ep1, row.Geo1), SortKey: "ep1"),
+            new UiColumn<NicFlowRow>("端点 2", new GridLength(158), row => EndpointCell(row.Ep2, row.Geo2), SortKey: "ep2"),
+            new UiColumn<NicFlowRow>("进程", new GridLength(74), row => Ui.Text(row.ProcessName, 11, palette.Text, ellipsis: true), SortKey: "process"),
+            new UiColumn<NicFlowRow>("应用协议", new GridLength(88), row => ProtoWithTransport(row), SortKey: "proto"),
+            new UiColumn<NicFlowRow>("开始", new GridLength(62), row => Ui.Text(row.Start, 10, palette.Muted, mono: true), SortKey: "start"),
             new UiColumn<NicFlowRow>("持续", new GridLength(52), row => Ui.Text(row.Duration, 10, palette.Muted, mono: true), Right: true),
-            new UiColumn<NicFlowRow>("包 / 字节", new GridLength(86), row => Ui.Text($"{row.Packets} / {row.Bytes} B", 10.5, palette.Text, mono: true), Right: true),
-            new UiColumn<NicFlowRow>("域名信息", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Domains, 10.5, palette.Muted, ellipsis: true)),
+            new UiColumn<NicFlowRow>("包 / 字节", new GridLength(86), row => Ui.Text($"{row.Packets} / {row.Bytes} B", 10.5, palette.Text, mono: true), Right: true, SortKey: "bytes"),
+            new UiColumn<NicFlowRow>("域名信息", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Domains, 10.5, palette.Muted, ellipsis: true), SortKey: "domains"),
         ];
     }
 
@@ -339,7 +349,11 @@ internal sealed class CapturePage
         var iface = _vm.SelectedInterfaces.Count > 1
             ? string.Join(" + ", _vm.SelectedInterfaces.Select(item => item.Name))
             : _vm.SelectedInterface?.Name ?? "未选网卡";
-        _viewBar.SetRight($"已捕获 {all.Count.ToString(CultureInfo.InvariantCulture)} · 会话 {_flows.Count.ToString(CultureInfo.InvariantCulture)} · {iface}");
+        // 参考 easytshark「监控网卡流量趋势」：按捕获时间戳归桶出最近 60 秒每秒流量，柱条 + 当前速率读数。
+        var trend = TrafficTrend.Build(all, DateTimeOffset.UtcNow, TrafficTrend.DefaultWindowSeconds);
+        _trend.Update(trend);
+        ToolTip.SetTip(_trend, $"最近 {trend.WindowSeconds} 秒流量趋势（柱高 = 每秒字节）· 峰值 {trend.PeakPackets} 包/s · {TrafficTrend.FormatByteRate(trend.PeakBytes)}");
+        _viewBar.SetRight($"已捕获 {all.Count.ToString(CultureInfo.InvariantCulture)} · 会话 {_flows.Count.ToString(CultureInfo.InvariantCulture)} · {trend.LatestPackets.ToString(CultureInfo.InvariantCulture)} 包/s {TrafficTrend.FormatByteRate(trend.LatestBytes)} · {iface}");
         UpdateSubs(filtered);
         UpdateBody(filtered);
         // F299：一批行写入结束后显式冲刷——挂起的尾批不通知会让 ListBox 的 ItemCount 停留在旧值，
@@ -387,8 +401,10 @@ internal sealed class CapturePage
         switch (_view)
         {
             case "flow":
+                // F201 列头排序仅视图：先按所选列键排序会话，再按分类标签过滤显示。
+                var flows = _flowSortKey.Length > 0 ? TrafficAnalysis.SortFlowRows(_flows, _flowSortKey, _flowSortDesc) : _flows;
                 _flowRows.Clear();
-                foreach (var flow in _flows)
+                foreach (var flow in flows)
                 {
                     if (_tab == "all" || flow.Cats.Contains(_tab, StringComparer.Ordinal))
                     {
@@ -404,13 +420,37 @@ internal sealed class CapturePage
                 ReplaceAll(_processRows, TrafficAnalysis.Processes(filtered, null));
                 break;
             default:
-                SyncPacketRows(TrafficAnalysis.PacketRows(filtered.Where(packet => TrafficAnalysis.MatchesNicCat(packet, _tab)).ToList()));
+                IReadOnlyList<NicPacketRow> packetRows = TrafficAnalysis.PacketRows(filtered.Where(packet => TrafficAnalysis.MatchesNicCat(packet, _tab)).ToList());
+                if (_packetSortKey.Length > 0)
+                {
+                    packetRows = TrafficAnalysis.SortPacketRows(packetRows, _packetSortKey, _packetSortDesc);
+                }
+
+                SyncPacketRows(packetRows);
                 break;
         }
     }
 
     private void SyncPacketRows(IReadOnlyList<NicPacketRow> next)
     {
+        if (_packetSortKey.Length > 0)
+        {
+            // 排序态：行序由排序列决定，尾部追加语义不适用；与当前序列完全一致时不重建，
+            // 否则每轮刷新都整表 Reset 会让选中行丢失并闪烁。
+            if (SamePacketRows(_packetRows, next))
+            {
+                return;
+            }
+
+            _packetRows.Clear();
+            foreach (var row in next)
+            {
+                _packetRows.Add(row);
+            }
+
+            return;
+        }
+
         var prefix = true;
         for (var i = 0; i < _packetRows.Count && i < next.Count; i++)
         {
@@ -436,6 +476,47 @@ internal sealed class CapturePage
         {
             _packetRows.Add(row);
         }
+    }
+
+    /// <summary>比较两份数据包行序列的包 Id 顺序是否一致（行内容随包 DTO 不变，Id 一致即同一行）。</summary>
+    /// <param name="current">当前行序列。</param>
+    /// <param name="next">新行序列。</param>
+    private static bool SamePacketRows(BatchObservableCollection<NicPacketRow> current, IReadOnlyList<NicPacketRow> next)
+    {
+        if (current.Count != next.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < current.Count; i++)
+        {
+            if (current[i].Packet.Id != next[i].Packet.Id)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>数据包表列头排序回调（F201：仅视图排序 —— 未选列 = 默认序号序，点击切换升序 / 降序 / 取消）。</summary>
+    /// <param name="key">排序列键（空串 = 取消排序）。</param>
+    /// <param name="desc">是否降序。</param>
+    private void OnPacketSort(string key, bool desc)
+    {
+        _packetSortKey = key;
+        _packetSortDesc = desc;
+        RefreshAll();
+    }
+
+    /// <summary>会话表列头排序回调（F201：仅视图排序）。</summary>
+    /// <param name="key">排序列键（空串 = 取消排序）。</param>
+    /// <param name="desc">是否降序。</param>
+    private void OnFlowSort(string key, bool desc)
+    {
+        _flowSortKey = key;
+        _flowSortDesc = desc;
+        RefreshAll();
     }
 
     private static void ReplaceAll<T>(ObservableCollection<T> target, IReadOnlyList<T> items)

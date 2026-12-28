@@ -12,7 +12,9 @@ internal sealed class ViewBar
 {
     private readonly List<(string Key, Border Root, TextBlock Label)> _tabs = [];
     private readonly TextBlock _right;
+    private readonly StackPanel _rightHost;
     private readonly Action<string> _onSelect;
+    private Control? _rightExtra;
 
     /// <summary>构造视图条。</summary>
     /// <param name="views">视图定义（键 + 标签）。</param>
@@ -71,12 +73,16 @@ internal sealed class ViewBar
         _right = Ui.Text(string.Empty, 10, palette.Muted);
         _right.VerticalAlignment = VerticalAlignment.Center;
         _right.Margin = new Thickness(0, 0, 8, 0);
+        // 右侧承载区：计数文本 + 可选的附加控件（抓包页的流量趋势条）。
+        _rightHost = Ui.HStack(8);
+        _rightHost.VerticalAlignment = VerticalAlignment.Center;
+        _rightHost.Children.Add(_right);
 
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         Grid.SetColumn(row, 0);
-        Grid.SetColumn(_right, 1);
+        Grid.SetColumn(_rightHost, 1);
         grid.Children.Add(row);
-        grid.Children.Add(_right);
+        grid.Children.Add(_rightHost);
         Root = new Border
         {
             Background = palette.Surface,
@@ -98,6 +104,23 @@ internal sealed class ViewBar
     /// <summary>设置右侧计数说明。</summary>
     /// <param name="text">说明文本。</param>
     public void SetRight(string text) => _right.Text = text;
+
+    /// <summary>在右侧计数文本旁附加自定义控件（如流量趋势条）；<c>null</c> 表示移除。</summary>
+    /// <param name="control">附加控件。</param>
+    public void SetRightExtra(Control? control)
+    {
+        if (_rightExtra is not null)
+        {
+            _rightHost.Children.Remove(_rightExtra);
+            _rightExtra = null;
+        }
+
+        if (control is not null)
+        {
+            _rightExtra = control;
+            _rightHost.Children.Add(control);
+        }
+    }
 
     /// <summary>程序化设置激活视图（不触发回调）。</summary>
     /// <param name="key">视图键。</param>
