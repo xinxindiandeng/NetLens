@@ -107,7 +107,7 @@ public sealed class CaptureService
         }
         else
         {
-            source = factory.Create();
+            source = WithNicAttribution(factory.Create());
         }
 
         return StartCoreAsync(plan, source, appFilter, onPacket, ct);
@@ -190,7 +190,7 @@ public sealed class CaptureService
         for (var i = 0; i < interfaces.Count; i++)
         {
             ICaptureSource created = factory.Create();
-            sources[i] = appFilter is null ? created : new AppScopeCaptureSource(created, appFilter);
+            sources[i] = appFilter is null ? WithNicAttribution(created) : new AppScopeCaptureSource(created, appFilter);
             sourceOptions[i] = perSourceOptions?[i] ?? plan.Options with { Interfaces = [interfaces[i]] };
             handles[interfaces[i].Id] = i;
         }
@@ -218,7 +218,7 @@ public sealed class CaptureService
         }
 
         ICaptureSource created = running.Factory.Create();
-        var source = running.AppFilter is null ? created : new AppScopeCaptureSource(created, running.AppFilter);
+        var source = running.AppFilter is null ? WithNicAttribution(created) : new AppScopeCaptureSource(created, running.AppFilter);
         try
         {
             var handle = await running.Merged
@@ -447,6 +447,20 @@ public sealed class CaptureService
     /// <summary>发布应用事件（总线可选；订阅者异常由总线隔离，不阻断抓包主流程）。</summary>
     private ValueTask PublishAsync<TAppEvent>(TAppEvent evt) =>
         _events is null ? ValueTask.CompletedTask : _events.PublishAsync(evt, CancellationToken.None);
+
+    /// <summary>
+    /// 为网卡通道抓包源附加进程归属装饰器（不丢包、只补归属）：宿主提供进程目录与系统连接表且连接表可用时启用；
+    /// 否则原样返回内层源（列表归属列显示「未知」，不伪造）。
+    /// </summary>
+    private ICaptureSource WithNicAttribution(ICaptureSource source)
+    {
+        if (_applications is null || _connectionOwners is null || !_connectionOwners.IsAvailable(out _))
+        {
+            return source;
+        }
+
+        return new NicAttributionSource(source, _connectionOwners, _applications);
+    }
 
     private AppScopeFilter CreateAppFilter(AppCaptureScope scope)
     {

@@ -3,17 +3,17 @@ namespace NetLens.Services.Query;
 using System.Globalization;
 using NetLens.Kernel.Models;
 
-/// <summary>单包 HTTP 摘要（从解析结果提取；仅 HTTP/1.x 文本报文可得，未解析字段为 <c>null</c>）。</summary>
+/// <summary>单包 HTTP 摘要（从解析结果提取；HTTP/1.x 文本报文与 HTTP/2 可解头部可得，未解析字段为 <c>null</c>）。</summary>
 /// <param name="Method">请求方法（响应包为 <c>null</c>）。</param>
-/// <param name="Host">主机（<c>Host</c> 头；绝对 URI 且缺 <c>Host</c> 时取 URI 主机）。</param>
+/// <param name="Host">主机（<c>Host</c> 头 / HTTP/2 <c>:authority</c>；绝对 URI 且缺 <c>Host</c> 时取 URI 主机）。</param>
 /// <param name="Path">路径（含查询串；绝对 URI 时取 <c>PathAndQuery</c>）。</param>
 /// <param name="Status">响应状态码（请求包为 <c>null</c>）。</param>
 public sealed record HttpPacketSummary(string? Method, string? Host, string? Path, int? Status);
 
-/// <summary>从 <see cref="DissectedPacket"/> 的 HTTP/1.x 字段提取摘要的纯函数（不伪造：无字段即返回 <c>null</c>）。</summary>
+/// <summary>从 <see cref="DissectedPacket"/> 的 HTTP 字段提取摘要的纯函数（不伪造：无字段即返回 <c>null</c>）。</summary>
 public static class HttpPacketSummaryReader
 {
-    /// <summary>提取 HTTP 摘要；非 HTTP/1.x 报文（既无请求方法也无响应状态码）返回 <c>null</c>。</summary>
+    /// <summary>提取 HTTP 摘要；非 HTTP 报文（既无请求方法也无响应状态码）返回 <c>null</c>。</summary>
     /// <param name="dissection">单包解析结果（可空）。</param>
     public static HttpPacketSummary? Read(DissectedPacket? dissection)
     {
@@ -26,6 +26,7 @@ public static class HttpPacketSummaryReader
         string? uri = null;
         string? host = null;
         int? status = null;
+        string? pendingH2Name = null;
         foreach (var node in dissection.Walk())
         {
             foreach (var field in node.Fields)
@@ -42,13 +43,37 @@ public static class HttpPacketSummaryReader
                         host ??= Text(field);
                         break;
                     case "http.response.code":
-                        if (status is null
-                            && int.TryParse(Text(field), NumberStyles.None, CultureInfo.InvariantCulture, out var code)
-                            && code is >= 100 and <= 999)
+                        status = ParseStatus(field, status);
+                        break;
+                    case "http2.header.name":
+                        pendingH2Name = Text(field);
+                        break;
+                    case "http2.header.value":
+                        var value = Text(field);
+                        if (value is not null)
                         {
-                            status = code;
+                            switch (pendingH2Name)
+                            {
+                                case ":method":
+                                    method ??= value;
+                                    break;
+                                case ":path":
+                                    uri ??= value;
+                                    break;
+                                case ":authority" or "host":
+                                    host ??= value;
+                                    break;
+                                case ":status":
+                                    if (status is null && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var h2Code) && h2Code is >= 100 and <= 999)
+                                    {
+                                        status = h2Code;
+                                    }
+
+                                    break;
+                            }
                         }
 
+                        pendingH2Name = null;
                         break;
                 }
             }
@@ -76,6 +101,18 @@ public static class HttpPacketSummaryReader
             string.IsNullOrEmpty(host) ? null : host,
             path,
             status);
+    }
+
+    private static int? ParseStatus(FieldNode field, int? current)
+    {
+        if (current is not null)
+        {
+            return current;
+        }
+
+        return int.TryParse(Text(field), NumberStyles.None, CultureInfo.InvariantCulture, out var code) && code is >= 100 and <= 999
+            ? code
+            : null;
     }
 
     private static string? Text(FieldNode field)

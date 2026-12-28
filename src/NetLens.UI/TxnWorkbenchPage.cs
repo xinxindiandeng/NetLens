@@ -282,6 +282,7 @@ internal sealed class TxnWorkbenchPage
         return
         [
             new UiColumn<TxnRow>("时间", new GridLength(62), row => Ui.Text(row.Time, 10, palette.Muted, mono: true)),
+            new UiColumn<TxnRow>("进程", new GridLength(82), row => Ui.Text(row.ProcessName, 11, palette.Text, ellipsis: true)),
             new UiColumn<TxnRow>("方法", new GridLength(38), row => Ui.Text(row.Method, 10, palette.Muted, mono: true)),
             new UiColumn<TxnRow>("协议", new GridLength(64), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey)),
             new UiColumn<TxnRow>("域名", new GridLength(136), row => Ui.Text(row.Host, 10.5, palette.Text, mono: true, ellipsis: true)),

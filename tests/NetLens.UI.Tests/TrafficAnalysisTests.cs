@@ -488,6 +488,102 @@ public sealed class TrafficAnalysisTests
         Assert.Equal(12, row.Time.Length);
     }
 
+    [Fact]
+    public void InfoTextAndPacketRows_PreferParsedSummary_AndUsePacketEndpointsWhenNoFlow()
+    {
+        var http = Packet(1, app: ProtocolId.Http1) with { InfoText = "GET /index.html HTTP/1.1" };
+        Assert.Equal("GET /index.html HTTP/1.1", TrafficAnalysis.InfoText(http));
+        Assert.Equal("GET /index.html HTTP/1.1", Assert.Single(TrafficAnalysis.PacketRows([http])).Info);
+
+        var arp = Packet(2, flow: null, top: ProtocolId.Arp, app: ProtocolId.Unknown) with
+        {
+            SrcIp = "192.168.0.10",
+            DstIp = "192.168.0.1",
+            InfoText = "Who has 192.168.0.1? Tell 192.168.0.10",
+        };
+        var row = Assert.Single(TrafficAnalysis.PacketRows([arp]));
+        Assert.Equal("192.168.0.10", row.Endpoints.SrcIp);
+        Assert.Equal("192.168.0.1", row.Endpoints.DstIp);
+        Assert.Equal("—", row.Endpoints.SrcPort);
+        Assert.Equal("—", row.Endpoints.DstPort);
+        Assert.False(row.Endpoints.HasFlow);
+        Assert.Equal("Who has 192.168.0.1? Tell 192.168.0.10", row.Info);
+        Assert.Equal("LAN", row.SrcGeo.Code);
+        Assert.Equal("LAN", row.DstGeo.Code);
+
+        var byIp = Assert.Single(TrafficAnalysis.Stats("ip", [arp]));
+        Assert.Equal("192.168.0.10", byIp.Label);
+    }
+
+    [Fact]
+    public void Flows_UsePacketOwnershipAndCollectDomains()
+    {
+        var packets = new List<PacketRowDto>
+        {
+            Packet(1, 1, "tcp 10.0.2.15:50000 -> 1.1.1.1:443", app: ProtocolId.Tls, time: BaseTime, process: "chrome.exe", ownerKey: "inferred") with { DnsQuery = "cdn.example.com" },
+            Packet(2, 2, "tcp 1.1.1.1:443 -> 10.0.2.15:50000", app: ProtocolId.Tls, direction: PacketDirection.Inbound, time: BaseTime.AddMilliseconds(20), process: "chrome.exe", ownerKey: "high") with { ServerName = "cdn.example.com" },
+            Packet(3, 3, "tcp 10.0.2.15:50001 -> 93.184.216.34:80", app: ProtocolId.Http1, time: BaseTime.AddSeconds(1), process: "curl.exe", ownerKey: "high") with { HttpHost = "example.org" },
+        };
+
+        var flows = TrafficAnalysis.Flows(packets);
+
+        Assert.Equal(2, flows.Count);
+        Assert.Equal("chrome.exe", flows[0].ProcessName);
+        Assert.Equal("cdn.example.com", flows[0].Domains);
+        Assert.Equal("curl.exe", flows[1].ProcessName);
+        Assert.Equal("example.org", flows[1].Domains);
+    }
+
+    [Fact]
+    public void Processes_GroupsByPacketProcess_AndCountsFlowsPerProcess()
+    {
+        var packets = new List<PacketRowDto>
+        {
+            Packet(1, 1, "tcp 10.0.2.15:50000 -> 1.1.1.1:443", app: ProtocolId.Tls, process: "chrome.exe", ownerKey: "high") with { ProcessPath = @"C:\Program Files\Chrome\chrome.exe" },
+            Packet(2, 2, "tcp 10.0.2.15:50001 -> 1.1.1.1:443", app: ProtocolId.Tls, process: "chrome.exe", ownerKey: "high"),
+            Packet(3, 3, "tcp 10.0.2.15:50002 -> 93.184.216.34:80", app: ProtocolId.Http1, process: "curl.exe", ownerKey: "high"),
+            Packet(4, 4, null, top: ProtocolId.Arp, app: ProtocolId.Unknown),
+        };
+
+        var rows = TrafficAnalysis.Processes(packets);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal("chrome.exe", rows[0].Name);
+        Assert.Equal(@"C:\Program Files\Chrome\chrome.exe", rows[0].Path);
+        Assert.Equal(2, rows[0].Packets);
+        Assert.Equal(2, rows[0].Flows);
+        Assert.Equal("TLS", rows[0].Protos);
+        Assert.Equal("curl.exe", rows[1].Name);
+        Assert.Equal("—", rows[1].Path);
+        Assert.Equal(1, rows[1].Packets);
+        Assert.Equal(1, rows[1].Flows);
+        Assert.Equal("未知", rows[2].Name);
+        Assert.Equal(1, rows[2].Packets);
+        Assert.Equal(0, rows[2].Flows);
+    }
+
+    [Fact]
+    public void TxnRows_UsesSniAndDnsQueryAsHost_AndBackfillsFlowSni()
+    {
+        var source = new List<PacketRowDto>
+        {
+            Packet(1, flow: "tcp 10.0.2.15:50000 -> 1.1.1.1:443", app: ProtocolId.Tls) with { ServerName = "api.example.com" },
+            Packet(2, flow: "tcp 1.1.1.1:443 -> 10.0.2.15:50000", app: ProtocolId.Tls, direction: PacketDirection.Inbound),
+            Packet(3, flow: "udp 10.0.2.15:5353 -> 10.0.2.2:53", app: ProtocolId.Dns) with { DnsQuery = "example.org" },
+        };
+
+        var rows = TrafficAnalysis.TxnRows(source, null, "unknown");
+
+        Assert.Equal("api.example.com", rows[0].Host);
+        Assert.Equal("api.example.com", rows[1].Host);
+        Assert.Equal("example.org", rows[2].Host);
+
+        var web = TrafficAnalysis.TxnGroups("web", rows, null, "unknown");
+        Assert.Equal(2, web.Count);
+        Assert.Contains(web, group => group.Title == "api.example.com" && group.Reqs == 2);
+        Assert.Contains(web, group => group.Title == "example.org" && group.Reqs == 1);
+    }
+
     private static string IdsText(IReadOnlyList<PacketRowDto> packets) => string.Join(",", packets.Select(packet => packet.Id));
 
     private static PacketRowDto Packet(

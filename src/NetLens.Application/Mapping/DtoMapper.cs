@@ -43,11 +43,12 @@ public static class DtoMapper
         return new RunningAppDto(process.Pid, process.DisplayName, process.Path);
     }
 
-    /// <summary>映射包列表行（<paramref name="http"/> 为可选的 HTTP/1.x 摘要，缺省时 HTTP 字段为 <c>null</c>）。</summary>
-    public static PacketRowDto ToRow(PacketRecord record, HttpPacketSummary? http = null)
+    /// <summary>映射包列表行（<paramref name="summary"/> 为可选的单包列表摘要，缺省时 HTTP / 端点 / 信息字段为 <c>null</c>）。</summary>
+    public static PacketRowDto ToRow(PacketRecord record, PacketRowSummary? summary = null)
     {
         ArgumentNullException.ThrowIfNull(record);
         var owner = record.Ownership;
+        var http = summary?.Http;
         return new PacketRowDto(
             record.Id,
             record.Sequence,
@@ -66,7 +67,15 @@ public static class DtoMapper
             http?.Method,
             http?.Host,
             http?.Path,
-            http?.Status);
+            http?.Status,
+            summary?.ServerName,
+            summary?.DnsQuery,
+            summary?.Info,
+            summary?.SrcIp,
+            summary?.DstIp,
+            summary?.SrcPort,
+            summary?.DstPort,
+            owner?.Path);
     }
 
     /// <summary>归属置信度 → 界面归属质量键（<c>exact</c> / <c>high</c> / <c>inferred</c> / <c>unknown</c>）。</summary>
