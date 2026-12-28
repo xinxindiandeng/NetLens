@@ -372,6 +372,9 @@ public static class LogEvents
     /// <summary>HOK-2003：WebHook 返回协议非法或回调载荷无法解析（Warn）。</summary>
     public const string WebHookProtocolInvalid = "HOK-2003";
 
+    /// <summary>HOK-2004：WebHook 规则匹配条件无法解析，跳过该规则（fail-open，Warn）。</summary>
+    public const string WebHookRuleInvalid = "HOK-2004";
+
     /// <summary>FWD-1001：转发器启动 / 停止（Info）。</summary>
     public const string ForwarderStateChanged = "FWD-1001";
 

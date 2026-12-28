@@ -113,7 +113,8 @@ public sealed class MainViewModel : ObservableObject
     public ObservableCollection<RowItem> Packets { get; } = [];
 
     /// <summary>当前会话包列表（结构化 DTO，供 Web / 归属诊断工作台做纯函数分析）。</summary>
-    public ObservableCollection<PacketRowDto> PacketRows { get; } = [];
+    /// <remarks>F299：切 <see cref="BatchObservableCollection{T}"/>，分页查询的一整页一次性灌入只发一条通知。</remarks>
+    public BatchObservableCollection<PacketRowDto> PacketRows { get; } = [];
 
     /// <summary>搜索结果列表（文本行，Id 为包 ID）。</summary>
     public ObservableCollection<RowItem> SearchHits { get; } = [];
@@ -598,11 +599,11 @@ public sealed class MainViewModel : ObservableObject
 
             var page = result.Value;
             Packets.Clear();
-            PacketRows.Clear();
+            PacketRows.ReplaceAll(page.Items);
+            PacketRows.Flush();
             foreach (var row in page.Items)
             {
                 Packets.Add(new RowItem(row.Id, FormatPacket(row)));
-                PacketRows.Add(row);
             }
 
             DetailText = "选择包列表中的一行查看协议树。";

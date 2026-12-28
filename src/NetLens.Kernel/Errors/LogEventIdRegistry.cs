@@ -125,6 +125,7 @@ public static class LogEventIdRegistry
         new(LogEvents.WebHookTargetFailed, "HOK", LogLevel.Warn, "WebHook 目标失败：{Target} {Reason}", false, "Modules.Automation"),
         new(LogEvents.WebHookBudgetExceeded, "HOK", LogLevel.Warn, "WebHook 超出配额/并发上限，已丢弃：{Reason}", false, "Modules.Automation"),
         new(LogEvents.WebHookProtocolInvalid, "HOK", LogLevel.Warn, "WebHook 返回协议非法：{Reason}", false, "Modules.Automation"),
+        new(LogEvents.WebHookRuleInvalid, "HOK", LogLevel.Warn, "WebHook 规则条件无法解析，已跳过：{Expression}", true, "Modules.Automation"),
         new(LogEvents.ForwarderStateChanged, "FWD", LogLevel.Info, "转发器{Action}：{Target} 并发 {Concurrency} 队列 {Capacity}", false, "Modules.Automation"),
         new(LogEvents.ForwarderTargetFailed, "FWD", LogLevel.Warn, "转发目标失败：{Target} {Reason}", false, "Modules.Automation"),
         new(LogEvents.ForwarderQueueDropped, "FWD", LogLevel.Warn, "转发队列已满，丢弃：{Dropped}", false, "Modules.Automation"),

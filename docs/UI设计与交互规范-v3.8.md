@@ -1,4 +1,4 @@
-# NetLens UI 设计与交互规范 v3.94（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.98（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
@@ -74,6 +74,9 @@
 > - **v3.69**：**包知识助手模块（M18）落地（无界面改动）**：新增 `NetLens.Kernel.Contracts.KnowledgeContracts`（`PacketTrait` / `TraitMatch` / `KnowledgeArticle` / `KnowledgeQuery` / `KnowledgeAnswer` / `LearningPath` / `IPackTraitCatalog` / `IPackKnowledgeBase` / `IKnowledgeProvider` 等）与 `NetLens.Modules.Knowledge`（内嵌 `kb/*.json` 离线知识库、`PacketTraitCatalog` 规则匹配、`KnowledgeAssistant` 五模式离线问答、`OfflineAnswerComposer`、`KnowledgeCitationVerifier`、`KnowledgeGapRecorder`）；知识面板 / 字段悬停 / CLI 命令仍为后续，面板工作台 21/21 不变。细节见主文档 v3.69。
 > - **v3.93**：**F299 批量视图集合落地（UI 层）**：新增 `BatchObservableCollection<T>`（`ObservableCollection<T>` 子类，33 ms ≈ 30 Hz 合并通知：尾部 `Add`/`AddRange` 合并为一条多元素 `Add`，插入/删除/覆盖/移动/清空/`ReplaceAll` 合并为一条 `Reset`，`Flush()` 冲刷尾批，`FlushInterval` / `HasPendingNotifications` / `MutationCount` / `FlushCount` 可观测，`TimeSpan.Zero` 为立即模式）；`CaptureViewModel.Packets` 接入并在 `PollAsync` / `ApplyDisplayFilterAsync` 用 `AddRange` + `Flush` 整批提交；§30.2 表新增「集合」行；新增 `BatchObservableCollectionTests` 7 项 + `CaptureViewModelTests` 1 项，全量 **1156/1156**。留白：其余视图集合未切换、尾批依赖显式 `Flush`。
 > - **v3.94**：**F74 WebHook 外部决策接入（UI 补「决策测试」入口）**：`WebHookPanel` 新增「决策测试」按钮（`WebHookViewModel.TestDecisionAsync` → `AutomationService.DecideWebHookAsync`），发送固定样例请求摘要 `{"event":"netlens.webhook.decision","method":"GET","url":"http://example.com/","host":"example.com","path":"/","query":""}` 并读回 `{"decision":"allow|deny"}`：拒绝 / 放行写「外部决策：拒绝 / 放行（HTTP 状态码）」，无法识别或超时写「回落内置规则（RUL-2006）」；帮助文本补充决策测试说明；代理明文 HTTP 转发侧同步接入决策闸（拒绝回 403、放行让内置规则让位、回落走内置规则，命中记 `HOK-1002`，见主文档 §4.4 / v3.94）。
+> - **v3.98**：**F199 抓包中网卡增减（热更新）**：目标条网卡 chips 的点击语义按会话状态分档——**未抓包**时仍是启动前多选（至少保留一张）；**抓包中**点击 chip 直接热增删该采集源（`CaptureViewModel.ToggleInterfaceDuringCaptureAsync`：先切选中态，再经 `UpdateCaptureInterfacesUseCase` 落到服务层；成功状态行回显「已加入 / 已移除采集网卡：名称 · 会话 N · 已有包与序号不变（当前 M 张）」，失败回滚 chip 选中态并回显「失败：加入 / 移除采集网卡：原因」）；抓包中**最后一张**不可取消（点击无效，服务层另有 `capture.multi.last_interface` 兜底，避免会话被静默结束）；应用模式与非抓包态不触发热更新，只改启动前选择。已采到的包与序号不因增删而改写，热加入源若时间戳落后已释放游标按迟到包追加队尾。无新增页面元素。
+> - **v3.97**：**F199 桌面多选网卡（目标条网卡 chips 可多选）**：`CaptureViewModel` 新增有序多选 `SelectedInterfaces` 与 `ToggleInterfaceSelection(iface)`——点击 chip 选中 / 取消，**至少保留一张**（只剩一张时点击不生效，避免空选择退回自动选卡）；`SelectedInterface` 保留为主选读写入口（赋值即重置为单张、`null` 清空）。目标条网卡 chips 选中态按 `SelectedInterfaces` 判定，右侧摘要多选时显示「A + B」（单选仍显示地址）；网卡页页脚同步显示「A + B」；`BuildStartRequest` 选中 >1 张时填 `Interfaces` 走多源归并，单张仍只传 `Interface`，应用模式不带网卡选择；`CaptureViewModelTests` +1（多选进请求、回退单张、最后一张不可取消、应用模式不带网卡），全量 **1176/1176**。
+> - **v3.96**：**`MainViewModel.PacketRows` 切换批量集合（无界面元素变更）**：库页 / 工作台共用的包列表 DTO 集合改 `BatchObservableCollection<PacketRowDto>`，`LoadPacketsAsync` 由「清空 + 逐条 `Add`」改为 `ReplaceAll` + `Flush`，一整页（默认 `PacketPageSize` 条）只发一条 `Reset`，选中态与右键菜单逻辑不变；`AiAssistantViewModel` 在代码库中不存在（AI 侧为 `AiService` + `AnalysisInsightPanelViewModel`，无消息集合），原计划项结案；其余面板小集合（协议树、下拉选项等）保持 `ObservableCollection<T>`——它们一次性整体重建而非高频追加，批量窗口只会增加刷新延迟。
 > - **v3.95**：**F299 扩展（其余高频视图集合切换）**：`CapturePage`（`_packetRows` / `_flowRows` / `_statRows` / `_processRows`）、`TxnWorkbenchPage`（`_reqRows` / `_groupRows` / `_statRows` / `_blockRows`）、`LogPanel`（`_rows`）由 `ObservableCollection<T>` 改为 `BatchObservableCollection<T>`——每轮刷新把 N 条追加合并为一条多元素 `Add`，批次末尾 `Flush()` 冲刷尾批；`MainViewModel.PacketRows` 与各面板小集合未切换（详见主文档 §7.1 落地现状）。同时代理侧 HTTPS 解密内 HTTP/1.1 请求接入 WebHook 决策闸（拒绝回 403，不新增界面元素）。
 > - **v3.70**：**界面三处接线（无新增页面）**：① 发送方案管理区——`ComposerPanel` 非 HTTP 表单追加「发送方案（TCP / UDP）」区（方案名、`保存当前为方案` / `刷新方案`、方案行「填入」「删除」，`ComposerInput.TrySchemeFromInput` / `FillFields`，未注入 `ManageSenderSchemesUseCase` 时显示中文提示）；② 知识面板——新增 `KnowledgePanel`（`KnowledgePanelText` 格式化答案 / 特性 / 路径 / 缺口 / 来源标注），接入面板工作台 `knowledge` 面板（Analyze 组，面板工作台 **22 面板 / 7 组**，`WorkspacePanelCatalog.Features` / `Modules` 增 `knowledge`）；③ 插件设置页——新增 `PluginCenterViewModel`（11 权限开关、状态/形态标签、选中详情）+ `PluginCenterPage`（列表 / 详情 / 权限勾选 / 加载 / 卸载 / 重载 / 启停 / 应用权限），接入 `ShellPage.Plugins` 页面根、导航项「插件中心」与激活刷新；测试：`NetLens.Services.Tests` 新增 `WorkbenchFeatureTests`（8 项）、新建 `NetLens.Workbench.Tests`（`ModuleStubTests` 8 项）、`PanelWorkbenchViewModelTests` 改 22 面板断言、`NetLens.Cli.Tests` 期望表加 `knowledge`；Release 构建 0 错误（84 警告），全量测试通过，`doc-lint` 通过。**未做**：知识面板字段悬停独立宿主与面板内联引用跳转、LLM 在线润色在组合根注入 `IAiEngine`（默认离线回退）。细节见主文档 v3.70。
 
@@ -85,12 +88,12 @@
 
 | 文档 | 内容 | 版本 |
 |---|---|---|
-| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.94（文件名保留 v3.8） |
-| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.94 |
-| 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F345 归属 / 事件码前缀与码段 | v3.94 |
+| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.98（文件名保留 v3.8） |
+| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.99 |
+| 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F345 归属 / 事件码前缀与码段 | v3.99 / v3.95 |
 | 《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》 | 微信/小程序：事实基础 · 格式 · 解密画像 · 工作流 · 解码矩阵 · 安全 · 测试 · 来源 | v1.3 |
 | 《[编程与架构规范.md](./编程与架构规范.md)》 | 编码 · 契约 · 日志 · 测试 · CI 门禁 · 文档关系 | v1.6 |
-| 《[架构审计报告-v3.9.md](./架构审计报告-v3.9.md)》 | 审计发现 · 文档去重盘点 · 优化执行记录 | v6.29 |
+| 《[架构审计报告-v3.9.md](./架构审计报告-v3.9.md)》 | 审计发现 · 文档去重盘点 · 优化执行记录 | v6.34 |
 
 - **平台与设计系统**：§23 多平台支持与跨端 UI 规范（形态 · 能力矩阵 · 抽象契约 · 设计令牌 · 分发与测试）
 - **交互基础**：§24 上下文菜单与包二进制/文本查看（四类触发 · 命令目录 · Hex/文本双栏 · 查找与选区备注）
@@ -1974,7 +1977,7 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 | 属性 | 私有字段 + `SetProperty(ref field, value)`（值相同不通知）；派生属性在 setter 内显式 `OnPropertyChanged(nameof(...))` |
 | 命令 | `AsyncCommand`：执行期自禁用（防重复触发），`CanExecute` 由状态派生并 `RaiseCanExecuteChanged()` 联动；**禁止** `async void`、禁止命令里 `catch` 后静默 |
 | 线程 | 只经 `IUiDispatcher.Post/InvokeAsync` 回 UI 线程；热路径列表用 `BatchObservableCollection<T>`（见下行「集合」）；视图侧仍有工作台 500 ms 轮询 + `_posted` 去抖（见主文档 §7.1） |
-| 集合 | 热路径列表（每轮批量追加）用 `BatchObservableCollection<T>`（F299）：33 ms 窗口（约 30 Hz）合并通知，尾部 `Add`/`AddRange` 合并为一条多元素 `Add`，其余变更合并为一条 `Reset`，批次末尾调用 `Flush()` 冲刷尾批；低频或小列表仍可用 `ObservableCollection<T>`；已接入 `CaptureViewModel.Packets` |
+| 集合 | 热路径列表（每轮批量追加）用 `BatchObservableCollection<T>`（F299）：33 ms 窗口（约 30 Hz）合并通知，尾部 `Add`/`AddRange` 合并为一条多元素 `Add`，其余变更合并为一条 `Reset`，批次末尾调用 `Flush()` 冲刷尾批；低频或小列表仍可用 `ObservableCollection<T>`；已接入 `CaptureViewModel.Packets`、`MainViewModel.PacketRows`、`CapturePage` / `TxnWorkbenchPage` 四表、`LogPanel` |
 | 生命周期 | 实现 `IActivatable`（`Activate`/`Deactivate`）与 `IAsyncDisposable`；`Deactivate` 内退订 `IAppEventBus`、取消在飞任务、停定时器 |
 | 数据 | 只持有 DTO/值类型；不持有可变共享对象（会话、包数组）的引用，按需经用例取投影 |
 | 可测 | 每个 ViewModel 至少 1 个 headless 用例（`Avalonia.Headless`）：命令可执行性 + 状态迁移；UI 服务用假实现注入 |
@@ -2200,6 +2203,7 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 | 归属诊断页（`v3.57`） | `DiagPage` + `AttributionDiagnosticsViewModel` | 服务诊断区：6 组件状态标签（Npcap / ETW / WinDivert / 系统连接表 / 应用目录 / Flow 过滤模式）、未归属率 / 流归属表 / 范围外丢弃 / 未解析丢弃 / ETW 兜底 / 保留与 Pending 溢出 6 计数格、建议列表；流归属表 TopFlows 表（流键 / PID / 实例 / 来源 / 置信度 / 更新）；工具栏「刷新诊断 / 导出诊断包（.json 保存对话框）/ 组件指南（提示弹窗）」与状态文本；进入页面自动刷新，`CaptureScopeChanged` / `CaptureStateChanged` 只跟踪会话并提示刷新；WinDivert 未接入与 `PendingOverflows` 恒 0 如实呈现 |
 | 应用选择器（`v3.58`） | `AppPickerDialog` + `AppPickerViewModel` | 模态对话框：搜索 / 选项（含系统应用、含后台应用、仅前台窗口、包含子进程、包含未来新实例）/ 排除列表 / 多选候选列表（两行：名称 + 实例数与系统·管理员·有窗口标签；发布者 + 路径）/ 状态与摘要 / 取消与确定；「仅前台窗口」切换即按窗口过滤刷新，「含后台应用」关闭时本地仅显示有窗口候选并提示近似口径 |
 | 应用抓包目标条（`v3.59`） | `CaptureTargetsBarViewModel` + `AppChipVm` | chips（名称 / 固定实例与 PID / 身份目标标注 / 移除）+「含子进程」开关 + 「含未来实例：开/关」独立 chip（选中态高亮）+ 归属统计与未归属率警告；开关经 `ToggleFutureInstancesAsync` 归一当前范围（开 = 按应用身份、关 = 按当前运行实例固定），无运行实例整体拒绝并提示，不持久化 |
+| 网卡增减热更新（`v3.98`） | 目标条网卡 chips | 抓包中点击 chip 直接热增删该采集源（`ToggleInterfaceDuringCaptureAsync` → `UpdateCaptureInterfacesUseCase` → `AddCaptureInterfaceAsync` / `RemoveCaptureInterfaceAsync`），成功状态行回显「已加入 / 已移除采集网卡：名称 · 会话 N · 已有包与序号不变（当前 M 张）」，失败回滚选中态并回显原因；抓包中最后一张不可取消；未抓包 / 应用模式仍只改启动前多选 |
 | 控件现状（`v3.23`） | 原生 Avalonia 控件树 + Arc 主题初始化 | `Program.BuildAvaloniaApp` 调 `UseArc(...WithTheme(Appearance=System))`；视图全部用 C# 构建（`Ui.cs`），未使用 Arc 的 `Table`/`Tabs`/`Badge` 等控件；§31.4 需求→控件映射仍为规划 |
 | 字节查看器（`v3.27`，`v3.36` 续记） | 详情坞「协议树 / 字节」双页签 | `DetailDock` 重写：切到「字节」按需经 `GetPacketHexUseCase` 读取当前包（`HexDumpFormatter` 16 字节/行，偏移 + Hex + ASCII）；复制按钮按页签复制详情或字节；`v3.29` 起选区备注（`INoteStore` / `ManagePacketNotesUseCase` + 底部 chips 与编辑条），`v3.30` 起协议分区色带同时作用于 Hex 列与文本列，`v3.31` 起逐字节悬停提示（`TryByteAt` + `ToolTip`），`v3.32` 起填充区色带（按网络层声明长度切 `Padding`），`v3.34` 起行内备注下划线（`HexDumpFormatter.Marks` + 下划线画笔），`v3.35` 起备注删除（chip `×`，`BIN-1005`）与 `PacketNoteChanged` 增量刷新，`v3.36` 起按窗口分页（`offset` + 「◀ 窗 / 窗 ▶」，单窗仍 4096 B），`v3.39` 起跨窗备注跳转（锚点为绝对偏移，点 chip 自动翻到目标窗），`v3.43` 起自绘 `HexTextView` 按可见行真虚拟化渲染（`HexViewLayout` 纯函数负责可见行 / 命中 / 色带·备注·选区切分） |
 | 追踪流窗口（`v3.24`） | `FollowStreamWindow` + `FollowStreamViewModel` | 通道工具栏 / 菜单栏「追踪流」按当前会话打开（网卡 / 应用取抓包会话，Web 取库会话）；左侧流摘要列表（`ListFlowsUseCase`），右侧 `FollowFlowUseCase` 重组文本或「Hex 转储」切换、复制、刷新 |

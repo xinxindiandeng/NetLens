@@ -91,13 +91,39 @@ public sealed class StartCaptureUseCase
                         "抓包包数上限必须为正整数。"));
                 }
 
-                var resolved = _interfaces.Resolve(request.Interface);
-                if (!resolved.IsSuccess)
+                // 网卡解析：单网卡走原链路；多网卡（--iface 重复）逐项解析、按设备 ID 去重后走多源归并（F199 启动入口）。
+                IReadOnlyList<string?> selectors = request.Interfaces is { Count: > 0 } requested ? [.. requested] : [request.Interface];
+                var globalBpf = string.IsNullOrWhiteSpace(request.BpfFilter) ? null : request.BpfFilter.Trim();
+
+                // 逐网卡 BPF（F199 逐卡参数）：与选择器顺序一一配对；数量不符直接拒绝，避免把过滤表达式静默错配到别的网卡。
+                if (request.BpfFilters is { Count: > 0 } perCardFilters && perCardFilters.Count != selectors.Count)
                 {
-                    return Result<CaptureResultDto>.Failure(resolved.Error!);
+                    return Result<CaptureResultDto>.Failure(new ErrorInfo(
+                        ErrorKind.Validation,
+                        "app.capture.invalid_interface_filters",
+                        $"逐网卡过滤表达式数量（{perCardFilters.Count}）必须与网卡选择器数量（{selectors.Count}）一致。"));
                 }
 
-                var nic = resolved.Value!;
+                var nics = new List<NetworkInterfaceInfo>();
+                var nicFilters = new List<string?>();
+                for (var index = 0; index < selectors.Count; index++)
+                {
+                    var resolved = _interfaces.Resolve(selectors[index]);
+                    if (!resolved.IsSuccess)
+                    {
+                        return Result<CaptureResultDto>.Failure(resolved.Error!);
+                    }
+
+                    if (nics.All(item => !string.Equals(item.Id, resolved.Value!.Id, StringComparison.Ordinal)))
+                    {
+                        nics.Add(resolved.Value!);
+                        var perCard = request.BpfFilters is { Count: > 0 } filters ? filters[index] : null;
+                        nicFilters.Add(string.IsNullOrWhiteSpace(perCard) ? globalBpf : perCard.Trim());
+                    }
+                }
+
+                var nic = nics[0];
+                var interfaceLabel = nics.Count > 1 ? string.Join(", ", nics.Select(item => item.Name)) : nic.Name;
 
                 // 应用选择：把 --app / --exclude-app 解析为不可变范围（固定实例 / 应用身份 / 子进程树 / 排除项）；失败时不打开抓包源。
                 // v3.56：启动前多选的应用选择器会下发 AppIds（身份目标，含未来实例）与 ExcludeAppIds，与选择器形式合并为一套范围。
@@ -166,7 +192,6 @@ public sealed class StartCaptureUseCase
                 }
 
                 var mode = appScope is null ? CaptureMode.Interface : CaptureMode.Application;
-                var bpf = string.IsNullOrWhiteSpace(request.BpfFilter) ? null : request.BpfFilter.Trim();
                 var sessionName = string.IsNullOrWhiteSpace(request.SessionName)
                     ? $"live-{nic.Name}-{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}"
                     : request.SessionName.Trim();
@@ -192,22 +217,28 @@ public sealed class StartCaptureUseCase
                         }
                     }
 
-                    var options = new CaptureOpenOptions(
-                        Interfaces: [new InterfaceSelector(nic.Id, nic.Name)],
-                        BpfFilter: bpf,
-                        SnapLen: request.SnapLen,
-                        Promiscuous: request.Promiscuous,
-                        BufferSizeMB: LiveBufferSizeMB,
-                        ImmediateMode: true,
-                        CaptureLoopback: nic.IsLoopback,
-                        ReadTimeout: TimeSpan.FromMilliseconds(100),
-                        FilePath: null,
-                        Duration: request.Duration,
-                        MaxPackets: request.MaxPackets);
+                    // 逐网卡打开参数（F199 逐卡参数）：全局抓包参数 + 逐卡 BPF；单卡取首项，多卡整表交给多源入口。
+                    var perNicOptions = new CaptureOpenOptions[nics.Count];
+                    for (var index = 0; index < nics.Count; index++)
+                    {
+                        perNicOptions[index] = new CaptureOpenOptions(
+                            Interfaces: [new InterfaceSelector(nics[index].Id, nics[index].Name)],
+                            BpfFilter: nicFilters[index],
+                            SnapLen: request.SnapLen,
+                            Promiscuous: request.Promiscuous,
+                            BufferSizeMB: LiveBufferSizeMB,
+                            ImmediateMode: true,
+                            CaptureLoopback: nics.Any(item => item.IsLoopback),
+                            ReadTimeout: TimeSpan.FromMilliseconds(100),
+                            FilePath: null,
+                            Duration: request.Duration,
+                            MaxPackets: request.MaxPackets);
+                    }
+
                     var plan = new CaptureSessionPlan(
                         mode,
                         CaptureSourceKind.Pcap,
-                        options,
+                        perNicOptions[0],
                         sessionName,
                         SourceFile: null,
                         BatchMax: 256,
@@ -215,7 +246,15 @@ public sealed class StartCaptureUseCase
                         AppScope: appScope);
 
                     var stopwatch = Stopwatch.StartNew();
-                    var handle = await _capture.StartAsync(plan, token, onPacket).ConfigureAwait(false);
+                    var handle = nics.Count > 1
+                        ? await _capture.StartMultiInterfaceAsync(
+                            plan,
+                            [.. nics.Select(item => new InterfaceSelector(item.Id, item.Name))],
+                            watermark: null,
+                            token,
+                            onPacket,
+                            perSourceOptions: perNicOptions).ConfigureAwait(false)
+                        : await _capture.StartAsync(plan, token, onPacket).ConfigureAwait(false);
                     stopwatch.Stop();
 
                     var info = await _sessions.GetAsync(handle.SessionId, CancellationToken.None).ConfigureAwait(false);
@@ -237,7 +276,7 @@ public sealed class StartCaptureUseCase
                         handle.Name,
                         handle.Mode,
                         handle.SourceKind,
-                        nic.Name,
+                        interfaceLabel,
                         info?.PacketCount ?? 0,
                         info?.ByteCount ?? 0,
                         stopwatch.Elapsed.TotalSeconds,

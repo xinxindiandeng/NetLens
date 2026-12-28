@@ -482,13 +482,86 @@ public sealed class LiveCaptureTests
         public ICaptureSource Create() => _create();
     }
 
+    [Fact]
+    public async Task StartCaptureUseCase_PerInterfaceBpf_PairsWithInterfaceOrderAndRejectsMismatch()
+    {
+        var factory = new RecordingOptionsFactory();
+        using var host = new TestHost(extraFactory: factory);
+        var useCase = new StartCaptureUseCase(
+            host.Capture,
+            host.Sessions,
+            new NetworkInterfaceService(new FakeInterfaces(available: true, reason: null, [Wifi, Loopback])),
+            host.Runner);
+
+        // F199 逐卡参数：--bpf 重复时按 --iface 顺序配对，逐源下发自己的过滤表达式。
+        var result = await useCase.ExecuteAsync(
+            new StartCaptureRequestDto(
+                Interfaces: ["Ethernet", "Loopback"],
+                BpfFilters: ["udp port 53", "tcp port 135"]),
+            null,
+            CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(2, factory.Opened.Count);
+        Assert.Contains("id-eth|udp port 53", factory.Opened);
+        Assert.Contains("id-loop|tcp port 135", factory.Opened);
+        Assert.Equal("Ethernet, Loopback", result.Value!.InterfaceName);
+
+        // 数量不符直接拒绝：避免过滤表达式静默错配到别的网卡。
+        var mismatch = await useCase.ExecuteAsync(
+            new StartCaptureRequestDto(Interfaces: ["Ethernet", "Loopback"], BpfFilters: ["udp port 53"]),
+            null,
+            CancellationToken.None);
+        Assert.False(mismatch.IsSuccess);
+        Assert.Equal("app.capture.invalid_interface_filters", mismatch.Error!.Code);
+        Assert.Equal(ErrorKind.Validation, mismatch.Error.Kind);
+    }
+
+    private sealed class RecordingOptionsFactory : ICaptureSourceFactory
+    {
+        public List<string> Opened { get; } = [];
+
+        public CaptureSourceKind Kind => CaptureSourceKind.Pcap;
+
+        public bool Supports(CaptureOpenOptions options) => options.Interfaces is { Count: > 0 };
+
+        public bool IsAvailable(out string? reason)
+        {
+            reason = null;
+            return true;
+        }
+
+        public CaptureCapabilities ProbeCapabilities() => new(SupportsKernelFilter: true);
+
+        public ICaptureSource Create() => new RecordingOptionsSource(this);
+    }
+
+    private sealed class RecordingOptionsSource(RecordingOptionsFactory owner) : FakeSourceBase
+    {
+        public override ValueTask OpenAsync(CaptureOpenOptions options, CancellationToken ct)
+        {
+            lock (owner.Opened)
+            {
+                owner.Opened.Add($"{options.Interfaces![0].Id}|{options.BpfFilter}");
+            }
+
+            return ValueTask.CompletedTask;
+        }
+
+        public override async IAsyncEnumerable<RawPacket> ReadAsync([EnumeratorCancellation] CancellationToken ct)
+        {
+            await Task.Yield();
+            yield return Frame(0);
+        }
+    }
+
     private abstract class FakeSourceBase : ICaptureSource
     {
         public CaptureSourceKind Kind => CaptureSourceKind.RawSocket;
 
         public CaptureCapabilities Capabilities => new(SupportsKernelFilter: true);
 
-        public ValueTask OpenAsync(CaptureOpenOptions options, CancellationToken ct) => ValueTask.CompletedTask;
+        public virtual ValueTask OpenAsync(CaptureOpenOptions options, CancellationToken ct) => ValueTask.CompletedTask;
 
         public ValueTask CloseAsync(CancellationToken ct) => ValueTask.CompletedTask;
 

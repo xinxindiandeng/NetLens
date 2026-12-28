@@ -304,6 +304,53 @@ public sealed class CaptureViewModelTests
         }
     }
 
+    [Fact]
+    public async Task Capture_MultipleInterfaces_FlowIntoStartRequest_AndLastOneStaysSelected()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var temp = CreateTempDirectory();
+        try
+        {
+            using var graph = AppComposition.Build(Path.Combine(temp, "netlens.db"));
+            var vm = graph.Get<CaptureViewModel>();
+            await vm.LoadAsync(ct);
+
+            var nicA = new NetworkInterfaceDto("dev-a", "网卡 A", null, false, true, ["10.0.0.1"]);
+            var nicB = new NetworkInterfaceDto("dev-b", "网卡 B", null, false, true, ["10.0.0.2"]);
+            vm.SelectedMode = "网卡";
+            vm.SelectedInterface = nicA;
+            vm.ToggleInterfaceSelection(nicB);
+            Assert.Equal(2, vm.SelectedInterfaces.Count);
+
+            // F199：多选（>1）走 Interfaces 多源归并，主选仍回填 Interface。
+            var multi = vm.BuildStartRequest(proxy: null, maxPackets: null);
+            Assert.Equal(["dev-a", "dev-b"], multi.Interfaces);
+            Assert.Equal("dev-a", multi.Interface);
+
+            // 取消一张回落单张：不带 Interfaces，走原单接口链路。
+            vm.ToggleInterfaceSelection(nicB);
+            var single = vm.BuildStartRequest(proxy: null, maxPackets: null);
+            Assert.Null(single.Interfaces);
+            Assert.Equal("dev-a", single.Interface);
+
+            // 只剩一张时再点它不清空（避免退回自动选卡）。
+            vm.ToggleInterfaceSelection(nicA);
+            Assert.Single(vm.SelectedInterfaces);
+
+            // 应用模式不带网卡选择（即使已多选）。
+            vm.ToggleInterfaceSelection(nicB);
+            vm.SelectedMode = "应用";
+            vm.ApplyAppSelection(new AppCaptureSelection(Selectors: ["pid:1"]));
+            var app = vm.BuildStartRequest(proxy: null, maxPackets: null);
+            Assert.Null(app.Interfaces);
+            Assert.Null(app.Interface);
+        }
+        finally
+        {
+            DeleteTempDirectory(temp);
+        }
+    }
+
     private static string CreateTempDirectory()
     {
         var path = Path.Combine(Path.GetTempPath(), $"netlens-ui-test-{Guid.NewGuid():N}");

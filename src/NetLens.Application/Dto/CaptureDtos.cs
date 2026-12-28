@@ -113,6 +113,11 @@ public sealed record CertificateStatusDto(
 /// <param name="ExcludeApps">排除应用选择器列表（<c>--exclude-app</c>，可多个；仅与 <paramref name="Apps"/> 一起生效，排除优先）。</param>
 /// <param name="AppIds">应用身份（AppId）目标列表（v3.56 启动前多选：含未来新实例；与 <paramref name="Apps"/> 合并，任一非空即按应用抓包）。</param>
 /// <param name="ExcludeAppIds">按应用身份的排除列表（v3.56，仅与按应用抓包一起生效，排除优先）。</param>
+/// <param name="Interfaces">多网卡选择器列表（F199 启动入口：重复 <c>--iface</c>；非空且去重后多于一个时走多源归并，<paramref name="Interface"/> 忽略）。</param>
+/// <param name="BpfFilters">
+/// 逐网卡 BPF（F199 逐卡参数：重复 <c>--bpf</c>），与 <paramref name="Interfaces"/> / <paramref name="Interface"/> 的**选择器顺序**一一对应；
+/// 非空时数量须与选择器数量一致，空项回落到 <paramref name="BpfFilter"/>。
+/// </param>
 public sealed record StartCaptureRequestDto(
     string? Interface = null,
     string? SessionName = null,
@@ -128,7 +133,9 @@ public sealed record StartCaptureRequestDto(
     bool EnableSystemProxy = false,
     IReadOnlyList<string>? ExcludeApps = null,
     IReadOnlyList<string>? AppIds = null,
-    IReadOnlyList<string>? ExcludeAppIds = null);
+    IReadOnlyList<string>? ExcludeAppIds = null,
+    IReadOnlyList<string>? Interfaces = null,
+    IReadOnlyList<string?>? BpfFilters = null);
 
 /// <summary>实时抓包结果 DTO。</summary>
 /// <param name="SessionId">会话 ID。</param>

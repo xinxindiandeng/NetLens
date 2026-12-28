@@ -1,5 +1,6 @@
 namespace NetLens.Services.Capture;
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
@@ -26,6 +27,8 @@ public sealed class CaptureService
     private readonly IEtwNetworkOwnerSource? _etwOwners;
     private readonly CaptureScopeController _scopes;
     private readonly IAppEventBus? _events;
+    // F199 网卡增减热更新：运行中的多网卡会话登记于此，供运行期增删采集源（会话结束即注销）。
+    private readonly ConcurrentDictionary<long, RunningMultiSource> _multiSessions = new();
 
     /// <summary>构造抓包服务。</summary>
     /// <param name="store">会话存储。</param>
@@ -144,12 +147,198 @@ public sealed class CaptureService
         return StartCoreAsync(plan, new MergedCaptureSource(sources, watermark, _log, _clock), appFilter: null, onPacket, ct);
     }
 
+    /// <summary>
+    /// 多网卡多源启动一次捕获（F199 启动入口）：每张网卡一个独立驱动源（单句柄只能抓一张网卡），
+    /// 按接口顺序作源优先级归并到同一会话；应用范围过滤器逐源生效（与单源语义一致）。
+    /// </summary>
+    /// <param name="plan">捕获计划（模式、源类型、会话名与批刷新策略；<c>Options.Interfaces</c> 被逐接口覆盖，提供 <paramref name="perSourceOptions"/> 时以它为准）。</param>
+    /// <param name="interfaces">网卡选择器列表（至少一个；多于一个时走归并链路）。</param>
+    /// <param name="watermark">归并水位（缺省 20 ms，允许 5–100 ms）。</param>
+    /// <param name="ct">取消令牌（语义同 <see cref="StartAsync"/>）。</param>
+    /// <param name="onPacket">可选的逐包观察者（语义同 <see cref="StartAsync"/>）。</param>
+    /// <param name="perSourceOptions">逐网卡打开参数（可选；非空时数量须与 <paramref name="interfaces"/> 一致，逐索引覆盖由 <c>plan.Options</c> 派生的参数，如逐卡 BPF）。</param>
+    public Task<CaptureSessionHandle> StartMultiInterfaceAsync(
+        CaptureSessionPlan plan,
+        IReadOnlyList<InterfaceSelector> interfaces,
+        TimeSpan? watermark,
+        CancellationToken ct,
+        Action<PacketRecord>? onPacket = null,
+        IReadOnlyList<CaptureOpenOptions>? perSourceOptions = null)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(interfaces);
+        if (interfaces.Count == 0)
+        {
+            throw new ArgumentException("多网卡抓包至少需要一个网卡选择器。", nameof(interfaces));
+        }
+
+        if (perSourceOptions is not null && perSourceOptions.Count != interfaces.Count)
+        {
+            throw new ArgumentException("逐网卡打开参数数量必须与网卡选择器数量一致。", nameof(perSourceOptions));
+        }
+
+        var factory = _registry.Resolve(plan.SourceKind);
+        if (!factory.IsAvailable(out var reason))
+        {
+            throw new NetLensException(new ErrorInfo(ErrorKind.Unsupported, "capture.source.unavailable", $"抓包源不可用：{reason ?? plan.SourceKind.ToString()}"));
+        }
+
+        var appFilter = plan.AppScope is { IsEmpty: false } appScope ? CreateAppFilter(appScope) : null;
+        var sources = new ICaptureSource[interfaces.Count];
+        var sourceOptions = new CaptureOpenOptions[interfaces.Count];
+        var handles = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < interfaces.Count; i++)
+        {
+            ICaptureSource created = factory.Create();
+            sources[i] = appFilter is null ? created : new AppScopeCaptureSource(created, appFilter);
+            sourceOptions[i] = perSourceOptions?[i] ?? plan.Options with { Interfaces = [interfaces[i]] };
+            handles[interfaces[i].Id] = i;
+        }
+
+        var merged = new MergedCaptureSource(sources, watermark, _log, _clock, sourceOptions);
+        return StartCoreAsync(plan, merged, appFilter, onPacket, ct, new RunningMultiSource(factory, plan.Options, appFilter, merged, handles));
+    }
+
+    /// <summary>
+    /// 运行期热加入一张采集网卡（F199 网卡增减热更新）：不中断会话，新源并入同一归并链路；
+    /// 新源时间戳若落后于已释放游标，其包会被标为迟到包追加队尾（不影响已提交包序）。
+    /// </summary>
+    /// <param name="sessionId">运行中的多网卡会话 ID。</param>
+    /// <param name="selector">待加入的网卡选择器。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<Result<bool>> AddCaptureInterfaceAsync(long sessionId, InterfaceSelector selector, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+        if (!_multiSessions.TryGetValue(sessionId, out var running))
+        {
+            return Result<bool>.Failure(new ErrorInfo(
+                ErrorKind.Validation,
+                "capture.multi.not_running",
+                $"会话 {sessionId} 不是运行中的多网卡抓包会话，无法热加入网卡。"));
+        }
+
+        ICaptureSource created = running.Factory.Create();
+        var source = running.AppFilter is null ? created : new AppScopeCaptureSource(created, running.AppFilter);
+        try
+        {
+            var handle = await running.Merged
+                .AddSourceAsync(source, running.BaseOptions with { Interfaces = [selector] }, ct)
+                .ConfigureAwait(false);
+            lock (running.Handles)
+            {
+                running.Handles[selector.Id] = handle;
+            }
+
+            _log.Write(new LogEntry(
+                _clock.UtcNow,
+                LogLevel.Info,
+                "NetLens.Services.Capture.CaptureService",
+                LogEvents.CaptureSourceOpened,
+                $"运行中热加入采集网卡：{selector.Name ?? selector.Id}（句柄 {handle}），会话 {sessionId}。",
+                SessionId: sessionId));
+            return Result<bool>.Success(true);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _log.Write(new LogEntry(
+                _clock.UtcNow,
+                LogLevel.Warn,
+                "NetLens.Services.Capture.CaptureService",
+                LogEvents.CaptureSourceOpenFailed,
+                $"热加入采集网卡失败：{selector.Name ?? selector.Id}，{ex.Message}",
+                ex,
+                SessionId: sessionId));
+            return Result<bool>.Failure(ErrorClassifier.Classify(ex, "capture", "add_interface", false));
+        }
+    }
+
+    /// <summary>
+    /// 运行期热移除一张采集网卡（F199 网卡增减热更新）：只取消该源的读取泵并关闭该源，其余网卡继续采集。
+    /// 拒绝移除最后一张网卡，避免会话被静默结束（用户以为仍在抓包）。
+    /// </summary>
+    /// <param name="sessionId">运行中的多网卡会话 ID。</param>
+    /// <param name="interfaceId">网卡设备 ID。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<Result<bool>> RemoveCaptureInterfaceAsync(long sessionId, string interfaceId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(interfaceId);
+        if (!_multiSessions.TryGetValue(sessionId, out var running))
+        {
+            return Result<bool>.Failure(new ErrorInfo(
+                ErrorKind.Validation,
+                "capture.multi.not_running",
+                $"会话 {sessionId} 不是运行中的多网卡抓包会话，无法热移除网卡。"));
+        }
+
+        int handle;
+        lock (running.Handles)
+        {
+            if (!running.Handles.TryGetValue(interfaceId, out handle))
+            {
+                return Result<bool>.Failure(new ErrorInfo(
+                    ErrorKind.NotFound,
+                    "capture.multi.interface_not_attached",
+                    $"网卡 {interfaceId} 不属于会话 {sessionId} 的采集源。"));
+            }
+
+            if (running.Handles.Count <= 1)
+            {
+                return Result<bool>.Failure(new ErrorInfo(
+                    ErrorKind.Validation,
+                    "capture.multi.last_interface",
+                    "会话至少需要保留一张采集网卡；如需单网卡请停止后重新开始抓包。"));
+            }
+        }
+
+        try
+        {
+            if (!await running.Merged.RemoveSourceAsync(handle).ConfigureAwait(false))
+            {
+                return Result<bool>.Failure(new ErrorInfo(
+                    ErrorKind.NotFound,
+                    "capture.multi.interface_not_attached",
+                    $"网卡 {interfaceId} 已不在会话 {sessionId} 的归并源中。"));
+            }
+
+            lock (running.Handles)
+            {
+                running.Handles.Remove(interfaceId);
+            }
+
+            _log.Write(new LogEntry(
+                _clock.UtcNow,
+                LogLevel.Info,
+                "NetLens.Services.Capture.CaptureService",
+                LogEvents.SessionLifecycle,
+                $"运行中热移除采集网卡：{interfaceId}（句柄 {handle}），会话 {sessionId}。",
+                SessionId: sessionId));
+            return Result<bool>.Success(true);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _log.Write(new LogEntry(
+                _clock.UtcNow,
+                LogLevel.Warn,
+                "NetLens.Services.Capture.CaptureService",
+                LogEvents.CaptureSourceOpenFailed,
+                $"热移除采集网卡失败：{interfaceId}，{ex.Message}",
+                ex,
+                SessionId: sessionId));
+            return Result<bool>.Failure(ErrorClassifier.Classify(ex, "capture", "remove_interface", false));
+        }
+    }
+
     private async Task<CaptureSessionHandle> StartCoreAsync(
         CaptureSessionPlan plan,
         ICaptureSource source,
         AppScopeFilter? appFilter,
         Action<PacketRecord>? onPacket,
-        CancellationToken ct)
+        CancellationToken ct,
+        RunningMultiSource? multi = null)
     {
         var batchMax = Math.Clamp(plan.BatchMax, 1, 4096);
         long sessionId = 0;
@@ -159,6 +348,10 @@ public sealed class CaptureService
         {
             await source.OpenAsync(plan.Options, ct).ConfigureAwait(false);
             sessionId = await _store.CreateSessionAsync(plan.SessionName, plan.Mode, plan.SourceKind, plan.SourceFile, ct).ConfigureAwait(false);
+            if (multi is not null)
+            {
+                _multiSessions[sessionId] = multi;
+            }
             // 会话创建即登记为“抓包中”：应用模式挂接过滤器供目标热更新原子替换，网卡模式登记空占位以区分“非应用模式”与“未在抓包”。
             _scopes.Register(sessionId, appFilter);
             await PublishAsync(new CaptureStateChanged(sessionId, Capturing: true)).ConfigureAwait(false);
@@ -227,6 +420,7 @@ public sealed class CaptureService
             _scopes.Unregister(sessionId);
             if (sessionId > 0)
             {
+                _multiSessions.TryRemove(sessionId, out _);
                 await PublishAsync(new CaptureStateChanged(sessionId, Capturing: false)).ConfigureAwait(false);
             }
             if (etwStarted)
@@ -418,5 +612,27 @@ public sealed class CaptureService
     {
         await processing.IngestAsync(batch, CancellationToken.None, onPacket).ConfigureAwait(false);
         batch.Clear();
+    }
+
+    /// <summary>运行中的多网卡会话状态（F199 热更新）：热增删网卡时复用同一工厂/逐卡参数/应用过滤器。</summary>
+    private sealed class RunningMultiSource(
+        ICaptureSourceFactory factory,
+        CaptureOpenOptions baseOptions,
+        AppScopeFilter? appFilter,
+        MergedCaptureSource merged,
+        Dictionary<string, int> handles)
+    {
+        /// <summary>网卡设备 ID → 归并源句柄（初始网卡句柄即其索引）；增删时在锁内访问。</summary>
+        public Dictionary<string, int> Handles { get; } = handles;
+
+        public ICaptureSourceFactory Factory { get; } = factory;
+
+        /// <summary>会话级打开参数（热加入时按单接口覆盖 <c>Interfaces</c>，其余沿用会话配置）。</summary>
+        public CaptureOpenOptions BaseOptions { get; } = baseOptions;
+
+        public AppScopeFilter? AppFilter { get; } = appFilter;
+
+        /// <summary>归并源（运行期增删网卡都落在它上面）。</summary>
+        public MergedCaptureSource Merged { get; } = merged;
     }
 }

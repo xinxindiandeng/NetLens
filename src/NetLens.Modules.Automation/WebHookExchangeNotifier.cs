@@ -13,6 +13,7 @@ using NetLens.Kernel.Models;
 /// <remarks>
 /// 代理转发链路不受影响：先 <c>await</c> 宿主提交（落库语义不变），再后台外发（不等待结果、异常隔离）；
 /// WebHook 未运行时零外发；同时在途外发数达 <see cref="MaxInFlight"/> 时丢弃本批并计入 <see cref="Skipped"/>。
+/// 传入 <see cref="WebHookRuleEngine"/> 时只外发命中启用规则的事务（F268 规则匹配，未配置规则时仍全量外发）。
 /// HTTPS 解密（MITM）内 HTTP/2 事务同样经此路径，因此解密流量的事件回调与明文转发共用一条链路。
 /// 每秒配额、超时与失败计数由 <see cref="IWebHookDispatcher"/> 统一负责（<c>HOK-2003</c> 丢弃 / <c>HOK-2002</c> 失败）。
 /// </remarks>
@@ -28,6 +29,7 @@ public sealed class WebHookExchangeNotifier : IExchangeSink
 
     private readonly IExchangeSink _inner;
     private readonly IWebHookDispatcher _webHook;
+    private readonly WebHookRuleEngine? _rules;
     private readonly ModuleLogContext _log;
     private int _inFlight;
     private long _notified;
@@ -37,13 +39,15 @@ public sealed class WebHookExchangeNotifier : IExchangeSink
     /// <param name="inner">宿主交换接收器（批大小与刷新间隔沿用其默认成员）。</param>
     /// <param name="webHook">WebHook 分发器。</param>
     /// <param name="log">日志落点（可选）。</param>
-    public WebHookExchangeNotifier(IExchangeSink inner, IWebHookDispatcher webHook, ILogSink? log = null)
+    /// <param name="rules">可选的规则匹配引擎（提供时只外发命中启用规则的事务）。</param>
+    public WebHookExchangeNotifier(IExchangeSink inner, IWebHookDispatcher webHook, ILogSink? log = null, WebHookRuleEngine? rules = null)
     {
         ArgumentNullException.ThrowIfNull(inner);
         ArgumentNullException.ThrowIfNull(webHook);
         _inner = inner;
         _webHook = webHook;
         _log = new ModuleLogContext(log ?? NullLogSink.Instance, "M21", Category);
+        _rules = rules;
     }
 
     /// <inheritdoc />
@@ -68,7 +72,14 @@ public sealed class WebHookExchangeNotifier : IExchangeSink
             return submit;
         }
 
-        return SubmitAndNotifyAsync(submit, exchanges);
+        // 规则匹配：只外发命中启用规则的事务；本批无命中不算丢弃（不计 Skipped）。
+        var matched = _rules?.Filter(exchanges) ?? exchanges;
+        if (matched.Count == 0)
+        {
+            return submit;
+        }
+
+        return SubmitAndNotifyAsync(submit, matched);
     }
 
     /// <inheritdoc />

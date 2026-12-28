@@ -764,12 +764,14 @@ public sealed class MainWindow : Window
         var chips = Ui.HStack(6);
         foreach (var iface in _shell.Capture.Interfaces)
         {
-            var on = _shell.Capture.SelectedInterface?.Id == iface.Id;
+            // F199：网卡 chip 可多选（至少保留一张）；选中多张时按多源归并采集。
+            var on = _shell.Capture.SelectedInterfaces.Any(item => string.Equals(item.Id, iface.Id, StringComparison.Ordinal));
             var content = Ui.HStack(5);
             content.Children.Add(Ui.Icon(iface.IsUp ? "pulse" : "stop", 11, on ? palette.AccentText : palette.Muted));
             content.Children.Add(Ui.Text(iface.Name, 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
             var captured = iface;
-            chips.Children.Add(MakeChip(content, on, () => _shell.Capture.SelectedInterface = captured));
+            // 抓包中点击会热增删采集源（F199 网卡增减热更新），其余场景只改启动前选择。
+            chips.Children.Add(MakeChip(content, on, () => _ = RunSafeAsync(() => _shell.Capture.ToggleInterfaceDuringCaptureAsync(captured))));
         }
 
         if (_shell.Capture.Interfaces.Count == 0)
@@ -777,10 +779,13 @@ public sealed class MainWindow : Window
             chips.Children.Add(Ui.Text("未发现可抓包接口", 11, palette.Muted));
         }
 
-        var selected = _shell.Capture.SelectedInterface;
-        var addressText = selected is null
-            ? "—"
-            : (selected.Addresses.Count == 0 ? selected.Id : string.Join(" · ", selected.Addresses.Take(2)));
+        var selected = _shell.Capture.SelectedInterfaces;
+        var addressText = selected.Count switch
+        {
+            0 => "—",
+            > 1 => string.Join(" + ", selected.Select(item => item.Name)),
+            _ => selected[0].Addresses.Count == 0 ? selected[0].Id : string.Join(" · ", selected[0].Addresses.Take(2)),
+        };
         var bpf = Ui.Input(text: _shell.Capture.BpfFilter, watermark: "BPF 过滤（如 tcp port 80）", mono: true, height: 24);
         bpf.Width = 180;
         bpf.Bind(TextBox.TextProperty, new Binding(nameof(CaptureViewModel.BpfFilter)) { Source = _shell.Capture, Mode = BindingMode.TwoWay });
@@ -1555,7 +1560,7 @@ public sealed class MainWindow : Window
             return;
         }
 
-        if (e.PropertyName is nameof(CaptureViewModel.SelectedInterface) or nameof(CaptureViewModel.SelectedApp) or nameof(CaptureViewModel.SelectedMode) or nameof(CaptureViewModel.DriverText) or nameof(CaptureViewModel.HasAppSelection))
+        if (e.PropertyName is nameof(CaptureViewModel.SelectedInterface) or nameof(CaptureViewModel.SelectedInterfaces) or nameof(CaptureViewModel.SelectedApp) or nameof(CaptureViewModel.SelectedMode) or nameof(CaptureViewModel.DriverText) or nameof(CaptureViewModel.HasAppSelection))
         {
             if (_shell.IsChannelPage)
             {

@@ -335,7 +335,10 @@ internal sealed class CapturePage
         var filtered = TrafficAnalysis.ApplyFilter(all, _filterBar.Filter);
         DisplayedCount = filtered.Count;
         _flows = TrafficAnalysis.Flows(filtered, null).ToList();
-        var iface = _vm.SelectedInterface?.Name ?? "未选网卡";
+        // F199：多选网卡时状态栏展示「A + B」，单张仍显示名称。
+        var iface = _vm.SelectedInterfaces.Count > 1
+            ? string.Join(" + ", _vm.SelectedInterfaces.Select(item => item.Name))
+            : _vm.SelectedInterface?.Name ?? "未选网卡";
         _viewBar.SetRight($"已捕获 {all.Count.ToString(CultureInfo.InvariantCulture)} · 会话 {_flows.Count.ToString(CultureInfo.InvariantCulture)} · {iface}");
         UpdateSubs(filtered);
         UpdateBody(filtered);
@@ -466,7 +469,7 @@ internal sealed class CapturePage
             return;
         }
 
-        if (e.PropertyName is nameof(CaptureViewModel.IsCapturing) or nameof(CaptureViewModel.SessionId) or nameof(CaptureViewModel.SelectedInterface) or nameof(CaptureViewModel.StatisticsText))
+        if (e.PropertyName is nameof(CaptureViewModel.IsCapturing) or nameof(CaptureViewModel.SessionId) or nameof(CaptureViewModel.SelectedInterface) or nameof(CaptureViewModel.SelectedInterfaces) or nameof(CaptureViewModel.StatisticsText))
         {
             ScheduleRefresh();
         }

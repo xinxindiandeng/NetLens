@@ -30,9 +30,11 @@ public sealed class CaptureViewModel : ObservableObject
     private readonly EnsureCertificateUseCase? _certificate;
     private readonly GetAppCaptureSummaryUseCase? _appSummary;
     private readonly UpdateCaptureTargetsUseCase? _updateTargets;
+    private readonly UpdateCaptureInterfacesUseCase? _updateInterfaces;
 
     private Action? _cancel;
-    private NetworkInterfaceDto? _selectedInterface;
+    // F199：已选网卡按顺序保存（第一张为主选）；多于一张时走多源归并采集。
+    private readonly List<NetworkInterfaceDto> _selectedInterfaces = [];
     private RunningAppDto? _selectedApp;
     private AppCaptureSelection? _pendingSelection;
     private string _selectedMode = "网卡";
@@ -66,7 +68,8 @@ public sealed class CaptureViewModel : ObservableObject
         PacketPresentationService? presentation = null,
         EnsureCertificateUseCase? certificate = null,
         GetAppCaptureSummaryUseCase? appSummary = null,
-        UpdateCaptureTargetsUseCase? updateTargets = null)
+        UpdateCaptureTargetsUseCase? updateTargets = null,
+        UpdateCaptureInterfacesUseCase? updateInterfaces = null)
     {
         ArgumentNullException.ThrowIfNull(interfaces);
         ArgumentNullException.ThrowIfNull(apps);
@@ -88,6 +91,7 @@ public sealed class CaptureViewModel : ObservableObject
         _certificate = certificate;
         _appSummary = appSummary;
         _updateTargets = updateTargets;
+        _updateInterfaces = updateInterfaces;
 
         // §24.2（11）：备注在别处增删（含另一个页面的字节视图）时增量刷新，不重载整页
         _events?.Subscribe<NoteChanged>((change, _) =>
@@ -137,11 +141,86 @@ public sealed class CaptureViewModel : ObservableObject
     /// <summary>是否按应用抓包。</summary>
     public bool IsAppMode => string.Equals(_selectedMode, "应用", StringComparison.Ordinal);
 
-    /// <summary>选中网卡。</summary>
+    /// <summary>选中网卡（F199 桌面多选入口：按选择顺序，可同时选多张走多源归并采集）。</summary>
+    public IReadOnlyList<NetworkInterfaceDto> SelectedInterfaces => _selectedInterfaces;
+
+    /// <summary>主选网卡（已选列表第一张）；赋值等价于把选择重置为单张（<c>null</c> 清空）。</summary>
     public NetworkInterfaceDto? SelectedInterface
     {
-        get => _selectedInterface;
-        set => SetProperty(ref _selectedInterface, value);
+        get => _selectedInterfaces.Count == 0 ? null : _selectedInterfaces[0];
+        set
+        {
+            _selectedInterfaces.Clear();
+            if (value is not null)
+            {
+                _selectedInterfaces.Add(value);
+            }
+
+            OnPropertyChanged(nameof(SelectedInterface));
+            OnPropertyChanged(nameof(SelectedInterfaces));
+        }
+    }
+
+    /// <summary>
+    /// 切换一张网卡的选中状态（目标条 chip 点击）：已选则移除、未选则追加。
+    /// 只剩一张时不移除——空选择会退回「自动选首选网卡」，界面上更难理解。
+    /// </summary>
+    public void ToggleInterfaceSelection(NetworkInterfaceDto iface)
+    {
+        ArgumentNullException.ThrowIfNull(iface);
+        var index = _selectedInterfaces.FindIndex(item => string.Equals(item.Id, iface.Id, StringComparison.Ordinal));
+        if (index >= 0)
+        {
+            if (_selectedInterfaces.Count == 1)
+            {
+                return;
+            }
+
+            _selectedInterfaces.RemoveAt(index);
+        }
+        else
+        {
+            _selectedInterfaces.Add(iface);
+        }
+
+        OnPropertyChanged(nameof(SelectedInterface));
+        OnPropertyChanged(nameof(SelectedInterfaces));
+    }
+
+    /// <summary>
+    /// 网卡 chip 点击入口（F199 网卡增减热更新）：抓包进行中切换网卡会热增删该采集源（不中断会话），
+    /// 其余场景只改启动前的选择。至少保留一张网卡，移除最后一张时直接忽略。
+    /// </summary>
+    public async Task ToggleInterfaceDuringCaptureAsync(NetworkInterfaceDto iface)
+    {
+        ArgumentNullException.ThrowIfNull(iface);
+        var selected = _selectedInterfaces.Exists(item => string.Equals(item.Id, iface.Id, StringComparison.Ordinal));
+        if (selected && _selectedInterfaces.Count == 1)
+        {
+            return;
+        }
+
+        var attach = !selected;
+        ToggleInterfaceSelection(iface);
+
+        // 非抓包中 / 应用模式 / 未接入用例：只改选择，不下发热更新。
+        if (_updateInterfaces is null || !IsCapturing || IsAppMode || _sessionId is not { } sessionId)
+        {
+            return;
+        }
+
+        var result = await _updateInterfaces.ExecuteAsync(sessionId, iface.Id, attach, CancellationToken.None);
+        if (result.IsSuccess)
+        {
+            StatusText = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{(attach ? "已加入" : "已移除")}采集网卡：{iface.Name} · 会话 {sessionId} · 已有包与序号不变（当前 {_selectedInterfaces.Count} 张）");
+            return;
+        }
+
+        // 失败时回滚界面选择，避免 chip 显示与实际采集源不一致。
+        ToggleInterfaceSelection(iface);
+        StatusText = $"失败：{(attach ? "加入" : "移除")}采集网卡：{result.Error?.Message ?? "未知错误"}";
     }
 
     /// <summary>选中应用（运行中应用单选；修改后清空选择器确认的待启动范围，避免两种来源并存）。</summary>
@@ -576,7 +655,11 @@ public sealed class CaptureViewModel : ObservableObject
             EnableSystemProxy: proxy is not null && SystemProxyEnabled,
             ExcludeApps: excludeApps,
             AppIds: appIds,
-            ExcludeAppIds: excludeAppIds);
+            ExcludeAppIds: excludeAppIds,
+            // F199：网卡模式下多选（>1）走多源归并，单张仍用 Interface 走原链路。
+            Interfaces: !IsAppMode && _selectedInterfaces.Count > 1
+                ? _selectedInterfaces.Select(item => item.Id).ToArray()
+                : null);
     }
 
     /// <summary>清空当前表格显示（只影响界面行，不删除会话库中已落库的包）。</summary>

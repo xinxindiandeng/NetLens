@@ -235,8 +235,10 @@ public static class AppComposition
             ctx.Get<FlowTable>(),
             ctx.Get<ILogSink>()));
         // F74：交换提交成功后按批外发 netlens.webhook.exchange 事件回调（HTTPS 解密内 HTTP/2 事务同链路）。
+        // F268：外发前经 WebHookRuleEngine 按面板规则表过滤（只回调命中启用规则的事务，规则为空时保持全量）。
+        registry.AddSingleton<WebHookRuleEngine>(ctx => new WebHookRuleEngine(ctx.Get<IAutomationRuleStore>(), ctx.Get<ILogSink>()));
         registry.AddSingleton<ExchangeBatchPump>(ctx => new ExchangeBatchPump(
-            new WebHookExchangeNotifier(ctx.Get<ProxySessionRecorder>(), ctx.Get<IWebHookDispatcher>())));
+            new WebHookExchangeNotifier(ctx.Get<ProxySessionRecorder>(), ctx.Get<IWebHookDispatcher>(), rules: ctx.Get<WebHookRuleEngine>())));
         registry.AddSingleton<ICertificateAuthority>(_ => new CertificateAuthority());
         registry.AddSingleton<ISystemProxy>(_ => OperatingSystem.IsWindows()
             ? new WindowsSystemProxy()
@@ -577,6 +579,7 @@ public static class AppComposition
         registry.AddSingleton<GetAppCaptureSummaryUseCase>(ctx => new GetAppCaptureSummaryUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<GetAttributionDiagnosticsUseCase>(ctx => new GetAttributionDiagnosticsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<UpdateCaptureTargetsUseCase>(ctx => new UpdateCaptureTargetsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<UpdateCaptureInterfacesUseCase>(ctx => new UpdateCaptureInterfacesUseCase(ctx.Get<CaptureService>(), ctx.Get<NetworkInterfaceService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<StartCaptureUseCase>(ctx => new StartCaptureUseCase(
             ctx.Get<CaptureService>(),
             ctx.Get<SessionService>(),
@@ -672,7 +675,8 @@ public static class AppComposition
             ctx.Get<PacketPresentationService>(),
             ctx.Get<EnsureCertificateUseCase>(),
             ctx.Get<GetAppCaptureSummaryUseCase>(),
-            ctx.Get<UpdateCaptureTargetsUseCase>()));
+            ctx.Get<UpdateCaptureTargetsUseCase>(),
+            ctx.Get<UpdateCaptureInterfacesUseCase>()));
         registry.AddSingleton<ToolboxViewModel>(ctx => new ToolboxViewModel(
             ctx.Get<ToolboxService>(),
             ctx.Get<GetPacketHexUseCase>()));
