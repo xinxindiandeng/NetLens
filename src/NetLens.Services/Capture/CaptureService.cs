@@ -214,7 +214,7 @@ public sealed class CaptureService
             return Result<bool>.Failure(new ErrorInfo(
                 ErrorKind.Validation,
                 "capture.multi.not_running",
-                $"会话 {sessionId} 不是运行中的多网卡抓包会话，无法热加入网卡。"));
+                "当前为单网卡会话，热加入需先以多网卡启动。"));
         }
 
         ICaptureSource created = running.Factory.Create();
@@ -271,7 +271,7 @@ public sealed class CaptureService
             return Result<bool>.Failure(new ErrorInfo(
                 ErrorKind.Validation,
                 "capture.multi.not_running",
-                $"会话 {sessionId} 不是运行中的多网卡抓包会话，无法热移除网卡。"));
+                "当前为单网卡会话，热移除需先以多网卡启动。"));
         }
 
         int handle;

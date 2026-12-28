@@ -193,6 +193,47 @@ public sealed class SqliteStorageTests : IDisposable
     }
 
     [Fact]
+    public async Task Export_MultiLinkTypeSession_WritesOneInterfaceBlockPerLinkType()
+    {
+        // 多网卡混合会话：以太网 + 回环帧的链路类型不同，必须各写一个 IDB，且 EPB 的 interface_id 指到对应接口。
+        var dbPath = Path.Combine(_workspace, "multi-linktype.db");
+        using var store = new SqliteSessionStore(dbPath);
+        var sessionId = await store.CreateSessionAsync("multi", CaptureMode.Interface, CaptureSourceKind.Pcap, null, CancellationToken.None);
+        await store.AppendPacketsAsync(
+            sessionId,
+            [BuildRecord(1, [1, 2, 3], linkType: 1), BuildRecord(2, [4, 5, 6], linkType: 0)],
+            CancellationToken.None);
+
+        using var stream = new MemoryStream();
+        await new PcapngWriter(store).ExportAsync(new ExportRequest(sessionId, ExportFormat.PcapNg), stream, CancellationToken.None);
+
+        var bytes = stream.ToArray();
+        var linkTypes = new List<int>();
+        var packetInterfaces = new List<ushort>();
+        var offset = 0;
+        while (offset + 8 <= bytes.Length)
+        {
+            var type = BitConverter.ToUInt32(bytes, offset);
+            var length = (int)BitConverter.ToUInt32(bytes, offset + 4);
+            Assert.True(length >= 12 && offset + length <= bytes.Length, $"区块长度非法：offset={offset} length={length}");
+            if (type == 1)
+            {
+                linkTypes.Add(BitConverter.ToUInt16(bytes, offset + 8));
+            }
+            else if (type == 6)
+            {
+                packetInterfaces.Add(BitConverter.ToUInt16(bytes, offset + 8));
+            }
+
+            offset += length;
+        }
+
+        Assert.Equal(bytes.Length, offset);
+        Assert.Equal([1, 0], linkTypes);
+        Assert.Equal<ushort[]>([0, 1], [.. packetInterfaces]);
+    }
+
+    [Fact]
     public async Task PacketNotes_AreScopedBySource_AndPersistAcrossReopen()
     {
         // §24.2（11）：备注只按「包 + 来源」归属，换个来源不串；重开连接后仍在（持久化）。
