@@ -484,6 +484,9 @@ public sealed class MainWindow : Window
         var follow = ToolButton("追踪流", "send", OpenFollowFromCurrent, () => FollowSessionId() is not null);
         ToolTip.SetTip(follow, $"{GestureFollow} 追踪流");
         row.Children.Add(follow);
+        var modify = ToolButton("改包", "sliders", OpenModifyFromCurrent, () => CurrentSelectedPacket() is not null);
+        ToolTip.SetTip(modify, "改包 / 封包 / 回抓验证（先选中一个包）");
+        row.Children.Add(modify);
 
         countText = Ui.Text(string.Empty, 11, palette.Muted);
         countText.HorizontalAlignment = HorizontalAlignment.Right;
@@ -511,6 +514,9 @@ public sealed class MainWindow : Window
         row.Children.Add(ToolButton("会话管理", "clock", () => _ui.Navigation.Navigate(ShellPage.Sessions), () => true));
         row.Children.Add(ToolButton("刷新会话", "pulse", () => _ = RunSafeAsync(() => _shell.Library.RefreshAsync()), () => true));
         row.Children.Add(ToolButton("导出", "share", () => _ = RunSafeAsync(() => _shell.Library.ExportAsync()), () => _shell.Library.SelectedSession is not null));
+        var webModify = ToolButton("改包", "sliders", OpenModifyFromCurrent, () => CurrentSelectedPacket() is not null);
+        ToolTip.SetTip(webModify, "改包 / 封包 / 回抓验证（先选中一个包）");
+        row.Children.Add(webModify);
         countText = Ui.Text(string.Empty, 11, palette.Muted);
         countText.HorizontalAlignment = HorizontalAlignment.Right;
         countText.Margin = new Thickness(0, 0, 12, 0);
@@ -1294,6 +1300,49 @@ public sealed class MainWindow : Window
     /// <summary>按会话打开追踪流窗口（工具栏 / 右键菜单 / 快捷键共用）。</summary>
     internal void OpenFollow(long sessionId) =>
         new FollowStreamWindow(_shell.Follow, sessionId, _ui.Clipboard).Show();
+
+    /// <summary>打开改包 / 封包 / 回抓验证对话框（F129：工具栏与包 / 请求行右键菜单共用）。</summary>
+    /// <param name="packetId">源包 ID。</param>
+    /// <param name="sequence">源包序号（标题展示）。</param>
+    /// <param name="sessionId">源包所属会话 ID（可空）。</param>
+    /// <param name="flow">五元组文本（预填目标主机端口；可空）。</param>
+    internal void OpenModify(long packetId, long sequence, long? sessionId, string? flow)
+    {
+        if (_ui.Modify is not { } modify)
+        {
+            _ui.Notifications.Show(UiNotificationLevel.Warning, LogEvents.UiInteractionDegraded, "改包服务未接入");
+            return;
+        }
+
+        new PacketModifyDialog(modify, packetId, sequence, sessionId, flow).Show(this);
+    }
+
+    /// <summary>当前选中包（抓包通道取实时选中包，Web 通道取 Web 工作台选中行，库页取会话管理页选中行）。</summary>
+    private PacketRowDto? CurrentSelectedPacket()
+    {
+        if (_shell.Page is ShellPage.Nic or ShellPage.App)
+        {
+            return _shell.Capture.SelectedPacket;
+        }
+
+        return _shell.Page == ShellPage.Web ? _webPage.SelectedPacket ?? _libraryPage.SelectedRow : _libraryPage.SelectedRow;
+    }
+
+    /// <summary>当前通道的会话 ID（改包对话框登记回抓期望与回抓验证用）。</summary>
+    private long? CurrentSelectedSessionId() => _shell.Page switch
+    {
+        ShellPage.Nic or ShellPage.App => _shell.Capture.SessionId,
+        ShellPage.Web => _shell.Library.CurrentSessionId,
+        _ => null,
+    };
+
+    private void OpenModifyFromCurrent()
+    {
+        if (CurrentSelectedPacket() is { } row)
+        {
+            OpenModify(row.Id, row.Sequence, CurrentSelectedSessionId() ?? _shell.Library.CurrentSessionId, row.Flow);
+        }
+    }
 
     /// <summary>窗口级异常兜底：写回当前页的状态文本并统一呈现（§30.3 IUiErrorPresenter），不弹未处理异常。</summary>
     internal async Task RunSafeAsync(Func<Task> action)

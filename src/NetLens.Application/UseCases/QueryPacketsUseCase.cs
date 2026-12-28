@@ -66,7 +66,7 @@ public sealed class QueryPacketsUseCase
                         break;
                     }
 
-                    rows.Add(DtoMapper.ToRow(record));
+                    rows.Add(DtoMapper.ToRow(record, _query.ReadHttpSummary(record)));
                     last = record.Sequence;
                 }
 

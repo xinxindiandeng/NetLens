@@ -233,6 +233,7 @@ public sealed class MainViewModel : ObservableObject
                 CurrentSessionId = null;
                 Packets.Clear();
                 PacketRows.Clear();
+                PacketRows.Flush();
                 SearchHits.Clear();
                 DetailText = "选择左侧会话并点击包列表中的一行查看协议树。";
             }

@@ -229,6 +229,72 @@ public sealed class TrafficAnalysisTests
     }
 
     [Fact]
+    public void TxnRows_UsesPacketHttpFields_AndFillsFlowHostForResponses()
+    {
+        var source = new List<PacketRowDto>
+        {
+            Packet(1, flow: "tcp 192.0.2.10:50000 -> 198.19.28.38:80", app: ProtocolId.Http1, len: 177, direction: PacketDirection.Outbound)
+                with { HttpMethod = "GET", HttpHost = "example.com", HttpPath = "/?a=1" },
+            Packet(2, flow: "tcp 198.19.28.38:80 -> 192.0.2.10:50000", app: ProtocolId.Http1, len: 982, direction: PacketDirection.Inbound)
+                with { HttpStatus = 200 },
+            Packet(3, flow: "tcp 198.19.28.38:80 -> 192.0.2.10:50000", app: ProtocolId.Http1, len: 59, direction: PacketDirection.Inbound),
+        };
+        var rows = TrafficAnalysis.TxnRows(source, processName: null, ownerKey: "unknown");
+
+        Assert.Equal("GET", rows[0].Method);
+        Assert.Equal("example.com", rows[0].Host);
+        Assert.Equal("/?a=1", rows[0].Path);
+        Assert.Null(rows[0].HttpStatus);
+
+        // 响应包本身不带 Host 头：按同流请求包的 Host 回填；方法/路径仍为「—」。
+        Assert.Equal("—", rows[1].Method);
+        Assert.Equal("example.com", rows[1].Host);
+        Assert.Equal("—", rows[1].Path);
+        Assert.Equal(200, rows[1].HttpStatus);
+        Assert.Null(rows[2].HttpStatus);
+        Assert.Equal("example.com", rows[2].Host);
+
+        var group = Assert.Single(TrafficAnalysis.TxnGroups("web", rows, null, "unknown"));
+        Assert.Equal("example.com", group.Title);
+        Assert.Equal(3, group.Reqs);
+
+        var byMethod = TrafficAnalysis.TxnStats("method", rows);
+        Assert.Equal("无方法", byMethod[0].Label);
+        Assert.Equal(2, byMethod[0].Count);
+        Assert.Equal("GET", byMethod[1].Label);
+        Assert.Equal(1, byMethod[1].Count);
+    }
+
+    [Fact]
+    public void TxnRows_PrefersPerPacketOwnership_AndGroupsByOwnedProcess()
+    {
+        var source = new List<PacketRowDto>
+        {
+            Packet(1, app: ProtocolId.Http1, process: "curl.exe", ownerKey: "high"),
+            Packet(2, app: ProtocolId.Http1, process: "curl.exe", ownerKey: "inferred"),
+            Packet(3, flow: "tcp 10.0.2.15:50000 -> 1.1.1.1:443", app: ProtocolId.Tls),
+        };
+        var rows = TrafficAnalysis.TxnRows(source, processName: null, ownerKey: "unknown");
+
+        Assert.Equal("curl.exe", rows[0].ProcessName);
+        Assert.Equal("高", rows[0].OwnerLabel);
+        Assert.Equal("high", rows[0].OwnerKey);
+        Assert.Equal("推断", rows[1].OwnerLabel);
+        Assert.Equal("未知", rows[2].ProcessName);
+        Assert.Equal("未知", rows[2].OwnerLabel);
+
+        var app = TrafficAnalysis.TxnGroups("app", rows, null, "unknown");
+        Assert.Equal(2, app.Count);
+        var curl = Assert.Single(app, group => group.Title == "curl.exe");
+        Assert.True(curl.Running);
+        Assert.Equal("高", curl.OwnerLabel);
+        Assert.Equal(2, curl.Reqs);
+        var unknown = Assert.Single(app, group => group.Title == "未知");
+        Assert.False(unknown.Running);
+        Assert.Equal("未知", unknown.OwnerLabel);
+    }
+
+    [Fact]
     public void TxnGroups_SplitsByProcessOrHost_AndSummarizesStatuses()
     {
         var source = new List<PacketRowDto>
@@ -433,7 +499,9 @@ public sealed class TrafficAnalysisTests
         int len = 100,
         PacketDirection direction = PacketDirection.Outbound,
         PacketVerdict verdict = PacketVerdict.Pass,
-        DateTimeOffset? time = null) =>
+        DateTimeOffset? time = null,
+        string? process = null,
+        string? ownerKey = null) =>
         new(
             id,
             sequence == 0 ? id : sequence,
@@ -445,5 +513,8 @@ public sealed class TrafficAnalysisTests
             len,
             direction,
             verdict,
-            ExpertCount: 0);
+            ExpertCount: 0,
+            ProcessName: process,
+            Pid: null,
+            OwnerKey: ownerKey);
 }

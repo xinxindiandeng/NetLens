@@ -250,6 +250,9 @@ internal sealed class TxnWorkbenchPage
     /// <summary>当前筛选后显示的包数（工具栏「已显示」计数）。</summary>
     public int DisplayedCount { get; private set; }
 
+    /// <summary>当前选中的包（请求 / 分组 / 拦截视图点击行后联动详情坞；无选中为 <c>null</c>）。</summary>
+    public PacketRowDto? SelectedPacket => _dock.Current;
+
     private bool IsApp => _mode == "app";
 
     private string? ProcessName => IsApp ? _capture.SelectedApp?.Name : null;
@@ -267,7 +270,7 @@ internal sealed class TxnWorkbenchPage
             new UiColumn<TxnRow>("协议", new GridLength(64), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey)),
             new UiColumn<TxnRow>("主机", new GridLength(116), row => Ui.Text(row.Host, 10.5, palette.Text, mono: true, ellipsis: true)),
             new UiColumn<TxnRow>("路径", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Path, 10.5, palette.Muted, ellipsis: true)),
-            new UiColumn<TxnRow>("状态", new GridLength(62), row => Ui.ProtoTag(row.StatusLabel, TrafficAnalysis.VerdictTagKey(row.StatusKey))),
+            new UiColumn<TxnRow>("状态", new GridLength(62), StatusCell),
             new UiColumn<TxnRow>("大小", new GridLength(42), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
             new UiColumn<TxnRow>("归属", new GridLength(50), row => Ui.OwnerTag(row.OwnerLabel, row.OwnerKey)),
         ];
@@ -283,7 +286,7 @@ internal sealed class TxnWorkbenchPage
             new UiColumn<TxnRow>("协议", new GridLength(64), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey)),
             new UiColumn<TxnRow>("域名", new GridLength(136), row => Ui.Text(row.Host, 10.5, palette.Text, mono: true, ellipsis: true)),
             new UiColumn<TxnRow>("路径", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Path, 10.5, palette.Muted, ellipsis: true)),
-            new UiColumn<TxnRow>("状态", new GridLength(62), row => Ui.ProtoTag(row.StatusLabel, TrafficAnalysis.VerdictTagKey(row.StatusKey))),
+            new UiColumn<TxnRow>("状态", new GridLength(62), StatusCell),
             new UiColumn<TxnRow>("大小", new GridLength(42), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
             new UiColumn<TxnRow>("加密", new GridLength(56), row => CryptoCell(row)),
         ];
@@ -363,6 +366,12 @@ internal sealed class TxnWorkbenchPage
             ? Ui.Text("—", 10.5, Ui.P.Muted)
             : Ui.ProtoTag(row.CryptoLabel, row.CryptoKey);
 
+    /// <summary>状态列：放行的 HTTP/1.x 报文显示响应状态码（≥400 标红），其余显示处理结论。</summary>
+    private static Border StatusCell(TxnRow row) =>
+        row.StatusKey == "pass" && row.HttpStatus is { } code
+            ? Ui.ProtoTag(code.ToString(CultureInfo.InvariantCulture), code >= 400 ? "blocked" : "dec")
+            : Ui.ProtoTag(row.StatusLabel, TrafficAnalysis.VerdictTagKey(row.StatusKey));
+
     private static StackPanel AddressCell(TxnRow row)
     {
         var stack = Ui.HStack(4);
@@ -413,6 +422,7 @@ internal sealed class TxnWorkbenchPage
         var sessionId = _mode == "app" ? _capture.SessionId : _library.CurrentSessionId;
         if (sessionId is { } id)
         {
+            items.Add(("改包 / 封包…", () => _host.OpenModify(row.Packet.Id, row.Packet.Sequence, id, row.Packet.Flow)));
             items.Add(("在追踪流中查看", () => _host.OpenFollow(id)));
         }
 
@@ -501,6 +511,12 @@ internal sealed class TxnWorkbenchPage
             : $"已捕获 {all.Count.ToString(CultureInfo.InvariantCulture)} · 域名 {_groups.Count.ToString(CultureInfo.InvariantCulture)}");
         UpdateSubs(rows);
         UpdateBody(rows);
+        // F299：一批行写入结束后显式冲刷——挂起的尾批不通知会让 ListBox 的 ItemCount 停留在旧值，
+        // 点击行时 UpdateSelection 因 index >= ItemCount 被丢弃（表现为点行不选中、详情不联动）。
+        _reqRows.Flush();
+        _groupRows.Flush();
+        _statRows.Flush();
+        _blockRows.Flush();
         if (IsApp ? _capture.SelectedPacket is null : _library.CurrentPacketId is null)
         {
             _dock.ShowEmpty();

@@ -183,6 +183,7 @@ internal sealed class LogPanel
             if (_cleared)
             {
                 _rows.Clear();
+                _rows.Flush();
                 UpdateSummary();
                 return;
             }
@@ -195,6 +196,8 @@ internal sealed class LogPanel
                 _rows.Add(new LogRow(id++, entry));
             }
 
+            // F299：整批写入后显式冲刷（批量集合不自动冲刷尾批）。
+            _rows.Flush();
             UpdateSummary();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -220,6 +223,7 @@ internal sealed class LogPanel
     {
         _cleared = true;
         _rows.Clear();
+        _rows.Flush();
         UpdateSummary();
     }
 

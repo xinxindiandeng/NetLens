@@ -810,6 +810,15 @@ public static class AppComposition
         registry.AddSingleton<ILocalizationService>(_ => new LocalizationService());
         registry.AddSingleton<IOverlayService>(_ => new OverlayService());
         registry.AddSingleton<IUiErrorPresenter>(ctx => new UiErrorPresenter(ctx.Get<INotificationService>()));
+        // 改包 / 封包 / 回抓验证界面服务（F129）：收敛改包服务、原帧读取、发送器、查询与回抓关联
+        registry.AddSingleton<PacketModifyService>(ctx => new PacketModifyService(
+            ctx.Get<ModificationService>(),
+            ctx.Get<GetPacketHexUseCase>(),
+            ctx.Get<ComposerService>(),
+            ctx.Get<TrafficQueryService>(),
+            ctx.Get<RecaptureCorrelationService>(),
+            ctx.Get<ILineageStore>(),
+            ctx.Get<ISessionStore>()));
         registry.AddSingleton<UiServices>(ctx => new UiServices(
             ctx.Get<IUiDispatcher>(),
             ctx.Get<INavigationService>(),
@@ -823,6 +832,7 @@ public static class AppComposition
             ctx.Get<IShortcutService>(),
             ctx.Get<ILocalizationService>(),
             ctx.Get<IOverlayService>(),
-            ctx.Get<IUiErrorPresenter>()));
+            ctx.Get<IUiErrorPresenter>(),
+            ctx.Get<PacketModifyService>()));
     }
 }

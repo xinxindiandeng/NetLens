@@ -114,6 +114,7 @@ internal sealed record NicProcessRow(string Name, string Path, long Packets, lon
 /// <param name="OwnerKey">归属质量键。</param>
 /// <param name="CryptoLabel">加密状态文本。</param>
 /// <param name="CryptoKey">加密状态语义色键。</param>
+/// <param name="HttpStatus">HTTP 响应状态码（仅 HTTP/1.x 响应包可得；否则为 <c>null</c>）。</param>
 internal sealed record TxnRow(
     PacketRowDto Packet,
     string Time,
@@ -128,7 +129,8 @@ internal sealed record TxnRow(
     string OwnerLabel,
     string OwnerKey,
     string CryptoLabel,
-    string CryptoKey);
+    string CryptoKey,
+    int? HttpStatus = null);
 
 /// <summary>应用 / Web 会话聚合行（应用按进程、Web 按域名）。</summary>
 /// <param name="Key">分组键（进程名或主机）。</param>
@@ -571,32 +573,70 @@ internal static class TrafficAnalysis
     /// <param name="ownerKey">归属质量键（exact/high/inferred/unknown）。</param>
     public static IReadOnlyList<TxnRow> TxnRows(IReadOnlyList<PacketRowDto> packets, string? processName, string ownerKey)
     {
-        var name = processName ?? "未知";
-        var ownerLabel = OwnerLabel(ownerKey);
+        var fallbackName = processName ?? "未知";
+        var fallbackKey = string.IsNullOrEmpty(ownerKey) ? "unknown" : ownerKey;
+        // 同流的 HTTP 主机（来自请求包 Host 头）：响应包本身不带 Host，按流回填，保证同流归组一致。
+        var flowHosts = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var packet in packets)
+        {
+            if (!string.IsNullOrEmpty(packet.HttpHost))
+            {
+                var flowKey = FlowKeyOf(packet);
+                if (flowKey.Length > 0)
+                {
+                    flowHosts.TryAdd(flowKey, packet.HttpHost!);
+                }
+            }
+        }
+
         var rows = new List<TxnRow>(packets.Count);
         foreach (var packet in packets)
         {
             var ep = ParseFlow(packet.Flow);
             var label = ProtoLabel(packet);
             var crypto = CryptoOf(packet, label);
+            // F115：优先用包自带的进程归属（按应用抓包随包落库）；无归属证据时才退回页面级缺省。
+            var name = string.IsNullOrEmpty(packet.ProcessName) ? fallbackName : packet.ProcessName;
+            var key = string.IsNullOrEmpty(packet.OwnerKey) ? fallbackKey : packet.OwnerKey;
+            var host = HostOf(packet, ep, flowHosts);
             rows.Add(new TxnRow(
                 packet,
                 packet.Timestamp.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture),
                 name,
-                "—",
+                string.IsNullOrEmpty(packet.HttpMethod) ? "—" : packet.HttpMethod!,
                 label,
                 ProtoKeyOf(label),
-                ep.HasFlow ? ep.DstIp : "—",
-                "—",
+                host,
+                string.IsNullOrEmpty(packet.HttpPath) ? "—" : packet.HttpPath!,
                 VerdictLabel(packet.Verdict),
                 VerdictKey(packet.Verdict),
-                ownerLabel,
-                ownerKey,
+                OwnerLabel(key),
+                key,
                 crypto.Label,
-                crypto.Key));
+                crypto.Key,
+                packet.HttpStatus));
         }
 
         return rows;
+    }
+
+    private static string HostOf(PacketRowDto packet, FlowEndpoints ep, Dictionary<string, string> flowHosts)
+    {
+        if (!string.IsNullOrEmpty(packet.HttpHost))
+        {
+            return packet.HttpHost!;
+        }
+
+        if (ep.HasFlow)
+        {
+            var flowKey = FlowKeyOf(ep);
+            if (flowHosts.TryGetValue(flowKey, out var flowHost))
+            {
+                return flowHost;
+            }
+        }
+
+        return ep.HasFlow ? ep.DstIp : "—";
     }
 
     /// <summary>归属质量键 → 显示文本。</summary>
@@ -872,6 +912,7 @@ internal static class TrafficAnalysis
         private DateTimeOffset _lastTimestamp;
         private string _cryptoKey = "clear";
         private string _cryptoLabel = "明文";
+        private string? _packetOwnerKey;
 
         public GroupAccumulator(string key, TxnRow first)
         {
@@ -909,13 +950,26 @@ internal static class TrafficAnalysis
                 _cryptoKey = "tunnel";
                 _cryptoLabel = row.CryptoLabel;
             }
+
+            // F115：只统计包自带归属（随包落库）的最强证据；页面级缺省不参与分组归属判定。
+            var packetKey = row.Packet.OwnerKey;
+            if (!string.IsNullOrEmpty(packetKey) && OwnerRank(packetKey) > OwnerRank(_packetOwnerKey))
+            {
+                _packetOwnerKey = packetKey;
+            }
         }
 
         public TxnGroupRow ToRow(string mode, string? processName, string ownerKey)
         {
             var protos = string.Join(" · ", _protos.OrderByDescending(pair => pair.Value).Select(pair => pair.Key));
             var range = $"{_firstTimestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)} ~ {_lastTimestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)}";
-            var running = mode == "app" && processName is not null && processName != "未知";
+            // F115：分组的归属质量取组内最强的随包归属证据；组内均无证据时退回页面级缺省。
+            var hasPacketOwner = OwnerRank(_packetOwnerKey) > 0;
+            var effectiveOwnerKey = hasPacketOwner ? _packetOwnerKey! : ownerKey;
+            var running = mode == "app"
+                && _key is not ("未知" or "—")
+                && !string.IsNullOrEmpty(_key)
+                && ((processName is not null && processName != "未知") || hasPacketOwner);
             var parts = new List<string>(3);
             foreach (var (key, label) in StatusLabels)
             {
@@ -936,13 +990,21 @@ internal static class TrafficAnalysis
                 _bytes,
                 protos,
                 statusSummary,
-                OwnerLabel(ownerKey),
-                ownerKey,
+                OwnerLabel(effectiveOwnerKey),
+                effectiveOwnerKey,
                 _cryptoLabel,
                 _cryptoKey,
                 range,
                 _first);
         }
+
+        private static int OwnerRank(string? key) => key switch
+        {
+            "exact" => 3,
+            "high" => 2,
+            "inferred" => 1,
+            _ => 0,
+        };
     }
 
     private static string DurationText(DateTimeOffset start, DateTimeOffset end)

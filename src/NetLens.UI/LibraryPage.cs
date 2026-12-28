@@ -103,6 +103,9 @@ internal sealed class LibraryPage
     /// <summary>页面根控件。</summary>
     public Control Root { get; }
 
+    /// <summary>当前选中的包行（工具栏「改包」入口用；未选中为 <c>null</c>）。</summary>
+    internal PacketRowDto? SelectedRow => _dock.Current;
+
     private static IReadOnlyList<UiColumn<SessionDto>> BuildSessionColumns()
     {
         var palette = Ui.P;
@@ -290,6 +293,7 @@ internal sealed class LibraryPage
 
         if (_vm.CurrentSessionId is { } sessionId)
         {
+            items.Add(("改包 / 封包…", () => _host.OpenModify(row.Id, row.Sequence, sessionId, row.Flow)));
             items.Add(("在追踪流中查看", () => _host.OpenFollow(sessionId)));
         }
 

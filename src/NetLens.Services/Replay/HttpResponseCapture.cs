@@ -6,8 +6,7 @@ using NetLens.Kernel.Models;
 
 /// <summary>
 /// 明文 HTTP/1.x 响应读取（F255）：读到响应头结束后按 <c>Content-Length</c> 或连接关闭读正文，
-/// 正文按上限截断；只做展示，不做解压、不处理分块传输的逐块校验。
-/// ponytail: chunked 按「读到连接关闭或上限」处理，不解析块边界；需要严格分块时再补解析。
+/// 正文按上限截断；只做展示，不做解压。分块传输按块边界解码后展示（块扩展与尾部忽略）。
 /// </summary>
 internal static class HttpResponseCapture
 {
@@ -83,6 +82,11 @@ internal static class HttpResponseCapture
             }
 
             var bytes = body.ToArray();
+            if (IsChunked(response.Headers))
+            {
+                bytes = DecodeChunked(bytes);
+            }
+
             return response with { BodyBytes = bytes.Length, BodyPreview = BuildPreview(bytes, response.Headers.Get("Content-Type")), Truncated = truncated };
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -143,6 +147,58 @@ internal static class HttpResponseCapture
         int.TryParse(headers.Get("Content-Length"), NumberStyles.None, CultureInfo.InvariantCulture, out var length) && length >= 0
             ? length
             : null;
+
+    private static bool IsChunked(HttpHeaders headers) =>
+        headers.Get("Transfer-Encoding")?.Contains("chunked", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>按 HTTP/1.1 分块传输解码；遇到非法块格式原样返回，不丢数据。</summary>
+    private static byte[] DecodeChunked(byte[] raw)
+    {
+        var output = new List<byte>(raw.Length);
+        var index = 0;
+        while (index < raw.Length)
+        {
+            var lineEnd = Array.IndexOf(raw, (byte)'\n', index);
+            if (lineEnd < 0)
+            {
+                return raw;
+            }
+
+            var line = Encoding.Latin1.GetString(raw, index, lineEnd - index).TrimEnd('\r');
+            var semicolon = line.IndexOf(';', StringComparison.Ordinal);
+            var sizeText = (semicolon >= 0 ? line[..semicolon] : line).Trim();
+            if (!int.TryParse(sizeText, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var size) || size < 0)
+            {
+                return raw;
+            }
+
+            index = lineEnd + 1;
+            if (size == 0)
+            {
+                // 末块；其后的 trailer 不展示。
+                break;
+            }
+
+            if (index + size > raw.Length)
+            {
+                return raw;
+            }
+
+            output.AddRange(raw.AsSpan(index, size).ToArray());
+            index += size;
+            if (index < raw.Length && raw[index] == (byte)'\r')
+            {
+                index++;
+            }
+
+            if (index < raw.Length && raw[index] == (byte)'\n')
+            {
+                index++;
+            }
+        }
+
+        return [.. output];
+    }
 
     private static string? BuildPreview(byte[] body, string? contentType)
     {

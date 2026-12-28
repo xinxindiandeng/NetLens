@@ -3,6 +3,7 @@ namespace NetLens.Services.Recapture;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
+using NetLens.Modules.Rules;
 
 public sealed partial class RecaptureCorrelationService
 {
@@ -46,6 +47,7 @@ public sealed partial class RecaptureCorrelationService
             null,
             packet.AppProtocol.ToString(),
             null);
+        RecaptureCandidate? echoCandidate = null;
         foreach (var expectation in snapshot)
         {
             if (!expectation.IsActive(now) || expectation.SessionId != packet.SessionId)
@@ -53,14 +55,19 @@ public sealed partial class RecaptureCorrelationService
                 continue;
             }
 
-            if (!PreFilter(expectation, candidate))
+            // SenderEcho：发送器把改后帧当作 UDP 载荷发出，回抓到的线上包比改后帧多一层链路 / IP / UDP 头，
+            // 载荷才是改后帧本身。故按「传输层载荷 + 载荷长度」构造候选，否则整帧指纹与长度都匹配不上。
+            var effective = expectation.Policy == RecaptureMatchPolicy.SenderEcho
+                ? echoCandidate ??= BuildEchoCandidate(packet, bytes, candidate)
+                : candidate;
+            if (!PreFilter(expectation, effective))
             {
                 continue;
             }
 
             try
             {
-                var match = _matcher.Match(expectation, [candidate]);
+                var match = _matcher.Match(expectation, [effective]);
                 if (match is not null)
                 {
                     return await CompleteMatchAsync(expectation, match, null, ct).ConfigureAwait(false);
@@ -82,6 +89,27 @@ public sealed partial class RecaptureCorrelationService
         }
 
         return null;
+    }
+
+    /// <summary>SenderEcho 候选：取帧的传输层载荷作为「被回显的改后帧」（长度与指纹都按载荷算）。</summary>
+    private static RecaptureCandidate BuildEchoCandidate(PacketRecord packet, ReadOnlyMemory<byte> frame, RecaptureCandidate fallback)
+    {
+        if (!FrameLayout.TryParse(frame.Span, out var layout))
+        {
+            return fallback;
+        }
+
+        var payload = layout.Payload(frame.Span);
+        if (payload.Length == 0)
+        {
+            return fallback;
+        }
+
+        return fallback with
+        {
+            TotalLength = payload.Length,
+            Fingerprint = PayloadFingerprint.Compute(payload, 256),
+        };
     }
 
     private static bool PreFilter(RecaptureExpectation expectation, RecaptureCandidate candidate)

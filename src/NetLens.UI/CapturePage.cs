@@ -342,6 +342,12 @@ internal sealed class CapturePage
         _viewBar.SetRight($"已捕获 {all.Count.ToString(CultureInfo.InvariantCulture)} · 会话 {_flows.Count.ToString(CultureInfo.InvariantCulture)} · {iface}");
         UpdateSubs(filtered);
         UpdateBody(filtered);
+        // F299：一批行写入结束后显式冲刷——挂起的尾批不通知会让 ListBox 的 ItemCount 停留在旧值，
+        // 点击行时 UpdateSelection 因 index >= ItemCount 被丢弃（表现为点行不选中、详情不联动）。
+        _packetRows.Flush();
+        _flowRows.Flush();
+        _statRows.Flush();
+        _processRows.Flush();
         if (_vm.SelectedPacket is null)
         {
             _dock.ShowEmpty();

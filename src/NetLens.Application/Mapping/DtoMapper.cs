@@ -4,6 +4,7 @@ using NetLens.Application.Dto;
 using NetLens.Kernel.Models;
 using NetLens.Services.Classification;
 using NetLens.Services.Follow;
+using NetLens.Services.Query;
 
 /// <summary>内核模型 → 应用层 DTO 的纯函数映射（无状态、无副作用）。</summary>
 public static class DtoMapper
@@ -42,10 +43,11 @@ public static class DtoMapper
         return new RunningAppDto(process.Pid, process.DisplayName, process.Path);
     }
 
-    /// <summary>映射包列表行。</summary>
-    public static PacketRowDto ToRow(PacketRecord record)
+    /// <summary>映射包列表行（<paramref name="http"/> 为可选的 HTTP/1.x 摘要，缺省时 HTTP 字段为 <c>null</c>）。</summary>
+    public static PacketRowDto ToRow(PacketRecord record, HttpPacketSummary? http = null)
     {
         ArgumentNullException.ThrowIfNull(record);
+        var owner = record.Ownership;
         return new PacketRowDto(
             record.Id,
             record.Sequence,
@@ -57,8 +59,25 @@ public static class DtoMapper
             record.OriginalLength,
             record.Direction,
             record.Verdict,
-            record.Experts.Count);
+            record.Experts.Count,
+            owner?.ProcessName,
+            owner?.Pid,
+            owner is null ? null : OwnerKeyOf(owner.Confidence),
+            http?.Method,
+            http?.Host,
+            http?.Path,
+            http?.Status);
     }
+
+    /// <summary>归属置信度 → 界面归属质量键（<c>exact</c> / <c>high</c> / <c>inferred</c> / <c>unknown</c>）。</summary>
+    /// <param name="confidence">归属置信度。</param>
+    public static string OwnerKeyOf(AttributionConfidence confidence) => confidence switch
+    {
+        AttributionConfidence.Exact => "exact",
+        AttributionConfidence.High => "high",
+        AttributionConfidence.Inferred => "inferred",
+        _ => "unknown",
+    };
 
     /// <summary>映射搜索命中。</summary>
     public static SearchHitDto ToDto(SearchHit hit)

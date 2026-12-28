@@ -549,7 +549,8 @@ public sealed class UiServices(
     IShortcutService shortcuts,
     ILocalizationService localization,
     IOverlayService overlays,
-    IUiErrorPresenter errors)
+    IUiErrorPresenter errors,
+    PacketModifyService? modify = null)
 {
     /// <summary>UI 线程调度。</summary>
     public IUiDispatcher Dispatcher { get; } = dispatcher;
@@ -589,4 +590,7 @@ public sealed class UiServices(
 
     /// <summary>错误呈现。</summary>
     public IUiErrorPresenter Errors { get; } = errors;
+
+    /// <summary>改包 / 封包 / 回抓验证界面服务（F129；未接入时为 <c>null</c>）。</summary>
+    public PacketModifyService? Modify { get; } = modify;
 }

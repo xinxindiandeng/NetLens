@@ -163,9 +163,16 @@ public sealed class HttpSessionAssembler
             flow.FlushPendingAsIncomplete();
         }
 
-        flow.AddRequest(BuildRequest(message, startedAt), completedAt);
+        flow.AddRequest(BuildRequest(message, startedAt, DefaultScheme(flow.ReferenceKey)), completedAt);
         flow.PendingUpgrade = message.Headers.Get("Upgrade")?.Contains("websocket", StringComparison.OrdinalIgnoreCase) == true;
     }
+
+    /// <summary>
+    /// 源站形式的请求行（<c>GET / HTTP/1.1</c>）本身不带协议：按流端点端口推断默认协议
+    /// （任一端为 443 视为 HTTPS——MITM 解密的明文流量即走此形态），其余按 HTTP。
+    /// </summary>
+    private static string DefaultScheme(FlowKey? key) =>
+        key is { } flow && (flow.SrcPort == 443 || flow.DstPort == 443) ? "https" : "http";
 
     /// <summary>把单个方向的待处理字节交给 HTTP/2 帧聚合器，完整流级会话直接登记。</summary>
     private void PumpHttp2(HttpFlowState flow, FlowDirection direction)
@@ -344,7 +351,7 @@ public sealed class HttpSessionAssembler
         return space > 0 && bytes.Length > space + 1;
     }
 
-    private static HttpRequestData BuildRequest(Http1Message message, DateTimeOffset timestamp)
+    private static HttpRequestData BuildRequest(Http1Message message, DateTimeOffset timestamp, string defaultScheme)
     {
         var target = message.Target;
         string scheme;
@@ -361,7 +368,7 @@ public sealed class HttpSessionAssembler
         }
         else
         {
-            scheme = "http";
+            scheme = defaultScheme;
             host = message.Headers.Get("Host") ?? string.Empty;
             var question = target.IndexOf('?');
             path = question >= 0 ? target[..question] : target;
