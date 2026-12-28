@@ -139,6 +139,12 @@ public static class CliComposition
             sinks.Add(fileSink);
         }
 
+        // 调试器附加时额外写 IDE 输出窗口（无文件 IO，便于断点期观察）。
+        if (System.Diagnostics.Debugger.IsAttached)
+        {
+            sinks.Add(new DebugLogSink());
+        }
+
         return new LogPipeline(
             new LogPipelineOptions(MinLevel: LogLevel.Info, Async: false, Redact: true),
             [new CompositeLogSink(sinks)]);

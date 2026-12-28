@@ -35,6 +35,9 @@ public sealed class ModuleLogContext
     /// <summary>分类。</summary>
     public string Category { get; }
 
+    /// <summary>底层日志落点（需要向下层组件传递时使用）。</summary>
+    public ILogSink Sink => _sink;
+
     /// <summary>指定级别在当前落点下是否启用。</summary>
     /// <param name="level">日志级别。</param>
     public bool IsEnabled(LogLevel level) => level >= _sink.MinLevel;
@@ -56,6 +59,20 @@ public sealed class ModuleLogContext
 
     /// <summary>Error 级日志。</summary>
     public void Error(string eventId, string message, params object?[] args) => Log(LogLevel.Error, eventId, message, null, args);
+
+    /// <summary>按指定级别写入（供日志级别由外部传入的调用点复用，避免各处重复 switch）。</summary>
+    /// <param name="level">日志级别。</param>
+    /// <param name="eventId">事件码。</param>
+    /// <param name="message">消息模板（无参时原样输出）。</param>
+    /// <param name="args">模板参数。</param>
+    public void Log(LogLevel level, string eventId, string message, params object?[] args) => Log(level, eventId, message, null, args);
+
+    /// <summary>按指定级别写入带异常的日志（级别由外部传入）。</summary>
+    /// <param name="level">日志级别。</param>
+    /// <param name="eventId">事件码。</param>
+    /// <param name="message">消息。</param>
+    /// <param name="ex">异常。</param>
+    public void Log(LogLevel level, string eventId, string message, Exception? ex) => Log(level, eventId, message, ex, null);
 
     /// <summary>
     /// 建立环境上下文（当前异步流内生效）：后续日志自动附加会话 / 流 / 包 / 交换 / 设备字段；释放返回值恢复上一层。

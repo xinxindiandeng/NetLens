@@ -234,7 +234,9 @@ public static class AppComposition
             ctx.Get<DissectorPipeline>(),
             ctx.Get<FlowTable>(),
             ctx.Get<ILogSink>()));
-        registry.AddSingleton<ExchangeBatchPump>(ctx => new ExchangeBatchPump(ctx.Get<ProxySessionRecorder>()));
+        // F74：交换提交成功后按批外发 netlens.webhook.exchange 事件回调（HTTPS 解密内 HTTP/2 事务同链路）。
+        registry.AddSingleton<ExchangeBatchPump>(ctx => new ExchangeBatchPump(
+            new WebHookExchangeNotifier(ctx.Get<ProxySessionRecorder>(), ctx.Get<IWebHookDispatcher>())));
         registry.AddSingleton<ICertificateAuthority>(_ => new CertificateAuthority());
         registry.AddSingleton<ISystemProxy>(_ => OperatingSystem.IsWindows()
             ? new WindowsSystemProxy()

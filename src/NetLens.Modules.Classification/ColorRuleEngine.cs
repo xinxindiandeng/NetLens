@@ -14,14 +14,14 @@ public sealed class ColorRuleEngine
     private const string Category = "NetLens.Modules.Classification.ColorRuleEngine";
 
     private readonly CompiledRule[] _rules;
-    private readonly ILogSink _log;
+    private readonly ModuleLogContext _log;
 
     /// <summary>构造着色规则引擎；<paramref name="compile"/> 由调用方注入过滤器编译器（保持模块间零互引）。</summary>
     public ColorRuleEngine(IReadOnlyList<ColorRule> rules, Func<string, ICompiledFilter?> compile, ILogSink? log = null)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(compile);
-        _log = log ?? NullLogSink.Instance;
+        _log = new ModuleLogContext(log ?? NullLogSink.Instance, "M06", Category);
         var compiled = new List<CompiledRule>(rules.Count);
         foreach (var rule in rules)
         {
@@ -95,13 +95,7 @@ public sealed class ColorRuleEngine
     }
 
     private void LogFailure(ColorRule rule, string reason, Exception? ex) =>
-        _log.Write(new LogEntry(
-            DateTimeOffset.UtcNow,
-            LogLevel.Error,
-            Category,
-            LogEvents.ClassificationRuleLoadFailed,
-            $"着色规则「{rule.Name}」加载失败：{reason}",
-            ex));
+        _log.Log(LogLevel.Error, LogEvents.ClassificationRuleLoadFailed, $"着色规则「{rule.Name}」加载失败：{reason}", ex);
 
     private readonly record struct CompiledRule(ColorRule Rule, ICompiledFilter Filter);
 }

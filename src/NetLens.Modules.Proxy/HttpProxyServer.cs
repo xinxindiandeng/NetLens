@@ -25,7 +25,7 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
     private const int MaxHeaderBytes = 16 * 1024;
     private const int RelayBufferBytes = 16 * 1024;
 
-    private readonly ILogSink _log;
+    private readonly ModuleLogContext _log;
     private readonly IClock _clock;
     private readonly MitmTlsAuthenticator? _mitm;
     private readonly ICertificateAuthority? _certificates;
@@ -73,9 +73,9 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         IWebHookDispatcher? webHook = null,
         IAutomationGate? automationGate = null)
     {
-        _log = log ?? NullLogSink.Instance;
+        _log = new ModuleLogContext(log ?? NullLogSink.Instance, "M04", Category);
         _clock = clock ?? SystemClock.Instance;
-        _mitm = certificates is null ? null : new MitmTlsAuthenticator(certificates, _log, _clock);
+        _mitm = certificates is null ? null : new MitmTlsAuthenticator(certificates, _log.Sink, _clock);
         _certificates = certificates;
         _plaintext = plaintext;
         _exchanges = exchanges;
@@ -631,8 +631,16 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
                 return;
             }
 
+            // F74：HTTPS 解密（HTTP/1.1）内请求同样接入外部决策闸；WebHook 未接管时不预读、零开销。
+            var prelude = await GateDecryptedRequestAsync(clientSsl, host, port, options.IdleTimeout, ct).ConfigureAwait(false);
+            if (prelude is null)
+            {
+                return;
+            }
+
             if (_plaintext is null)
             {
+                await ForwardPreludeAsync(upstreamTls, prelude, ct).ConfigureAwait(false);
                 await RelayStreamsAsync(clientSsl, upstreamTls, options.IdleTimeout, ct).ConfigureAwait(false);
                 return;
             }
@@ -642,6 +650,7 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
                 clientSsl,
                 upstreamTls,
                 options,
+                prelude,
                 ct).ConfigureAwait(false);
         }
     }
@@ -700,16 +709,31 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         Stream clientSsl,
         Stream upstreamTls,
         ProxyOptions options,
+        ReadOnlyMemory<byte> prelude,
         CancellationToken ct)
     {
         if (!await NotifyOpenedAsync(connection, ct).ConfigureAwait(false))
         {
+            await ForwardPreludeAsync(upstreamTls, prelude, ct).ConfigureAwait(false);
             await RelayStreamsAsync(clientSsl, upstreamTls, options.IdleTimeout, ct).ConfigureAwait(false);
             return;
         }
 
         try
         {
+            // 决策闸预读的首个请求头先按原序上报明文（会话里不丢首包），再写往上游。
+            if (!prelude.IsEmpty)
+            {
+                await ProxyPlaintextTap.ReportAsync(
+                    _plaintext!,
+                    connection.ConnectionId,
+                    PacketDirection.Outbound,
+                    prelude,
+                    ex => WriteLog(LogLevel.Warn, LogEvents.ProxyConnectionAborted, $"明文观测回调失败（连接 {connection.ConnectionId}）：{ex.GetType().Name}"),
+                    ct).ConfigureAwait(false);
+                await ForwardPreludeAsync(upstreamTls, prelude, ct).ConfigureAwait(false);
+            }
+
             await ProxyPlaintextTap.RelayTlsAsync(
                 clientSsl,
                 upstreamTls,
@@ -723,6 +747,130 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         {
             await NotifyClosedAsync(connection.ConnectionId).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// F74：HTTPS 解密（HTTP/1.1）内首个请求接入外部决策闸——WebHook 接管请求域且运行中时预读请求头交给
+    /// <see cref="ProxyRewriteBridge.TryDecideWebHookAsync"/>；外部拒绝时回 403 并返回 <c>null</c>（连接结束），
+    /// 其余情况返回已预读字节（调用方原序写往上游）；未接管时返回空数组且不预读（零开销）。
+    /// </summary>
+    private async Task<byte[]?> GateDecryptedRequestAsync(Stream client, string host, int port, TimeSpan idleTimeout, CancellationToken ct)
+    {
+        if (_webHook is null || _automationGate is null
+            || _automationGate.Owner != AutomationDomain.WebHook || !_webHook.IsRunning)
+        {
+            return Array.Empty<byte>();
+        }
+
+        var head = await ReadRequestHeadAsync(client, idleTimeout, ct).ConfigureAwait(false);
+        var verdict = await ProxyRewriteBridge.TryDecideWebHookAsync(
+            _webHook,
+            _automationGate,
+            ToAbsoluteRequestHead(head, host, port),
+            reason => WriteLog(LogLevel.Warn, LogEvents.RuleWebHookFallback, $"HTTPS 解密决策跳过：{reason}"),
+            ct).ConfigureAwait(false);
+
+        if (verdict == WebHookGateVerdict.Denied)
+        {
+            WriteLog(LogLevel.Info, LogEvents.WebHookDecisionApplied, $"WebHook 外部决策拒绝，已阻断（HTTPS 解密）：{host}:{port}");
+            await TryWriteErrorAsync(client, 403, "Forbidden", ct).ConfigureAwait(false);
+            return null;
+        }
+
+        if (verdict == WebHookGateVerdict.Allowed)
+        {
+            WriteLog(LogLevel.Info, LogEvents.WebHookDecisionApplied, $"WebHook 外部决策放行（HTTPS 解密，内置规则让位）：{host}:{port}");
+        }
+
+        return head;
+    }
+
+    /// <summary>
+    /// 读解密后的首个请求头（读到结尾空行、<see cref="MaxHeaderBytes"/> 上限、空闲超时或对端关闭为止），
+    /// 返回已读字节；读不到返回空数组（fail-open，交给中继继续处理）。
+    /// </summary>
+    private static async Task<byte[]> ReadRequestHeadAsync(Stream client, TimeSpan idleTimeout, CancellationToken ct)
+    {
+        var buffer = new byte[MaxHeaderBytes];
+        var filled = 0;
+        while (filled < buffer.Length)
+        {
+            int read;
+            using (var idle = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                idle.CancelAfter(idleTimeout);
+                try
+                {
+                    read = await client.ReadAsync(buffer.AsMemory(filled), idle.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    break;
+                }
+            }
+
+            if (read == 0)
+            {
+                break;
+            }
+
+            filled += read;
+            if (HasHeaderEnd(buffer.AsSpan(0, filled)))
+            {
+                break;
+            }
+        }
+
+        return filled == 0 ? Array.Empty<byte>() : buffer[..filled];
+    }
+
+    // 是否已出现请求头结尾空行（\r\n\r\n）。
+    private static bool HasHeaderEnd(ReadOnlySpan<byte> data)
+    {
+        for (var i = 3; i < data.Length; i++)
+        {
+            if (data[i - 3] == (byte)'\r' && data[i - 2] == (byte)'\n'
+                && data[i - 1] == (byte)'\r' && data[i] == (byte)'\n')
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 解密流内请求行是 origin-form（/path）：决策闸需要绝对 URL，这里补全为 https://host[:port]/path（只用于决策，不改转发字节）。
+    private static byte[] ToAbsoluteRequestHead(byte[] head, string host, int port)
+    {
+        var lineEnd = head.AsSpan().IndexOf("\r\n"u8);
+        if (lineEnd <= 0)
+        {
+            return head;
+        }
+
+        var parts = Encoding.ASCII.GetString(head, 0, lineEnd).Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 3 || !parts[1].StartsWith('/'))
+        {
+            return head;
+        }
+
+        var authority = port == 443 ? host : $"{host}:{port}";
+        var prefix = Encoding.ASCII.GetBytes($"{parts[0]} https://{authority}{parts[1]} {parts[2]}\r\n");
+        var result = new byte[prefix.Length + head.Length - lineEnd - 2];
+        prefix.CopyTo(result, 0);
+        head.AsSpan(lineEnd + 2).CopyTo(result.AsSpan(prefix.Length));
+        return result;
+    }
+
+    private static async Task ForwardPreludeAsync(Stream upstream, ReadOnlyMemory<byte> prelude, CancellationToken ct)
+    {
+        if (prelude.IsEmpty)
+        {
+            return;
+        }
+
+        await upstream.WriteAsync(prelude, ct).ConfigureAwait(false);
+        await upstream.FlushAsync(ct).ConfigureAwait(false);
     }
 
     private async Task HandleForwardAsync(
@@ -2085,6 +2233,5 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         }
     }
 
-    private void WriteLog(LogLevel level, string eventId, string message) =>
-        _log.Write(new LogEntry(_clock.UtcNow, level, Category, eventId, message));
+    private void WriteLog(LogLevel level, string eventId, string message) => _log.Log(level, eventId, message);
 }

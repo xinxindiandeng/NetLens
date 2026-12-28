@@ -33,7 +33,7 @@ public sealed class TSharkFallbackDissector : IFallbackDissector, IDisposable
 
     private readonly string _tsharkPath;
     private readonly ITSharkProcessRunner _runner;
-    private readonly ILogSink _log;
+    private readonly ModuleLogContext _log;
     private readonly TimeSpan _timeout;
     private readonly int _cacheSize;
     private readonly int _failureThreshold;
@@ -72,7 +72,7 @@ public sealed class TSharkFallbackDissector : IFallbackDissector, IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(tsharkPath);
         _tsharkPath = tsharkPath;
         _runner = runner ?? new TSharkProcessHost();
-        _log = log ?? NullLogSink.Instance;
+        _log = new ModuleLogContext(log ?? NullLogSink.Instance, "M16", LogCategory);
         _timeout = timeout is { } t && t > TimeSpan.Zero ? t : DefaultTimeout;
         _cacheSize = Math.Max(1, cacheSize);
         _failureThreshold = Math.Max(1, failureThreshold);
@@ -316,12 +316,7 @@ public sealed class TSharkFallbackDissector : IFallbackDissector, IDisposable
         var suffix = tripped
             ? $"，连续失败 {failures} 次，已熔断 {_circuitOpenMs / 1000.0:0.#} 秒并回退内置解析"
             : string.Empty;
-        _log.Write(new LogEntry(
-            DateTimeOffset.UtcNow,
-            LogLevel.Warn,
-            LogCategory,
-            eventId,
-            message + suffix));
+        _log.Warn(eventId, message + suffix);
     }
 
     private static string DescribeFailure(TSharkRunResult run)

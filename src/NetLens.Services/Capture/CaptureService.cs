@@ -122,6 +122,28 @@ public sealed class CaptureService
         return StartCoreAsync(plan, source, appFilter: null, onPacket, ct);
     }
 
+    /// <summary>
+    /// 多源归并启动一次捕获（F199）：各源并行读取，按 <c>(Timestamp, SourcePriority, SourceSequence)</c> 归并后
+    /// 走与单源完全相同的会话/批次处理链路；超水位迟到包追加到队尾并标 <c>IsLateArrival</c>，
+    /// 迟到率超阈值时由归并源记 <c>ATR-2004</c>。单源场景请直接用 <see cref="StartAsync"/>（不引入水位延迟）。
+    /// </summary>
+    /// <param name="plan">捕获计划（模式、源类型、会话名与批刷新策略；应用范围字段不生效）。</param>
+    /// <param name="sources">由调用方构造的源列表（索引即源优先级，越小越优先；全部由本方法负责关闭与释放）。</param>
+    /// <param name="watermark">归并水位（缺省 20 ms，允许 5–100 ms）。</param>
+    /// <param name="ct">取消令牌（语义同 <see cref="StartAsync"/>）。</param>
+    /// <param name="onPacket">可选的逐包观察者（语义同 <see cref="StartAsync"/>）。</param>
+    public Task<CaptureSessionHandle> StartMultiSourceAsync(
+        CaptureSessionPlan plan,
+        IReadOnlyList<ICaptureSource> sources,
+        TimeSpan? watermark,
+        CancellationToken ct,
+        Action<PacketRecord>? onPacket = null)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        ArgumentNullException.ThrowIfNull(sources);
+        return StartCoreAsync(plan, new MergedCaptureSource(sources, watermark, _log, _clock), appFilter: null, onPacket, ct);
+    }
+
     private async Task<CaptureSessionHandle> StartCoreAsync(
         CaptureSessionPlan plan,
         ICaptureSource source,

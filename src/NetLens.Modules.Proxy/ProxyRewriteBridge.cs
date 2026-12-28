@@ -407,7 +407,7 @@ internal static class ProxyRewriteBridge
         var parts = lines[0].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length != 3
             || !Uri.TryCreate(parts[1], UriKind.Absolute, out var uri)
-            || !string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
             return null;
         }
@@ -426,7 +426,7 @@ internal static class ProxyRewriteBridge
 
         return new HttpRequestData(
             parts[0],
-            "http",
+            uri.Scheme,
             uri.Authority,
             uri.AbsolutePath.Length == 0 ? "/" : uri.AbsolutePath,
             uri.Query,

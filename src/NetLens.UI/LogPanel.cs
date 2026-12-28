@@ -31,7 +31,8 @@ internal sealed class LogPanel
     private readonly PanelWorkbenchViewModel _vm;
     private readonly MainWindow _host;
     private readonly UiServices _ui;
-    private readonly ObservableCollection<LogRow> _rows = [];
+    // F299：日志实时流入按 30 Hz 合并刷新，避免每条日志都触发一次列表通知。
+    private readonly BatchObservableCollection<LogRow> _rows = [];
     private readonly List<(LogLevel Level, Border Root, TextBlock Label)> _levelChips = [];
     private readonly List<(string Source, Border Root, TextBlock Label)> _sourceChips = [];
     private readonly TextBlock _summary;

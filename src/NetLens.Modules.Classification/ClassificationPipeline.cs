@@ -14,14 +14,14 @@ public sealed class ClassificationPipeline
 
     private readonly IClassifier[] _classifiers;
     private readonly ClassificationCache? _cache;
-    private readonly ILogSink _log;
+    private readonly ModuleLogContext _log;
 
     /// <summary>构造分类管线。</summary>
     public ClassificationPipeline(IReadOnlyList<IClassifier> classifiers, ILogSink? log = null, ClassificationCache? cache = null)
     {
         ArgumentNullException.ThrowIfNull(classifiers);
         _classifiers = [.. classifiers.OrderBy(static item => item.Order)];
-        _log = log ?? NullLogSink.Instance;
+        _log = new ModuleLogContext(log ?? NullLogSink.Instance, "M06", Category);
         _cache = cache;
     }
 
@@ -52,14 +52,11 @@ public sealed class ClassificationPipeline
             }
             catch (Exception ex)
             {
-                _log.Write(new LogEntry(
-                    DateTimeOffset.UtcNow,
-                    LogLevel.Warn,
-                    Category,
-                    LogEvents.ClassifierException,
-                    $"分类器 {classifier.Id} 异常：{ex.Message}",
-                    ex,
-                    PacketId: input.Packet.Id));
+                using (_log.Scope(packetId: input.Packet.Id))
+                {
+                    _log.Log(LogLevel.Warn, LogEvents.ClassifierException, $"分类器 {classifier.Id} 异常：{ex.Message}", ex);
+                }
+
                 continue;
             }
 

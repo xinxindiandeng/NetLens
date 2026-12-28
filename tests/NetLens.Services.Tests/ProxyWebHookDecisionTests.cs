@@ -1,9 +1,11 @@
 namespace NetLens.Services.Tests;
 
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using NetLens.Kernel.Boundary;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
@@ -169,6 +171,108 @@ public sealed class ProxyWebHookDecisionTests
         Assert.False(log.HasEvent(LogEvents.WebHookDecisionApplied));
     }
 
+    [Fact]
+    public async Task ExchangeNotifier_PostsBatchEventOnlyWhenWebHookRuns()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var inner = new CountingExchangeSink();
+        var dispatcher = new RecordingDispatcher();
+        var notifier = new WebHookExchangeNotifier(inner, dispatcher);
+        var started = new DateTimeOffset(2026, 12, 28, 9, 0, 0, TimeSpan.Zero);
+        var exchange = new Exchange
+        {
+            Request = new HttpRequestData("GET", "https", "example.com", "/api", "x=1", "HTTP/2", new HttpHeaders(), BodyPayload.Empty, started),
+            Response = new HttpResponseData(200, "OK", "HTTP/2", new HttpHeaders(), BodyPayload.Empty, started, IsComplete: true),
+        };
+
+        // 未启动：只落库，不外发。
+        await notifier.SubmitAsync([exchange], ct);
+        Assert.Equal(1, inner.Submits);
+        Assert.False(dispatcher.Payload.IsCompleted, "WebHook 未启动时不应外发回调");
+
+        // 启动后：落库成功再外发一条批事件。
+        await dispatcher.StartAsync("https://example.com/hook", ct);
+        await notifier.SubmitAsync([exchange], ct);
+        var payload = await dispatcher.Payload.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(2, inner.Submits);
+        Assert.Contains(WebHookExchangeNotifier.EventName, payload, StringComparison.Ordinal);
+        Assert.Contains("/api", payload, StringComparison.Ordinal);
+        Assert.Contains("\"status\":200", payload, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Mitm_HttpsDecrypt_WebHookDeny_Returns403WithoutForwardingRequest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var storeDir = Path.Combine(Path.GetTempPath(), "netlens-tests", $"proxy-webhook-mitm-{Guid.NewGuid():N}");
+        using var ca = new CertificateAuthority(new CaOptions(StoreDir: storeDir, CommonName: "NetLens WebHook MITM Test CA"));
+        await ca.EnsureRootAsync(ct);
+        using var upstreamCert = ca.IssueHostCertificate("127.0.0.1", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(30));
+
+        using var upstream = new TcpListener(IPAddress.Loopback, 0);
+        upstream.Start();
+        var upstreamPort = ((IPEndPoint)upstream.LocalEndpoint).Port;
+        // 上游只完成 TLS 握手：解密后的请求被决策拒绝，不应有任何请求字节到达上游。
+        var upstreamTask = Task.Run(async () =>
+        {
+            using var accepted = await upstream.AcceptTcpClientAsync(ct);
+            using var tls = new SslStream(accepted.GetStream());
+            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = upstreamCert }, ct);
+            var buffer = new byte[4096];
+            var received = 0;
+            int read;
+            while ((read = await tls.ReadAsync(buffer, ct)) > 0)
+            {
+                received += read;
+            }
+
+            return received;
+        }, ct);
+
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 28, 9, 0, 0, TimeSpan.Zero));
+        var log = new CollectingLogSink();
+        using var http = new HttpClient(new StubHandler(_ => Json(HttpStatusCode.OK, "{\"decision\":\"deny\",\"reason\":\"外部拒绝\"}")));
+        var gate = new AutomationGate();
+        using var dispatcher = new WebHookDispatcher(clock, log, gate, new AutomationBudget(clock: clock), http, TimeSpan.FromSeconds(2));
+        await dispatcher.StartAsync("https://example.com/hook", ct);
+
+        using var proxy = new HttpProxyServer(log: log, clock: clock, certificates: ca, webHook: dispatcher, automationGate: gate);
+        await proxy.StartAsync(
+            new ProxyOptions
+            {
+                ListenAddress = "127.0.0.1",
+                Port = 0,
+                EnableHttpsInterception = true,
+                ConnectTimeout = TimeSpan.FromSeconds(5),
+                IdleTimeout = TimeSpan.FromSeconds(5),
+            },
+            ct);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, proxy.Snapshot().Port, ct);
+        var raw = client.GetStream();
+        var connect = $"CONNECT 127.0.0.1:{upstreamPort} HTTP/1.1\r\nHost: 127.0.0.1:{upstreamPort}\r\n\r\n";
+        await raw.WriteAsync(Encoding.ASCII.GetBytes(connect), ct);
+        await raw.FlushAsync(ct);
+        var established = Encoding.ASCII.GetString(await ReadUntilAsync(raw, "\r\n\r\n"u8.ToArray(), ct));
+        Assert.StartsWith("HTTP/1.1 200 Connection Established", established, StringComparison.Ordinal);
+
+#pragma warning disable CA5359 // 测试客户端只需确认代理完成了证书签发与握手，信任链由 CA 单测覆盖。
+        using var clientTls = new SslStream(raw, leaveInnerStreamOpen: true, (_, _, _, _) => true);
+#pragma warning restore CA5359
+        await clientTls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = "127.0.0.1" }, ct);
+        await clientTls.WriteAsync(
+            Encoding.ASCII.GetBytes("GET /secret HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"),
+            ct);
+        await clientTls.FlushAsync(ct);
+
+        var response = Encoding.ASCII.GetString(await ReadToEndAsync(clientTls, ct));
+        Assert.Contains("403", response, StringComparison.Ordinal);
+        Assert.True(log.HasEvent(LogEvents.WebHookDecisionApplied), "HTTPS 解密路径拒绝时应记录 HOK-1002");
+        Assert.Equal(0, await upstreamTask.WaitAsync(TimeSpan.FromSeconds(10), ct));
+        await proxy.StopAsync(ct);
+    }
+
     private static RuleDefinition MockRule(string path) => new()
     {
         Id = Guid.NewGuid(),
@@ -251,5 +355,81 @@ public sealed class ProxyWebHookDecisionTests
             cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult(responder(request));
         }
+    }
+
+    private static async Task<byte[]> ReadUntilAsync(Stream stream, byte[] marker, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(10));
+        using var buffer = new MemoryStream();
+        var single = new byte[1];
+        while (true)
+        {
+            var read = await stream.ReadAsync(single, cts.Token);
+            if (read == 0)
+            {
+                throw new IOException("连接在读取到标记前结束。");
+            }
+
+            buffer.WriteByte(single[0]);
+            var bytes = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
+            if (bytes.EndsWith(marker))
+            {
+                return bytes.ToArray();
+            }
+        }
+    }
+
+    /// <summary>只计数的宿主 Exchange 接收器（验证落库先于外发）。</summary>
+    private sealed class CountingExchangeSink : IExchangeSink
+    {
+        public int Submits { get; private set; }
+
+        public ValueTask SubmitAsync(IReadOnlyList<Exchange> exchanges, CancellationToken ct)
+        {
+            Submits++;
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask SubmitWebSocketMessagesAsync(long exchangeId, IReadOnlyList<WebSocketMessage> messages, CancellationToken ct) =>
+            ValueTask.CompletedTask;
+    }
+
+    /// <summary>记录载荷的假 WebHook 分发器（只关心 <c>NotifyAsync</c> 是否被调用）。</summary>
+    private sealed class RecordingDispatcher : IWebHookDispatcher
+    {
+        private readonly TaskCompletionSource<string> _payload = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool IsRunning { get; private set; }
+
+        public string TargetUrl => IsRunning ? "https://example.com/hook" : string.Empty;
+
+        public WebHookStats Stats => new(0, 0, 0);
+
+        public Task<string> Payload => _payload.Task;
+
+        public Task StartAsync(string targetUrl, CancellationToken ct = default)
+        {
+            IsRunning = true;
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken ct = default)
+        {
+            IsRunning = false;
+            return Task.CompletedTask;
+        }
+
+        public Task<AutomationDispatchResult> TestAsync(string targetUrl, CancellationToken ct = default) =>
+            Task.FromResult(new AutomationDispatchResult(true, 200, "ok", 0));
+
+        public Task<AutomationDispatchResult> NotifyAsync(string payloadJson, CancellationToken ct = default)
+        {
+            _payload.TrySetResult(payloadJson);
+            return Task.FromResult(new AutomationDispatchResult(true, 200, "ok", 0));
+        }
+
+        public Task<AutomationDecision> DecideAsync(string payloadJson, CancellationToken ct = default) =>
+            Task.FromResult(new AutomationDecision(AutomationDecisionKind.Allow, "ok"));
     }
 }

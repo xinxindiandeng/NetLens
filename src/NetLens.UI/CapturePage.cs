@@ -66,10 +66,11 @@ internal sealed class CapturePage
     private readonly FilterBar _filterBar = new();
     private readonly ViewBar _viewBar;
     private readonly SubBar _subBar;
-    private readonly ObservableCollection<NicPacketRow> _packetRows = [];
-    private readonly ObservableCollection<NicFlowRow> _flowRows = [];
-    private readonly ObservableCollection<StatRow> _statRows = [];
-    private readonly ObservableCollection<NicProcessRow> _processRows = [];
+    // F299：高频刷新的四张表改用批量集合，每轮刷新只发一条合并通知（30 Hz）。
+    private readonly BatchObservableCollection<NicPacketRow> _packetRows = [];
+    private readonly BatchObservableCollection<NicFlowRow> _flowRows = [];
+    private readonly BatchObservableCollection<StatRow> _statRows = [];
+    private readonly BatchObservableCollection<NicProcessRow> _processRows = [];
     private readonly Control _packetTable;
     private readonly Control _flowTable;
     private readonly Control _statTable;

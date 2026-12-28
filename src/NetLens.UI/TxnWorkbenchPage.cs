@@ -81,10 +81,11 @@ internal sealed class TxnWorkbenchPage
     private readonly FilterBar _filterBar = new();
     private readonly ViewBar _viewBar;
     private readonly SubBar _subBar;
-    private readonly ObservableCollection<TxnRow> _reqRows = [];
-    private readonly ObservableCollection<TxnGroupRow> _groupRows = [];
-    private readonly ObservableCollection<StatRow> _statRows = [];
-    private readonly ObservableCollection<TxnRow> _blockRows = [];
+    // F299：事务工作台的请求/分组/统计/阻塞表随抓包实时刷新，改用批量集合合并通知。
+    private readonly BatchObservableCollection<TxnRow> _reqRows = [];
+    private readonly BatchObservableCollection<TxnGroupRow> _groupRows = [];
+    private readonly BatchObservableCollection<StatRow> _statRows = [];
+    private readonly BatchObservableCollection<TxnRow> _blockRows = [];
     private readonly Control _reqTable;
     private readonly Control _groupTable;
     private readonly ContentControl _statHost = new();

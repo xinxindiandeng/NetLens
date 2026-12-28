@@ -99,6 +99,9 @@ public static class LogEvents
     /// <summary>ATR-2001：归属降级（ETW/连接表/抓包组件不可用，回退其他来源或未归属）。</summary>
     public const string AttributionDegraded = "ATR-2001";
 
+    /// <summary>ATR-2004：多源归并迟到率超阈值（迟到包已追加并标 IsLateArrival，不回头插队）。</summary>
+    public const string AttributionLateArrival = "ATR-2004";
+
     /// <summary>TSH-2001：tshark 启动失败/异常退出（Error/Warn；熔断后回退内置解析）。</summary>
     public const string TSharkProcessFailed = "TSH-2001";
 

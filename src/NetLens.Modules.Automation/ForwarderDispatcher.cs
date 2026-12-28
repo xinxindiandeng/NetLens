@@ -18,7 +18,7 @@ public sealed class ForwarderDispatcher : IForwarderDispatcher
 
     private readonly object _sync = new();
     private readonly IClock _clock;
-    private readonly ILogSink _log;
+    private readonly ModuleLogContext _log;
     private readonly IAutomationGate _gate;
     private readonly HttpClient? _httpClient;
     private readonly TimeSpan _timeout;
@@ -51,7 +51,7 @@ public sealed class ForwarderDispatcher : IForwarderDispatcher
         ArgumentNullException.ThrowIfNull(log);
         ArgumentNullException.ThrowIfNull(gate);
         _clock = clock;
-        _log = log;
+        _log = new ModuleLogContext(log, "M21", Category);
         _gate = gate;
         _httpClient = httpClient;
         _timeout = timeout ?? TimeSpan.FromSeconds(5);
@@ -341,6 +341,5 @@ public sealed class ForwarderDispatcher : IForwarderDispatcher
         }
     }
 
-    private void Log(LogLevel level, string eventId, string message) =>
-        _log.Write(new LogEntry(_clock.UtcNow, level, Category, eventId, message));
+    private void Log(LogLevel level, string eventId, string message) => _log.Log(level, eventId, message);
 }
