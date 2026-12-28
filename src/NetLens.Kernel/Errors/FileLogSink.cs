@@ -151,21 +151,44 @@ public sealed class FileLogSink : ILogSink, IDisposable
     {
         try
         {
-            await foreach (var entry in _channel.Reader.ReadAllAsync().ConfigureAwait(false))
+            // 逐条写出后，在队列排空时立即 Flush：StreamWriter 默认缓冲 1KB、FileStream 再攒 4KB，
+            // 若只在退出时刷盘，低流量阶段（会话刚停止、无新日志）日志尾部会长时间缺行或留下半行；
+            // 队列一空就刷盘，既保证日志可实时诊断，又避免每条日志都触发一次系统调用。
+            while (await _channel.Reader.WaitToReadAsync().ConfigureAwait(false))
             {
-                try
+                while (_channel.Reader.TryRead(out var entry))
                 {
-                    WriteEntry(entry);
+                    try
+                    {
+                        WriteEntry(entry);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref _pending);
+                    }
                 }
-                finally
-                {
-                    Interlocked.Decrement(ref _pending);
-                }
+
+                FlushDrained();
             }
         }
         catch (Exception)
         {
             Interlocked.Increment(ref _writeFailures);
+        }
+    }
+
+    private void FlushDrained()
+    {
+        lock (_ioGate)
+        {
+            try
+            {
+                _writer?.Flush();
+            }
+            catch (Exception)
+            {
+                Interlocked.Increment(ref _writeFailures);
+            }
         }
     }
 

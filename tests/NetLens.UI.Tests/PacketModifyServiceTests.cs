@@ -69,6 +69,9 @@ public sealed class PacketModifyServiceTests
             Assert.Equal(ModificationStage.Sent, verify.Stage);
             Assert.Equal(0, verify.ActiveWatches);
             Assert.False(string.IsNullOrEmpty(verify.Note));
+
+            // 会话模式查询：不存在的会话返回 null（对话框据此不做“回抓不适用”提示，未知按通用说明处理）。
+            Assert.Null(await service.GetSessionModeAsync(987654321, ct));
         }
         finally
         {

@@ -8,6 +8,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
@@ -509,25 +510,31 @@ internal static class Ui
     {
         var menu = new ContextMenu();
         var target = default(T);
-        list.PointerPressed += (_, e) =>
-        {
-            if (e.GetCurrentPoint(list).Properties.PointerUpdateKind != PointerUpdateKind.RightButtonPressed)
+        // 用 AddHandler + handledEventsToo 订阅：ListBoxItem 选中行时会把 PointerPressed 标为已处理，
+        // 普通 += 订阅收不到右键事件，target 恒为 null，Opening 一律取消，表现为“右键无菜单”。
+        list.AddHandler(
+            InputElement.PointerPressedEvent,
+            (_, e) =>
             {
-                return;
-            }
+                if (e.GetCurrentPoint(list).Properties.PointerUpdateKind != PointerUpdateKind.RightButtonPressed)
+                {
+                    return;
+                }
 
-            var control = e.Source as Control;
-            while (control is not null and not ListBoxItem)
-            {
-                control = control.Parent as Control;
-            }
+                var control = e.Source as Control;
+                while (control is not null and not ListBoxItem)
+                {
+                    control = control.Parent as Control;
+                }
 
-            if (control is ListBoxItem { DataContext: T row })
-            {
-                target = row;
-                list.SelectedItem = row;
-            }
-        };
+                if (control is ListBoxItem { DataContext: T row })
+                {
+                    target = row;
+                    list.SelectedItem = row;
+                }
+            },
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
         menu.Opening += (_, e) =>
         {
             menu.Items.Clear();

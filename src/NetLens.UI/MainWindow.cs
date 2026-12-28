@@ -96,6 +96,11 @@ public sealed class MainWindow : Window
         _nicPage = new CapturePage(shell.Capture, this, ui.Dispatcher, ui.Panels);
         _appPage = new TxnWorkbenchPage("app", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
         _webPage = new TxnWorkbenchPage("web", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
+        // 清空 / 筛选 / 收到新包导致显示数量变化时刷新工具栏「已显示」：
+        // 清空后 RefreshAll 经调度器异步执行，仅靠 UpdateChrome 的同步刷新会把旧计数留在工具栏。
+        _nicPage.DisplayedCountChanged += OnDisplayedCountChanged;
+        _appPage.DisplayedCountChanged += OnDisplayedCountChanged;
+        _webPage.DisplayedCountChanged += OnDisplayedCountChanged;
         var diagPage = new DiagPage(shell.Capture, shell.Library, ui.Dispatcher, shell.AttributionDiagnostics);
         _weChatPage = new WeChatPage(shell.WeChat, this, ui);
         _libraryPage = new LibraryPage(shell.Library, this, ui);
@@ -731,6 +736,12 @@ public sealed class MainWindow : Window
         ApplyNav();
         UpdateChrome();
         UpdateStatusBar();
+        if (page == ShellPage.Sessions)
+        {
+            // 进入会话管理即刷新会话列表：刚结束的网卡 / 应用 / 代理会话无需先点「刷新」才出现。
+            _libraryPage.OnShown();
+        }
+
         if (page == ShellPage.Panels)
         {
             _panelsPage.OnShown();
@@ -1426,9 +1437,17 @@ public sealed class MainWindow : Window
             padding: new Thickness(7, 2, 7, 2));
     }
 
+    /// <summary>通道页筛选结果数量变化：刷新工具栏「已捕获 / 已显示」（仅在通道页生效，其余页面无该计数条）。</summary>
+    private void OnDisplayedCountChanged()
+    {
+        if (_shell.IsChannelPage)
+        {
+            UpdateToolbar();
+        }
+    }
+
     private void UpdateToolbar()
     {
-        var palette = Ui.P;
         var capturing = _shell.Capture.IsCapturing;
         SetEnabled(_startBtn, !capturing);
         SetEnabled(_stopBtn, capturing);
@@ -1465,11 +1484,14 @@ public sealed class MainWindow : Window
             var palette = Ui.P;
             var page = _shell.Page;
             var capturing = _shell.Capture.IsCapturing;
+            // 非通道页（会话管理 / 配置 / 诊断等）沿用最近一次抓包的通道，而不是一律落到「网卡通道」：
+            // 刚结束应用通道会话再进会话管理，页脚应显示「已停止 · 应用通道 · 会话 #7」。
             var channel = page switch
             {
                 ShellPage.App => "应用通道",
                 ShellPage.Web => "Web 通道",
-                _ => "网卡通道",
+                ShellPage.Nic => "网卡通道",
+                _ => _shell.Capture.LastCaptureChannel,
             };
 
             // 会话条

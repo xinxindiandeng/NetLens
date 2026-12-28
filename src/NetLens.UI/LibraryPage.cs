@@ -106,6 +106,9 @@ internal sealed class LibraryPage
     /// <summary>当前选中的包行（工具栏「改包」入口用；未选中为 <c>null</c>）。</summary>
     internal PacketRowDto? SelectedRow => _dock.Current;
 
+    /// <summary>页面显示时刷新会话列表（刚结束的实时 / 代理会话无需手动点「刷新」即可出现在列表里）。</summary>
+    public void OnShown() => _ = _host.RunSafeAsync(() => _vm.RefreshAsync());
+
     private static IReadOnlyList<UiColumn<SessionDto>> BuildSessionColumns()
     {
         var palette = Ui.P;
@@ -245,7 +248,7 @@ internal sealed class LibraryPage
         var hits = Ui.TableList(
             new List<UiColumn<RowItem>> { new("搜索结果", new GridLength(1, GridUnitType.Star), item => Ui.Text(item.Text, 10.5, palette.Text, ellipsis: true)) },
             _vm.SearchHits,
-            item => _ = _host.RunSafeAsync(() => _vm.InspectPacketAsync(item.Id)),
+            SelectSearchHit,
             "无搜索结果",
             null,
             26);
@@ -410,6 +413,48 @@ internal sealed class LibraryPage
         _sessionTitle.Text = session is null
             ? "包列表"
             : $"包列表 · 会话 #{session.Id.ToString(CultureInfo.InvariantCulture)}「{session.Name}」";
+    }
+
+    /// <summary>
+    /// 点击搜索结果：包在当前页（前 200 行）时走与包行一致的选中链路（完整行字段 + 详情坞 + 十六进制）；
+    /// 不在当前页时读取包详情，用详情 DTO 组装最小行驱动详情坞（Flow 等列表摘要不进 DTO，显示「—」，
+    /// 协议树与字节仍按包 ID 读取）。两条路都满足“点搜索结果即联动详情坞”。
+    /// </summary>
+    private void SelectSearchHit(RowItem item)
+    {
+        foreach (var row in _vm.PacketRows)
+        {
+            if (row.Id == item.Id)
+            {
+                SelectPacket(row);
+                return;
+            }
+        }
+
+        _ = _host.RunSafeAsync(async () =>
+        {
+            await _vm.InspectPacketAsync(item.Id).ConfigureAwait(true);
+            if (_vm.CurrentPacketId != item.Id || _vm.LastInspectedDetail is not { } detail)
+            {
+                _dock.SetDetail(_vm.StatusText);
+                return;
+            }
+
+            var stub = new PacketRowDto(
+                detail.Id,
+                detail.Sequence,
+                detail.Timestamp,
+                detail.TopProtocol,
+                detail.AppProtocol,
+                Flow: null,
+                detail.CapturedLength,
+                detail.OriginalLength,
+                detail.Direction,
+                detail.Verdict,
+                detail.Experts.Count);
+            _dock.ShowPacket(stub);
+            _dock.SetDetail(_vm.DetailText);
+        });
     }
 
     private void SelectPacket(PacketRowDto packet)

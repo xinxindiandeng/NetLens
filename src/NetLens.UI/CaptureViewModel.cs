@@ -46,6 +46,8 @@ public sealed class CaptureViewModel : ObservableObject
     private string _proxyPortText = "8888";
     private bool _systemProxyEnabled;
     private string _statusText = "选择接口后点击「开始抓包」";
+    /// <summary>最近一次实时抓包所属通道（<c>网卡通道</c> / <c>应用通道</c>）：启动时按模式定格，切页不改写。</summary>
+    private string _lastCaptureChannel = "网卡通道";
     private string _detailText = "选择包表中的一行查看协议树。";
     private PacketRowDto? _selectedPacket;
     private long? _sessionId;
@@ -140,6 +142,12 @@ public sealed class CaptureViewModel : ObservableObject
 
     /// <summary>是否按应用抓包。</summary>
     public bool IsAppMode => string.Equals(_selectedMode, "应用", StringComparison.Ordinal);
+
+    /// <summary>
+    /// 最近一次实时抓包所属通道（<c>网卡通道</c> / <c>应用通道</c>）。会话管理、配置等非通道页的页脚与状态栏
+    /// 用它显示“这次抓包到底走的哪个通道”，避免从应用抓包切到会话管理后被一律显示成「网卡通道」。
+    /// </summary>
+    public string LastCaptureChannel => _lastCaptureChannel;
 
     /// <summary>选中网卡（F199 桌面多选入口：按选择顺序，可同时选多张走多源归并采集）。</summary>
     public IReadOnlyList<NetworkInterfaceDto> SelectedInterfaces => _selectedInterfaces;
@@ -558,6 +566,9 @@ public sealed class CaptureViewModel : ObservableObject
 
         var request = BuildStartRequest(proxy, maxPackets);
 
+        // 通道在启动时定格：之后即使切到会话管理 / 配置页（或切回网卡页改了模式选择），页脚仍如实反映本次会话所属通道。
+        _lastCaptureChannel = IsAppMode ? "应用通道" : "网卡通道";
+        OnPropertyChanged(nameof(LastCaptureChannel));
         _lastSequence = 0;
         _seen = 0;
         SessionId = null;
@@ -714,7 +725,9 @@ public sealed class CaptureViewModel : ObservableObject
 
         return new StartCaptureRequestDto(
             Interface: IsAppMode ? null : SelectedInterface?.Id,
-            BpfFilter: string.IsNullOrWhiteSpace(BpfFilter) ? null : BpfFilter.Trim(),
+            // 内核 BPF 仅属于网卡工作台：应用模式若沿用残留 BPF（例如网卡页输入过 udp port 53 后切页），
+            // 目标应用的流量会在内核态被整段滤掉，界面表现为“已采集 0 包”。
+            BpfFilter: IsAppMode || string.IsNullOrWhiteSpace(BpfFilter) ? null : BpfFilter.Trim(),
             MaxPackets: maxPackets,
             Apps: apps,
             IncludeChildren: includeChildren,

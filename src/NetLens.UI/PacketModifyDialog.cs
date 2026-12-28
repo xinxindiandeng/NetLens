@@ -44,6 +44,7 @@ internal sealed class PacketModifyDialog : Window
     private ModificationPlan? _plan;
     private ModificationValidation? _validation;
     private ModificationExecutionResult? _lastExecution;
+    private CaptureMode? _sessionMode;
     private DateTimeOffset _lastSendAt;
     private bool _busy;
 
@@ -163,6 +164,12 @@ internal sealed class PacketModifyDialog : Window
     {
         try
         {
+            // 记录会话模式：封包发送回执据此提前说明“应用/代理会话回抓不会命中”，不必等用户点了回抓验证才由说明兜底。
+            if (_sessionId is { } modeSessionId && modeSessionId > 0)
+            {
+                _sessionMode = await _service.GetSessionModeAsync(modeSessionId).ConfigureAwait(true);
+            }
+
             var result = await _service.LoadSourceAsync(_packetId).ConfigureAwait(true);
             if (!result.IsSuccess || result.Value is null)
             {
@@ -280,6 +287,14 @@ internal sealed class PacketModifyDialog : Window
         if (result.IsSuccess)
         {
             sb.AppendLine("已登记回抓期望（30 秒，策略 SenderEcho）：在源会话抓包进行中回显同字节包后点「回抓验证」。");
+            if (_sessionMode == CaptureMode.Application)
+            {
+                sb.AppendLine("提示：当前是应用定向抓包会话，回显包从分析器进程发出、不属于目标应用，不会被该会话收录，回抓验证不会命中；可用「发送改后字节」配合本地监听确认送达，或改用网卡通道（Wi-Fi 等）会话做回抓验证。");
+            }
+            else if (_sessionMode == CaptureMode.Proxy)
+            {
+                sb.AppendLine("提示：当前是 Web 代理会话，回显包不经过代理、不会被该会话收录，回抓验证不会命中；请改用网卡通道会话回抓，或用「发送改后字节」配合本地监听确认送达。");
+            }
         }
 
         _output.Text = sb.ToString();

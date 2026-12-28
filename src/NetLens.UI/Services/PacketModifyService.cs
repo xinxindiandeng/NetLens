@@ -69,6 +69,15 @@ public sealed class PacketModifyService
         _sessions = sessions;
     }
 
+    /// <summary>查询会话模式（改包对话框在「封包发送」回执里据此提前说明回抓验证是否适用）。</summary>
+    /// <param name="sessionId">会话 ID。</param>
+    /// <param name="ct">取消令牌。</param>
+    public async Task<CaptureMode?> GetSessionModeAsync(long sessionId, CancellationToken ct = default)
+    {
+        var session = await _sessions.GetSessionAsync(sessionId, ct).ConfigureAwait(false);
+        return session?.Mode;
+    }
+
     /// <summary>读取源包原帧字节（十六进制字符串 → 字节数组）。</summary>
     public async Task<Result<PacketModifySource>> LoadSourceAsync(long packetId, CancellationToken ct = default)
     {
@@ -174,7 +183,7 @@ public sealed class PacketModifyService
         {
             note = session.Mode switch
             {
-                CaptureMode.Application => "应用定向抓包会话只收录目标应用的包；改包引擎从分析器进程发出的回显包不属于目标应用，不会被该会话收录。回抓验证请在网卡通道（Wi-Fi 等）或 Web 代理通道进行；应用通道可用「发送改后字节」配合本地监听确认送达。",
+                CaptureMode.Application => "应用定向抓包会话只收录目标应用的包；改包引擎从分析器进程发出的回显包不属于目标应用，不会被该会话收录。回抓验证请在网卡通道（Wi-Fi 等）会话中进行；应用通道可用「发送改后字节」配合本地监听确认送达。",
                 CaptureMode.FileImport => "静态导入会话不会再有新包，无法回抓验证；请在实时抓包（网卡 / Web 代理）会话里做改包封包回抓。",
                 CaptureMode.Proxy => "Web 代理会话只收录经代理转发的明文流量；改包引擎从分析器进程发出的回显包不经过代理，不会被该会话收录。回抓验证请在网卡通道会话中进行，或用「发送改后字节」配合本地监听确认送达。",
                 _ => null,

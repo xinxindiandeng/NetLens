@@ -259,6 +259,50 @@ public sealed class LoggingPipelineTests
     }
 
     [Fact]
+    public void FileLogSink_FlushesWhenQueueDrains_WithoutExplicitFlush()
+    {
+        // 回归：低流量阶段（会话刚停止、不再有新日志）队列排空即刷盘，否则日志尾部会滞留在 StreamWriter / FileStream
+        // 缓冲里，文件出现缺行甚至半行；这里写入 1 条后不调用 Flush()，只等后台泵排空即应可读到完整一行。
+        var dir = Path.Combine(Path.GetTempPath(), "netlens-filelog-drain-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var sink = new FileLogSink(dir, "netlens", maxFileBytes: 4096, maxFiles: 3, minLevel: LogLevel.Info);
+            sink.Write(Info("drain-flush-marker"));
+            var active = Path.Combine(dir, "netlens.log");
+            var deadline = Environment.TickCount64 + 3000;
+            var content = string.Empty;
+            while (Environment.TickCount64 < deadline)
+            {
+                if (File.Exists(active))
+                {
+                    using var stream = new FileStream(active, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    using var reader = new StreamReader(stream);
+                    content = reader.ReadToEnd();
+                    if (content.Contains("drain-flush-marker", StringComparison.Ordinal) && content.EndsWith('\n'))
+                    {
+                        break;
+                    }
+                }
+
+                Thread.Sleep(20);
+            }
+
+            Assert.Contains("drain-flush-marker", content, StringComparison.Ordinal);
+            Assert.EndsWith("\n", content, StringComparison.Ordinal);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    [Fact]
     public void ModuleLogContext_FormatsAttachesScopeAndException_AndRespectsMinLevel()
     {
         var sink = new RecordingSink();

@@ -305,6 +305,42 @@ public sealed class CaptureViewModelTests
     }
 
     [Fact]
+    public async Task Capture_AppMode_DoesNotInheritNicBpfFilter()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var temp = CreateTempDirectory();
+        try
+        {
+            using var graph = AppComposition.Build(Path.Combine(temp, "netlens.db"));
+            var vm = graph.Get<CaptureViewModel>();
+            await vm.LoadAsync(ct);
+
+            // 网卡模式输入 BPF：请求携带该表达式。
+            vm.SelectedMode = "网卡";
+            vm.BpfFilter = " udp port 53 ";
+            var nic = vm.BuildStartRequest(proxy: null, maxPackets: null);
+            Assert.Equal("udp port 53", nic.BpfFilter);
+
+            // 切到应用模式：界面不暴露内核 BPF，残留表达式不得进入请求（否则目标应用流量在内核被全部滤掉）。
+            vm.SelectedMode = "应用";
+            vm.ApplyAppSelection(new AppCaptureSelection(Selectors: ["pid:4321"]));
+            Assert.Equal(" udp port 53 ", vm.BpfFilter);
+            var app = vm.BuildStartRequest(proxy: null, maxPackets: null);
+            Assert.Null(app.BpfFilter);
+            Assert.Equal(["pid:4321"], app.Apps);
+
+            // 切回网卡模式后原 BPF 仍生效（未被应用模式清空）。
+            vm.SelectedMode = "网卡";
+            var nicAgain = vm.BuildStartRequest(proxy: null, maxPackets: null);
+            Assert.Equal("udp port 53", nicAgain.BpfFilter);
+        }
+        finally
+        {
+            DeleteTempDirectory(temp);
+        }
+    }
+
+    [Fact]
     public async Task Capture_MultipleInterfaces_FlowIntoStartRequest_AndLastOneStaysSelected()
     {
         var ct = TestContext.Current.CancellationToken;

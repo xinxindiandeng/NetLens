@@ -210,6 +210,12 @@ public sealed class MainViewModel : ObservableObject
         private set => SetProperty(ref _currentPacketId, value);
     }
 
+    /// <summary>
+    /// 最近一次 <see cref="InspectPacketAsync"/> 读到的包详情（读取失败时保持上一次成功值）。
+    /// 会话管理页搜索结果不在当前 200 行页内时，用它在详情坞填充标题/标签/长度等头部字段。
+    /// </summary>
+    public PacketDetailDto? LastInspectedDetail { get; private set; }
+
     /// <summary>刷新会话列表（不清空当前会话选择；若会话已消失则重置当前会话）。</summary>
     public async Task RefreshAsync(CancellationToken ct = default)
     {
@@ -384,6 +390,7 @@ public sealed class MainViewModel : ObservableObject
             }
 
             CurrentPacketId = packetId;
+            LastInspectedDetail = result.Value;
             DetailText = _presentation.FormatDetail(result.Value);
             StatusText = $"包 #{result.Value.Sequence}：{result.Value.TopProtocol}/{result.Value.AppProtocol}，{result.Value.CapturedLength} 字节";
         }

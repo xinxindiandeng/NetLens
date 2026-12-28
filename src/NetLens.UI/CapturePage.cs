@@ -194,6 +194,9 @@ internal sealed class CapturePage
     /// <summary>当前筛选后显示的包数（工具栏「已显示」计数）。</summary>
     public int DisplayedCount { get; private set; }
 
+    /// <summary>筛选结果数量变化（刷新后同步触发；主窗口据此刷新工具栏「已显示」，避免清空/筛选后计数滞后）。</summary>
+    public event Action? DisplayedCountChanged;
+
     private IReadOnlyList<UiColumn<NicPacketRow>> BuildPacketColumns()
     {
         var palette = Ui.P;
@@ -340,6 +343,7 @@ internal sealed class CapturePage
 
     private void RefreshAll()
     {
+        var previousDisplayed = DisplayedCount;
         var all = _vm.Packets.ToList();
         _filterBar.Refresh(all);
         var filtered = TrafficAnalysis.ApplyFilter(all, _filterBar.Filter);
@@ -365,6 +369,12 @@ internal sealed class CapturePage
         if (_vm.SelectedPacket is null)
         {
             _dock.ShowEmpty();
+        }
+
+        // 计数变化放在刷新末尾通知：此时表格行已冲刷，主窗口读到的行数与「已显示」一致。
+        if (DisplayedCount != previousDisplayed)
+        {
+            DisplayedCountChanged?.Invoke();
         }
     }
 

@@ -250,6 +250,9 @@ internal sealed class TxnWorkbenchPage
     /// <summary>当前筛选后显示的包数（工具栏「已显示」计数）。</summary>
     public int DisplayedCount { get; private set; }
 
+    /// <summary>筛选结果数量变化（刷新后同步触发；主窗口据此刷新工具栏「已显示」，避免清空/筛选后计数滞后）。</summary>
+    public event Action? DisplayedCountChanged;
+
     /// <summary>当前选中的包（请求 / 分组 / 拦截视图点击行后联动详情坞；无选中为 <c>null</c>）。</summary>
     public PacketRowDto? SelectedPacket => _dock.Current;
 
@@ -499,6 +502,7 @@ internal sealed class TxnWorkbenchPage
 
     private void RefreshAll()
     {
+        var previousDisplayed = DisplayedCount;
         var all = SourcePackets();
         _filterBar.Refresh(all);
         var filtered = TrafficAnalysis.ApplyFilter(all, _filterBar.Filter);
@@ -521,6 +525,12 @@ internal sealed class TxnWorkbenchPage
         if (IsApp ? _capture.SelectedPacket is null : _library.CurrentPacketId is null)
         {
             _dock.ShowEmpty();
+        }
+
+        // 计数变化放在刷新末尾通知：此时表格行已冲刷，主窗口读到的行数与「已显示」一致。
+        if (DisplayedCount != previousDisplayed)
+        {
+            DisplayedCountChanged?.Invoke();
         }
     }
 
