@@ -357,6 +357,9 @@ public static class LogEvents
     /// <summary>HOK-1001：WebHook 服务启动 / 停止（Info）。</summary>
     public const string WebHookStateChanged = "HOK-1001";
 
+    /// <summary>HOK-1002：WebHook 外部决策命中——放行（内置规则让位）或拒绝阻断（Info）。</summary>
+    public const string WebHookDecisionApplied = "HOK-1002";
+
     /// <summary>HOK-2001：WebHook 目标 5xx / 超时 / 网络错误，按策略放行（Warn）。</summary>
     public const string WebHookTargetFailed = "HOK-2001";
 

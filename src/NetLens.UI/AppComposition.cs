@@ -225,7 +225,9 @@ public static class AppComposition
             ctx.Get<ProxySessionRecorder>(),
             ctx.Get<ExchangeBatchPump>(),
             ctx.Get<IRewriteEngine>(),
-            ctx.Get<IRequestBlocker>()));
+            ctx.Get<IRequestBlocker>(),
+            ctx.Get<IWebHookDispatcher>(),
+            ctx.Get<IAutomationGate>()));
         registry.AddSingleton<ProxySessionRecorder>(ctx => new ProxySessionRecorder(
             ctx.Get<ISessionStore>(),
             ctx.Get<PacketBufferPool>(),

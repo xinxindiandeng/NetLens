@@ -120,6 +120,7 @@ public static class LogEventIdRegistry
         new(LogEvents.RecaptureMatchSkipped, "LIN", LogLevel.Debug, "回抓匹配跳过：{Reason}", true, "Services.Recapture"),
         new(LogEvents.RecaptureVerified, "LIN", LogLevel.Info, "回抓验证完成：{LineageId} 判定 {Verdict} 相似度 {Similarity}", false, "Services.Lineage"),
         new(LogEvents.WebHookStateChanged, "HOK", LogLevel.Info, "WebHook 服务{Action}：{Target}", false, "Modules.Automation"),
+        new(LogEvents.WebHookDecisionApplied, "HOK", LogLevel.Info, "WebHook 外部决策：{Decision} {Target}", false, "Modules.Automation"),
         new(LogEvents.WebHookTargetFailed, "HOK", LogLevel.Warn, "WebHook 目标失败：{Target} {Reason}", false, "Modules.Automation"),
         new(LogEvents.WebHookBudgetExceeded, "HOK", LogLevel.Warn, "WebHook 超出配额/并发上限，已丢弃：{Reason}", false, "Modules.Automation"),
         new(LogEvents.WebHookProtocolInvalid, "HOK", LogLevel.Warn, "WebHook 返回协议非法：{Reason}", false, "Modules.Automation"),

@@ -33,6 +33,8 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
     private readonly IProxyExchangeSink? _exchanges;
     private readonly IRewriteEngine? _rewrite;
     private readonly IRequestBlocker? _blocker;
+    private readonly IWebHookDispatcher? _webHook;
+    private readonly IAutomationGate? _automationGate;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<long, Task> _connections = new();
@@ -58,6 +60,8 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
     /// <param name="exchanges">事务观测接收器（可选；与 MITM 内 HTTP/2 帧解析配合，为空时不实时解析 HTTP/2 帧）。</param>
     /// <param name="rewrite">重写引擎（可选；非空时明文 HTTP 转发请求先按已启用规则改写请求头）。</param>
     /// <param name="blocker">直接回包器（可选；非空时命中 <c>mock-response</c> 规则直接回包，不建上游连接）。</param>
+    /// <param name="webHook">WebHook 分发器（可选；非空且持有请求域接管权时，明文 HTTP 转发前先调用外部决策 <c>DecideAsync</c>）。</param>
+    /// <param name="automationGate">自动化互斥门（可选；与 <paramref name="webHook"/> 配对判断请求域是否已由 WebHook 接管）。</param>
     public HttpProxyServer(
         ILogSink? log = null,
         IClock? clock = null,
@@ -65,7 +69,9 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         IProxyPlaintextSink? plaintext = null,
         IProxyExchangeSink? exchanges = null,
         IRewriteEngine? rewrite = null,
-        IRequestBlocker? blocker = null)
+        IRequestBlocker? blocker = null,
+        IWebHookDispatcher? webHook = null,
+        IAutomationGate? automationGate = null)
     {
         _log = log ?? NullLogSink.Instance;
         _clock = clock ?? SystemClock.Instance;
@@ -75,6 +81,8 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         _exchanges = exchanges;
         _rewrite = rewrite;
         _blocker = blocker;
+        _webHook = webHook;
+        _automationGate = automationGate;
     }
 
     /// <inheritdoc />
@@ -742,8 +750,32 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
             return;
         }
 
+        // F74 WebHook 外部决策：WebHook 接管请求域且运行中时，先由外部决定放行 / 拒绝；回落（Fallback）继续走下方内置规则。
+        var webHookVerdict = WebHookGateVerdict.PassThrough;
+        if (_webHook is not null && _automationGate is not null)
+        {
+            webHookVerdict = await ProxyRewriteBridge.TryDecideWebHookAsync(
+                _webHook,
+                _automationGate,
+                buffer.AsMemory(0, headerLength),
+                warn: null,
+                ct).ConfigureAwait(false);
+            if (webHookVerdict == WebHookGateVerdict.Denied)
+            {
+                WriteLog(LogLevel.Info, LogEvents.WebHookDecisionApplied, $"WebHook 外部决策拒绝，已阻断：{host}:{port}");
+                await TryWriteErrorAsync(clientStream, 403, "Forbidden", ct).ConfigureAwait(false);
+                return;
+            }
+
+            if (webHookVerdict == WebHookGateVerdict.Allowed)
+            {
+                // WebHook 接管请求域：内置拦截（mock-response）与重写规则在该域让位（F270）。
+                WriteLog(LogLevel.Info, LogEvents.WebHookDecisionApplied, $"WebHook 外部决策放行（内置规则让位）：{host}:{port}");
+            }
+        }
+
         // F256 回复器 / F251 拦截：命中 mock-response 规则直接回包，不建上游连接（未命中或异常照旧转发）。
-        if (_blocker is not null)
+        if (webHookVerdict != WebHookGateVerdict.Allowed && _blocker is not null)
         {
             var served = await ProxyRewriteBridge.TryServeMockResponseAsync(
                 _blocker,
@@ -766,7 +798,7 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         }
 
         // P4 规则在转发侧生效：仅明文 HTTP、同主机、不改正文（跨主机或改正文会让已建立的连接与流式正文不一致，直接跳过）。
-        if (_rewrite is not null)
+        if (webHookVerdict != WebHookGateVerdict.Allowed && _rewrite is not null)
         {
             var rewritten = await ProxyRewriteBridge.TryRewriteAsync(
                 _rewrite,

@@ -2,8 +2,22 @@ namespace NetLens.Modules.Proxy;
 
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Models;
+
+/// <summary>WebHook 外部决策闸结果（F74）：放行（内置规则让位）/ 拒绝（直接阻断）/ 回落内置规则。</summary>
+internal enum WebHookGateVerdict
+{
+    /// <summary>不适用或回落：按既有的直接回包与重写链路继续处理（fail-open）。</summary>
+    PassThrough,
+
+    /// <summary>外部放行：WebHook 接管请求域，内置拦截/改写规则在该域让位，直接转发。</summary>
+    Allowed,
+
+    /// <summary>外部拒绝：直接回 403 阻断，不建立上游连接。</summary>
+    Denied,
+}
 
 /// <summary>
 /// 转发侧规则应用：把 HTTP/1 明文转发请求接入 <see cref="IRewriteEngine"/>（P4 规则真正生效于代理链路）。
@@ -64,6 +78,72 @@ internal static class ProxyRewriteBridge
         head2.CopyTo(result, 0);
         tail.CopyTo(result.AsMemory(head2.Length));
         return result;
+    }
+
+    /// <summary>
+    /// WebHook 外部决策（F74）：WebHook 运行中且持有接管权时，把请求摘要发给外部决策端点，读回 <c>{"decision":"allow|deny"}</c>。
+    /// 未接管 / 请求头无法解析 / 决策为 Fallback（超时、非 2xx、无法识别）一律返回 <see cref="WebHookGateVerdict.PassThrough"/>，
+    /// 由调用方回落到内置规则（fail-open）。外发载荷只含方法、URL、主机、路径与查询串，不含请求头与正文，
+    /// 避免把 Cookie / Authorization 等敏感头外发。
+    /// </summary>
+    /// <param name="dispatcher">WebHook 分发器。</param>
+    /// <param name="gate">自动化互斥门（判断请求域是否由 WebHook 接管）。</param>
+    /// <param name="requestHead">请求头字节（含结尾空行）。</param>
+    /// <param name="warn">跳过 / 异常原因回调（可空）。</param>
+    /// <param name="ct">取消令牌。</param>
+    internal static async ValueTask<WebHookGateVerdict> TryDecideWebHookAsync(
+        IWebHookDispatcher dispatcher,
+        IAutomationGate gate,
+        ReadOnlyMemory<byte> requestHead,
+        Action<string>? warn,
+        CancellationToken ct)
+    {
+        // 只有 WebHook 持有接管权且运行中才参与决策；否则请求域仍归内置规则所有。
+        if (gate.Owner != AutomationDomain.WebHook || !dispatcher.IsRunning)
+        {
+            return WebHookGateVerdict.PassThrough;
+        }
+
+        var request = TryParse(requestHead);
+        if (request is null)
+        {
+            warn?.Invoke("WebHook 外部决策跳过：请求头无法解析，回落内置规则。");
+            return WebHookGateVerdict.PassThrough;
+        }
+
+        // 最小摘要载荷：不携带任何请求头与正文，外部只按方法 / URL / 主机 / 路径 / 查询串决策。
+        var payload = JsonSerializer.Serialize(new
+        {
+            @event = "netlens.webhook.decision",
+            method = request.Method,
+            url = request.Url.ToString(),
+            host = request.Host,
+            path = request.Path,
+            query = request.QueryString,
+        });
+
+        AutomationDecision decision;
+        try
+        {
+            decision = await dispatcher.DecideAsync(payload, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // 外部决策不应拖垮转发链路：任何异常都回落内置规则。
+            warn?.Invoke($"WebHook 外部决策异常（{ex.GetType().Name}），回落内置规则。");
+            return WebHookGateVerdict.PassThrough;
+        }
+
+        return decision.Kind switch
+        {
+            AutomationDecisionKind.Allow => WebHookGateVerdict.Allowed,
+            AutomationDecisionKind.Deny => WebHookGateVerdict.Denied,
+            _ => WebHookGateVerdict.PassThrough,
+        };
     }
 
     /// <summary>
