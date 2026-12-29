@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>NetLens 跨端 UI 参考原型 · v3.15</title>
+<title>NetLens 跨端 UI 参考原型 · v3.16</title>
 <!--
-  NetLens 跨端 UI 参考原型 v3.15（六端 × 中性炭底外壳 + 主题三态与 7 档强调色预设 + 对比度自检 + 图标轨导航 + 合并顶栏 + 命令面板 Ctrl+K（最近使用 / 19 项动作）+ 三通道工作台 + 系统进程选择对话框 + 三通道工具目录 + 协议自适应 + 微信与小程序工作台（§32，?page=wechat））
+  NetLens 跨端 UI 参考原型 v3.16（六端 × 中性炭底外壳 + 令牌对比度 AA 校正 + 主题三态与 7 档强调色预设 + 对比度自检 + 图标轨导航 + 合并顶栏 + 命令面板 Ctrl+K（最近使用跨刷新保留 / 19 项动作）+ 三通道工作台 + 系统进程选择对话框 + 三通道工具目录 + 协议自适应 + 微信与小程序工作台（§32，?page=wechat））
+  - v3.16：令牌对比度按 WCAG AA 校正（令牌源 v3.0 与原型副本同步）——① 亮色压深 muted 与主色（Linux #656E78 / #1C71D8、macOS #636368 / #0071E3、iOS #6B6B70 / #0062CC，macOS·iOS accentText 同步压深）；暗色保留高亮主色、accentFg 改深色（#08182E / #06182E / #00173D）；青碧预设亮色主色 #0F766E；② 新增 tests/contrast.check.js：副本与唯一来源逐键一致 + 六端 × 亮暗 6 组比值与 7 档预设全部 ≥ 4.5:1；③ 命令面板「最近使用」经 localStorage（netlens.cmdRecent.v1）跨刷新保留，存储不可用时静默降级为会话内
   - v3.15：主题 / 强调色 / 可访问性 / 命令面板继续完善——① 主题三态：亮色 → 暗色 → 跟随系统（matchMedia prefers-color-scheme 监听，?theme=system 直达，外壳按钮 title 提示下一态）；② 强调色 7 档预设（平台默认 + 海洋蓝 / 靛蓝 / 青碧 / 琥珀 / 玫红 / 紫罗兰，亮暗各一套 accent / accentFg / accentSoft / accentText / selected，外壳色点一键切换，?accent=teal 直达）；③ 规范面板新增「对比度自检（WCAG AA）」：对当前令牌（含强调色预设与半透明叠加）实时计算 6 组前景 / 背景比值并给出 AA / 大字 / 不足徽标；④ 命令面板扩展到 47 项（常用动作 19 项：挂机 / 重开 / 清空 / 新建·保存·导出会话 / 列表显隐 / 批量解码 / 字节查看器 / 主题三态等），空查询时把最近执行的 5 条置顶为「最近使用」分组
   - v3.14：视觉基准对齐现代开发者工具（Linear / Raycast / Vercel Geist / Proxyman 2025–2026 规范）——① 外壳去噪：画布改中性炭底 + 极弱单色顶光（去掉蓝紫双径向渐变），分段控件 / 主题按钮 / 规范面板改中性灰阶；修复外壳分段控件被窗口 .seg 覆盖成浅色并截断（Win… / mac…）的问题；② 窗口内层级：图标轨与主区同底退后、选中项主色浅底 + 左侧强调条、标签 10px，表头加字距，窗口内键盘焦点统一 2px 主色描边，纯图标按钮 aria-label + 当前页 aria-current；③ 交互反馈：弹窗 / 应用选择器 / 命令面板 / 工具菜单短促进入动效，支持 prefers-reduced-motion；表格空态改为图标 + 说明块；④ 新增命令面板（Ctrl/⌘+K 或顶栏搜索图标）：搜索跳转页面 / 打开面板 / 常用动作，↑↓ 选择 Enter 执行 Esc 关闭，输入焦点与选中项重渲染后保持
   - v3.13：外壳与布局简洁化 + 应用抓包补齐进程选择——① 左侧导航收为 64 px 图标轨（图标 + 9.5 px 标签 + 通道采集点），旧「会话条 + 目标条 + 筛选栏 + 菜单栏」合并为单行 42 px 顶栏（会话 + 目标摘要 + 捕获过滤 / 代理设置 / 列表显示隐藏 / 配置图标），主工具栏只留当前通道最常用的采集动作 + 右侧六组面板菜单（弹层 position:fixed 不被工具栏裁剪）；② 网卡 / 应用左侧列表标题行与顶栏均带隐藏图标，隐藏后收成 34 px 细轨（展开图标 + 数量徽标），宽度让给表格；③ 应用页工具栏「获取进程」/ 列表「＋」打开系统进程对话框（19 个进程按桌面应用 / 后台进程 / 系统服务分组，搜索 + 分组 chips + 全选当前 / 全选全部 / 清空 + 多选 + 开始定向抓包）；④ 应用 / Web 工作台对齐网卡：左侧分类导航（请求分类 / 应用或域名会话 / 统计分析 / 拦截改写队列）+ 过滤表达式（method == POST · host contains X · status == blocked · pid == 7312 · len >= 1000 · && 组合）+ 快捷 chips + 分页条 + 底部请求详情 + 列表筛选条；请求表字段优化为应用 10 列（序号 / 时间 / 进程 / PID / 方法 / 协议 / 访问地址 / 状态 / 大小 / 备注）与 Web 10 列（序号 / 时间 / 来源 / 方法 / 协议 / 访问地址 / 状态 / 大小 / 加密 / 备注），列宽按 1600 视口收窄不横向滚动
@@ -29,7 +30,7 @@
 <body>
 <div class="shell">
   <header class="shell-bar">
-    <div class="brand"><b>NetLens 跨端 UI 参考原型</b><span title="v3.15 · 中性炭底 + 主题三态 + 强调色预设 + 对比度自检 · 命令面板 Ctrl+K（最近使用 / 19 项动作）· 系统进程选择 · 应用 / Web 对齐网卡 · 微信与小程序（?page=wechat）">v3.15 · 主题三态 + 强调色预设 + 对比度自检 · 命令面板 Ctrl+K · 系统进程选择 · 微信（?page=wechat）</span></div>
+    <div class="brand"><b>NetLens 跨端 UI 参考原型</b><span title="v3.16 · 令牌对比度 AA + 最近使用跨刷新保留 · 中性炭底 + 主题三态 + 强调色预设 + 对比度自检 · 命令面板 Ctrl+K（19 项动作）· 系统进程选择 · 应用 / Web 对齐网卡 · 微信与小程序（?page=wechat）">v3.16 · 令牌对比度 AA + 最近使用持久化 · 主题三态 + 强调色预设 · 命令面板 Ctrl+K · 系统进程选择 · 微信（?page=wechat）</span></div>
     <div class="seg" id="seg-platform" role="tablist" aria-label="切换平台">
       <button data-act="platform" data-value="windows"><i class="pdot" style="background:#0067C0"></i>Windows</button>
       <button data-act="platform" data-value="linux"><i class="pdot" style="background:#3584E4"></i>Linux</button>

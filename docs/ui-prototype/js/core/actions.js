@@ -15,8 +15,9 @@ function addRule(kind){
 function runCmdk(id){
   state.cmdOpen = false; state.cmdQuery = ''; state.cmdIndex = 0;
   if (!id){ render(); return; }
-  /* v3.15：记录最近使用（最多 5 条，命令面板顶部「最近使用」分组） */
+  /* v3.15：记录最近使用（最多 5 条，命令面板顶部「最近使用」分组）；v3.16：同步写入 localStorage 跨刷新保留 */
   state.cmdRecent = [id].concat((state.cmdRecent || []).filter(x => x !== id)).slice(0, 5);
+  saveCmdRecent();
   if (id.indexOf('page:') === 0){ setPage(id.slice(5)); return; }
   if (id.indexOf('panel:') === 0){
     state.dockPanel = id.slice(6); state.menuGroup = null; state.dockOpen = true; render(); return;

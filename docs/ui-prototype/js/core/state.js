@@ -13,6 +13,22 @@ const CTX = {
 /* =========================================================================
  * 4. 状态
  * ========================================================================= */
+/* v3.16：命令面板「最近使用」跨刷新保留（localStorage；file:// 或自检环境不可用时静默降级为会话内） */
+const CMD_RECENT_KEY = 'netlens.cmdRecent.v1';
+function loadCmdRecent(){
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(CMD_RECENT_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter(x => typeof x === 'string').slice(0, 5) : [];
+  } catch (e) { return []; }
+}
+function saveCmdRecent(){
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(CMD_RECENT_KEY, JSON.stringify((state.cmdRecent || []).slice(0, 5)));
+  } catch (e) { /* 存储不可用或超限：保持会话内最近使用 */ }
+}
 const state = {
   platform:'windows',
   page:'workspace',
@@ -115,7 +131,7 @@ const state = {
   cmdOpen:false,
   cmdQuery:'',
   cmdIndex:0,
-  cmdRecent:[]               // v3.15：最近执行的命令（最多 5 条，命令面板「最近使用」分组）
+  cmdRecent:loadCmdRecent()  // v3.15：最近执行的命令（最多 5 条，命令面板「最近使用」分组）；v3.16：localStorage 跨刷新保留
 };
 /* 选区备注存储（原型内存：键 = pktId:source；正式实现经 ManagePacketNotesUseCase → INoteStore） */
 const BIN_NOTES = new Map();
