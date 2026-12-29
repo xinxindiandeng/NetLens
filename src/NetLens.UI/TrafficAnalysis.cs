@@ -1,8 +1,10 @@
 namespace NetLens.UI;
 
+using System.Collections.Concurrent;
 using System.Globalization;
 using NetLens.Application.Dto;
 using NetLens.Kernel.Models;
+using NetLens.Modules.Knowledge.Geo;
 
 /// <summary>流端点（由 <see cref="PacketRowDto.Flow"/> 的 <c>"tcp 10.0.2.15:12345 -&gt; 10.0.2.2:80"</c> 解析）。</summary>
 /// <param name="Transport">传输层（TCP/UDP/SCTP/OTHER）。</param>
@@ -176,6 +178,10 @@ internal static partial class TrafficAnalysis
     private static readonly IpGeo LoopbackGeo = new("LAN", "局域网", "本机 · 回环地址", "lan");
     private static readonly IpGeo PrivateGeo = new("LAN", "局域网", "私有地址", "lan");
     private static readonly IpGeo MulticastGeo = new("MC", "组播", "组播段", "mc");
+
+    /// <summary>公网 IP → 归属地缓存上限（包表反复投影同一批对端，命中后不再解析与查库）。</summary>
+    private const int GeoCacheLimit = 4096;
+    private static readonly ConcurrentDictionary<uint, IpGeo> GeoCache = new();
 
     private static readonly string[] ProtocolRank = ["HTTP/1.1", "HTTP/2", "HTTP/3", "WebSocket", "gRPC", "QUIC", "DNS", "TLS", "SSH"];
     private static readonly (string Key, string Label)[] StatusLabels = [("blocked", "已拦截"), ("modified", "已修改"), ("dropped", "已丢弃")];
@@ -384,7 +390,11 @@ internal static partial class TrafficAnalysis
         _ => "dec",
     };
 
-    /// <summary>IP → 归属地（离线兜底：私有/回环/组播本地判定，其余未知）。</summary>
+    /// <summary>
+    /// IP → 归属地：回环 / 私有 / 组播 / 链路本地本地判定；IPv4 公网地址查离线国家库
+    /// （<see cref="GeoIpDatabase"/>，两位国家码 + 中文国名，结果按地址缓存）；IPv6 公网与库未收录地址
+    /// 按 NIC-3001 显示「未知 / ??」。
+    /// </summary>
     /// <param name="ip">IP 文本。</param>
     public static IpGeo GeoOf(string ip)
     {
@@ -413,14 +423,13 @@ internal static partial class TrafficAnalysis
             return ip.StartsWith("ff", StringComparison.OrdinalIgnoreCase) ? MulticastGeo : UnknownGeo;
         }
 
-        var parts = ip.Split('.');
-        if (parts.Length != 4
-            || !byte.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var a)
-            || !byte.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var b))
+        if (!GeoIpDatabase.TryParseIpv4(ip, out var address))
         {
             return UnknownGeo;
         }
 
+        var a = (byte)(address >> 24);
+        var b = (byte)(address >> 16);
         if (a == 127)
         {
             return LoopbackGeo;
@@ -431,7 +440,35 @@ internal static partial class TrafficAnalysis
             return PrivateGeo;
         }
 
-        return a is >= 224 and <= 239 ? MulticastGeo : UnknownGeo;
+        if (a is >= 224 and <= 239)
+        {
+            return MulticastGeo;
+        }
+
+        return PublicGeo(address);
+    }
+
+    private static IpGeo PublicGeo(uint address)
+    {
+        if (GeoCache.TryGetValue(address, out var cached))
+        {
+            return cached;
+        }
+
+        if (!GeoIpDatabase.Shared.TryResolve(address, out var code))
+        {
+            return UnknownGeo;
+        }
+
+        var name = GeoIpDatabase.CountryNameZh(code);
+        var geo = new IpGeo(code, name, name, "geo");
+        if (GeoCache.Count >= GeoCacheLimit)
+        {
+            GeoCache.Clear();
+        }
+
+        GeoCache.TryAdd(address, geo);
+        return geo;
     }
 
     /// <summary>

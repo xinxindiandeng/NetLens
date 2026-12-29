@@ -425,13 +425,15 @@ public sealed class TrafficAnalysisTests
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("127.0.0.1").Code);
         Assert.Equal("lan", TrafficAnalysis.GeoOf("10.0.2.15").Tone);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("172.16.0.1").Code);
-        Assert.Equal("??", TrafficAnalysis.GeoOf("172.32.0.1").Code);
+        Assert.Equal("US", TrafficAnalysis.GeoOf("172.32.0.1").Code);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("192.168.1.1").Code);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("169.254.1.1").Code);
         Assert.Equal("MC", TrafficAnalysis.GeoOf("224.0.0.251").Code);
         Assert.Equal("mc", TrafficAnalysis.GeoOf("239.255.255.250").Tone);
-        Assert.Equal("??", TrafficAnalysis.GeoOf("8.8.8.8").Code);
+        Assert.Equal("US", TrafficAnalysis.GeoOf("8.8.8.8").Code);
+        Assert.Equal("美国", TrafficAnalysis.GeoOf("8.8.8.8").Region);
         Assert.Equal("geo", TrafficAnalysis.GeoOf("8.8.8.8").Tone);
+        Assert.Equal("??", TrafficAnalysis.GeoOf("240.0.0.1").Code);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("::1").Code);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("fe80::1").Code);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("fd00::1").Code);
@@ -582,6 +584,49 @@ public sealed class TrafficAnalysisTests
         Assert.Equal(2, web.Count);
         Assert.Contains(web, group => group.Title == "api.example.com" && group.Reqs == 2);
         Assert.Contains(web, group => group.Title == "example.org" && group.Reqs == 1);
+    }
+
+    [Fact]
+    public void GeoOf_ResolvesPublicIpv4Countries_AndKeepsLocalClassification()
+    {
+        var us = TrafficAnalysis.GeoOf("8.8.8.8");
+        Assert.Equal("US", us.Code);
+        Assert.Equal("美国", us.Country);
+        Assert.Equal("美国", us.Region);
+        Assert.Equal("geo", us.Tone);
+        Assert.Same(us, TrafficAnalysis.GeoOf("8.8.8.8"));
+
+        var cn = TrafficAnalysis.GeoOf("180.101.49.44");
+        Assert.Equal("CN", cn.Code);
+        Assert.Equal("中国", cn.Country);
+        Assert.Equal("中国", cn.Region);
+
+        Assert.Equal("中国香港", TrafficAnalysis.GeoOf("1.32.192.1").Region);
+        Assert.Equal("中国台湾", TrafficAnalysis.GeoOf("1.34.0.1").Region);
+        Assert.Equal("中国澳门", TrafficAnalysis.GeoOf("5.206.224.1").Region);
+
+        Assert.Equal("LAN", TrafficAnalysis.GeoOf("192.168.1.20").Code);
+        Assert.Equal("LAN", TrafficAnalysis.GeoOf("172.16.0.1").Code);
+        Assert.Equal("MC", TrafficAnalysis.GeoOf("224.0.0.251").Code);
+        Assert.Equal("??", TrafficAnalysis.GeoOf("240.0.0.1").Code);
+        Assert.Equal("??", TrafficAnalysis.GeoOf("999.1.1.1").Code);
+        Assert.Equal("??", TrafficAnalysis.GeoOf("2001:db8::1").Code);
+    }
+
+    [Fact]
+    public void Stats_Country_UsesOfflineGeoForPublicPeers()
+    {
+        var packets = new[]
+        {
+            Packet(1, flow: "tcp 10.0.2.15:50000 -> 8.8.8.8:443"),
+            Packet(2, flow: "tcp 10.0.2.15:50001 -> 180.101.49.44:80"),
+            Packet(3, flow: "tcp 10.0.2.15:50002 -> 192.168.1.20:8080"),
+        };
+
+        var rows = TrafficAnalysis.Stats("country", packets);
+        Assert.Contains(rows, row => row.Label == "美国（US）" && row.Count == 1);
+        Assert.Contains(rows, row => row.Label == "中国（CN）" && row.Count == 1);
+        Assert.Contains(rows, row => row.Label == "局域网（LAN）" && row.Count == 1);
     }
 
     private static string IdsText(IReadOnlyList<PacketRowDto> packets) => string.Join(",", packets.Select(packet => packet.Id));

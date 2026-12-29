@@ -292,7 +292,10 @@ internal sealed class CapturePage : IDisposable
     {
         var text = string.IsNullOrEmpty(geo.Region) ? geo.Country : geo.Region;
         var block = Ui.Text(text, 10, Ui.P.Muted, ellipsis: true);
-        ToolTip.SetTip(block, string.IsNullOrEmpty(geo.Country) ? text : $"{geo.Country} · {geo.Region}");
+        var tip = string.IsNullOrEmpty(geo.Country) || string.Equals(geo.Country, geo.Region, StringComparison.Ordinal)
+            ? text
+            : $"{geo.Country} · {geo.Region}";
+        ToolTip.SetTip(block, tip);
         return block;
     }
 

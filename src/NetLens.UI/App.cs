@@ -25,6 +25,7 @@ public sealed class App : Application
         {
             var databasePath = AppComposition.ParseDatabaseArgument(desktop.Args ?? []);
             _graph = AppComposition.Build(databasePath);
+            _ = NetLens.Modules.Knowledge.Geo.GeoIpDatabase.WarmupAsync();
             desktop.MainWindow = new MainWindow(_graph.Get<ShellChromeViewModel>(), _graph.Get<Services.UiServices>());
             desktop.ShutdownRequested += (_, _) =>
             {
