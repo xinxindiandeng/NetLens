@@ -6,6 +6,10 @@
 .dlg-head .icon-btn{margin-left:auto}
 .dlg-body{flex:1;min-height:0;overflow:auto;padding:2px 14px 8px;display:flex;flex-direction:column;gap:8px;font-size:11.5px}
 .dlg-body .dp-row>label{min-width:76px}
+/* v3.11：弹窗内表格不再挤压省略——按内容宽度展开，超宽时由 .dlg-body 横向滑动 */
+.dlg-body .tiny-table,.dlg-body .mini-table{width:max-content;min-width:100%;table-layout:auto}
+.dlg-body .tiny-table td,.dlg-body .tiny-table th,.dlg-body .mini-table td,.dlg-body .mini-table th{overflow:visible;text-overflow:clip}
+.dlg-body .mini-table .mono{overflow:visible;text-overflow:clip}
 .dlg-foot{flex:0 0 auto;display:flex;gap:8px;justify-content:flex-end;padding:10px 14px 12px;border-top:1px solid var(--tk-divider)}
 .dlg-note{font-size:10.5px;color:var(--tk-muted);line-height:1.5}
 .chk{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--tk-text)}

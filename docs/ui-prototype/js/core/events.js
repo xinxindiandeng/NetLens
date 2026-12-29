@@ -377,6 +377,57 @@ document.addEventListener('dblclick', e => {
   toast('已恢复该列默认宽度');
 });
 
+/* =========================================================================
+ * v3.11：横向溢出面板拖动平移 + 滚轮转横向（.hx 由 render.js 按实际溢出标记）
+ *  - 鼠标 / 笔按住可横向拖动：表头、空白、行都可拖；位移超过 4px 才进入平移并吞掉紧随的 click；
+ *  - 列宽手柄、输入框、按钮、链接不参与；触摸交给浏览器原生滚动。
+ * ========================================================================= */
+let panDrag = null;
+const PAN_SKIP = '.col-resize,input,select,textarea,button,a,.ctx-item,.ctx-m-item';
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch' || e.button !== 0) return;
+  if (e.target && e.target.closest && e.target.closest(PAN_SKIP)) return;
+  const el = e.target && e.target.closest ? e.target.closest('.hx') : null;
+  if (!el || el.scrollWidth <= el.clientWidth + 1) return;
+  panDrag = { el, x: e.clientX, left: el.scrollLeft, moved: false };
+}, true);
+document.addEventListener('pointermove', e => {
+  if (!panDrag) return;
+  const dx = e.clientX - panDrag.x;
+  if (!panDrag.moved){
+    if (Math.abs(dx) < 4) return;
+    panDrag.moved = true;
+    panDrag.el.classList.add('panning');
+    document.documentElement.classList.add('h-panning');
+  }
+  e.preventDefault();
+  panDrag.el.scrollLeft = panDrag.left - dx;
+}, true);
+function endPanDrag(){
+  if (!panDrag) return;
+  if (panDrag.moved){
+    panDrag.el.classList.remove('panning');
+    document.documentElement.classList.remove('h-panning');
+    /* 拖动结束松手会补发一次 click：吞掉它，避免误选包 / 误触发按钮 */
+    suppressNextClick = true;
+    setTimeout(() => { suppressNextClick = false; }, 60);
+  }
+  panDrag = null;
+}
+document.addEventListener('pointerup', endPanDrag, true);
+document.addEventListener('pointercancel', endPanDrag, true);
+/* 只有横向溢出、没有纵向滚动时，普通滚轮转为横向滚动（工具条 / 状态栏 / 单行表格） */
+document.addEventListener('wheel', e => {
+  if (e.ctrlKey) return;
+  const el = e.target && e.target.closest ? e.target.closest('.hx') : null;
+  if (!el) return;
+  if (el.scrollWidth <= el.clientWidth + 1) return;
+  if (el.scrollHeight > el.clientHeight + 1) return;
+  if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+  el.scrollLeft += e.deltaY;
+  e.preventDefault();
+}, { passive: false });
+
 /* 搜索框 / 查看器查找框：输入时过滤或查找；输入法组合中不重渲染（避免打断中文 IME 组合） */
 let composing = false;
 document.addEventListener('compositionstart', e => {

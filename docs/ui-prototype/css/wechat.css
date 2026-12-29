@@ -25,6 +25,9 @@
 .wx-table-wrap{border:1px solid var(--tk-border);border-radius:var(--card-radius);background:var(--tk-surface);overflow:auto;min-height:0}
 .wx-flow-table{min-width:780px}
 .wx-pkg-table{min-width:960px}
+/* v3.11：差异 / 关联等表格按内容展开，路径与路由不再挤压省略；超宽由 .wx-table-wrap 横向滑动 */
+.wx-table-wrap>.mini-table:not(.wx-flow-table):not(.wx-pkg-table){width:max-content;min-width:100%;table-layout:auto}
+.wx-table-wrap>.mini-table:not(.wx-flow-table):not(.wx-pkg-table) .mono{overflow:visible;text-overflow:clip}
 .wx-flow-table th,.wx-flow-table td,.wx-pkg-table th,.wx-pkg-table td{padding:5px 6px}
 .wx-flow-row,.wx-pkg-row{cursor:pointer}
 .wx-flow-row:hover td,.wx-pkg-row:hover td{background:rgba(127,127,127,.07)}

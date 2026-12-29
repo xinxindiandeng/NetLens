@@ -10,6 +10,8 @@
 /* ============ v3.5：左侧导航即通道 + 工具栏工具二级菜单 ============
  * 一页一条通道（工作台=网卡 / 应用 / Web），原左栏 23 个面板收进菜单栏下拉。
  * .menubar 抬高 z-index，让展开的下拉浮在下方筛选栏之上。 */
+/* 注意：.menubar 不能设 overflow-x:auto——会裁剪绝对定位的二级菜单 .pmenu-pop；
+ * 窗口最小宽 1000 时菜单栏本身不溢出（实测 811px 内容），窄于窗口时由外壳横向滚动。 */
 .menubar{flex:0 0 auto;display:flex;align-items:center;gap:4px;height:30px;padding:0 9px;background:var(--tk-surface);border-bottom:1px solid var(--tk-divider);position:relative;z-index:30}
 .menubar .tool-sel{font-size:11px;color:var(--tk-muted);margin-left:auto}
 .pmenu-cap{font-size:10px;color:var(--tk-muted);white-space:nowrap;padding-right:4px;border-right:1px solid var(--tk-divider);margin-right:4px}
@@ -57,7 +59,9 @@
 /* ============ v3.7：网卡工作台 easytshark 式四视图 ============
  * 视图条（数据包 / 通信会话 / 统计分析 / 进程分析）+ 分类子标签 + 国家徽标 + 协议 Tag。
  * 徽标用色块 + 文字码，不引外链旗标图片（离线可用，§29.12）。 */
-.nic-views{display:flex;align-items:center;gap:2px;height:29px;padding:0 4px;background:var(--tk-surface);border-bottom:1px solid var(--tk-border);flex:0 0 auto}
+.nic-views{display:flex;align-items:center;gap:2px;height:29px;padding:0 4px;background:var(--tk-surface);border-bottom:1px solid var(--tk-border);flex:0 0 auto;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.nic-views::-webkit-scrollbar{height:0}
+.nic-views>*{flex:0 0 auto}
 .nic-views .nv{height:100%;padding:0 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--tk-muted);font:inherit;font-size:11.5px;white-space:nowrap;cursor:pointer}
 .nic-views .nv:hover{color:var(--tk-text)}
 .nic-views .nv.on{color:var(--tk-text);font-weight:600;border-bottom-color:var(--tk-accent)}

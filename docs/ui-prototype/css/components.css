@@ -1,7 +1,9 @@
 /* 组件：主工具栏、筛选栏、功能坞、会话条、配置中心
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
 /* ============ v3.0 工作台：主工具栏 / 筛选栏 / 列表页签 / 右侧功能坞 ============ */
-.toolbar{flex:0 0 auto;display:flex;align-items:center;gap:3px;height:38px;padding:0 9px;background:var(--tk-bg);border-bottom:1px solid var(--tk-divider);overflow:hidden}
+.toolbar{flex:0 0 auto;display:flex;align-items:center;gap:3px;height:38px;padding:0 9px;background:var(--tk-bg);border-bottom:1px solid var(--tk-divider);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.toolbar::-webkit-scrollbar{height:0}
+.toolbar>*{flex:0 0 auto}
 .tool{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:1px solid transparent;border-radius:var(--ctrl-radius);background:transparent;color:var(--tk-text);font:inherit;font-size:11.5px;white-space:nowrap;flex:0 0 auto}
 .tool:hover{background:rgba(127,127,127,.13);border-color:var(--tk-border)}
 .tool svg{opacity:.8}
@@ -28,8 +30,16 @@
 .dock-head{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:7px 9px;border-bottom:1px solid var(--tk-border);font-size:11.5px}
 .dock-head b{font-size:12px;font-weight:600}
 .dock-head .tag{margin-left:auto;height:18px;font-size:9.5px;padding:0 6px}
-.dock-body{flex:1;min-height:0;overflow:auto;padding:9px 9px 18px;display:flex;flex-direction:column;gap:7px}
-.dock-foot{flex:0 0 auto;display:flex;align-items:center;gap:5px;padding:4px 8px;border-top:1px solid var(--tk-divider);font-size:9.5px;color:var(--tk-muted);white-space:nowrap;overflow:hidden}
+.dock-body{flex:1;min-height:0;overflow:auto;padding:9px 9px 18px;display:flex;flex-direction:column;gap:7px;overscroll-behavior:contain}
+/* v3.11：功能坞内表格不再挤压省略——按内容宽度展开，超出时由 .dock-body 横向滑动查看 */
+.dock-body .tiny-table,.dock-body .mini-table{width:max-content;min-width:100%;table-layout:auto}
+.dock-body .tiny-table td,.dock-body .tiny-table th{overflow:visible;text-overflow:clip}
+/* 非表格子项允许收缩到容器宽度，避免 textarea / input 撑出几像素的假横向滚动 */
+.dock-body>*{min-width:0}
+.dock-body textarea.inp,.dock-body input.inp{max-width:100%}
+.dock-foot{flex:0 0 auto;display:flex;align-items:center;gap:5px;padding:4px 8px;border-top:1px solid var(--tk-divider);font-size:9.5px;color:var(--tk-muted);white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.dock-foot::-webkit-scrollbar{height:0}
+.dock-foot>*{flex:0 0 auto}
 
 /* v3.1：左侧栏分组面板导航（替代 9 列功能坞页签，全部可点且带分组） */
 .side-scroll{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:1px;margin:0 -4px;padding:0 4px}
@@ -44,7 +54,9 @@
 .side-badge{margin-left:auto;font-size:9px;padding:0 4px;border-radius:999px;background:var(--tk-accent-soft);color:var(--tk-accent-text);font-weight:600}
 
 /* v3.1：会话条（身份 + 动作）；会话管理对话框复用 tiny-table */
-.sessbar{flex:0 0 auto;display:flex;align-items:center;gap:7px;height:31px;padding:0 10px;background:var(--tk-surface);border-bottom:1px solid var(--tk-divider);font-size:11px;color:var(--tk-muted);overflow:hidden;white-space:nowrap}
+.sessbar{flex:0 0 auto;display:flex;align-items:center;gap:7px;height:31px;padding:0 10px;background:var(--tk-surface);border-bottom:1px solid var(--tk-divider);font-size:11px;color:var(--tk-muted);overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:none}
+.sessbar::-webkit-scrollbar{height:0}
+.sessbar>*{flex:0 0 auto}
 .sessbar .ss-dot{width:6px;height:6px;border-radius:50%;background:#9CA3AF;flex:0 0 auto}
 .sessbar .ss-dot.on{background:#2DA44E;box-shadow:0 0 0 3px rgba(45,164,78,.16)}
 .sessbar .ss-name{font-size:11.5px;color:var(--tk-text);font-weight:600;max-width:200px;overflow:hidden;text-overflow:ellipsis}

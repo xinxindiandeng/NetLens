@@ -112,6 +112,9 @@
 .m-sheet.full{top:0;border-radius:0}
 .phone-ios .m-sheet.full{border-radius:0;top:0}
 .ms-body{flex:1;min-height:0;overflow:auto;padding:2px 14px 18px;display:flex;flex-direction:column;gap:9px}
+/* v3.11：移动端面板 / 抽屉内表格按内容展开，超宽时由 .ms-body / .dr-body 横向滑动 */
+.ms-body .tiny-table,.ms-body .mini-table,.dr-body .tiny-table,.dr-body .mini-table{width:max-content;min-width:100%;table-layout:auto}
+.ms-body .tiny-table td,.ms-body .tiny-table th,.dr-body .tiny-table td,.dr-body .tiny-table th{overflow:visible;text-overflow:clip}
 .ms-body .dp-title{font-size:16px}
 .ms-body .dp-sec{padding-top:10px;gap:8px}
 .ms-body .dp-sec h5{font-size:11px}

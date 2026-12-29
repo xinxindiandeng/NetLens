@@ -1,6 +1,6 @@
 /* 基础：重置、壳布局、右侧设计规范面板
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
-<style>
+/* v3.11：移除拆分时残留的 <style> 标签——它让 *{box-sizing:border-box} 失效，导致 textarea / 输入框撑出容器 */
 /* ============ 基础 ============ */
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
