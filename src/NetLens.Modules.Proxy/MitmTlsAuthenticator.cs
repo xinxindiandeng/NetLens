@@ -99,7 +99,7 @@ public sealed class MitmTlsAuthenticator : IDisposable
         }
         catch (Exception ex) when (ex is ArgumentException or CryptographicException or NetLensException)
         {
-            WriteLog(LogLevel.Warn, LogEvents.ProxyProtocolError, $"签发主机证书失败（{host}）：{ex.GetType().Name}");
+            WriteLog(LogLevel.Warn, LogEvents.ProxyProtocolError, $"签发主机证书失败（{host}）：{ex.GetType().Name}：{ex.Message}");
             return null;
         }
 
