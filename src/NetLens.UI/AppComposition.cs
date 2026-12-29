@@ -834,5 +834,44 @@ public static class AppComposition
             ctx.Get<IOverlayService>(),
             ctx.Get<IUiErrorPresenter>(),
             ctx.Get<PacketModifyService>()));
+        // 外壳 MVVM（UI 规范 §30.9）：命令服务 / 窗口级服务 / 视图模型，视图只负责绑定
+        registry.AddSingleton<IAppPickerDialogService>(ctx => new AppPickerDialogService(ctx.Get<ShellViewModel>()));
+        registry.AddSingleton<IShellWindowService>(ctx => new ShellWindowService(
+            ctx.Get<ShellViewModel>(),
+            ctx.Get<IClipboardService>(),
+            ctx.Get<INotificationService>(),
+            ctx.Get<PacketModifyService>()));
+        registry.AddSingleton<ICommandRecentStore>(_ => new JsonCommandRecentStore());
+        registry.AddSingleton<ShellCommandService>(ctx => new ShellCommandService(
+            ctx.Get<ShellViewModel>(),
+            ctx.Get<UiServices>(),
+            ctx.Get<IAppPickerDialogService>(),
+            ctx.Get<IShellWindowService>()));
+        registry.AddSingleton<CaptureWorkbenchViewModel>(ctx => new CaptureWorkbenchViewModel(
+            ctx.Get<CaptureViewModel>(),
+            ctx.Get<IUiDispatcher>()));
+        registry.AddSingleton<WorkbenchViewModels>(ctx => new WorkbenchViewModels(
+            new TxnWorkbenchViewModel(
+                "app",
+                ctx.Get<CaptureViewModel>(),
+                ctx.Get<MainViewModel>(),
+                ctx.Get<IUiDispatcher>(),
+                ctx.Get<IPanelService>(),
+                ctx.Get<ShellCommandService>()),
+            new TxnWorkbenchViewModel(
+                "web",
+                ctx.Get<CaptureViewModel>(),
+                ctx.Get<MainViewModel>(),
+                ctx.Get<IUiDispatcher>(),
+                ctx.Get<IPanelService>(),
+                ctx.Get<ShellCommandService>())));
+        registry.AddSingleton<ShellChromeViewModel>(ctx => new ShellChromeViewModel(
+            ctx.Get<ShellViewModel>(),
+            ctx.Get<UiServices>(),
+            ctx.Get<ShellCommandService>(),
+            ctx.Get<CaptureWorkbenchViewModel>(),
+            ctx.Get<WorkbenchViewModels>().App,
+            ctx.Get<WorkbenchViewModels>().Web,
+            ctx.Get<ICommandRecentStore>()));
     }
 }

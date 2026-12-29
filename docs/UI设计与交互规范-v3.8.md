@@ -1,4 +1,4 @@
-# NetLens UI 设计与交互规范 v3.116（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.117（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
@@ -85,6 +85,7 @@
 > - **v3.114**：**UI 原型同步（主题三态 + 强调色预设 + WCAG 对比度自检 + 命令面板扩展与最近使用）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.15。① **主题三态**：`state.themePref`（light / dark / system）+ `resolveTheme()` / `cycleTheme()`（`js/core/ui-kit.js`）；外壳「主题」按钮按 亮色 → 暗色 → 跟随系统 循环并提示下一态；`system` 跟随 `prefers-color-scheme` 并监听 `change` 重渲染，`?theme=system` 直达；`state.theme` 为解析后的实际主题，令牌注入仍单点（`applyTokens`）。② **强调色预设**：`ACCENT_PRESETS`（`js/data/tokens.js`）7 档——平台默认 + 海洋蓝 / 靛蓝 / 青碧 / 琥珀 / 玫红 / 紫罗兰，每档亮暗各一套 `accent` / `accentFg` / `accentSoft` / `accentText` / `selected`；`tokensOf(platform, theme, accent)` 只覆盖 accent 系列令牌；外壳色点（`syncAccentPick`）一键切换并标出当前项，`?accent=teal` 直达，≤1100px 隐藏。③ **对比度自检（WCAG AA）**：`js/pages/spec.js` 新增 `contrastRatio()` / `contrastRows()`——对当前令牌（含强调色预设；半透明令牌先叠到底色）实时计算 6 组前景 / 背景比值（正文 / 背景、正文 / 表面、次要文字 / 背景、主按钮文字 / 主色、强调文字 / 浅底、选中行 / 正文），徽标分 AA（≥ 4.5）/ 大字（≥ 3）/ 不足（< 3）；规范面板同时显示主题偏好与当前强调色名。④ **命令面板扩展**：常用动作 10 → 19 项（挂机、重新开始、清空当前会话、新建 / 保存 / 导出会话、显示与隐藏左侧列表、切换批量解码、打开字节查看器、主题三态切换等），总数 47 项；空查询把最近执行的 5 条置顶为「最近使用」分组（`state.cmdRecent`），搜索按「标题前缀 > 标题包含 > 关键字」相关度排序。⑤ **验证**：三个原型自检全绿，`node --check` 全量通过；无头 Chrome 实测：外壳栏 57px 单行（品牌 360 + 平台 / 页面分段 + 主题 + 7 个色点）、主题循环 亮 → 暗 → 跟随系统（模拟 prefers-color-scheme: dark 时解析为暗色）、切青碧后 `--tk-accent #0D9488` / `--tk-selected #D2EEE9` 且规范面板对比度重算（主按钮 3.74 大字、强调文字 4.79 AA）、命令面板 47 项 / 3 组、搜「导出」首项「导出当前会话」、执行后「最近使用」置顶 2 条、批量解码切到 batch 表、`?theme=system&accent=violet` 直达暗色 + 紫罗兰，6 端 × 亮暗 12 组对比度自检全部出值，控制台 0 报错；`node tools/doc-lint.js` 通过。
 > - **v3.115**：**UI 原型同步（令牌对比度按 WCAG AA 校正 + 命令面板最近使用跨刷新保留）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.16，令牌源 `design/tokens/platform-tokens.json` 升 **v3.0**。① **令牌对比度校正（唯一来源 + 原型副本同步）**：亮色主题压深次要文字与主色，使正文 / 次要文字 / 主按钮文字全部 ≥ 4.5 : 1——Linux `muted #6A737D → #656E78`、`accent #3584E4 → #1C71D8`；macOS `muted #6E6E73 → #636368`、`accent #0A84FF → #0071E3`、`accentText #0060DF → #0058C4`（`accentSoft` / `selected` 同步改为 `rgba(0,113,227,…)`）；iOS `muted #8E8E93 → #6B6B70`、`accent #007AFF → #0062CC`、`accentText #007AFF → #0052AD`（`accentSoft` / `selected` 同步改为 `rgba(0,98,204,…)`）。暗色主题保留各端高亮主色（Linux `#3584E4`、macOS / iOS `#0A84FF`、HarmonyOS `#3D7DFF`）而把 `accentFg` 改为深色（`#08182E` / `#06182E` / `#00173D`），与 Windows 暗色（`#4CC2FF` + `#00263D`）、Android 暗色（`#D0BCFF` + `#381E72`）同一手法；强调色预设「青碧」亮色主色 `#0D9488 → #0F766E`。② **新增令牌对比度自检** `docs/ui-prototype/tests/contrast.check.js`：逐键校验 `js/data/tokens.js` 副本与 `platform-tokens.json` 一致，六端 × 亮暗 6 组前景 / 背景与 7 档强调色预设（亮暗各 3 组）全部 ≥ 4.5 : 1，并断言 `tokensOf` / `accentPreset` 的覆盖与回落行为。③ **命令面板最近使用跨刷新保留**：`state.cmdRecent` 初值改由 `loadCmdRecent()` 从 `localStorage`（键 `netlens.cmdRecent.v1`，最多 5 条、过滤非字符串）读取，`runCmdk()` 更新后 `saveCmdRecent()` 写回；`localStorage` 不可用（`file://` 受限或自检环境）时静默降级为会话内。④ **文档同步**：§23.6 主色 Accent 表更新为校正后亮色主色并补令牌 v3.0 说明；§29.14 表格补「令牌对比度」一行、更新「状态」与「对比度自检」行，验收追加第 9、10 项。⑤ **验证**：四个原型自检全绿（`channels` / `toolbox` / `wechat` / `contrast`），`node --check` 全量通过；无头 Chrome 实测：六端 × 亮暗规范面板对比度自检 72 组比值全部为 AA（最低 Linux 亮色强调文字 / 浅底 4.56、HarmonyOS 亮色次要文字 4.52，iOS 亮色次要文字 2.92 → 4.75），切青碧后主按钮文字 3.74 大字 → 5.47 AA；命令面板执行命令后刷新页面，最近使用仍置顶保留；`node tools/doc-lint.js` 通过。
 > - **v3.116**：**桌面客户端按原型 v3.16 完整复刻（新增 §29.15）**（代码：`src/NetLens.UI`）。原型定稿后桌面端按同一套外壳尺寸、令牌与交互重写外壳与三张工作台，不再维护第二套视觉：① **外壳**：`ShellMetrics`（图标轨 64 / 顶栏 42 / 工具栏 38 / 状态栏 28 / 选择列表 228、折叠 34 / 功能坞 256 / 圆角 8·4·6）、`MainWindow` 重写为「64px 图标轨（brand + 三通道条目带采集点 + 会话徽标 + 配置）+ 42px 合并顶栏（会话按钮 + 目标摘要两行 + 通道专属图标入口 + 搜索 + 列表显隐 + 配置 + 主题三态 + 7 档强调色点）+ 38px 单行工具栏（网卡 / 应用 / Web 三套 + 右侧 7 组面板二级菜单 Popup）+ 28px 状态栏（计数 + 代理 / API / WebHook / MCP 服务开关）+ 左侧 228px 选择列表（网卡 / 应用，可折叠为 34px 细轨）+ 右侧 256px 可收起功能坞（22 面板图标页签 + 详情 +「在面板工作台中打开」）」；② **主题**：`UiTheme` 增 `Overlay` 令牌与 7 档强调色预设（平台默认 + 海洋蓝 / 靛蓝 / 青碧 / 琥珀 / 玫红 / 紫罗兰，各 5 个 accent 令牌），亮暗令牌与原型 `tokens.js` 一致，强调色落盘 `%LOCALAPPDATA%/NetLens/ui-accent.txt`，主题三态循环后重建窗口并保留位置；③ **工作台**：新增 `ShellChrome.cs`（`ShellUi.IconButton/Pill/VSep`、`ShellToolButton`）、重写 `WorkbenchChrome.cs`（`GroupNav` 136px 分组导航卡片、`PagerBar` 分页脚）、`FilterBar.cs`（查询行：搜索图标 + 过滤表达式 + 查找 + 快捷 chips + 共 N 条 + 工具 / 批量解码）、`CapturePage.cs`（网卡 easytshark 布局 + 分页 + 底部 236px 检查面板 +「字节面板」）、`TxnWorkbenchPage.cs`（应用 / Web 布局 + 10 列请求表 + 批量解码表 + 底部列表筛选条 +「详情面板」）；④ **命令面板**：新增 `CommandPalette.cs`（Ctrl+K，52 项 = 跳转页面 10 + 面板 22 + 常用动作 19，分组标题 + 相关度排序 + 最近使用置顶 5 条并写 `ui-cmd-recent.json`）；⑤ **验证**：`dotnet build NetLens.UI -c Release` 0 警告 0 错误，`NetLens.UI.Tests` 212 / `NetLens.Architecture.Tests` 31 全绿，实机逐页截图核对三通道、非通道页、命令面板、功能坞、折叠细轨、亮暗主题与强调色，`node tools/doc-lint.js` 通过。
+> - **v3.117**：**桌面客户端 MVVM 重构（前后分离：View → ViewModel → 用例 | UI 服务）**（代码：`src/NetLens.UI`，新增 §30.9）：① **外壳视图模型**：新增 `ShellChromeViewModel`（约 1650 行，承载图标轨、合并顶栏、单行工具栏与七组面板菜单、状态栏、左侧选择列表、右侧功能坞与命令面板的全部状态 / 命令 / 投影；实现 `IDisposable`，`RecreateRequested` 通知视图重建窗口）及 `ChannelPickerViewModel`、`CommandPaletteViewModel`；② **工作台视图模型**：新增 `CaptureWorkbenchViewModel`（三视图分组导航 + 分页 + 四表投影 + 排序 + 检查面板 + 详情 / 备注委托）与 `TxnWorkbenchViewModel`（应用 / Web 双通道复用，由 `WorkbenchViewModels` 组合持有；列表筛选、批量解码、右键菜单项、统计维度切换），并以 `PagerViewModel` / `FilterBarViewModel` 抽出分页与查询行；③ **视图瘦身**：`MainWindow` 由 2502 行收敛为纯视图（构造改为 `MainWindow(ShellChromeViewModel, UiServices)`，`BindChrome()` 只做属性 → 控件写入与点击转发；保留 `RunSafeAsync` / `CopyAsync` / `SaveBytesAsync` / `ExportPacketPayloadAsync` / `OpenFollow` / `OpenModify` / `AddShortcut` / `ToggleDock` / `Recreate` 兼容转发供其余 20 个面板页使用；实现 `IDisposable`），`CapturePage`、`TxnWorkbenchPage`、`FilterBar`、`CommandPalette`、`WorkbenchChrome`（`GroupNav` / `PagerBar`）全部改为构造注入视图模型，绑定统一经 `BindingScope`（`Watch` 立即应用并订阅、窗口关闭统一退订）；④ **服务层**：新增 `ShellCommandService`（窗口级后台动作：异常兜底 `RunSafeAsync`、复制 / 保存 / 导出、清空确认、应用选择器、追踪流 / 改包窗口、主题与强调色切换，`AppearanceChanged` 事件）；`UiServiceContracts.cs` 追加 3 个外壳级契约 `IAppPickerDialogService` / `IShellWindowService` / `ICommandRecentStore`（不引 Avalonia，不计入 §30.3 的 13 个框架级服务）及实现 `AppPickerDialogService` / `ShellWindowService` / `JsonCommandRecentStore`；`UiTheme` 增 `IsDark`；`AppComposition.RegisterUiServices` 追加 7 项注册，`App` 改为 `new MainWindow(ShellChromeViewModel, UiServices)`；⑤ **验证**：`dotnet build NetLens.UI -c Release` 0 警告 0 错误，`NetLens.UI.Tests` 212 / `NetLens.Architecture.Tests` 31 全绿（含 `UiViewModels_ExposeNoAvaloniaOrArcTypes` / `UiServiceContracts_ExposeNoUiFrameworkTypes` / `UiServiceImplementations_DoNotReferenceModules` / `ShellPages_AllRoutedToPageRoots`），实机核对三通道切换、命令面板（Ctrl+K）、功能坞开关、分组菜单 Popup、亮暗主题与强调色重建、查询行输入；`node tools/doc-lint.js` 通过。
 > - **v3.97**：**F199 桌面多选网卡（目标条网卡 chips 可多选）**：`CaptureViewModel` 新增有序多选 `SelectedInterfaces` 与 `ToggleInterfaceSelection(iface)`——点击 chip 选中 / 取消，**至少保留一张**（只剩一张时点击不生效，避免空选择退回自动选卡）；`SelectedInterface` 保留为主选读写入口（赋值即重置为单张、`null` 清空）。目标条网卡 chips 选中态按 `SelectedInterfaces` 判定，右侧摘要多选时显示「A + B」（单选仍显示地址）；网卡页页脚同步显示「A + B」；`BuildStartRequest` 选中 >1 张时填 `Interfaces` 走多源归并，单张仍只传 `Interface`，应用模式不带网卡选择；`CaptureViewModelTests` +1（多选进请求、回退单张、最后一张不可取消、应用模式不带网卡），全量 **1176/1176**。
 > - **v3.96**：**`MainViewModel.PacketRows` 切换批量集合（无界面元素变更）**：库页 / 工作台共用的包列表 DTO 集合改 `BatchObservableCollection<PacketRowDto>`，`LoadPacketsAsync` 由「清空 + 逐条 `Add`」改为 `ReplaceAll` + `Flush`，一整页（默认 `PacketPageSize` 条）只发一条 `Reset`，选中态与右键菜单逻辑不变；`AiAssistantViewModel` 在代码库中不存在（AI 侧为 `AiService` + `AnalysisInsightPanelViewModel`，无消息集合），原计划项结案；其余面板小集合（协议树、下拉选项等）保持 `ObservableCollection<T>`——它们一次性整体重建而非高频追加，批量窗口只会增加刷新延迟。
 > - **v3.95**：**F299 扩展（其余高频视图集合切换）**：`CapturePage`（`_packetRows` / `_flowRows` / `_statRows` / `_processRows`）、`TxnWorkbenchPage`（`_reqRows` / `_groupRows` / `_statRows` / `_blockRows`）、`LogPanel`（`_rows`）由 `ObservableCollection<T>` 改为 `BatchObservableCollection<T>`——每轮刷新把 N 条追加合并为一条多元素 `Add`，批次末尾 `Flush()` 冲刷尾批；`MainViewModel.PacketRows` 与各面板小集合未切换（详见主文档 §7.1 落地现状）。同时代理侧 HTTPS 解密内 HTTP/1.1 请求接入 WebHook 决策闸（拒绝回 403，不新增界面元素）。
@@ -2107,14 +2108,14 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 **必须**：13 个契约与实现分别在 `src/NetLens.UI/Services/UiServiceContracts.cs` 与 `UiServices.cs`；组合根把 13 个单例再聚合成 `UiServices` 快照（唯一注入点，替代容器定位）。
 **必须**：服务实现不缓存业务数据；`IPanelService` 的显隐 / 坞宽读写 Kernel `WorkspaceLayoutService`（布局状态落 `config/workspace.json`，见 §26.3 / §26.7），`UiLayout` 的 `ui-layout.json` 仅保留页签面板开关兼容。
 **必须**：`IThemeService` 只经主题 API 改外观（§31.3），禁止局部硬编码颜色。
-**禁止**：新增「窗口服务/屏幕服务/控件工厂」这类把 View 泄漏给 VM 的契约。
+**禁止**：新增「窗口服务/屏幕服务/控件工厂」这类把 Avalonia `Window`/`Control` 类型暴露给 VM 的契约；`v3.117` 的 `IShellWindowService` 只含 `OpenFollow` / `OpenModify` 两个动作方法（返回 `void`，签名不出现窗口类型），属于外壳动作契约，不计入本节 13 个框架级服务。
 
 ### 30.4 装配与生命周期
 
 | 项 | 约定 |
 |---|---|
 | 注册 | `AppComposition.RegisterUiServices`：13 个契约全部单例注册，再聚合成 `UiServices` 快照（与单契约同实例） |
-| 解析 | 无反射、无容器定位：`App.OnFrameworkInitializationCompleted` 显式 `new MainWindow(graph.Get<ShellViewModel>(), graph.Get<UiServices>())` |
+| 解析 | 无反射、无容器定位：`App.OnFrameworkInitializationCompleted` 显式 `new MainWindow(graph.Get<ShellChromeViewModel>(), graph.Get<UiServices>())`（`v3.117` 起窗口只接收外壳视图模型与 `UiServices` 快照） |
 | 会话绑定 | 页面根控件随 `ShellPage` 切换显隐（一页一通道）；窗口关闭时 `ComponentGraph.Dispose()` 统一释放 |
 | 首屏 | 壳级 VM 只允许初始化 T0/T1 资源（主文档 §16.7）；页面数据在 `Loaded` 后分片加载 |
 | 插件 | 插件面板只拿到 `INotificationService` / `IDialogService` / `IUiErrorPresenter` 三个契约，拿不到全局容器 |
@@ -2165,6 +2166,42 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 4. 真实调用点已接线（v3.18 起 13 个契约中 12 个已接线）：`IUiDispatcher`（工作台三处 `_posted` 去抖）、`IClipboardService`（主窗口 / 追踪流复制）、`INavigationService`（左侧导航）、`IFilePickerService`（会话管理导入 / 导出「浏览」）、`IShortcutService`（4 个手势 + 冲突告警）、`IDialogService`（抓包中清空确认）、`INotificationService` + `IUiErrorPresenter`（状态栏右侧通知位）、`IShellBusyService`（导入 / 导出）、`IThemeService`（配置中心外观）、`ILocalizationService`（壳级标题与确认文案）、`IPanelService`（工作台面板注册 / 显隐 + 配置中心开关，§26.3 落地现状）；`IOverlayService` 待 §24 上下文菜单宿主落地后接入。
 5. 首屏不触发 T2–T4 资源加载（主文档 §16.7、§16.10 验收）。
 6. 任一 UI 服务缺失时，界面降级为占位且可继续操作（手工注入空实现验证）。
+
+### 30.9 外壳 MVVM 落地现状（`v3.117`）
+
+> `v3.117` 起桌面外壳与三张工作台按 §30.1 完成前后分离：视图只保留控件树与绑定，状态 / 命令 / 投影全部在视图模型，窗口级动作在 `ShellCommandService`。
+
+| 视图（`src/NetLens.UI`） | 视图模型（`ViewModels/`） | 职责划分 |
+|---|---|---|
+| `MainWindow.cs`（外壳纯视图） | `ShellChromeViewModel` | 图标轨 / 合并顶栏 / 单行工具栏与七组面板 Popup 菜单 / 状态栏 / 选择列表布局 / 功能坞 / 命令面板命令目录；`BindChrome()` 只做属性 → 控件写入，点击一律执行 VM 命令 |
+| 选择列表（`MainWindow.BuildPicker`） | `ChannelPickerViewModel` | 网卡 / 应用两套行投影、折叠细轨、搜索过滤（`AppFilter`）、可见性与计数 |
+| `CommandPalette.cs` | `CommandPaletteViewModel` | 52 项命令目录、相关度排序、最近使用 5 条（`ICommandRecentStore`）、键盘上下移动与执行 |
+| `CapturePage.cs` | `CaptureWorkbenchViewModel` | 分组导航（`View` / `Tab`）、分页、包 / 流 / 统计 / 进程四表投影、排序、检查面板开关、选中与详情 / 备注委托 |
+| `TxnWorkbenchPage.cs` | `TxnWorkbenchViewModel` | 应用 / Web 双通道复用（`Mode`）；请求 / 分组 / 统计 / 阻断 / 批量五表投影、列表筛选、批量解码、右键菜单项（`RequestMenu`）、选中与详情 / 备注委托 |
+| `WorkbenchChrome.cs` | `GroupNav` / `PagerBar` 只读视图模型数据 | `GroupNav` 不再自持选中态，点击只回调 `onSelect`；`PagerBar(PagerViewModel)` 按 `Summary` / `Buttons` 重绘 |
+| `FilterBar.cs` | `FilterBarViewModel` | 过滤表达式双向同步、快捷 chips 开关、`ApplyCommand` / `ClearCommand`、计数文案 |
+
+| 新增组件 | 位置 | 说明 |
+|---|---|---|
+| `BindingScope` | `ViewModels/BindingScope.cs` | 视图侧绑定助手：`Watch(source, property, apply)` 立即应用并订阅、`WatchAll`、`Add(Action)` 统一退订（`IDisposable`） |
+| `ShellCommandService` | `Services/ShellCommandService.cs` | 窗口级动作服务：`RunSafeAsync`、`CopyAsync`、`SaveBytesAsync`、`ExportPacketPayloadAsync`、`ExportCurrentAsync`、`ClearPacketsAsync`、`PickAppsAsync`、`PickStartupAppsAsync`、`RefreshCurrentAsync`、`CycleThemeAsync`、`SetAccent`、`PickDiagnosticsPathAsync`、`OpenFollow`、`OpenModify`、`OpenPanelInWorkbench`、`OpenAttributionDiagnostics` |
+| `IAppPickerDialogService` | `Services/UiServiceContracts.cs`（实现 `AppPickerDialogService`） | 打开系统进程选择对话框，返回 `AppCaptureSelection?` |
+| `IShellWindowService` | `Services/UiServiceContracts.cs`（实现 `ShellWindowService`） | 打开追踪流窗口与改包 / 封包对话框（不向 VM 暴露窗口类型） |
+| `ICommandRecentStore` | `Services/UiServiceContracts.cs`（实现 `JsonCommandRecentStore`） | 命令面板最近使用记录，落盘 `%LOCALAPPDATA%/NetLens/ui-cmd-recent.json` |
+| `WorkbenchViewModels` | `ViewModels/WorkbenchViewModels.cs` | 组合根按通道各建一个 `TxnWorkbenchViewModel` 单例（`App` / `Web`）供外壳装配 |
+| `NavModels` | `ViewModels/NavModels.cs` | 分组导航与分页的只读投影：`NavItem` / `NavGroup` / `PillState` / `KvRow` / `PageButtonItem` |
+
+**必须**：视图不持有业务状态与业务判断；`MainWindow` 只保留控件字段、事件订阅（经 `_scope` 统一退订）与旧面板页所需的兼容转发成员。
+**必须**：其余 20 个面板页（`DetailDock`、`LibraryPage`、`PanelWorkbenchPage`、`WeChatPage`、`ToolboxPage`、`ConfigPage`、`PluginCenterPage`、`DiagPage` 及各面板）暂保持 `(…, MainWindow host)` 构造，经 `host` 的 `RunSafeAsync` / `CopyAsync` / `SaveBytesAsync` / `ExportPacketPayloadAsync` / `OpenFollow` / `OpenModify` / `AddShortcut` / `ToggleDock` 兼容转发工作；后续按本节同一模式逐页迁移，迁移完成后再收紧 `MainWindow` 的转发成员。
+**应该**：新增视图统一 `构造(ViewModel vm, MainWindow host)`，绑定经 `BindingScope`，窗口重建时由 `MainWindow.Dispose()` 释放页面与绑定作用域（视图模型是组合根单例，不随窗口销毁）。
+
+验收（`v3.117`）：
+
+1. `ShellChromeViewModel` 不引用 `Avalonia.*`；`MainWindow` 不再包含业务判断（仅属性写入、命令执行与控件树拼装）。
+2. `MainWindow` 的 `_pageRoots` 仍登记全部 10 个 `ShellPage`（`ShellPages_AllRoutedToPageRoots` 通过）。
+3. `CapturePage` / `TxnWorkbenchPage` / `FilterBar` / `CommandPalette` / `WorkbenchChrome` 均以视图模型构造，窗口关闭后 `Dispose()` 释放绑定。
+4. 组合根可解析 `ShellChromeViewModel`、`CaptureWorkbenchViewModel`、`WorkbenchViewModels`、`ShellCommandService` 与 3 个新外壳契约；`UiServiceTests` 仍全绿。
+5. 实机核对：三通道切换、命令面板打开 / Esc 关闭、功能坞开关、工具栏分组菜单 Popup、亮 / 暗主题切换（重建窗口后保留页面与状态）、强调色切换、查询行输入双向同步。
 
 ---
 

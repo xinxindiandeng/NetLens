@@ -1,56 +1,34 @@
 namespace NetLens.UI;
 
-using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-
-/// <summary>命令面板条目（原型 <c>cmdkCommands</c>：分组 / id / 标题 / 说明 / 图标 / 关键字 / 动作）。</summary>
-/// <param name="Group">分组名（跳转页面 / 打开面板 / 常用动作）。</param>
-/// <param name="Id">唯一 id（最近使用按 id 记录）。</param>
-/// <param name="Label">标题。</param>
-/// <param name="Hint">说明。</param>
-/// <param name="Icon">图标名。</param>
-/// <param name="Keywords">检索关键字（英文别名）。</param>
-/// <param name="Invoke">执行动作。</param>
-internal sealed record PaletteCommand(string Group, string Id, string Label, string Hint, string Icon, string Keywords, Action Invoke);
+using Avalonia.Threading;
 
 /// <summary>
-/// 命令面板（原型 <c>renderCmdk</c> §29.14）：Ctrl+K 打开的浮层，统一入口跳转页面 / 打开面板 / 执行常用动作；
-/// ↑↓ 选择、Enter 执行、Esc 关闭；空查询时把最近使用（最多 5 条，跨刷新保留）置顶，非空查询按相关度排序。
+/// 命令面板（原型 <c>renderCmdk</c> §29.14）：Ctrl+K 打开的浮层，统一入口跳转页面 / 打开面板 / 执行常用动作。
+/// 纯视图：绑定 <see cref="CommandPaletteViewModel"/> 的 <see cref="CommandPaletteViewModel.IsOpen"/> / <see cref="CommandPaletteViewModel.Query"/> /
+/// <see cref="CommandPaletteViewModel.Items"/> / <see cref="CommandPaletteViewModel.SelectedIndex"/>，并把 ↑↓ Enter Esc 转发给视图模型。
 /// </summary>
-internal sealed class CommandPalette
+internal sealed class CommandPalette : IDisposable
 {
-    private const int RecentLimit = 5;
-    private readonly IReadOnlyList<PaletteCommand> _commands;
-    private readonly Action<PaletteCommand> _run;
-    private readonly string _recentPath;
-    private readonly List<string> _recent;
+    private readonly CommandPaletteViewModel _vm;
     private readonly Border _panel;
     private readonly TextBox _query;
     private readonly StackPanel _list;
     private readonly TextBlock _count;
-    private List<PaletteCommand> _filtered = [];
-    private int _index;
+    private readonly BindingScope _scope = new();
+    private bool _syncing;
 
     /// <summary>构造命令面板。</summary>
-    /// <param name="commands">全部命令。</param>
-    /// <param name="run">执行回调（负责关闭面板并运行命令）。</param>
-    /// <param name="recentPath">最近使用记录文件（缺省 <c>%LOCALAPPDATA%/NetLens/ui-cmd-recent.json</c>）。</param>
-    public CommandPalette(IReadOnlyList<PaletteCommand> commands, Action<PaletteCommand> run, string? recentPath = null)
+    /// <param name="vm">命令面板视图模型（命令目录 / 过滤排序 / 最近使用）。</param>
+    public CommandPalette(CommandPaletteViewModel vm)
     {
-        ArgumentNullException.ThrowIfNull(commands);
-        ArgumentNullException.ThrowIfNull(run);
-        _commands = commands;
-        _run = run;
-        _recentPath = recentPath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "NetLens",
-            "ui-cmd-recent.json");
-        _recent = LoadRecent(_recentPath);
+        ArgumentNullException.ThrowIfNull(vm);
+        _vm = vm;
         var palette = Ui.P;
 
         _query = new TextBox
@@ -67,8 +45,12 @@ internal sealed class CommandPalette
         };
         _query.TextChanged += (_, _) =>
         {
-            _index = 0;
-            Refresh();
+            if (_syncing)
+            {
+                return;
+            }
+
+            _vm.Query = _query.Text ?? string.Empty;
         };
         _query.KeyDown += (_, e) =>
         {
@@ -103,7 +85,7 @@ internal sealed class CommandPalette
             MaxHeight = 320,
         };
 
-        _count = Ui.Text("0 项", 10, palette.Muted);
+        _count = Ui.Text(vm.CountText, 10, palette.Muted);
         _count.HorizontalAlignment = HorizontalAlignment.Right;
         var foot = new Grid
         {
@@ -151,58 +133,60 @@ internal sealed class CommandPalette
         ((Grid)_panel.Child!).Children.Add(footRule);
 
         var mask = new Border { Background = palette.Overlay };
-        mask.PointerPressed += (_, _) => Close();
+        mask.PointerPressed += (_, _) => _vm.CloseCommand.Execute(null);
         var host = new Grid();
         host.Children.Add(mask);
         host.Children.Add(_panel);
         Root = host;
-        Root.IsVisible = false;
+        Root.IsVisible = vm.IsOpen;
+
+        _scope.Watch(vm, nameof(CommandPaletteViewModel.IsOpen), () =>
+        {
+            Root.IsVisible = vm.IsOpen;
+            if (vm.IsOpen)
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (vm.IsOpen)
+                    {
+                        _query.Focus();
+                    }
+                }, DispatcherPriority.Input);
+            }
+        });
+        _scope.Watch(vm, nameof(CommandPaletteViewModel.Query), () =>
+        {
+            if (string.Equals(_query.Text ?? string.Empty, vm.Query, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _syncing = true;
+            try
+            {
+                _query.Text = vm.Query;
+            }
+            finally
+            {
+                _syncing = false;
+            }
+        });
+        _scope.Watch(vm, nameof(CommandPaletteViewModel.CountText), () => _count.Text = vm.CountText);
+        _scope.Watch(vm, nameof(CommandPaletteViewModel.Items), RenderList);
+        _scope.Watch(vm, nameof(CommandPaletteViewModel.SelectedIndex), RenderList);
     }
 
     /// <summary>浮层根控件（覆盖整个窗口；关闭时不可见）。</summary>
     public Grid Root { get; }
 
-    /// <summary>是否打开。</summary>
-    public bool IsOpen { get; private set; }
-
-    /// <summary>打开 / 关闭状态变化（供外壳刷新搜索按钮激活态）。</summary>
-    public event Action? OpenChanged;
-
-    /// <summary>打开面板并聚焦搜索框。</summary>
-    public void Open()
-    {
-        if (IsOpen)
-        {
-            return;
-        }
-
-        IsOpen = true;
-        Root.IsVisible = true;
-        _index = 0;
-        _query.Text = string.Empty;
-        Refresh();
-        OpenChanged?.Invoke();
-        _query.Focus();
-    }
-
-    /// <summary>关闭面板。</summary>
-    public void Close()
-    {
-        if (!IsOpen)
-        {
-            return;
-        }
-
-        IsOpen = false;
-        Root.IsVisible = false;
-        OpenChanged?.Invoke();
-    }
+    /// <inheritdoc />
+    public void Dispose() => _scope.Dispose();
 
     /// <summary>处理面板键盘事件（↑↓ 选择 / Enter 执行 / Esc 关闭）；返回是否已处理。</summary>
     /// <param name="e">键盘事件参数。</param>
     public bool HandleKey(KeyEventArgs e)
     {
-        if (!IsOpen)
+        if (!_vm.IsOpen)
         {
             return false;
         }
@@ -210,34 +194,19 @@ internal sealed class CommandPalette
         switch (e.Key)
         {
             case Key.Escape:
-                Close();
+                _vm.CloseCommand.Execute(null);
                 e.Handled = true;
                 return true;
             case Key.Down:
-                if (_filtered.Count > 0)
-                {
-                    _index = (_index + 1) % _filtered.Count;
-                    RenderList();
-                }
-
+                _vm.MoveNextCommand.Execute(null);
                 e.Handled = true;
                 return true;
             case Key.Up:
-                if (_filtered.Count > 0)
-                {
-                    _index = (_index - 1 + _filtered.Count) % _filtered.Count;
-                    RenderList();
-                }
-
+                _vm.MovePreviousCommand.Execute(null);
                 e.Handled = true;
                 return true;
             case Key.Enter:
-                if (_index >= 0 && _index < _filtered.Count)
-                {
-                    var command = _filtered[_index];
-                    Run(command);
-                }
-
+                _vm.ExecuteSelectedCommand.Execute(null);
                 e.Handled = true;
                 return true;
             default:
@@ -245,119 +214,15 @@ internal sealed class CommandPalette
         }
     }
 
-    private void Run(PaletteCommand command)
-    {
-        Remember(command.Id);
-        Close();
-        _run(command);
-    }
-
-    private void Remember(string id)
-    {
-        _recent.Remove(id);
-        _recent.Insert(0, id);
-        while (_recent.Count > RecentLimit)
-        {
-            _recent.RemoveAt(_recent.Count - 1);
-        }
-
-        try
-        {
-            var dir = Path.GetDirectoryName(_recentPath);
-            if (!string.IsNullOrEmpty(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
-
-            File.WriteAllText(_recentPath, JsonSerializer.Serialize(_recent));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            // 最近使用落盘失败不影响本次运行。
-        }
-    }
-
-    private static List<string> LoadRecent(string path)
-    {
-        try
-        {
-            if (!File.Exists(path))
-            {
-                return [];
-            }
-
-            return JsonSerializer.Deserialize<List<string>>(File.ReadAllText(path)) ?? [];
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
-        {
-            return [];
-        }
-    }
-
-    private void Refresh()
-    {
-        var q = (_query.Text ?? string.Empty).Trim().ToLowerInvariant();
-        if (q.Length > 0)
-        {
-            _filtered = _commands
-                .Select((command, order) => (Command: command, Order: order, Score: Score(command, q)))
-                .Where(entry => entry.Score < 3)
-                .OrderBy(entry => entry.Score)
-                .ThenBy(entry => entry.Order)
-                .Select(entry => entry.Command)
-                .ToList();
-        }
-        else
-        {
-            var recent = _recent
-                .Select(id => _commands.FirstOrDefault(command => command.Id == id))
-                .Where(command => command is not null)
-                .Select(command => command! with { Group = "最近使用" })
-                .ToList();
-            var seen = recent.Select(command => command.Id).ToHashSet(StringComparer.Ordinal);
-            _filtered = [.. recent, .. _commands.Where(command => !seen.Contains(command.Id))];
-        }
-
-        if (_index >= _filtered.Count)
-        {
-            _index = Math.Max(0, _filtered.Count - 1);
-        }
-
-        RenderList();
-    }
-
-    private static int Score(PaletteCommand command, string q)
-    {
-        var label = command.Label.ToLowerInvariant();
-        if (label.StartsWith(q, StringComparison.Ordinal))
-        {
-            return 0;
-        }
-
-        if (label.Contains(q, StringComparison.Ordinal))
-        {
-            return 1;
-        }
-
-        if (command.Keywords.Contains(q, StringComparison.Ordinal))
-        {
-            return 2;
-        }
-
-        var haystack = $"{command.Label} {command.Hint} {command.Keywords}".ToLowerInvariant();
-        return haystack.Contains(q, StringComparison.Ordinal) ? 2 : 3;
-    }
-
     private void RenderList()
     {
         var palette = Ui.P;
         _list.Children.Clear();
-        _count.Text = $"{_filtered.Count} 项";
-        if (_filtered.Count == 0)
+        if (!_vm.HasItems)
         {
             var empty = new StackPanel { Spacing = 6, Margin = new Thickness(0, 22, 0, 22), HorizontalAlignment = HorizontalAlignment.Center };
             empty.Children.Add(Ui.Icon("search", 22, palette.Muted));
-            var text = Ui.Text($"没有匹配「{(_query.Text ?? string.Empty).Trim()}」的命令", 11.5, palette.Muted);
+            var text = Ui.Text(_vm.EmptyText, 11.5, palette.Muted);
             text.HorizontalAlignment = HorizontalAlignment.Center;
             empty.Children.Add(text);
             _list.Children.Add(empty);
@@ -365,9 +230,10 @@ internal sealed class CommandPalette
         }
 
         string? lastGroup = null;
-        for (var i = 0; i < _filtered.Count; i++)
+        var items = _vm.Items;
+        for (var i = 0; i < items.Count; i++)
         {
-            var command = _filtered[i];
+            var command = items[i];
             if (!string.Equals(command.Group, lastGroup, StringComparison.Ordinal))
             {
                 lastGroup = command.Group;
@@ -377,7 +243,7 @@ internal sealed class CommandPalette
             }
 
             var index = i;
-            var on = i == _index;
+            var on = i == _vm.SelectedIndex;
             var label = Ui.Text(command.Label, 12, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal);
             var hint = Ui.Text(command.Hint, 10.5, palette.Muted, ellipsis: true);
             hint.Margin = new Thickness(8, 0, 0, 0);
@@ -398,19 +264,12 @@ internal sealed class CommandPalette
                 Cursor = new Cursor(StandardCursorType.Hand),
                 Child = row,
             };
-            item.PointerEntered += (_, _) =>
-            {
-                if (_index != index)
-                {
-                    _index = index;
-                    RenderList();
-                }
-            };
+            item.PointerEntered += (_, _) => _vm.Hover(index);
             item.PointerPressed += (_, e) =>
             {
                 if (e.GetCurrentPoint(item).Properties.IsLeftButtonPressed)
                 {
-                    Run(command);
+                    _vm.Execute(command);
                     e.Handled = true;
                 }
             };

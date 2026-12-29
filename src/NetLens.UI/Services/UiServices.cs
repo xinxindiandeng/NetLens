@@ -594,3 +594,105 @@ public sealed class UiServices(
     /// <summary>改包 / 封包 / 回抓验证界面服务（F129；未接入时为 <c>null</c>）。</summary>
     public PacketModifyService? Modify { get; } = modify;
 }
+
+/// <summary>应用选择器对话框（§21.7.1，v3.117）：经主窗口弹出 <see cref="AppPickerDialog"/>（组合根单例视图模型）。</summary>
+internal sealed class AppPickerDialogService(ShellViewModel shell) : IAppPickerDialogService
+{
+    /// <inheritdoc />
+    public async Task<NetLens.Kernel.Models.AppCaptureSelection?> PickAsync(CancellationToken ct = default)
+    {
+        if (shell.Picker is not { } picker || UiHost.MainWindow is not { } owner)
+        {
+            return null;
+        }
+
+        picker.Reset();
+        var dialog = new AppPickerDialog(picker);
+        return await dialog.ShowDialog<NetLens.Kernel.Models.AppCaptureSelection?>(owner).ConfigureAwait(true);
+    }
+}
+
+/// <summary>独立窗口启动（v3.117）：追踪流窗口与改包 / 封包对话框由视图层创建，视图模型只发命令。</summary>
+internal sealed class ShellWindowService(
+    ShellViewModel shell,
+    IClipboardService clipboard,
+    INotificationService notifications,
+    PacketModifyService? modify) : IShellWindowService
+{
+    /// <inheritdoc />
+    public void OpenFollow(long sessionId) => new FollowStreamWindow(shell.Follow, sessionId, clipboard).Show();
+
+    /// <inheritdoc />
+    public void OpenModify(long packetId, long sequence, long? sessionId, string? flow)
+    {
+        if (modify is null)
+        {
+            notifications.Show(UiNotificationLevel.Warning, LogEvents.UiInteractionDegraded, "改包服务未接入");
+            return;
+        }
+
+        var dialog = new PacketModifyDialog(modify, packetId, sequence, sessionId, flow);
+        if (UiHost.MainWindow is { } owner)
+        {
+            dialog.Show(owner);
+        }
+        else
+        {
+            dialog.Show();
+        }
+    }
+}
+
+/// <summary>命令面板最近使用记录（§29.15，v3.117）：JSON 文件落盘 <c>%LOCALAPPDATA%/NetLens/ui-cmd-recent.json</c>。</summary>
+internal sealed class JsonCommandRecentStore : ICommandRecentStore
+{
+    private readonly string _path;
+
+    /// <summary>构造记录存储。</summary>
+    /// <param name="path">记录文件路径（缺省 <c>%LOCALAPPDATA%/NetLens/ui-cmd-recent.json</c>）。</param>
+    public JsonCommandRecentStore(string? path = null)
+    {
+        _path = path ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "NetLens",
+            "ui-cmd-recent.json");
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<string> Load()
+    {
+        try
+        {
+            if (!File.Exists(_path))
+            {
+                return [];
+            }
+
+            return System.Text.Json.JsonSerializer.Deserialize<List<string>>(File.ReadAllText(_path)) ?? [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+            return [];
+        }
+    }
+
+    /// <inheritdoc />
+    public void Save(IReadOnlyList<string> ids)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        try
+        {
+            var dir = Path.GetDirectoryName(_path);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            File.WriteAllText(_path, System.Text.Json.JsonSerializer.Serialize(ids));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // 最近使用落盘失败不影响本次运行。
+        }
+    }
+}

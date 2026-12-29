@@ -282,21 +282,28 @@ internal static class UiTheme
     public static UiAccentPreset AccentPreset(string id) =>
         AccentPresets.FirstOrDefault(preset => string.Equals(preset.Id, id, StringComparison.Ordinal)) ?? AccentPresets[0];
 
+    /// <summary>当前是否暗色主题（无 Avalonia 应用时按亮色处理，便于单元测试与视图模型读取）。</summary>
+    public static bool IsDark
+    {
+        get
+        {
+            try
+            {
+                return Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+    }
+
     /// <summary>当前调色板（无 Avalonia 应用时按亮色处理，便于单元测试）。</summary>
     public static UiPalette Palette
     {
         get
         {
-            var dark = false;
-            try
-            {
-                var variant = Application.Current?.ActualThemeVariant;
-                dark = variant == ThemeVariant.Dark;
-            }
-            catch (InvalidOperationException)
-            {
-                dark = false;
-            }
+            var dark = IsDark;
 
             lock (Sync)
             {

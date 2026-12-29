@@ -8,24 +8,10 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 
-/// <summary>分组导航条目（原型 <c>NIC_NAV</c> / <c>TXN_NAV</c> 的 <c>et-item</c>）。</summary>
-/// <param name="View">视图键（packet / flow / stats / process / req / group / block）。</param>
-/// <param name="Tab">分类键。</param>
-/// <param name="Label">显示标签。</param>
-internal sealed record NavItem(string View, string Tab, string Label)
-{
-    /// <summary>唯一键（视图 + 分类）。</summary>
-    public string Key => $"{View}:{Tab}";
-}
-
-/// <summary>分组导航分组（原型 <c>et-group</c>：组标题 + 条目列表）。</summary>
-/// <param name="Title">分组标题。</param>
-/// <param name="Items">条目列表。</param>
-internal sealed record NavGroup(string Title, IReadOnlyList<NavItem> Items);
-
 /// <summary>
 /// 左侧分组导航卡片（原型 <c>.et-nav</c>，136px 圆角卡片）：按分组列出视图分类条目 + 计数；
 /// 当前条目高亮（主色浅底 + 主色文字 + 半粗），计数为 0 时半透明。
+/// 纯视图：条目定义、当前项与计数全部来自工作台视图模型（经 <see cref="SetActive"/> / <see cref="SetCounts"/> / <see cref="SetViewVisible"/> 写入）。
 /// </summary>
 internal sealed class GroupNav
 {
@@ -35,16 +21,13 @@ internal sealed class GroupNav
     private string _activeKey = string.Empty;
 
     /// <summary>构造分组导航。</summary>
-    /// <param name="groups">分组定义。</param>
-    /// <param name="initialView">初始视图键。</param>
-    /// <param name="initialTab">初始分类键。</param>
-    /// <param name="onSelect">选择回调（视图键、分类键）。</param>
-    public GroupNav(IReadOnlyList<NavGroup> groups, string initialView, string initialTab, Action<string, string> onSelect)
+    /// <param name="groups">分组定义（来自工作台视图模型的 <c>Navigation</c>）。</param>
+    /// <param name="onSelect">选择回调（视图键、分类键），由页面转发给视图模型。</param>
+    public GroupNav(IReadOnlyList<NavGroup> groups, Action<string, string> onSelect)
     {
         ArgumentNullException.ThrowIfNull(groups);
         ArgumentNullException.ThrowIfNull(onSelect);
         _onSelect = onSelect;
-        _activeKey = $"{initialView}:{initialTab}";
         var palette = Ui.P;
         var stack = new StackPanel { Spacing = 1 };
         stack.Margin = new Thickness(6, 8, 6, 8);
@@ -97,8 +80,6 @@ internal sealed class GroupNav
 
                     if (_activeKey != captured.Key)
                     {
-                        _activeKey = captured.Key;
-                        ApplyAll();
                         _onSelect(captured.View, captured.Tab);
                     }
 
@@ -161,12 +142,18 @@ internal sealed class GroupNav
         }
     }
 
-    /// <summary>程序化设置当前条目（不触发回调）。</summary>
+    /// <summary>按视图模型当前视图与分类高亮对应条目（不触发回调）。</summary>
     /// <param name="view">视图键。</param>
     /// <param name="tab">分类键。</param>
     public void SetActive(string view, string tab)
     {
-        _activeKey = $"{view}:{tab}";
+        var key = $"{view}:{tab}";
+        if (string.Equals(_activeKey, key, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _activeKey = key;
         ApplyAll();
     }
 
@@ -189,25 +176,24 @@ internal sealed class GroupNav
 
 /// <summary>
 /// 分页脚（原型 <c>.et-foot .et-pager</c>）：共 N 条 · 第 x / y 页 + 上一页 / 页码 / 下一页。
-/// 页码只保留 1、当前页 ±1 与末页，中间用省略号占位。
+/// 纯视图：绑定 <see cref="PagerViewModel"/> 的 <see cref="PagerViewModel.Summary"/> 与 <see cref="PagerViewModel.Buttons"/>，
+/// 点击页码转发为 <see cref="PagerViewModel.MoveTo"/>。
 /// </summary>
-internal sealed class PagerBar
+internal sealed class PagerBar : IDisposable
 {
+    private readonly PagerViewModel _vm;
     private readonly TextBlock _total;
     private readonly StackPanel _pages;
-    private readonly Action<int> _onPage;
-    private int _totalCount;
-    private int _page = 1;
-    private int _pageSize = 200;
+    private readonly BindingScope _scope = new();
 
     /// <summary>构造分页脚。</summary>
-    /// <param name="onPage">翻页回调（目标页码，从 1 开始）。</param>
-    public PagerBar(Action<int> onPage)
+    /// <param name="vm">分页脚视图模型。</param>
+    public PagerBar(PagerViewModel vm)
     {
-        ArgumentNullException.ThrowIfNull(onPage);
-        _onPage = onPage;
+        ArgumentNullException.ThrowIfNull(vm);
+        _vm = vm;
         var palette = Ui.P;
-        _total = Ui.Text("共 0 条", 10.5, palette.Muted);
+        _total = Ui.Text(vm.Summary, 10.5, palette.Muted);
         _pages = Ui.HStack(3);
         _pages.VerticalAlignment = VerticalAlignment.Center;
         var row = Ui.HStack(8);
@@ -215,116 +201,60 @@ internal sealed class PagerBar
         row.Children.Add(_total);
         row.Children.Add(_pages);
         Root = row;
+
+        _scope.Watch(vm, nameof(PagerViewModel.Summary), () => _total.Text = vm.Summary);
+        _scope.Watch(vm, nameof(PagerViewModel.Buttons), RenderButtons);
     }
 
     /// <summary>分页脚根控件。</summary>
     public StackPanel Root { get; }
 
-    /// <summary>总条数。</summary>
-    public int Total => _totalCount;
+    /// <inheritdoc />
+    public void Dispose() => _scope.Dispose();
 
-    /// <summary>每页条数。</summary>
-    public int PageSize => _pageSize;
-
-    /// <summary>当前页码（从 1 开始）。</summary>
-    public int Page => _page;
-
-    /// <summary>设置总条数并重绘页码；当前页越界时回落到末页。</summary>
-    /// <param name="total">总条数。</param>
-    /// <param name="pageSize">每页条数。</param>
-    public void SetTotal(int total, int pageSize = 200)
+    private void RenderButtons()
     {
-        _totalCount = Math.Max(0, total);
-        _pageSize = Math.Max(1, pageSize);
-        var pages = PageCount;
-        if (_page > pages)
-        {
-            _page = pages;
-        }
-
-        if (_page < 1)
-        {
-            _page = 1;
-        }
-
-        var palette = Ui.P;
-        _total.Text = $"共 {_totalCount.ToString(CultureInfo.InvariantCulture)} 条 · 第 {_page.ToString(CultureInfo.InvariantCulture)} / {pages.ToString(CultureInfo.InvariantCulture)} 页";
         _pages.Children.Clear();
-        _pages.Children.Add(PageButton("‹", Math.Max(1, _page - 1), _page > 1));
-        var numbers = new SortedSet<int> { 1, pages };
-        for (var n = _page - 1; n <= _page + 1; n++)
+        foreach (var item in _vm.Buttons)
         {
-            if (n >= 1 && n <= pages)
-            {
-                numbers.Add(n);
-            }
+            _pages.Children.Add(item.IsEllipsis ? Ui.Text(item.Text, 10, Ui.P.Muted) : PageButton(item));
         }
-
-        var previous = 0;
-        foreach (var n in numbers)
-        {
-            if (previous != 0 && n - previous > 1)
-            {
-                _pages.Children.Add(Ui.Text("…", 10, palette.Muted));
-            }
-
-            _pages.Children.Add(PageButton(n.ToString(CultureInfo.InvariantCulture), n, enabled: true, active: n == _page));
-            previous = n;
-        }
-
-        _pages.Children.Add(PageButton("›", Math.Min(pages, _page + 1), _page < pages));
     }
 
-    /// <summary>当前页的条目切片范围（起、止索引，止为开区间）。</summary>
-    /// <param name="count">当前集合条数。</param>
-    public (int Start, int End) Slice(int count)
-    {
-        if (count <= 0)
-        {
-            return (0, 0);
-        }
-
-        var start = Math.Min((_page - 1) * _pageSize, count);
-        var end = Math.Min(start + _pageSize, count);
-        return (start, end);
-    }
-
-    private int PageCount => Math.Max(1, (_totalCount + _pageSize - 1) / _pageSize);
-
-    private Border PageButton(string label, int page, bool enabled, bool active = false)
+    private Border PageButton(PageButtonItem item)
     {
         var palette = Ui.P;
+        var enabled = item.Enabled && !item.Active;
         var button = new Border
         {
             MinWidth = 22,
             Height = 22,
             Padding = new Thickness(5, 0, 5, 0),
             CornerRadius = new CornerRadius(4),
-            Background = active ? palette.AccentSoft : palette.Transparent,
-            BorderBrush = active ? palette.Accent : palette.Border,
+            Background = item.Active ? palette.AccentSoft : palette.Transparent,
+            BorderBrush = item.Active ? palette.Accent : palette.Border,
             BorderThickness = new Thickness(1),
             Cursor = enabled ? new Cursor(StandardCursorType.Hand) : Cursor.Default,
-            Opacity = enabled ? 1 : 0.4,
-            Child = Ui.Text(label, 10, active ? palette.AccentText : palette.Muted, active ? FontWeight.SemiBold : FontWeight.Normal, mono: true),
+            Opacity = item.Enabled ? 1 : 0.4,
+            Child = Ui.Text(item.Text, 10, item.Active ? palette.AccentText : palette.Muted, item.Active ? FontWeight.SemiBold : FontWeight.Normal, mono: true),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        if (enabled && !active)
+        if (enabled)
         {
             button.PointerEntered += (_, _) => button.Background = palette.Hover;
             button.PointerExited += (_, _) => button.Background = palette.Transparent;
+            button.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed)
+                {
+                    return;
+                }
+
+                _vm.MoveTo(item.Page);
+                e.Handled = true;
+            };
         }
 
-        button.PointerPressed += (_, e) =>
-        {
-            if (!enabled || active || !e.GetCurrentPoint(button).Properties.IsLeftButtonPressed)
-            {
-                return;
-            }
-
-            _page = page;
-            _onPage(page);
-            e.Handled = true;
-        };
         return button;
     }
 }

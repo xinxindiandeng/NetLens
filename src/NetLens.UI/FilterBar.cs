@@ -1,32 +1,34 @@
 namespace NetLens.UI;
 
-using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using NetLens.Application.Dto;
 
 /// <summary>
 /// 工作台查询行（原型 <c>.et-query</c>）：搜索图标 + 过滤表达式输入 + 查找 / 清空 + 快捷表达式 chips + 计数 + 右侧附加按钮。
-/// 只影响显示（CH22）：表达式交给查询层重算包表，不丢包、不改序号。
+/// 纯视图：绑定 <see cref="FilterBarViewModel"/>（表达式 / chips 选中态 / 计数 / 查找与清空命令），
+/// 只影响显示（CH22）：表达式交给视图模型转给查询层重算包表，不丢包、不改序号。
 /// </summary>
-internal sealed class FilterBar
+internal sealed class FilterBar : IDisposable
 {
-    private readonly PacketFilter _filter = new();
+    private readonly FilterBarViewModel _vm;
     private readonly TextBox _exprBox;
     private readonly Border _clearButton;
-    private readonly List<(Border Root, TextBlock Label, string Expr)> _chips = [];
+    private readonly List<(Border Root, TextBlock Label, FilterBarViewModel.FilterChip Chip)> _chips = [];
     private readonly TextBlock _count;
     private readonly StackPanel _rightHost;
+    private readonly BindingScope _scope = new();
+    private bool _syncing;
 
     /// <summary>构造查询行。</summary>
-    /// <param name="watermark">输入框占位符。</param>
-    /// <param name="quickChips">快捷表达式（标签 / 表达式）。</param>
-    public FilterBar(string watermark = "过滤表达式：tcp.port == 443 · ip.addr == 10.0.2.15 · dns · arp …", IReadOnlyList<(string Label, string Expr)>? quickChips = null)
+    /// <param name="vm">查询行视图模型。</param>
+    public FilterBar(FilterBarViewModel vm)
     {
+        ArgumentNullException.ThrowIfNull(vm);
+        _vm = vm;
         var palette = Ui.P;
         _exprBox = new TextBox
         {
@@ -39,7 +41,7 @@ internal sealed class FilterBar
             MinHeight = 0,
             Height = 26,
             VerticalContentAlignment = VerticalAlignment.Center,
-            PlaceholderText = watermark,
+            PlaceholderText = vm.Watermark,
             AcceptsReturn = false,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
@@ -48,34 +50,29 @@ internal sealed class FilterBar
             if (e.Key == Key.Enter)
             {
                 e.Handled = true;
-                ExpressionApplied?.Invoke();
+                _vm.ApplyCommand.Execute(null);
             }
+        };
+        _exprBox.TextChanged += (_, _) =>
+        {
+            if (_syncing)
+            {
+                return;
+            }
+
+            _vm.Expression = _exprBox.Text ?? string.Empty;
         };
         _clearButton = Ui.Clickable(
             Ui.Icon("x", 11, palette.Muted),
-            () =>
-            {
-                if (string.IsNullOrEmpty(_exprBox.Text))
-                {
-                    return;
-                }
-
-                _exprBox.Text = string.Empty;
-                ExpressionApplied?.Invoke();
-            },
+            () => _vm.ClearCommand.Execute(null),
             radius: 4,
             padding: new Thickness(4, 2, 4, 2));
         _clearButton.IsVisible = false;
         _clearButton.VerticalAlignment = VerticalAlignment.Center;
-        _exprBox.TextChanged += (_, _) =>
-        {
-            _clearButton.IsVisible = !string.IsNullOrEmpty(_exprBox.Text);
-            RefreshChips();
-        };
 
         var find = Ui.Clickable(
             Ui.Text("查找", 10.5, palette.AccentText, FontWeight.SemiBold),
-            () => ExpressionApplied?.Invoke(),
+            () => _vm.ApplyCommand.Execute(null),
             bg: palette.AccentSoft,
             radius: 4,
             padding: new Thickness(9, 3, 9, 3));
@@ -109,13 +106,13 @@ internal sealed class FilterBar
         row.Children.Add(inputArea);
         row.Children.Add(find);
 
-        if (quickChips is { Count: > 0 })
+        if (vm.Chips.Count > 0)
         {
             var chips = Ui.HStack(4);
             chips.VerticalAlignment = VerticalAlignment.Center;
-            foreach (var (label, expr) in quickChips)
+            foreach (var chipVm in vm.Chips)
             {
-                var labelBlock = Ui.Text(label, 10.5, palette.Muted);
+                var labelBlock = Ui.Text(chipVm.Label, 10.5, palette.Muted);
                 var chip = new Border
                 {
                     Height = 20,
@@ -128,15 +125,15 @@ internal sealed class FilterBar
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = labelBlock,
                 };
-                var captured = expr;
+                var captured = chipVm;
                 chip.PointerEntered += (_, _) =>
                 {
-                    if (!IsChipOn(captured))
+                    if (!captured.IsOn)
                     {
                         chip.Background = palette.Hover;
                     }
                 };
-                chip.PointerExited += (_, _) => RefreshChips();
+                chip.PointerExited += (_, _) => ApplyChipStyle(chip, labelBlock, captured.IsOn);
                 chip.PointerPressed += (_, e) =>
                 {
                     if (!e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed)
@@ -144,11 +141,11 @@ internal sealed class FilterBar
                         return;
                     }
 
-                    _exprBox.Text = string.Equals(CurrentExpr, captured, StringComparison.OrdinalIgnoreCase) ? string.Empty : captured;
-                    ExpressionApplied?.Invoke();
+                    captured.ToggleCommand.Execute(null);
                     e.Handled = true;
                 };
-                _chips.Add((chip, labelBlock, expr));
+                _chips.Add((chip, labelBlock, chipVm));
+                _scope.Watch(chipVm, nameof(FilterBarViewModel.FilterChip.IsOn), () => ApplyChipStyle(chip, labelBlock, chipVm.IsOn));
                 chips.Children.Add(chip);
             }
 
@@ -163,7 +160,7 @@ internal sealed class FilterBar
             row.Children.Add(chipsScroll);
         }
 
-        _count = Ui.Text("共 0 条", 10.5, palette.Muted);
+        _count = Ui.Text(vm.CountText, 10.5, palette.Muted);
         _count.VerticalAlignment = VerticalAlignment.Center;
         _count.Margin = new Thickness(4, 0, 2, 0);
         Grid.SetColumn(_count, 3);
@@ -181,29 +178,33 @@ internal sealed class FilterBar
             BorderThickness = new Thickness(0, 0, 0, 1),
             Child = row,
         };
-        RefreshChips();
-    }
 
-    /// <summary>显示过滤表达式已提交（点击「查找」、回车、清空或点击快捷 chip）；由页面订阅后调用查询层重算包表。</summary>
-    public event Action? ExpressionApplied;
-
-    /// <summary>显示过滤表达式输入文本（空表示不过滤）。</summary>
-    public string DisplayExpression
-    {
-        get => _exprBox.Text ?? string.Empty;
-        set
+        _scope.Watch(vm, nameof(FilterBarViewModel.Expression), () =>
         {
-            _exprBox.Text = value ?? string.Empty;
-            _clearButton.IsVisible = !string.IsNullOrEmpty(_exprBox.Text);
-            RefreshChips();
-        }
+            if (string.Equals(_exprBox.Text ?? string.Empty, vm.Expression, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _syncing = true;
+            try
+            {
+                _exprBox.Text = vm.Expression;
+            }
+            finally
+            {
+                _syncing = false;
+            }
+        });
+        _scope.Watch(vm, nameof(FilterBarViewModel.HasExpression), () => _clearButton.IsVisible = vm.HasExpression);
+        _scope.Watch(vm, nameof(FilterBarViewModel.CountText), () => _count.Text = vm.CountText);
     }
 
     /// <summary>查询行根控件。</summary>
     public Border Root { get; }
 
-    /// <summary>当前筛选条件（方向 / 协议 / 状态；默认全放行）。</summary>
-    public PacketFilter Filter => _filter;
+    /// <inheritdoc />
+    public void Dispose() => _scope.Dispose();
 
     /// <summary>在查询行右侧追加控件（如「批量解码」/「工具」按钮）。</summary>
     /// <param name="control">附加控件。</param>
@@ -213,33 +214,12 @@ internal sealed class FilterBar
         _rightHost.Children.Add(control);
     }
 
-    /// <summary>更新计数文本（「共 N 条」；N 为表达式过滤后的条数）。</summary>
-    /// <param name="count">条数。</param>
-    public void SetCount(int count) =>
-        _count.Text = $"共 {count.ToString(CultureInfo.InvariantCulture)} 条";
-
-    /// <summary>保留接口：按全量包刷新（查询行只显示总数，由页面调用 <see cref="SetCount"/> 更新）。</summary>
-    /// <param name="all">当前通道的全量包（过滤前）。</param>
-    public void Refresh(IReadOnlyList<PacketRowDto> all)
-    {
-        ArgumentNullException.ThrowIfNull(all);
-        RefreshChips();
-    }
-
-    private string CurrentExpr => (_exprBox.Text ?? string.Empty).Trim();
-
-    private bool IsChipOn(string expr) => string.Equals(CurrentExpr, expr, StringComparison.OrdinalIgnoreCase);
-
-    private void RefreshChips()
+    private static void ApplyChipStyle(Border root, TextBlock label, bool on)
     {
         var palette = Ui.P;
-        foreach (var (root, label, expr) in _chips)
-        {
-            var on = IsChipOn(expr);
-            root.Background = on ? palette.AccentSoft : palette.Transparent;
-            root.BorderBrush = on ? palette.Accent : palette.Border;
-            label.Foreground = on ? palette.AccentText : palette.Muted;
-            label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
-        }
+        root.Background = on ? palette.AccentSoft : palette.Transparent;
+        root.BorderBrush = on ? palette.Accent : palette.Border;
+        label.Foreground = on ? palette.AccentText : palette.Muted;
+        label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
     }
 }

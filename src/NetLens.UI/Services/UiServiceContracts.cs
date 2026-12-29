@@ -268,3 +268,37 @@ public interface IUiErrorPresenter
     /// <summary>呈现未处理异常（码 <c>UI-3001</c>）。</summary>
     void PresentFatal(Exception exception);
 }
+
+/// <summary>应用选择器对话框（§21.7.1，v3.117 增补）：视图模型请求弹出系统进程选择器，由视图层实现模态窗口。</summary>
+public interface IAppPickerDialogService
+{
+    /// <summary>打开选择器；取消或宿主未接入返回 <c>null</c>，确认返回生成的选择。</summary>
+    /// <param name="ct">取消令牌。</param>
+    Task<NetLens.Kernel.Models.AppCaptureSelection?> PickAsync(CancellationToken ct = default);
+}
+
+/// <summary>独立窗口启动（v3.117 增补）：追踪流窗口与改包 / 封包对话框由视图层创建，视图模型只发命令。</summary>
+public interface IShellWindowService
+{
+    /// <summary>按会话打开追踪流窗口。</summary>
+    /// <param name="sessionId">会话 ID。</param>
+    void OpenFollow(long sessionId);
+
+    /// <summary>打开改包 / 封包 / 回抓验证对话框（改包服务未接入时提示不静默）。</summary>
+    /// <param name="packetId">源包 ID。</param>
+    /// <param name="sequence">源包序号。</param>
+    /// <param name="sessionId">源包所属会话 ID（可空）。</param>
+    /// <param name="flow">五元组文本（可空）。</param>
+    void OpenModify(long packetId, long sequence, long? sessionId, string? flow);
+}
+
+/// <summary>命令面板最近使用记录（§29.15，v3.117 增补）：读写最近执行过的命令 id（最多 5 条，跨重启保留）。</summary>
+public interface ICommandRecentStore
+{
+    /// <summary>读取最近使用（最近执行的排最前；缺失或损坏返回空表）。</summary>
+    IReadOnlyList<string> Load();
+
+    /// <summary>写入最近使用（落盘失败静默降级为会话内，不影响本次运行）。</summary>
+    /// <param name="ids">命令 id 列表（最近在前）。</param>
+    void Save(IReadOnlyList<string> ids);
+}
