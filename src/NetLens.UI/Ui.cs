@@ -339,6 +339,7 @@ internal static class Ui
     /// <param name="onSort">列头排序回调（可空；非空时带 <see cref="UiColumn{T}.SortKey"/> 的列头可点击，回调参数为当前排序键与是否降序，空键表示取消排序）。</param>
     /// <param name="sortKey">初始排序列键（缺省无排序）。</param>
     /// <param name="sortDesc">初始是否降序。</param>
+    /// <param name="onListReady">表格构建完成后的定位回调（传入「选中并滚动到指定行」委托；可空，供页内跳转高亮用）。</param>
     public static Control TableList<T>(
         IReadOnlyList<UiColumn<T>> columns,
         ObservableCollection<T> items,
@@ -350,7 +351,8 @@ internal static class Ui
         Func<T, IReadOnlyList<(string Text, Action Invoke)>>? contextMenu = null,
         Action<string, bool>? onSort = null,
         string? sortKey = null,
-        bool sortDesc = false)
+        bool sortDesc = false,
+        Action<Action<T>>? onListReady = null)
         where T : class
     {
         ArgumentNullException.ThrowIfNull(columns);
@@ -509,6 +511,20 @@ internal static class Ui
             };
             Grid.SetRow(hintBlock, 2);
             root.Children.Add(hintBlock);
+        }
+
+        if (onListReady is not null)
+        {
+            onListReady(row =>
+            {
+                if (!items.Contains(row))
+                {
+                    return;
+                }
+
+                list.SelectedItem = row;
+                list.ScrollIntoView(row);
+            });
         }
 
         return root;

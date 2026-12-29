@@ -280,14 +280,14 @@ internal sealed class TxnWorkbenchPage : IDisposable
         [
             new UiColumn<TxnRow>("序号", new GridLength(44), row => Ui.Text(row.Packet.Sequence.ToString(CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
             new UiColumn<TxnRow>("时间", new GridLength(62), row => Ui.Text(row.Time, 10, palette.Muted, mono: true)),
-            new UiColumn<TxnRow>("进程", new GridLength(84), row => Ui.Text(row.ProcessName, 11, palette.Text, FontWeight.SemiBold, ellipsis: true)),
+            new UiColumn<TxnRow>("进程", new GridLength(96), row => Ui.Text(row.ProcessName, 11, palette.Text, FontWeight.SemiBold, ellipsis: true)),
+            new UiColumn<TxnRow>("PID", new GridLength(46), row => Ui.Text(row.Packet.Pid?.ToString(CultureInfo.InvariantCulture) ?? "—", 10, palette.Muted, mono: true)),
             new UiColumn<TxnRow>("方法", new GridLength(46), row => Ui.Text(row.Method, 10, palette.Muted, mono: true)),
-            new UiColumn<TxnRow>("协议", new GridLength(64), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey)),
+            new UiColumn<TxnRow>("协议", new GridLength(62), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey)),
             new UiColumn<TxnRow>("访问地址", new GridLength(1, GridUnitType.Star), AddressCell),
-            new UiColumn<TxnRow>("状态", new GridLength(62), StatusCell),
-            new UiColumn<TxnRow>("大小", new GridLength(44), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
-            new UiColumn<TxnRow>("归属", new GridLength(52), row => Ui.OwnerTag(row.OwnerLabel, row.OwnerKey)),
-            new UiColumn<TxnRow>("备注", new GridLength(40), row => Ui.Text(row.StatusKey switch
+            new UiColumn<TxnRow>("状态", new GridLength(58), StatusCell),
+            new UiColumn<TxnRow>("大小", new GridLength(46), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<TxnRow>("备注", new GridLength(42), row => Ui.Text(row.StatusKey switch
             {
                 "blocked" => "拦截",
                 "modified" => "改写",
@@ -304,14 +304,14 @@ internal sealed class TxnWorkbenchPage : IDisposable
         [
             new UiColumn<TxnRow>("序号", new GridLength(44), row => Ui.Text(row.Packet.Sequence.ToString(CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
             new UiColumn<TxnRow>("时间", new GridLength(62), row => Ui.Text(row.Time, 10, palette.Muted, mono: true)),
-            new UiColumn<TxnRow>("进程", new GridLength(80), row => Ui.Text(row.ProcessName, 11, palette.Text, ellipsis: true)),
+            new UiColumn<TxnRow>("来源", new GridLength(92), row => Ui.Text(row.ProcessName, 11, palette.Text, ellipsis: true)),
             new UiColumn<TxnRow>("方法", new GridLength(46), row => Ui.Text(row.Method, 10, palette.Muted, mono: true)),
-            new UiColumn<TxnRow>("协议", new GridLength(64), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey)),
+            new UiColumn<TxnRow>("协议", new GridLength(62), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey)),
             new UiColumn<TxnRow>("访问地址", new GridLength(1, GridUnitType.Star), AddressCell),
-            new UiColumn<TxnRow>("状态", new GridLength(62), StatusCell),
-            new UiColumn<TxnRow>("大小", new GridLength(44), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<TxnRow>("状态", new GridLength(58), StatusCell),
+            new UiColumn<TxnRow>("大小", new GridLength(46), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
             new UiColumn<TxnRow>("加密", new GridLength(56), row => CryptoCell(row)),
-            new UiColumn<TxnRow>("备注", new GridLength(40), row => Ui.Text(row.StatusKey switch
+            new UiColumn<TxnRow>("备注", new GridLength(42), row => Ui.Text(row.StatusKey switch
             {
                 "blocked" => "拦截",
                 "modified" => "改写",

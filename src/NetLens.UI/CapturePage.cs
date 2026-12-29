@@ -32,6 +32,7 @@ internal sealed class CapturePage : IDisposable
     private readonly Control _statTable;
     private readonly Control _processTable;
     private readonly BindingScope _scope = new();
+    private Action<NicFlowRow>? _selectFlowRow;
 
     /// <summary>构建网卡工作台页。</summary>
     /// <param name="vm">网卡通道工作台视图模型（状态与命令的唯一来源）。</param>
@@ -75,7 +76,8 @@ internal sealed class CapturePage : IDisposable
             "当前分类无会话",
             "会话由包聚合而成（同传输层 + 同一对端点）；开始抓包或切换分类后显示。",
             30,
-            onSort: vm.SortFlows);
+            onSort: vm.SortFlows,
+            onListReady: select => _selectFlowRow = select);
         _statTable = Ui.TableList(
             BuildStatColumns(),
             vm.StatRows,
@@ -208,7 +210,7 @@ internal sealed class CapturePage : IDisposable
     /// <inheritdoc />
     public void Dispose() => _scope.Dispose();
 
-    private static IReadOnlyList<UiColumn<NicPacketRow>> BuildPacketColumns()
+    private IReadOnlyList<UiColumn<NicPacketRow>> BuildPacketColumns()
     {
         var palette = Ui.P;
         return
@@ -216,12 +218,15 @@ internal sealed class CapturePage : IDisposable
             new UiColumn<NicPacketRow>("序号", new GridLength(46), row => Ui.Text(row.Packet.Sequence.ToString(CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
             new UiColumn<NicPacketRow>("时间", new GridLength(74), row => Ui.Text(row.Time, 10, palette.Muted, mono: true), SortKey: "time"),
             new UiColumn<NicPacketRow>("源 IP", new GridLength(1.1, GridUnitType.Star), row => IpCell(row.Endpoints.SrcIp, row.SrcGeo), SortKey: "srcIp"),
-            new UiColumn<NicPacketRow>("源端口", new GridLength(56), row => Ui.Text(row.Endpoints.SrcPort, 10, palette.Muted, mono: true), SortKey: "srcPort"),
+            new UiColumn<NicPacketRow>("源归属地", new GridLength(86), row => GeoCell(row.SrcGeo)),
+            new UiColumn<NicPacketRow>("源端口", new GridLength(54), row => Ui.Text(row.Endpoints.SrcPort, 10, palette.Muted, mono: true), SortKey: "srcPort"),
             new UiColumn<NicPacketRow>("目的 IP", new GridLength(1.1, GridUnitType.Star), row => IpCell(row.Endpoints.DstIp, row.DstGeo), SortKey: "dstIp"),
+            new UiColumn<NicPacketRow>("目的归属地", new GridLength(86), row => GeoCell(row.DstGeo)),
             new UiColumn<NicPacketRow>("目的端口", new GridLength(60), row => Ui.Text(row.Endpoints.DstPort, 10, palette.Muted, mono: true), SortKey: "dstPort"),
             new UiColumn<NicPacketRow>("协议", new GridLength(70), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey), SortKey: "protocol"),
             new UiColumn<NicPacketRow>("长度", new GridLength(52), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true, SortKey: "size"),
             new UiColumn<NicPacketRow>("信息", new GridLength(1.6, GridUnitType.Star), row => Ui.Text(row.Info, 10.5, palette.Text, ellipsis: true), SortKey: "info"),
+            new UiColumn<NicPacketRow>("操作", new GridLength(54), row => FlowActionCell(row)),
         ];
     }
 
@@ -280,6 +285,42 @@ internal sealed class CapturePage : IDisposable
         grid.Children.Add(text);
         ToolTip.SetTip(grid, string.IsNullOrEmpty(geo.Region) ? ip : $"{ip} · {geo.Region}");
         return grid;
+    }
+
+    /// <summary>归属地列（原型 <c>.c-geo</c>）：显示归属地说明（缺省退回国家 / 类别名），悬停给出「国家 · 说明」。</summary>
+    private static TextBlock GeoCell(IpGeo geo)
+    {
+        var text = string.IsNullOrEmpty(geo.Region) ? geo.Country : geo.Region;
+        var block = Ui.Text(text, 10, Ui.P.Muted, ellipsis: true);
+        ToolTip.SetTip(block, string.IsNullOrEmpty(geo.Country) ? text : $"{geo.Country} · {geo.Region}");
+        return block;
+    }
+
+    /// <summary>操作列（原型 <c>.row-act</c>）：「会话」跳到该包所属会话并高亮对应会话行。</summary>
+    private Border FlowActionCell(NicPacketRow row)
+    {
+        var button = Ui.Clickable(
+            Ui.Text("会话", 9.5, Ui.P.Text),
+            () => OpenFlow(row),
+            bg: Ui.P.Surface,
+            border: Ui.P.Border,
+            radius: 4,
+            padding: new Thickness(6, 1, 6, 1));
+        ToolTip.SetTip(button, "查看相关会话");
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        button.VerticalAlignment = VerticalAlignment.Center;
+        return button;
+    }
+
+    /// <summary>跳到数据包所属会话（切换视图后由页面把会话表选中并滚动到对应行）。</summary>
+    private void OpenFlow(NicPacketRow row)
+    {
+        _vm.OpenFlow(row.Packet);
+        if (_vm.FlowFocusKey is { Length: > 0 } key
+            && _vm.FlowRows.FirstOrDefault(flow => string.Equals(flow.Key, key, StringComparison.Ordinal)) is { } target)
+        {
+            _selectFlowRow?.Invoke(target);
+        }
     }
 
     private static Grid EndpointCell(string endpoint, IpGeo geo)

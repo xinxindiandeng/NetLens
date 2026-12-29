@@ -44,6 +44,7 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
     private bool _packetSortDesc;
     private string _flowSortKey = string.Empty;
     private bool _flowSortDesc;
+    private string? _flowFocusKey;
     private int _displayedCount;
     private string _footNote = string.Empty;
     private IReadOnlyDictionary<string, int> _counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -123,6 +124,12 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
 
     /// <summary>当前分类键。</summary>
     public string Tab => _tab;
+
+    /// <summary>
+    /// 数据包表「操作 · 会话」跳转目标会话键（空 / <c>null</c> 表示无高亮）。
+    /// 由 <see cref="OpenFlow"/> 设置，页面据此在会话表选中并滚动到对应行；手动切换视图 / 分类时清除。
+    /// </summary>
+    public string? FlowFocusKey => _flowFocusKey;
 
     /// <summary>是否显示数据包表。</summary>
     public bool IsPacketView => _view == "packet";
@@ -207,8 +214,33 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
     {
         _view = view;
         _tab = tab;
+        _flowFocusKey = null;
         OnPropertyChanged(nameof(View));
         OnPropertyChanged(nameof(Tab));
+        OnPropertyChanged(nameof(FlowFocusKey));
+        OnPropertyChanged(nameof(IsPacketView));
+        OnPropertyChanged(nameof(IsFlowView));
+        OnPropertyChanged(nameof(IsStatView));
+        OnPropertyChanged(nameof(IsProcessView));
+        OnPropertyChanged(nameof(ShowPager));
+        OnPropertyChanged(nameof(ShowFootNote));
+        Refresh();
+    }
+
+    /// <summary>
+    /// 数据包表「操作 · 会话」动作（原型 <c>nic-flow-open</c>）：切到通信会话视图的「全部」分类，
+    /// 记录该包所属会话键供页面选中高亮（<see cref="FlowFocusKey"/>）；不丢包、不改序号（CH22）。
+    /// </summary>
+    /// <param name="packet">数据包行对应的包 DTO。</param>
+    public void OpenFlow(PacketRowDto packet)
+    {
+        ArgumentNullException.ThrowIfNull(packet);
+        _flowFocusKey = TrafficAnalysis.FlowKeyOf(packet);
+        _view = "flow";
+        _tab = "all";
+        OnPropertyChanged(nameof(View));
+        OnPropertyChanged(nameof(Tab));
+        OnPropertyChanged(nameof(FlowFocusKey));
         OnPropertyChanged(nameof(IsPacketView));
         OnPropertyChanged(nameof(IsFlowView));
         OnPropertyChanged(nameof(IsStatView));
