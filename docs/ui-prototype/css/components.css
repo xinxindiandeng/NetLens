@@ -4,32 +4,45 @@
 .toolbar{flex:0 0 auto;display:flex;align-items:center;gap:3px;height:38px;padding:0 9px;background:var(--tk-bg);border-bottom:1px solid var(--tk-divider);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .toolbar::-webkit-scrollbar{height:0}
 .toolbar>*{flex:0 0 auto}
-.tool{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:1px solid transparent;border-radius:var(--ctrl-radius);background:transparent;color:var(--tk-text);font:inherit;font-size:11.5px;white-space:nowrap;flex:0 0 auto}
+.tool{display:inline-flex;align-items:center;gap:4px;height:27px;padding:0 7px;border:1px solid transparent;border-radius:var(--ctrl-radius);background:transparent;color:var(--tk-text);font:inherit;font-size:11.5px;white-space:nowrap;flex:0 0 auto;transition:background .12s,border-color .12s}
 .tool:hover{background:rgba(127,127,127,.13);border-color:var(--tk-border)}
-.tool svg{opacity:.8}
+.tool svg{opacity:.82}
 .tool.primary{background:var(--tk-accent);color:var(--tk-accent-fg);font-weight:600}
 .tool.primary:hover{background:var(--tk-accent);filter:brightness(1.06)}
+.tool.primary:disabled{background:var(--tk-surface-alt);color:var(--tk-muted);opacity:.55;border-color:transparent}
 .tool.on{background:var(--tk-accent-soft);color:var(--tk-accent-text);font-weight:600;border-color:transparent}
 .tool:disabled{opacity:.4;cursor:default;background:transparent;border-color:transparent}
 .tool-sep{width:1px;height:18px;background:var(--tk-divider);margin:0 4px;flex:0 0 auto}
 .tool-sel{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 6px;border:1px solid var(--tk-border);border-radius:var(--ctrl-radius);background:var(--tk-surface);color:var(--tk-text);font:inherit;font-size:11px;flex:0 0 auto}
 .tool-right{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--tk-muted);flex:0 0 auto}
-.filterbar{flex:0 0 auto;display:flex;align-items:center;gap:4px;min-height:31px;padding:0 9px;background:var(--tk-surface-alt);border-bottom:1px solid var(--tk-border);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.filterbar{flex:0 0 auto;display:flex;align-items:center;gap:3px;min-height:31px;padding:0 9px;background:var(--tk-surface-alt);border-bottom:1px solid var(--tk-border);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .filterbar::-webkit-scrollbar{height:0}
 .fcap{font-size:10px;color:var(--tk-muted);margin:0 2px 0 4px;flex:0 0 auto}
 .fcap:first-child{margin-left:0}
 .fsep{width:1px;height:14px;background:var(--tk-border);margin:0 3px;flex:0 0 auto}
-.fchip{flex:0 0 auto;height:21px;padding:0 8px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--tk-muted);font:inherit;font-size:10.5px;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
+.fchip{flex:0 0 auto;height:22px;padding:0 9px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--tk-muted);font:inherit;font-size:10.5px;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
 .fchip:hover{background:rgba(127,127,127,.15);color:var(--tk-text)}
 .fchip.on{background:var(--tk-accent-soft);color:var(--tk-accent-text);font-weight:600}
 .fchip .n{font-variant-numeric:tabular-nums;opacity:.72}
+.fchip.off{opacity:.55;border-style:dashed;border-color:var(--tk-border)}
+.fb-quick .fb-all{border-color:var(--tk-border);background:var(--tk-surface);color:var(--tk-text);font-weight:600}
+.fb-quick .fb-all.on{background:var(--tk-accent-soft);border-color:transparent;color:var(--tk-accent-text)}
 .ws-left{min-width:0;min-height:0;display:flex;flex-direction:column;border:1px solid var(--tk-border);border-radius:var(--card-radius);background:var(--tk-surface);overflow:hidden}
 .ws-left .pkt-list{border:0;border-radius:0;flex:1;min-height:0}
 .dock{min-height:0;display:flex;flex-direction:column;border:1px solid var(--tk-border);border-radius:var(--card-radius);background:var(--tk-surface);overflow:hidden}
-/* v3.1：功能坞改为「标题 + 内容 + 页脚」，面板切换统一走左侧分组导航（面板多时一行 9 个图标挤不下） */
+/* v3.1：功能坞改为「标题 + 内容 + 页脚」，面板切换统一走左侧分组导航（面板多时一行 9 个图标挤不下）
+ * v3.12：顶部加一排带图标的页签（对齐 Fatbeans 右侧页签行），窄时横向滑动 */
+.dock-tabs{flex:0 0 auto;display:flex;align-items:center;gap:1px;padding:4px 6px;border-bottom:1px solid var(--tk-border);background:var(--tk-surface-alt);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.dock-tabs::-webkit-scrollbar{height:0}
+.dock-tabs>*{flex:0 0 auto}
+.dt{width:26px;height:24px;border:0;border-radius:5px;background:transparent;color:var(--tk-muted);display:grid;place-items:center;padding:0}
+.dt:hover{background:rgba(127,127,127,.14);color:var(--tk-text)}
+.dt.on{background:var(--tk-accent-soft);color:var(--tk-accent-text)}
 .dock-head{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:7px 9px;border-bottom:1px solid var(--tk-border);font-size:11.5px}
 .dock-head b{font-size:12px;font-weight:600}
 .dock-head .tag{margin-left:auto;height:18px;font-size:9.5px;padding:0 6px}
+.dock-head .icon-btn{margin-left:auto;width:22px;height:22px}
+.dock-head .tag + .icon-btn{margin-left:4px}
 .dock-body{flex:1;min-height:0;overflow:auto;padding:9px 9px 18px;display:flex;flex-direction:column;gap:7px;overscroll-behavior:contain}
 /* v3.11：功能坞内表格不再挤压省略——按内容宽度展开，超出时由 .dock-body 横向滑动查看 */
 .dock-body .tiny-table,.dock-body .mini-table{width:max-content;min-width:100%;table-layout:auto}

@@ -210,7 +210,12 @@ document.addEventListener('change', e => {
     return;
   }
   const el = e.target.closest ? e.target.closest('[data-field]') : null;
-  if (!el) return;
+  if (!el){
+    /* v3.12：网卡过滤表达式面板的「每页条数」下拉 */
+    const ps = e.target.closest ? e.target.closest('[data-role="nic-pagesize"]') : null;
+    if (ps){ state.nicPageSize = Number(ps.value) || 100; state.nicPage = 1; render(); }
+    return;
+  }
   setField(el.dataset.field, el.type === 'checkbox' ? el.checked : el.value);
   if (state.dialog === 'config') state.cfgDirty = true;   /* 配置中心脏标记（保存后清零） */
   render();
@@ -431,7 +436,7 @@ document.addEventListener('wheel', e => {
 /* 搜索框 / 查看器查找框：输入时过滤或查找；输入法组合中不重渲染（避免打断中文 IME 组合） */
 let composing = false;
 document.addEventListener('compositionstart', e => {
-  if (e.target && e.target.closest && e.target.closest('[data-role="app-search"], [data-role="picker-search"], [data-role="bin-find"], [data-role="bin-note-input"]')) composing = true;
+  if (e.target && e.target.closest && e.target.closest('[data-role="app-search"], [data-role="picker-search"], [data-role="nic-query"], [data-role="bin-find"], [data-role="bin-note-input"]')) composing = true;
 });
 document.addEventListener('compositionend', e => {
   const t = e.target;
@@ -443,6 +448,10 @@ document.addEventListener('compositionend', e => {
   } else if (t.closest('[data-role="picker-search"]')){
     composing = false;
     state.pickerQuery = t.value;
+    render();
+  } else if (t.closest('[data-role="nic-query"]')){
+    composing = false;
+    state.nicQuery = t.value; state.nicPage = 1;
     render();
   } else if (t.closest('[data-role="bin-find"]')){
     composing = false;
@@ -466,6 +475,13 @@ document.addEventListener('input', e => {
   if (pks){
     if (composing) return;
     state.pickerQuery = pks.value;
+    render();
+    return;
+  }
+  const nq = t.closest('[data-role="nic-query"]');
+  if (nq){
+    if (composing) return;
+    state.nicQuery = nq.value; state.nicPage = 1;
     render();
     return;
   }
@@ -504,6 +520,11 @@ document.addEventListener('keydown', e => {
     if (t.closest('[data-role="bin-note-input"]')){
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); e.stopPropagation(); saveNote(); return; }
       if (e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); cancelNote(); return; }
+      return;
+    }
+    /* v3.12：过滤表达式回车 = 查找（输入法组合中不拦截） */
+    if (t.closest('[data-role="nic-query"]')){
+      if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); e.stopPropagation(); doPanelAction('nic-find', t); return; }
       return;
     }
   }

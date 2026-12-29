@@ -7,7 +7,7 @@
   display:flex;flex-direction:column;overflow:hidden;
   background:var(--tk-bg);color:var(--tk-text);font-family:var(--font-ui);font-size:12.5px;
   border-radius:var(--win-radius);
-  box-shadow:0 30px 90px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.07);
+  box-shadow:0 24px 70px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);
 }
 .titlebar{flex:0 0 auto;position:relative;display:flex;align-items:center;background:var(--tk-header);border-bottom:1px solid var(--tk-border);user-select:none}
 .win-body{flex:1;min-height:0;display:flex}
@@ -114,11 +114,12 @@
 .ws{display:grid;grid-template-columns:minmax(0,1fr) 264px;gap:10px;height:100%;min-height:0;padding:10px 12px}
 .pkt-list{min-width:0;min-height:0;overflow:auto;border:1px solid var(--tk-border);border-radius:var(--card-radius);background:var(--tk-surface);overscroll-behavior:contain}
 /* v3.11：所有可横向滚动面板统一滚动条外观（加粗 12px、轨道可见、悬停加深，提示可横向拖拽）
- * 注意：不写 scrollbar-width / scrollbar-color——Chromium 121+ 一旦设置标准属性会忽略 ::-webkit-scrollbar 定制 */
-.pkt-list::-webkit-scrollbar,.dock-body::-webkit-scrollbar,.dlg-body::-webkit-scrollbar,.pk-list::-webkit-scrollbar,.detail::-webkit-scrollbar,.diag::-webkit-scrollbar,.wx::-webkit-scrollbar,.wx-table-wrap::-webkit-scrollbar,.binv-pane::-webkit-scrollbar,.m-scroll::-webkit-scrollbar,.ms-list::-webkit-scrollbar,.ms-body::-webkit-scrollbar,.ctx-menu::-webkit-scrollbar,.ctx-sheet-list::-webkit-scrollbar{width:12px;height:12px}
-.pkt-list::-webkit-scrollbar-track,.dock-body::-webkit-scrollbar-track,.dlg-body::-webkit-scrollbar-track,.pk-list::-webkit-scrollbar-track,.detail::-webkit-scrollbar-track,.diag::-webkit-scrollbar-track,.wx::-webkit-scrollbar-track,.wx-table-wrap::-webkit-scrollbar-track,.binv-pane::-webkit-scrollbar-track,.m-scroll::-webkit-scrollbar-track,.ms-list::-webkit-scrollbar-track,.ms-body::-webkit-scrollbar-track,.ctx-menu::-webkit-scrollbar-track,.ctx-sheet-list::-webkit-scrollbar-track{background:var(--tk-surface-alt)}
-.pkt-list::-webkit-scrollbar-thumb,.dock-body::-webkit-scrollbar-thumb,.dlg-body::-webkit-scrollbar-thumb,.pk-list::-webkit-scrollbar-thumb,.detail::-webkit-scrollbar-thumb,.diag::-webkit-scrollbar-thumb,.wx::-webkit-scrollbar-thumb,.wx-table-wrap::-webkit-scrollbar-thumb,.binv-pane::-webkit-scrollbar-thumb,.m-scroll::-webkit-scrollbar-thumb,.ms-list::-webkit-scrollbar-thumb,.ms-body::-webkit-scrollbar-thumb,.ctx-menu::-webkit-scrollbar-thumb,.ctx-sheet-list::-webkit-scrollbar-thumb{background:rgba(127,127,127,.52);border-radius:6px;border:2px solid transparent;background-clip:padding-box}
-.pkt-list::-webkit-scrollbar-thumb:hover,.dock-body::-webkit-scrollbar-thumb:hover,.dlg-body::-webkit-scrollbar-thumb:hover,.pk-list::-webkit-scrollbar-thumb:hover,.detail::-webkit-scrollbar-thumb:hover,.diag::-webkit-scrollbar-thumb:hover,.wx::-webkit-scrollbar-thumb:hover,.wx-table-wrap::-webkit-scrollbar-thumb:hover,.binv-pane::-webkit-scrollbar-thumb:hover,.m-scroll::-webkit-scrollbar-thumb:hover,.ms-list::-webkit-scrollbar-thumb:hover,.ms-body::-webkit-scrollbar-thumb:hover,.ctx-menu::-webkit-scrollbar-thumb:hover,.ctx-sheet-list::-webkit-scrollbar-thumb:hover{background:rgba(127,127,127,.75);background-clip:padding-box}
+ * 注意：不写 scrollbar-width / scrollbar-color——Chromium 121+ 一旦设置标准属性会忽略 ::-webkit-scrollbar 定制
+ * v3.12：新增 easytshark / Fatbeans 布局的导航、过滤条、页签、协议树与字节面板 */
+.pkt-list::-webkit-scrollbar,.dock-body::-webkit-scrollbar,.dlg-body::-webkit-scrollbar,.pk-list::-webkit-scrollbar,.detail::-webkit-scrollbar,.diag::-webkit-scrollbar,.wx::-webkit-scrollbar,.wx-table-wrap::-webkit-scrollbar,.binv-pane::-webkit-scrollbar,.m-scroll::-webkit-scrollbar,.ms-list::-webkit-scrollbar,.ms-body::-webkit-scrollbar,.ctx-menu::-webkit-scrollbar,.ctx-sheet-list::-webkit-scrollbar,.et-nav::-webkit-scrollbar,.et-query::-webkit-scrollbar,.et-foot::-webkit-scrollbar,.et-inspect-body::-webkit-scrollbar,.pt-tree::-webkit-scrollbar,.eth-pane::-webkit-scrollbar,.dock-tabs::-webkit-scrollbar,.fb-tabs::-webkit-scrollbar,.fb-views::-webkit-scrollbar,.fb-listfilter::-webkit-scrollbar{width:12px;height:12px}
+.pkt-list::-webkit-scrollbar-track,.dock-body::-webkit-scrollbar-track,.dlg-body::-webkit-scrollbar-track,.pk-list::-webkit-scrollbar-track,.detail::-webkit-scrollbar-track,.diag::-webkit-scrollbar-track,.wx::-webkit-scrollbar-track,.wx-table-wrap::-webkit-scrollbar-track,.binv-pane::-webkit-scrollbar-track,.m-scroll::-webkit-scrollbar-track,.ms-list::-webkit-scrollbar-track,.ms-body::-webkit-scrollbar-track,.ctx-menu::-webkit-scrollbar-track,.ctx-sheet-list::-webkit-scrollbar-track,.et-nav::-webkit-scrollbar-track,.et-query::-webkit-scrollbar-track,.et-foot::-webkit-scrollbar-track,.et-inspect-body::-webkit-scrollbar-track,.pt-tree::-webkit-scrollbar-track,.eth-pane::-webkit-scrollbar-track,.dock-tabs::-webkit-scrollbar-track,.fb-tabs::-webkit-scrollbar-track,.fb-views::-webkit-scrollbar-track,.fb-listfilter::-webkit-scrollbar-track{background:var(--tk-surface-alt)}
+.pkt-list::-webkit-scrollbar-thumb,.dock-body::-webkit-scrollbar-thumb,.dlg-body::-webkit-scrollbar-thumb,.pk-list::-webkit-scrollbar-thumb,.detail::-webkit-scrollbar-thumb,.diag::-webkit-scrollbar-thumb,.wx::-webkit-scrollbar-thumb,.wx-table-wrap::-webkit-scrollbar-thumb,.binv-pane::-webkit-scrollbar-thumb,.m-scroll::-webkit-scrollbar-thumb,.ms-list::-webkit-scrollbar-thumb,.ms-body::-webkit-scrollbar-thumb,.ctx-menu::-webkit-scrollbar-thumb,.ctx-sheet-list::-webkit-scrollbar-thumb,.et-nav::-webkit-scrollbar-thumb,.et-query::-webkit-scrollbar-thumb,.et-foot::-webkit-scrollbar-thumb,.et-inspect-body::-webkit-scrollbar-thumb,.pt-tree::-webkit-scrollbar-thumb,.eth-pane::-webkit-scrollbar-thumb,.dock-tabs::-webkit-scrollbar-thumb,.fb-tabs::-webkit-scrollbar-thumb,.fb-views::-webkit-scrollbar-thumb,.fb-listfilter::-webkit-scrollbar-thumb{background:rgba(127,127,127,.52);border-radius:6px;border:2px solid transparent;background-clip:padding-box}
+.pkt-list::-webkit-scrollbar-thumb:hover,.dock-body::-webkit-scrollbar-thumb:hover,.dlg-body::-webkit-scrollbar-thumb:hover,.pk-list::-webkit-scrollbar-thumb:hover,.detail::-webkit-scrollbar-thumb:hover,.diag::-webkit-scrollbar-thumb:hover,.wx::-webkit-scrollbar-thumb:hover,.wx-table-wrap::-webkit-scrollbar-thumb:hover,.binv-pane::-webkit-scrollbar-thumb:hover,.m-scroll::-webkit-scrollbar-thumb:hover,.ms-list::-webkit-scrollbar-thumb:hover,.ms-body::-webkit-scrollbar-thumb:hover,.ctx-menu::-webkit-scrollbar-thumb:hover,.ctx-sheet-list::-webkit-scrollbar-thumb:hover,.et-nav::-webkit-scrollbar-thumb:hover,.et-query::-webkit-scrollbar-thumb:hover,.et-foot::-webkit-scrollbar-thumb:hover,.et-inspect-body::-webkit-scrollbar-thumb:hover,.pt-tree::-webkit-scrollbar-thumb:hover,.eth-pane::-webkit-scrollbar-thumb:hover,.dock-tabs::-webkit-scrollbar-thumb:hover,.fb-tabs::-webkit-scrollbar-thumb:hover,.fb-views::-webkit-scrollbar-thumb:hover,.fb-listfilter::-webkit-scrollbar-thumb:hover{background:rgba(127,127,127,.75);background-clip:padding-box}
 .pkt-list::-webkit-scrollbar-corner,.dock-body::-webkit-scrollbar-corner,.dlg-body::-webkit-scrollbar-corner,.pk-list::-webkit-scrollbar-corner,.detail::-webkit-scrollbar-corner,.diag::-webkit-scrollbar-corner,.wx::-webkit-scrollbar-corner,.wx-table-wrap::-webkit-scrollbar-corner,.binv-pane::-webkit-scrollbar-corner,.m-scroll::-webkit-scrollbar-corner,.ms-list::-webkit-scrollbar-corner,.ms-body::-webkit-scrollbar-corner{background:transparent}
 /* v3.11：横向可拖动提示（.hx 由 JS 按实际溢出标记；表头 / 空白处抓手光标，行保持可点） */
 .hx{cursor:grab}
@@ -140,9 +141,11 @@ html.col-resizing,html.col-resizing *{cursor:col-resize !important;user-select:n
 .pkt-table thead th.c-len{text-align:right}
 .pkt-row{cursor:pointer}
 .pkt-row:hover{background:rgba(127,127,127,.08)}
-.pkt-row.on{background:var(--tk-selected)}
+.pkt-row.on{background:var(--tk-selected);box-shadow:inset 2px 0 0 var(--tk-accent)}
 .pkt-row.late{background:rgba(217,119,6,.055)}
 .pkt-row.late.on{background:var(--tk-selected)}
+.pkt-row.bad{background:rgba(220,38,38,.06)}
+.pkt-row.bad.on{background:var(--tk-selected)}
 .c-seq{font-family:var(--font-mono);font-size:10.5px;color:var(--tk-muted)}
 .c-time{font-family:var(--font-mono);font-size:10px;color:var(--tk-muted)}
 .c-app{display:flex;align-items:center;gap:5px;overflow:hidden}
@@ -195,8 +198,8 @@ html.col-resizing,html.col-resizing *{cursor:col-resize !important;user-select:n
 .win-windows .btn{border-radius:4px}
 
 /* 桌面状态栏 */
-.statusbar{flex:0 0 auto;height:28px;display:flex;align-items:center;gap:7px;padding:0 10px;font-size:11px;color:var(--tk-muted);background:var(--tk-surface-alt);border-top:1px solid var(--tk-border);white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.statusbar{flex:0 0 auto;height:28px;display:flex;align-items:center;gap:10px;padding:0 12px;font-size:10.5px;color:var(--tk-muted);background:var(--tk-surface-alt);border-top:1px solid var(--tk-border);white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .statusbar::-webkit-scrollbar{height:0}
 .statusbar>*{flex:0 0 auto}
-.statusbar .sb-r{margin-left:auto;display:flex;align-items:center;gap:10px}
-.statusbar b{color:var(--tk-text);font-weight:600}
+.statusbar .sb-r{margin-left:auto;display:flex;align-items:center;gap:8px;padding-left:10px}
+.statusbar b{color:var(--tk-text);font-weight:600;font-variant-numeric:tabular-nums}

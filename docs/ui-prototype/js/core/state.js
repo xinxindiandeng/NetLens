@@ -56,6 +56,13 @@ const state = {
   pickerQuery:'',            // 左侧应用列表搜索词
   /* v3.10：抓包列表表头可拖拽调列宽（按表键存像素宽，重渲染保持）；超宽时列表横向滚动 */
   colWidths:{},
+  /* v3.12：网卡工作台对齐 easytshark（左侧分组导航 / 过滤表达式 / 分页 / 底部协议解析与字节面板）；
+   * 应用与 Web 工作台对齐 FatbeansCreater（主工具栏 / 列表页签 / 快捷筛选行 / 底部列表筛选条） */
+  nicQuery:'',               // 网卡过滤表达式（如 tcp.port == 443 / ip.addr == 10.0.2.15 / dns / arp）
+  nicPage:1,                 // 网卡数据包表当前页（1 起；分页只影响显示，不改序号）
+  nicPageSize:100,           // 每页条数（50 / 100 / 200）
+  nicInspect:true,           // 网卡底部协议解析树 + Hex/ASCII 字节面板是否展开
+  dockOpen:false,            // 网卡页右侧功能坞抽屉是否展开（默认收起，菜单选面板时展开）
   /* v3.7：网卡工作台四视图（对齐 easytshark）——数据包 / 通信会话 / 统计分析 / 进程分析 */
   nicView:'packet',
   nicTab:'all',              // 当前视图的子标签（包类别 / 会话协议 / 统计维度）

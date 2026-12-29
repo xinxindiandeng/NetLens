@@ -19,6 +19,7 @@ function doPanelAction(act, el){
     case 'panel':
       state.dockPanel = v;
       state.menuGroup = null;                                /* v3.5：选完即收起二级菜单 */
+      state.dockOpen = true;                                 /* v3.12：网卡页功能坞为抽屉，选面板即展开 */
       render(); return true;
     /* v3.5：工具菜单开关（同时只展开一个分组） */
     case 'pmenu':
@@ -31,11 +32,33 @@ function doPanelAction(act, el){
       render(); return true;
 
     case 'list-tab': state.listTab = v; render(); return true;
-    /* v3.7 网卡工作台四视图（对齐 easytshark）：切视图重置子标签 */
+    /* v3.7 网卡工作台四视图（对齐 easytshark）：切视图重置子标签；v3.12 分类改左侧分组导航 */
     case 'nic-view':
-      state.nicView = v; state.nicTab = 'all'; state.nicFlowFocus = null;
+      state.nicView = v; state.nicTab = 'all'; state.nicFlowFocus = null; state.nicPage = 1;
       render(); return true;
-    case 'nic-tab': state.nicTab = v; render(); return true;
+    case 'nic-tab': state.nicTab = v; state.nicPage = 1; render(); return true;
+    /* v3.12：左侧分组导航项（数据包 / 通信会话 / 进程分析 / 统计分析） */
+    case 'nic-nav': {
+      const nv = el.dataset.view, nt = el.dataset.tab || 'all';
+      state.nicView = nv; state.nicTab = nt; state.nicFlowFocus = null; state.nicPage = 1;
+      render(); return true;
+    }
+    /* v3.12：过滤表达式查找 / 清空 / 快捷表达式 / 分页 / 字节面板开关 */
+    case 'nic-find': {
+      state.nicPage = 1; render();
+      const q = state.nicQuery.trim();
+      const n = nicQueryFilter(workPkts(), q).length;
+      toast(q ? '过滤表达式「' + q + '」命中 ' + n + ' 条（仅影响显示，不改序号）' : '未填写过滤表达式：显示全部 ' + workPkts().length + ' 条');
+      return true;
+    }
+    case 'nic-query-clear': state.nicQuery = ''; state.nicPage = 1; render(); return true;
+    case 'nic-query-chip':
+      state.nicQuery = state.nicQuery.trim().toLowerCase() === v ? '' : v;
+      state.nicPage = 1; render(); return true;
+    case 'nic-page': state.nicPage = Math.max(1, Number(v) || 1); render(); return true;
+    case 'nic-inspect-toggle': state.nicInspect = !state.nicInspect; render(); return true;
+    case 'dock-open': state.dockOpen = true; render(); return true;
+    case 'dock-close': state.dockOpen = false; render(); return true;
     /* 数据包行「查看会话」：跳到通信会话视图并高亮该条会话 */
     case 'nic-flow-open':
       state.nicView = 'flow'; state.nicTab = 'all';
@@ -73,6 +96,9 @@ function doPanelAction(act, el){
       render(); return true;
     }
     case 'filter': state.filter[el.dataset.key] = v; render(); return true;
+    case 'filter-clear-key':
+      if (el.dataset.key) state.filter[el.dataset.key] = 'all';
+      render(); return true;
     case 'filter-clear':
       state.filter = { dir:'all', proto:'all', method:'all', status:'all' };
       render(); toast('已清空筛选：恢复全部包显示（不改变序号）'); return true;
@@ -83,6 +109,10 @@ function doPanelAction(act, el){
     case 'capture-stop':
       state.capturing = false; CHANNELS[state.captureMode].capturing = false;
       render(); toast('已停止' + MODE_LABEL[state.captureMode] + '通道采集（F6），在途包仍按序提交'); return true;
+    /* v3.12：挂机（Fatbeans 主工具栏）——暂停采集，会话与已捕获包保持，启动 / F5 继续 */
+    case 'capture-pause':
+      state.capturing = false; CHANNELS[state.captureMode].capturing = false;
+      render(); toast('已挂机（暂停采集，会话与已捕获包保持；点「启动 / F5」继续）'); return true;
     case 'capture-restart': restartCapture(); return true;
     /* Web 通道：HTTPS 解密开关（只影响 Web 通道，网卡/应用不受影响） */
     case 'web-toggle':

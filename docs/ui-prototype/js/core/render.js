@@ -21,7 +21,8 @@ function toast(msg){
 /* v3.11：横向溢出容器标记 .hx（抓手光标 + 拖动平移 + 无纵向滚动时滚轮转横向）；
  * 容器清单与 layout/components/dialogs/capture 里统一滚动条样式的选择器保持一致 */
 const HSCROLL_SEL = '.pkt-list,.dock-body,.dlg-body,.pk-list,.detail,.diag,.wx,.wx-table-wrap,.binv-pane,.m-scroll,.ms-list,.ms-body,.dr-body,.ctx-menu,.ctx-sheet-list,'
-  + '.toolbar,.filterbar,.sessbar,.statusbar,.targetbar,.nic-views,.nic-subs,.dock-foot,.tool-out,.logbox,.cfg-pane,.m-binv-actions,.bin-m-opts,.cmp pre';
+  + '.toolbar,.filterbar,.sessbar,.statusbar,.targetbar,.nic-views,.nic-subs,.dock-foot,.tool-out,.logbox,.cfg-pane,.m-binv-actions,.bin-m-opts,.cmp pre,'
+  + '.et-nav,.et-query,.et-foot,.et-inspect-body,.pt-tree,.eth-pane,.dock-tabs,.fb-tabs,.fb-views,.fb-listfilter';
 function markOverflowScroll(root){
   const scope = root || document.getElementById('stage');
   if (!scope) return;

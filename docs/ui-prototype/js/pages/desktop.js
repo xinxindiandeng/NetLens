@@ -83,7 +83,6 @@ function renderTargetBar(){
       + '<div class="tb-right">'
       + listToggleChip()
       + '<button class="chip add" data-act="open-dialog" data-dialog="nic">' + ic('gear', 12) + '<span>捕获过滤…</span></button>'
-      + '<span class="search-field">' + ic('search', 13) + '<span>过滤：协议 / 地址 / 端口</span><kbd>Ctrl K</kbd></span>'
       + '</div></div>';
   }
   if (state.captureMode === 'web'){
@@ -98,7 +97,6 @@ function renderTargetBar(){
       + '<button class="chip add" data-act="open-dialog" data-dialog="proxy">' + ic('gear', 12) + '<span>代理设置…</span></button></div>'
       + '<div class="tb-right">'
       + '<span class="tb-stat">上游 <b>' + (PROXY_CFG.upstream ? esc(PROXY_CFG.upstreamAddr) : '直连') + '</b> · 作用域 <b>' + esc(WEB_CFG.scope) + '</b></span>'
-      + '<span class="search-field">' + ic('search', 13) + '<span>过滤：域名 / 路径 / 状态码</span><kbd>Ctrl K</kbd></span>'
       + '</div></div>';
   }
   const sel = state.selectedApps.map(id => APP_BY_ID[id]).filter(Boolean);
@@ -118,7 +116,6 @@ function renderTargetBar(){
     + '<div class="tb-right">'
     + listToggleChip()
     + '<button class="chip add" data-act="open-picker">' + ic('plus', 12) + '<span>选择应用…</span></button>'
-    + '<span class="search-field">' + ic('search', 13) + '<span>过滤：协议 / 应用 / 关键词</span><kbd>Ctrl K</kbd></span>'
     + '</div></div>';
 }
 /* 目标条上的列表折叠开关（对应实现 MainWindow.ListToggleChip） */
@@ -194,15 +191,8 @@ function renderAppPicker(){
 
 /* v3.5：并排三窗口已取消——一页一条通道，工具经工具栏二级菜单进右侧功能坞（§29.10） */
 
-/* v3.7：网卡工作台按 easytshark 重组——四视图（数据包 / 通信会话 / 统计分析 / 进程分析），
- * 每个视图带自己的子标签与表格列；右侧功能坞不变（工具仍从菜单栏六分组进入）。 */
-const NIC_VIEWS = [['packet','数据包'],['flow','通信会话'],['stats','统计分析'],['process','进程分析']];
-const NIC_SUBS = {
-  packet: NIC_CATS,
-  flow: [['all','全部会话'],['tcp','TCP'],['udp','UDP'],['dns','DNS'],['http','HTTP'],['tls','TLS'],['ssh','SSH']],
-  stats: [['ip','IP 统计'],['protocol','协议统计'],['country','国家统计']],
-  process: []
-};
+/* v3.7：网卡工作台按 easytshark 重组——四视图（数据包 / 通信会话 / 统计分析 / 进程分析）；
+ * v3.12：分类逻辑改为左侧分组导航（NIC_NAV：数据包 / 通信会话 / 进程分析 / 统计分析）+ 过滤表达式 + 分页 + 底部协议解析与字节面板。 */
 /* 国家/归属地徽标：用色块 + 文字码，不引外链旗标图片（离线可用） */
 function ccTag(cc){
   const cls = cc === 'LAN' ? 'cc-lan' : cc === 'MC' ? 'cc-mc' : 'cc-geo';
@@ -228,12 +218,12 @@ function nicInfo(p){
  * 每张表在 TABLE_COLS 里声明默认列宽（px）；拖拽 / 双击重置写回 state.colWidths[表键]，
  * 重渲染保持；表格宽度 = 各列宽之和，超过容器时 .pkt-list 横向滚动（不再压缩列宽）。 */
 const TABLE_COLS = {
-  'nic-packet': [64, 124, 92, 44, 124, 92, 44, 52, 44, 260, 52],
+  'nic-packet': [50, 92, 132, 124, 56, 132, 124, 56, 58, 52, 220, 52],
   'nic-flow': [168, 168, 96, 96, 64, 56, 88, 220],
   'nic-stats': [44, 240, 70, 84, 220],
   'nic-process': [120, 260, 64, 84, 56, 180],
-  'txn-req-app': [64, 100, 44, 64, 150, 200, 60, 44, 54],
-  'txn-req-web': [64, 44, 64, 160, 220, 60, 44, 56],
+  'txn-req-app': [50, 54, 90, 110, 70, 56, 240, 72, 62, 64],
+  'txn-req-web': [50, 54, 90, 104, 70, 56, 260, 72, 62, 64],
   'txn-group-app': [110, 66, 60, 60, 80, 150, 56, 150],
   'txn-group-web': [170, 60, 150, 80, 140, 86, 150],
   'txn-stats': [44, 240, 70, 84, 220],
@@ -266,7 +256,8 @@ function nicPacketTable(list){
     const ga = ipMeta(a.ip), gb = ipMeta(b.ip);
     const on = state.detailOpen && state.detailId === p.seq;
     const info = nicInfo(p);
-    return '<tr class="pkt-row ' + (on ? 'on ' : '') + (p.late ? 'late' : '') + '" data-act="select-packet" data-id="' + p.seq + '" tabindex="0">'
+    return '<tr class="pkt-row ' + (on ? 'on ' : '') + (p.late ? 'late ' : '') + (p.status === 'blocked' ? 'bad' : '') + '" data-act="select-packet" data-id="' + p.seq + '" tabindex="0">'
+      + '<td class="c-seq">' + p.seq + '</td>'
       + '<td class="c-time">' + esc(p.time) + '</td>'
       + '<td class="c-ip">' + ccTag(ga.cc) + esc(a.ip) + '</td>'
       + '<td class="c-geo" title="' + esc(ga.region) + '">' + esc(ga.region) + '</td>'
@@ -282,8 +273,8 @@ function nicPacketTable(list){
   }).join('');
   return '<div class="pkt-list" data-scroll="pk">' + tableOpen('nic-packet')
     + tableColgroup('nic-packet')
-    + tableThead('nic-packet', ['时间', '源 IP', '归属地', '源端口', '目的 IP', '归属地', '目的端口', '协议', ['大小', 'c-len'], '信息', '操作'])
-    + '<tbody>' + (rows || '<tr><td colspan="11" class="empty-row">当前分类无匹配包（分类只影响显示，不丢包）</td></tr>') + '</tbody></table></div>';
+    + tableThead('nic-packet', ['序号', '时间', '源 IP', '源归属地', '源端口', '目的 IP', '目的归属地', '目的端口', '协议', ['长度', 'c-len'], '信息', '操作'])
+    + '<tbody>' + (rows || '<tr><td colspan="12" class="empty-row">当前分类无匹配包（分类只影响显示，不丢包）</td></tr>') + '</tbody></table></div>';
 }
 function nicFlowTable(flows){
   const rows = flows.map(f => {
@@ -338,29 +329,140 @@ function nicProcessTable(list){
     + '<tbody>' + (rows || '<tr><td colspan="6" class="empty-row">当前筛选无进程流量</td></tr>') + '</tbody></table>'
     + '<div class="nic-hint">进程归属来自 §21 的 PID / 套接字证据：路径用于核对是否为目标进程，无归属证据的流量归入「未知」。</div></div>';
 }
+/* ============ v3.12：网卡工作台 easytshark 布局 ============
+ * 左侧分组导航（数据包 / 通信会话 / 进程分析 / 统计分析）+ 过滤表达式与「查找」+
+ * 数据包表（序号 / 时间 / 源 IP + 归属地 / 源端口 / 目的 IP + 归属地 / 目的端口 / 协议 / 长度 / 信息）+
+ * 分页条 + 底部协议解析树与 Hex/ASCII 字节面板；右侧功能坞改为可收起抽屉（菜单选面板时展开）。 */
+function nicPager(slice){
+  const page = slice.page, pages = slice.pages, total = slice.total, per = slice.per;
+  const nums = [];
+  const push = n => { if (n >= 1 && n <= pages && nums.indexOf(n) < 0) nums.push(n); };
+  push(1);
+  for (let n = page - 1; n <= page + 1; n++) push(n);
+  push(pages);
+  nums.sort((x, y) => x - y);
+  let pageBtns = '';
+  nums.forEach((n, i) => {
+    if (i && n - nums[i - 1] > 1) pageBtns += '<span class="pg-gap">…</span>';
+    pageBtns += '<button class="pg' + (n === page ? ' on' : '') + '" data-act="nic-page" data-value="' + n + '">' + n + '</button>';
+  });
+  return '<div class="et-pager">'
+    + '<span class="pg-total">共 <b>' + total + '</b> 条 · 第 ' + page + ' / ' + pages + ' 页</span>'
+    + '<button class="pg" data-act="nic-page" data-value="' + Math.max(1, page - 1) + '" ' + (page <= 1 ? 'disabled' : '') + ' aria-label="上一页">‹</button>'
+    + pageBtns
+    + '<button class="pg" data-act="nic-page" data-value="' + Math.min(pages, page + 1) + '" ' + (page >= pages ? 'disabled' : '') + ' aria-label="下一页">›</button>'
+    + '<span class="pg-size">每页 <select data-role="nic-pagesize" aria-label="每页条数">'
+    + [50, 100, 200].map(n => '<option value="' + n + '"' + (per === n ? ' selected' : '') + '>' + n + ' 条</option>').join('')
+    + '</select></span></div>';
+}
+/* 底部字节面板的视图：固定取原始帧（不受查看器里切换的来源影响） */
+function nicInspectView(pkt){
+  const sources = buildSources(pkt);
+  const src = sources.find(s => s.key === 'raw') || sources[0];
+  const data = src.bytes || new Uint8Array(0);
+  const e = effectiveEncoding(data, 'auto');
+  return { pkt:pkt, src:src, data:data, eff:e.effective, effKey:e.key, fallback:e.fallback };
+}
+function nicHexRows(view, maxBytes){
+  const data = view.data, n = Math.min(data.length, maxBytes || 128), rows = [];
+  for (let off = 0; off < n; off += 16){
+    const end = Math.min(off + 16, n);
+    let hex = '', txt = '';
+    for (let i = off; i < end; i++){
+      const b = data[i];
+      hex += b.toString(16).toUpperCase().padStart(2, '0') + ' ';
+      txt += (b >= 0x20 && b < 0x7F) ? String.fromCharCode(b) : '.';
+    }
+    rows.push('<div class="eth-row"><span class="eth-off">' + hexDigits(off, 4) + '</span><span class="eth-hex">' + hex + '</span><span class="eth-txt">' + esc(txt) + '</span></div>');
+  }
+  return rows.join('') || '<div class="eth-empty">暂无可显示字节</div>';
+}
+function nicProtoTree(pkt){
+  const a = parseEndpoint(pkt.src), b = parseEndpoint(pkt.dst);
+  const ga = ipMeta(a.ip), gb = ipMeta(b.ip);
+  const layers = String(pkt.stack || pkt.proto).split('→').map(s => s.trim()).filter(Boolean);
+  const node = (label, fields) => '<div class="pt-node"><div class="pt-head"><span class="pt-caret">▾</span><b>' + esc(label) + '</b></div><div class="pt-fields">'
+    + fields.map(f => '<div class="pt-f"><span>' + esc(f[0]) + '</span><em title="' + esc(f[1]) + '">' + esc(f[1]) + '</em></div>').join('')
+    + '</div></div>';
+  const app = pkt.app ? (APP_BY_ID[pkt.app] || UNKNOWN_APP) : UNKNOWN_APP;
+  let html = node('帧信息', [['接口', curNic().name], ['帧长度', pkt.len + ' B'], ['到达时间', pkt.time + (pkt.late ? '（迟到 +' + pkt.lateMs + 'ms）' : '')]]);
+  html += node('互联网协议版本 4（IPv4）', [['源地址', a.ip + ' · ' + ga.region], ['目的地址', b.ip + ' · ' + gb.region], ['承载协议', nicTransport(pkt) === 'OTHER' ? pkt.proto : nicTransport(pkt)]]);
+  if (layers.indexOf('TCP') >= 0) html += node('TCP 传输控制协议', [['源端口', a.port], ['目的端口', b.port], ['标志', 'PSH, ACK'], ['载荷长度', Math.max(0, pkt.len - 40) + ' B']]);
+  else if (layers.indexOf('UDP') >= 0) html += node('UDP 用户数据报协议', [['源端口', a.port], ['目的端口', b.port], ['长度', Math.max(0, pkt.len - 28) + ' B']]);
+  else html += node(pkt.proto + ' 协议', [['摘要', nicInfo(pkt)]]);
+  const appLabel = pkt.proto === 'TLS 1.3' ? '传输层安全（TLS 1.3）' : pkt.proto === 'TLS 1.2' ? '传输层安全（TLS 1.2）' : pkt.proto + ' 应用层';
+  html += node(appLabel, [['协议', pkt.proto], ['摘要', nicInfo(pkt)], ['归属', app.name + ' · ' + (OWNER_LABEL[pkt.owner] || pkt.owner)]]);
+  return html;
+}
+function renderNicInspect(){
+  if (!state.nicInspect) return '';
+  const pkt = PACKETS.find(p => p.seq === state.detailId);
+  if (!pkt){
+    return '<div class="et-inspect"><div class="et-inspect-head"><b>协议解析与字节</b><span class="ei-hint">选择一条数据包查看协议树与十六进制字节</span>'
+      + '<button class="ei-toggle" data-act="nic-inspect-toggle" title="收起协议解析面板">▾ 收起</button></div>'
+      + '<div class="eth-empty">未选择数据包</div></div>';
+  }
+  const view = nicInspectView(pkt);
+  return '<div class="et-inspect">'
+    + '<div class="et-inspect-head"><b>协议解析 · 包 #' + pkt.seq + '</b>' + ntag(nicMainProto(pkt))
+    + '<span class="ei-hint">' + esc(pkt.src) + ' → ' + esc(pkt.dst) + ' · ' + pkt.len + ' B · 原始帧前 ' + Math.min(view.data.length, 128) + ' 字节</span>'
+    + '<button class="ei-toggle" data-act="nic-inspect-toggle" title="收起协议解析面板">▾ 收起</button></div>'
+    + '<div class="et-inspect-body">'
+    + '<div class="pt-tree" data-scroll="ptree">' + nicProtoTree(pkt) + '</div>'
+    + '<div class="eth-pane" data-scroll="hexmini">' + nicHexRows(view, 128) + '</div>'
+    + '</div></div>';
+}
 function renderNicWs(){
-  const list = workPkts();
+  /* v3.12：过滤表达式作用于 workPkts() 之上（表达式只影响显示，不改序号、不丢包） */
+  const base = nicQueryFilter(workPkts(), state.nicQuery);
   const view = state.nicView || 'packet';
-  const subs = NIC_SUBS[view] || [];
-  /* 统计视图没有「全部」维度，切进来默认 IP 统计 */
-  const fallback = view === 'stats' ? 'ip' : 'all';
-  const tab = subs.some(s => s[0] === state.nicTab) ? state.nicTab : fallback;
-  const flows = nicFlows(list);
-  const num = id => view === 'packet' ? nicFilterCats(list, id).length
-    : view === 'flow' ? nicFlowFilter(flows, id).length : 0;
-  const viewbar = '<div class="nic-views">' + NIC_VIEWS.map(([v, label]) =>
-    '<button class="nv ' + (view === v ? 'on' : '') + '" data-act="nic-view" data-value="' + v + '">' + label + '</button>').join('')
-    + '<span class="nic-views-r">已捕获 <b>' + PACKETS.length + '</b> · 会话 <b>' + flows.length + '</b> · ' + esc(selectedNics().map(n => n.name).join(' + ')) + '</span></div>';
-  const subline = subs.length ? '<div class="nic-subs">' + subs.map(([id, label]) => {
-    const n = view === 'stats' ? null : num(id);
-    return '<button class="ns ' + (tab === id ? 'on' : '') + (n === 0 ? ' zero' : '') + '" data-act="nic-tab" data-value="' + id + '">'
-      + esc(label) + (n == null ? '' : '<span class="n">' + n + '</span>') + '</button>';
-  }).join('') + '</div>' : '';
-  const body = view === 'flow' ? nicFlowTable(nicFlowFilter(flows, tab))
-    : view === 'stats' ? nicStatsTable(tab, list)
-    : view === 'process' ? nicProcessTable(list)
-    : nicPacketTable(nicFilterCats(list, tab));
-  return '<div class="ws"><div class="ws-left">' + viewbar + subline + body + '</div>' + renderDock() + '</div>';
+  const flows = nicFlows(base);
+  const curTab = state.nicTab || 'all';
+  const nav = '<aside class="et-nav" aria-label="网卡分类导航">' + NIC_NAV.map(g =>
+    '<div class="et-group"><div class="et-cap">' + esc(g.title) + '</div>'
+    + g.items.map(it => {
+      const n = it.view === 'packet' ? nicFilterCats(base, it.tab).length
+        : it.view === 'flow' ? nicFlowFilter(flows, it.tab).length
+        : it.view === 'process' ? nicProcesses(base).length
+        : null;
+      const on = view === it.view && (it.view === 'process' || curTab === it.tab);
+      return '<button class="et-item ' + (on ? 'on ' : '') + (n === 0 ? 'zero' : '') + '" data-act="nic-nav" data-view="' + it.view + '" data-tab="' + it.tab + '" title="' + esc(it.label) + '">'
+        + '<span>' + esc(it.label) + '</span>' + (n == null ? '' : '<span class="n">' + n + '</span>') + '</button>';
+    }).join('') + '</div>').join('') + '</aside>';
+  const query = '<div class="et-query">'
+    + '<span class="eq-ico">' + ic('search', 13) + '</span>'
+    + '<input class="eq-input" data-role="nic-query" data-focus="nic-query" type="text" spellcheck="false" autocomplete="off" placeholder="过滤表达式：tcp.port == 443 · ip.addr == 10.0.2.15 · dns · arp …" value="' + esc(state.nicQuery) + '" aria-label="过滤表达式">'
+    + '<button class="eq-find" data-act="nic-find">查找</button>'
+    + (state.nicQuery ? '<button class="eq-clear" data-act="nic-query-clear" title="清空过滤表达式" aria-label="清空过滤表达式">' + ic('x', 11) + '</button>' : '')
+    + '<span class="eq-quick">' + [['tcp','TCP'],['udp','UDP'],['dns','DNS'],['tls','TLS'],['http','HTTP'],['arp','ARP']].map(([q, l]) =>
+        '<button class="eq-chip ' + (state.nicQuery.trim().toLowerCase() === q ? 'on' : '') + '" data-act="nic-query-chip" data-value="' + q + '">' + l + '</button>').join('') + '</span>'
+    + '<span class="eq-count">共 <b>' + base.length + '</b> 条</span>'
+    + '<button class="eq-toolbtn" data-act="dock-open" title="打开工具面板（功能坞）">' + ic('sliders', 11) + '<span>工具</span></button>'
+    + '</div>';
+  let body = '', foot = '';
+  if (view === 'packet'){
+    const rows = nicFilterCats(base, curTab);
+    const slice = nicPageSlice(rows, state.nicPage, state.nicPageSize);
+    body = nicPacketTable(slice.rows);
+    foot = '<div class="et-foot">' + nicPager(slice)
+      + '<button class="ei-mini ' + (state.nicInspect ? 'on' : '') + '" data-act="nic-inspect-toggle" title="显示 / 收起底部协议解析与字节面板">' + ic('cube', 11) + '<span>字节面板</span></button></div>';
+  } else if (view === 'flow'){
+    const rows = nicFlowFilter(flows, curTab);
+    body = nicFlowTable(rows);
+    foot = '<div class="et-foot"><span class="pg-total">共 <b>' + rows.length + '</b> 条会话</span><span class="pg-size">聚合键 = 传输层 + 端点对（不分方向）</span></div>';
+  } else if (view === 'stats'){
+    body = nicStatsTable(curTab, base);
+    foot = '<div class="et-foot"><span class="pg-total">共 <b>' + nicStats(curTab, base).length + '</b> 项统计</span><span class="pg-size">占比按字节计算 · 合计恒等于全量</span></div>';
+  } else {
+    const procs = nicProcesses(base);
+    body = nicProcessTable(base);
+    foot = '<div class="et-foot"><span class="pg-total">共 <b>' + procs.length + '</b> 个进程</span><span class="pg-size">归属来自 PID / 套接字证据</span></div>';
+  }
+  return '<div class="ws ws-nic' + (state.dockOpen ? ' dock-open' : '') + '">'
+    + nav
+    + '<div class="et-main">' + query + '<div class="et-body">' + body + '</div>' + foot + (view === 'packet' ? renderNicInspect() : '') + '</div>'
+    + (state.dockOpen ? renderDock(true) : '')
+    + '</div>';
 }
 /* v3.8：应用 / Web 工作台按参考产品重排——
  *  应用（FatbeansCreater）：请求列表 / 应用会话 / 统计分析 / 拦截改写
@@ -402,30 +504,35 @@ function txnStatusTags(st){
     .map(k => '<span class="ntag nt-' + k + '">' + PKT_STATUS[k].label + ' ' + st[k] + '</span>');
   return out.length ? out.join('') : '<span class="muted">全部放行</span>';
 }
+/* v3.12：备注列取值（Fatbeans 封包列表的「备注」列）——按处理结果给出简短标注 */
+function txnNote(p){
+  return p.status === 'blocked' ? '拦截' : p.status === 'modified' ? '改写' : p.status === 'sent' ? '发送' : '';
+}
+/* v3.12：封包列表列对齐 FatbeansCreater —— 序号 / 备注 / 时间 / 进程 / 协议 / 方法 / 访问地址 / 状态 / 数据长度 / 归属或加密 */
 function txnReqTable(mode, list){
+  const appMode = mode === 'app';
   const rows = list.map(p => {
     const on = state.detailOpen && state.detailId === p.seq;
-    const tail = '<td class="c-method">' + (p.method === '—' ? '<span class="dash">—</span>' : esc(p.method)) + '</td>'
-      + '<td>' + ntag(p.proto) + '</td>'
-      + '<td class="c-host" title="' + esc(p.url) + '">' + esc(pktHost(p)) + '</td>'
-      + '<td class="c-path" title="' + esc(p.url) + '">' + esc(pktPath(p)) + '</td>'
-      + '<td>' + stTag(p.status) + '</td>'
-      + '<td class="c-len">' + p.len + '</td>';
-    return '<tr class="pkt-row ' + (on ? 'on ' : '') + (p.late ? 'late' : '') + '" data-act="select-packet" data-id="' + p.seq + '" tabindex="0">'
+    const note = txnNote(p);
+    return '<tr class="pkt-row ' + (on ? 'on ' : '') + (p.late ? 'late ' : '') + (p.status === 'blocked' ? 'bad' : '') + '" data-act="select-packet" data-id="' + p.seq + '" tabindex="0">'
+      + '<td class="c-seq">' + p.seq + '</td>'
+      + '<td>' + (note ? '<span class="note-tag">' + note + '</span>' : '<span class="dash">—</span>') + '</td>'
       + '<td class="c-time">' + esc(p.time) + '</td>'
-      + (mode === 'app'
-        ? '<td class="c-app">' + appIco(appOf(p), 'sm') + '<span class="c-app-name">' + esc(appOf(p).name) + '</span></td>' + tail
-          + '<td>' + ownerTag(p.owner) + '</td>'
-        : tail + '<td>' + cryptoTag(p) + '</td>')
+      + (appMode
+        ? '<td class="c-app">' + appIco(appOf(p), 'sm') + '<span class="c-app-name">' + esc(appOf(p).name) + '</span></td>'
+        : '<td class="c-flow">' + esc(p.src) + '</td>')
+      + '<td>' + ntag(p.proto) + '</td>'
+      + '<td class="c-method">' + (p.method === '—' ? '<span class="dash">—</span>' : esc(p.method)) + '</td>'
+      + '<td class="c-url" title="' + esc(p.url) + '"><b>' + esc(pktHost(p)) + '</b><span class="c-path">' + esc(pktPath(p)) + '</span></td>'
+      + '<td>' + stTag(p.status) + '</td>'
+      + '<td class="c-len">' + p.len + '</td>'
+      + (appMode ? '<td>' + ownerTag(p.owner) + '</td>' : '<td>' + cryptoTag(p) + '</td>')
       + '</tr>';
   }).join('');
-  const appMode = mode === 'app';
   const key = appMode ? 'txn-req-app' : 'txn-req-web';
-  const head = appMode
-    ? ['时间', '进程', '方法', '协议', '主机', '路径', '状态', ['大小', 'c-len'], '归属']
-    : ['时间', '方法', '协议', '域名', '路径', '状态', ['大小', 'c-len'], '加密'];
+  const head = ['序号', '备注', '时间', appMode ? '进程' : '来源', '协议', '方法', '访问地址', '状态', ['数据长度', 'c-len'], appMode ? '归属' : '加密'];
   return '<div class="pkt-list" data-scroll="txn">' + tableOpen(key) + tableColgroup(key) + tableThead(key, head) + '<tbody>'
-    + (rows || '<tr><td colspan="' + (appMode ? 9 : 8) + '" class="empty-row">当前分类无匹配请求（分类只影响显示，不丢包）</td></tr>')
+    + (rows || '<tr><td colspan="10" class="empty-row">当前分类无匹配请求（分类只影响显示，不丢包）</td></tr>')
     + '</tbody></table></div>';
 }
 function txnGroupTable(mode, list){
@@ -498,6 +605,10 @@ function txnBlockTable(mode, list){
     + '</div></div>';
 }
 function renderTxnWs(mode){
+  /* v3.12：应用 / Web 工作台对齐 FatbeansCreater ——
+   * 列表页签（封包列表 | 批量解码）+ 视图分类条（请求列表 / 会话 / 统计 / 拦截改写 + 子标签）+
+   * 封包列表（序号 / 备注 / 时间 / 进程 / 协议 / 方法 / 访问地址 / 状态 / 数据长度 / 归属或加密）+
+   * 底部列表筛选条（生效条件 chip + 清空 + 已选中字节）。 */
   const copy = TXN_COPY[mode];
   const list = workPkts();
   const view = state.wsView[mode] || 'req';
@@ -509,21 +620,40 @@ function renderTxnWs(mode){
   const num = id => view === 'req' ? txnFilter(mode, list, id).length
     : view === 'group' ? txnGroups(mode, txnFilter(mode, list, id)).length : 0;
   const batch = state.listTab === 'batch';
-  const viewbar = '<div class="nic-views">' + copy.views.map(([v, label]) =>
-    '<button class="nv ' + (view === v && !batch ? 'on' : '') + '" data-act="txn-view" data-value="' + v + '">' + label + '</button>').join('')
-    + '<button class="nv-batch ' + (batch ? 'on' : '') + '" data-act="list-tab" data-value="' + (batch ? 'packets' : 'batch') + '" title="勾选包做多协议解码">批量解码</button>'
-    + '<span class="nic-views-r">已捕获 <b>' + PACKETS.length + '</b> · ' + copy.group + ' <b>' + groups.length + '</b></span></div>';
-  const subline = subs.length ? '<div class="nic-subs">' + subs.map(([id, label]) => {
-    const n = view === 'stats' ? null : num(id);
-    return '<button class="ns ' + (tab === id ? 'on' : '') + (n === 0 ? ' zero' : '') + '" data-act="txn-tab" data-value="' + id + '">'
-      + esc(label) + (n == null ? '' : '<span class="n">' + n + '</span>') + '</button>';
-  }).join('') + '</div>' : '';
+  const tabs = '<div class="fb-tabs">'
+    + '<button class="fb-tab ' + (!batch ? 'on' : '') + '" data-act="list-tab" data-value="packets">封包列表</button>'
+    + '<button class="fb-tab ' + (batch ? 'on' : '') + '" data-act="list-tab" data-value="batch">批量解码</button>'
+    + '<span class="fb-tabs-r">已捕获 <b>' + PACKETS.length + '</b> · 已显示 <b>' + list.length + '</b> · ' + copy.group + ' <b>' + groups.length + '</b></span></div>';
+  const viewbar = '<div class="fb-views">' + copy.views.map(([v, label]) =>
+    '<button class="fv ' + (view === v && !batch ? 'on' : '') + '" data-act="txn-view" data-value="' + v + '">' + label + '</button>').join('')
+    + (subs.length ? '<span class="fv-sep"></span>' + subs.map(([id, label]) => {
+        const n = view === 'stats' ? null : num(id);
+        return '<button class="fv fv-sub ' + (tab === id ? 'on' : '') + (n === 0 ? ' zero' : '') + '" data-act="txn-tab" data-value="' + id + '">'
+          + esc(label) + (n == null ? '' : '<span class="n">' + n + '</span>') + '</button>';
+      }).join('') : '')
+    + '</div>';
   const body = batch ? renderBatchView(list)
     : view === 'group' ? txnGroupTable(mode, txnFilter(mode, list, tab))
     : view === 'stats' ? txnStatsTable(tab, list)
     : view === 'block' ? txnBlockTable(mode, list)
     : txnReqTable(mode, txnFilter(mode, list, tab));
-  return '<div class="ws"><div class="ws-left">' + viewbar + subline + body + '</div>' + renderDock() + '</div>';
+  /* 底部列表筛选条：当前生效的快捷筛选条件（点击 chip 移除该条件）+ 清空 + 已选中字节 */
+  const f = state.filter, active = [];
+  const fl = { dir:{ out:'发送', in:'接收' }, proto:{ TCP:'TCP', UDP:'UDP', HTTP:'HTTP', HTTPS:'HTTPS', WS:'WS/WSS' }, method:{ GET:'GET', POST:'POST' }, status:{ pass:'正常放行', blocked:'已拦截', modified:'已修改', sent:'已发送' } };
+  if (f.dir !== 'all') active.push(['dir', fl.dir[f.dir] || f.dir]);
+  if (f.proto !== 'all') active.push(['proto', fl.proto[f.proto] || f.proto]);
+  if (f.method !== 'all') active.push(['method', f.method]);
+  if (f.status !== 'all') active.push(['status', fl.status[f.status] || f.status]);
+  const selPkt = state.detailOpen && state.detailId != null ? PACKETS.find(p => p.seq === state.detailId) : null;
+  const listFilter = '<div class="fb-listfilter">'
+    + '<span class="lf-cap">列表筛选（左键修改，右键删除）</span>'
+    + (active.length
+      ? active.map(([k, label]) => '<button class="lf-chip" data-act="filter-clear-key" data-key="' + k + '" title="点击移除该筛选条件">' + esc(label) + ic('x', 9) + '</button>').join('')
+      : '<span class="lf-none">无筛选条件 · 显示全部</span>')
+    + '<button class="lf-clear" data-act="filter-clear">清空</button>'
+    + '<span class="lf-right">已选中 <b>' + (selPkt ? selPkt.len : 0) + '</b> 字节</span>'
+    + '</div>';
+  return '<div class="ws ws-txn"><div class="ws-left">' + tabs + viewbar + body + listFilter + '</div>' + renderDock() + '</div>';
 }
 function renderWsDesktop(){
   if (state.captureMode === 'nic') return renderNicWs();   /* v3.7：网卡页走 easytshark 式四视图 */
@@ -658,32 +788,51 @@ function renderPickerDialog(){
 
 function renderDesktop(){
   const m = META[state.platform];
-  /* v3.5：一页一条通道——诊断页无抓包骨架，其余三页都是「单窗工作台 + 工具二级菜单」；v3.9 微信与小程序页为独立页面（自带环境条） */
+  /* v3.5：一页一条通道——诊断页无抓包骨架，其余三页都是「单窗工作台 + 工具二级菜单」；v3.9 微信与小程序页为独立页面（自带环境条）
+   * v3.12：网卡页用 easytshark 布局（过滤表达式在数据包面板内，不再叠一条筛选栏）；
+   * 应用 / Web 页用 Fatbeans 布局（快捷筛选行在主工具栏下方）。 */
   const content = state.page === 'diag' ? renderDiagDesktop() : state.page === 'wechat' ? renderWechatDesktop() : renderWsDesktop();
   const overlay = state.appPicker ? renderPickerDialog() : '';
-  const blocked = PACKETS.filter(p => p.status === 'blocked').length;
-  const modified = PACKETS.filter(p => p.status === 'modified').length;
-  const sent = PACKETS.filter(p => p.status === 'sent').length;
   const svc = (k, label) => '<button class="sb-svc ' + (state.services[k] ? 'on' : '') + '" data-act="svc-toggle" data-svc="' + k + '" title="' + esc(label) + '：点击启停（二次确认）"><i class="d"></i>' + esc(label) + '</button>';
-  const chrome = (state.page === 'diag' || state.page === 'wechat') ? '' : renderSessBar() + renderTargetBar() + renderToolbar() + renderMenuBar() + renderFilterbar();
+  const isCapPage = state.page === 'workspace' || state.page === 'apps' || state.page === 'web';
+  const chrome = isCapPage
+    ? renderSessBar() + renderTargetBar() + renderToolbar() + renderMenuBar() + (state.captureMode === 'nic' ? '' : renderFilterbar())
+    : '';
   /* v3.10：网卡 / 应用页在工作台左侧加选择列表（列表选择替代目标条横向 chips），可折叠 */
   const hasPicker = (state.page === 'workspace' || state.page === 'apps') && !state.pickerCollapsed;
   const pageContent = hasPicker
     ? '<div class="page-area">' + renderPicker() + '<div class="page-body">' + content + '</div></div>'
     : content;
+  /* v3.12：状态栏按参考软件重排——网卡页 = 数据包总数 / 总字节数 / 显示 / 网卡（easytshark）；
+   * 应用 / Web 页 = 当前配置 + 已捕获 / 已显示 / 已拦截 / 已修改 / 已发送 / 已选中字节（Fatbeans）。 */
+  const blocked = PACKETS.filter(p => p.status === 'blocked').length;
+  const modified = PACKETS.filter(p => p.status === 'modified').length;
+  const sent = PACKETS.filter(p => p.status === 'sent').length;
+  const selPkt = state.detailOpen && state.detailId != null ? PACKETS.find(p => p.seq === state.detailId) : null;
+  const totalBytes = PACKETS.reduce((n, p) => n + p.len, 0);
+  const sb = state.page === 'workspace'
+    ? '<div class="statusbar">'
+      + '<span class="live ' + (state.capturing ? '' : 'off') + '"></span><span>' + (state.capturing ? '抓包中' : '已停止') + ' · ' + esc(m.capture) + '</span>'
+      + '<span>数据包总数：<b>' + PACKETS.length.toLocaleString('en-US') + '</b> 个</span>'
+      + '<span>总字节数：<b>' + totalBytes.toLocaleString('en-US') + '</b></span>'
+      + '<span>显示 <b>' + workPkts().length + '</b></span>'
+      + '<span>' + esc(selectedNics().map(n => n.name).join(' + ')) + '</span>'
+      + '<span class="sb-r">' + svc('proxy','代理') + svc('api','API') + svc('webhook','WebHook') + svc('mcp','MCP') + '</span>'
+      + '</div>'
+    : '<div class="statusbar">'
+      + '<span class="live ' + (state.capturing ? '' : 'off') + '"></span><span>当前配置：默认配置 · ' + (state.capturing ? '抓包中' : '已停止') + ' · ' + esc(MODE_LABEL[state.captureMode]) + '通道</span>'
+      + '<span>已捕获 <b>' + PACKETS.length.toLocaleString('en-US') + '</b></span><span>已显示 <b>' + workPkts().length + '</b></span>'
+      + '<span>已拦截 <b>' + blocked + '</b></span><span>已修改 <b>' + modified + '</b></span><span>已发送 <b>' + sent + '</b></span>'
+      + '<span>已选中：<b>' + (selPkt ? selPkt.len : 0) + '</b> 字节</span>'
+      + '<span class="sb-r">' + svc('proxy','代理') + svc('api','API') + svc('webhook','WebHook') + svc('mcp','MCP') + '</span>'
+      + '</div>';
   return '<div class="deck deck-desktop">'
     + '<div class="win win-' + state.platform + '">'
     + renderTitlebar()
     + '<div class="win-body">' + renderSide()
     + '<section class="main">' + chrome
     + '<div class="main-content">' + pageContent + '</div></section></div>'
-    + '<div class="statusbar">'
-    + '<span class="live ' + (state.capturing ? '' : 'off') + '"></span><span>' + (state.capturing ? '抓包中' : '已停止') + ' · ' + esc(MODE_LABEL[state.captureMode]) + '通道 · ' + esc(m.capture) + '</span>'
-    + '<span>' + esc(channelStatusText()) + '</span>'
-    + '<span><b>' + PACKETS.length.toLocaleString('en-US') + '</b> 已捕获</span><span>显示 <b>' + workPkts().length + '</b></span>'
-    + '<span>拦截 <b>' + blocked + '</b></span><span>修改 <b>' + modified + '</b></span><span>已发 <b>' + sent + '</b></span>'
-    + '<span class="sb-r">' + svc('proxy','代理') + svc('api','API') + svc('webhook','WebHook') + svc('mcp','MCP') + '</span>'
-    + '</div>'
+    + sb
     + overlay
     + renderDialogs()
     + renderBinaryViewerDesktop()
