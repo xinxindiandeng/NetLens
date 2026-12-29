@@ -8,36 +8,41 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using NetLens.Application.Dto;
-using NetLens.Kernel.Models;
 
 /// <summary>
-/// 筛选栏（原型 <c>renderFilterbar</c>）：方向 / 协议 / 状态 chips + 清空筛选。
-/// 只影响显示（CH22）：筛选条件交给 <see cref="PacketFilter"/> 过滤视图行，不丢包、不改序号。
+/// 工作台查询行（原型 <c>.et-query</c>）：搜索图标 + 过滤表达式输入 + 查找 / 清空 + 快捷表达式 chips + 计数 + 右侧附加按钮。
+/// 只影响显示（CH22）：表达式交给查询层重算包表，不丢包、不改序号。
 /// </summary>
 internal sealed class FilterBar
 {
     private readonly PacketFilter _filter = new();
-    private readonly List<Chip> _chips = [];
-    private readonly TextBlock _dirAll;
-    private readonly TextBlock _dirOut;
-    private readonly TextBlock _dirIn;
-    private readonly TextBlock _protoTcp;
-    private readonly TextBlock _protoUdp;
-    private readonly TextBlock _protoHttp;
-    private readonly TextBlock _statusAll;
-    private readonly TextBlock _statusPass;
-    private readonly TextBlock _statusBlocked;
-    private readonly TextBlock _statusModified;
-    private readonly TextBlock _statusDropped;
     private readonly TextBox _exprBox;
+    private readonly Border _clearButton;
+    private readonly List<(Border Root, TextBlock Label, string Expr)> _chips = [];
+    private readonly TextBlock _count;
+    private readonly StackPanel _rightHost;
 
-    /// <summary>构造筛选栏。</summary>
-    public FilterBar()
+    /// <summary>构造查询行。</summary>
+    /// <param name="watermark">输入框占位符。</param>
+    /// <param name="quickChips">快捷表达式（标签 / 表达式）。</param>
+    public FilterBar(string watermark = "过滤表达式：tcp.port == 443 · ip.addr == 10.0.2.15 · dns · arp …", IReadOnlyList<(string Label, string Expr)>? quickChips = null)
     {
         var palette = Ui.P;
-        _exprBox = Ui.Input(watermark: "显示过滤，如 tcp.port == 443 && tls", mono: true, height: 20);
-        _exprBox.Width = 220;
-        _exprBox.VerticalAlignment = VerticalAlignment.Center;
+        _exprBox = new TextBox
+        {
+            FontSize = 11.5,
+            FontFamily = Ui.MonoFont,
+            Background = palette.Transparent,
+            Foreground = palette.Text,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            MinHeight = 0,
+            Height = 26,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            PlaceholderText = watermark,
+            AcceptsReturn = false,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
         _exprBox.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter)
@@ -46,21 +51,11 @@ internal sealed class FilterBar
                 ExpressionApplied?.Invoke();
             }
         };
-        var row = Ui.HStack(2);
-        row.Margin = new Thickness(9, 0, 9, 0);
-        row.Children.Add(Caption("显示过滤"));
-        row.Children.Add(_exprBox);
-        var apply = Ui.Clickable(
-            Ui.Text("应用", 10.5, palette.AccentText, FontWeight.SemiBold),
-            () => ExpressionApplied?.Invoke(),
-            radius: 999,
-            padding: new Thickness(8, 3, 8, 3));
-        row.Children.Add(apply);
-        var clearExpr = Ui.Clickable(
-            Ui.Text("清除", 10.5, palette.Muted),
+        _clearButton = Ui.Clickable(
+            Ui.Icon("x", 11, palette.Muted),
             () =>
             {
-                if (string.IsNullOrWhiteSpace(_exprBox.Text))
+                if (string.IsNullOrEmpty(_exprBox.Text))
                 {
                     return;
                 }
@@ -68,253 +63,183 @@ internal sealed class FilterBar
                 _exprBox.Text = string.Empty;
                 ExpressionApplied?.Invoke();
             },
-            radius: 999,
-            padding: new Thickness(8, 3, 8, 3));
-        row.Children.Add(clearExpr);
-        row.Children.Add(Separator());
-
-        row.Children.Add(Caption("方向"));
-        AddChip(row, "全部", () => _filter.Direction == "all", () => _filter.Direction = "all", out _dirAll);
-        AddChip(row, "发送", () => _filter.Direction == "out", () => _filter.Direction = "out", out _dirOut);
-        AddChip(row, "接收", () => _filter.Direction == "in", () => _filter.Direction = "in", out _dirIn);
-        row.Children.Add(Separator());
-        row.Children.Add(Caption("协议"));
-        AddChip(row, "全部", () => _filter.Protocol == "all", () => _filter.Protocol = "all", out _);
-        AddChip(row, "TCP", () => _filter.Protocol == "tcp", () => _filter.Protocol = "tcp", out _protoTcp);
-        AddChip(row, "UDP", () => _filter.Protocol == "udp", () => _filter.Protocol = "udp", out _protoUdp);
-        AddChip(row, "HTTP", () => _filter.Protocol == "http", () => _filter.Protocol = "http", out _protoHttp);
-        row.Children.Add(Separator());
-        row.Children.Add(Caption("状态"));
-        AddChip(row, "全部", () => _filter.Status == "all", () => _filter.Status = "all", out _statusAll);
-        AddChip(row, "放行", () => _filter.Status == "pass", () => _filter.Status = "pass", out _statusPass);
-        AddChip(row, "已拦截", () => _filter.Status == "blocked", () => _filter.Status = "blocked", out _statusBlocked);
-        AddChip(row, "已修改", () => _filter.Status == "modified", () => _filter.Status = "modified", out _statusModified);
-        AddChip(row, "已丢弃", () => _filter.Status == "dropped", () => _filter.Status = "dropped", out _statusDropped);
-        row.Children.Add(Separator());
-        var clear = Ui.Clickable(
-            Ui.Text("清空筛选", 10.5, palette.Muted),
-            () =>
-            {
-                _filter.Reset();
-                var hadExpression = !string.IsNullOrWhiteSpace(_exprBox.Text);
-                _exprBox.Text = string.Empty;
-                RefreshChips();
-                Changed?.Invoke();
-                if (hadExpression)
-                {
-                    ExpressionApplied?.Invoke();
-                }
-            },
-            radius: 999,
-            padding: new Thickness(8, 3, 8, 3));
-        row.Children.Add(clear);
-
-        var scroll = new ScrollViewer
+            radius: 4,
+            padding: new Thickness(4, 2, 4, 2));
+        _clearButton.IsVisible = false;
+        _clearButton.VerticalAlignment = VerticalAlignment.Center;
+        _exprBox.TextChanged += (_, _) =>
         {
-            Content = row,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Height = 29,
+            _clearButton.IsVisible = !string.IsNullOrEmpty(_exprBox.Text);
+            RefreshChips();
         };
+
+        var find = Ui.Clickable(
+            Ui.Text("查找", 10.5, palette.AccentText, FontWeight.SemiBold),
+            () => ExpressionApplied?.Invoke(),
+            bg: palette.AccentSoft,
+            radius: 4,
+            padding: new Thickness(9, 3, 9, 3));
+        find.VerticalAlignment = VerticalAlignment.Center;
+
+        var inputArea = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnSpacing = 6,
+            Height = 26,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var ico = Ui.Icon("search", 13, palette.Muted);
+        ico.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(ico, 0);
+        Grid.SetColumn(_exprBox, 1);
+        Grid.SetColumn(_clearButton, 2);
+        inputArea.Children.Add(ico);
+        inputArea.Children.Add(_exprBox);
+        inputArea.Children.Add(_clearButton);
+
+        var row = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("1.3*,Auto,*,Auto,Auto"),
+            ColumnSpacing = 8,
+            Height = 38,
+            Margin = new Thickness(10, 0, 8, 0),
+        };
+        Grid.SetColumn(inputArea, 0);
+        Grid.SetColumn(find, 1);
+        row.Children.Add(inputArea);
+        row.Children.Add(find);
+
+        if (quickChips is { Count: > 0 })
+        {
+            var chips = Ui.HStack(4);
+            chips.VerticalAlignment = VerticalAlignment.Center;
+            foreach (var (label, expr) in quickChips)
+            {
+                var labelBlock = Ui.Text(label, 10.5, palette.Muted);
+                var chip = new Border
+                {
+                    Height = 20,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    CornerRadius = new CornerRadius(999),
+                    Background = palette.Transparent,
+                    BorderBrush = palette.Border,
+                    BorderThickness = new Thickness(1),
+                    Cursor = new Cursor(StandardCursorType.Hand),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = labelBlock,
+                };
+                var captured = expr;
+                chip.PointerEntered += (_, _) =>
+                {
+                    if (!IsChipOn(captured))
+                    {
+                        chip.Background = palette.Hover;
+                    }
+                };
+                chip.PointerExited += (_, _) => RefreshChips();
+                chip.PointerPressed += (_, e) =>
+                {
+                    if (!e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed)
+                    {
+                        return;
+                    }
+
+                    _exprBox.Text = string.Equals(CurrentExpr, captured, StringComparison.OrdinalIgnoreCase) ? string.Empty : captured;
+                    ExpressionApplied?.Invoke();
+                    e.Handled = true;
+                };
+                _chips.Add((chip, labelBlock, expr));
+                chips.Children.Add(chip);
+            }
+
+            var chipsScroll = new ScrollViewer
+            {
+                Content = chips,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(chipsScroll, 2);
+            row.Children.Add(chipsScroll);
+        }
+
+        _count = Ui.Text("共 0 条", 10.5, palette.Muted);
+        _count.VerticalAlignment = VerticalAlignment.Center;
+        _count.Margin = new Thickness(4, 0, 2, 0);
+        Grid.SetColumn(_count, 3);
+        row.Children.Add(_count);
+
+        _rightHost = Ui.HStack(4);
+        _rightHost.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_rightHost, 4);
+        row.Children.Add(_rightHost);
+
         Root = new Border
         {
-            Background = palette.SurfaceAlt,
+            Background = palette.Surface,
             BorderBrush = palette.Divider,
             BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = scroll,
+            Child = row,
         };
+        RefreshChips();
     }
 
-    /// <summary>筛选条件变化（由页面订阅后重新计算视图数据）。</summary>
-    public event Action? Changed;
-
-    /// <summary>显示过滤表达式已提交（点击「应用」、回车、清除或清空筛选）；由页面订阅后调用查询层重算包表。</summary>
+    /// <summary>显示过滤表达式已提交（点击「查找」、回车、清空或点击快捷 chip）；由页面订阅后调用查询层重算包表。</summary>
     public event Action? ExpressionApplied;
 
     /// <summary>显示过滤表达式输入文本（空表示不过滤）。</summary>
     public string DisplayExpression
     {
         get => _exprBox.Text ?? string.Empty;
-        set => _exprBox.Text = value ?? string.Empty;
+        set
+        {
+            _exprBox.Text = value ?? string.Empty;
+            _clearButton.IsVisible = !string.IsNullOrEmpty(_exprBox.Text);
+            RefreshChips();
+        }
     }
 
-    /// <summary>筛选栏根控件。</summary>
+    /// <summary>查询行根控件。</summary>
     public Border Root { get; }
 
-    /// <summary>当前筛选条件。</summary>
+    /// <summary>当前筛选条件（方向 / 协议 / 状态；默认全放行）。</summary>
     public PacketFilter Filter => _filter;
 
-    /// <summary>按全量包刷新各 chip 的计数与选中态。</summary>
+    /// <summary>在查询行右侧追加控件（如「批量解码」/「工具」按钮）。</summary>
+    /// <param name="control">附加控件。</param>
+    public void AddRightExtra(Control control)
+    {
+        ArgumentNullException.ThrowIfNull(control);
+        _rightHost.Children.Add(control);
+    }
+
+    /// <summary>更新计数文本（「共 N 条」；N 为表达式过滤后的条数）。</summary>
+    /// <param name="count">条数。</param>
+    public void SetCount(int count) =>
+        _count.Text = $"共 {count.ToString(CultureInfo.InvariantCulture)} 条";
+
+    /// <summary>保留接口：按全量包刷新（查询行只显示总数，由页面调用 <see cref="SetCount"/> 更新）。</summary>
     /// <param name="all">当前通道的全量包（过滤前）。</param>
     public void Refresh(IReadOnlyList<PacketRowDto> all)
     {
         ArgumentNullException.ThrowIfNull(all);
-        var outCount = 0;
-        var inCount = 0;
-        var tcp = 0;
-        var udp = 0;
-        var http = 0;
-        var pass = 0;
-        var blocked = 0;
-        var modified = 0;
-        var dropped = 0;
-        foreach (var packet in all)
-        {
-            if (packet.Direction == PacketDirection.Outbound)
-            {
-                outCount++;
-            }
-            else if (packet.Direction == PacketDirection.Inbound)
-            {
-                inCount++;
-            }
-
-            var transport = TrafficAnalysis.ParseFlow(packet.Flow).Transport;
-            if (transport == "TCP")
-            {
-                tcp++;
-            }
-            else if (transport == "UDP")
-            {
-                udp++;
-            }
-
-            if (TrafficAnalysis.IsHttp(packet))
-            {
-                http++;
-            }
-
-            switch (TrafficAnalysis.VerdictKey(packet.Verdict))
-            {
-                case "blocked":
-                    blocked++;
-                    break;
-                case "modified":
-                    modified++;
-                    break;
-                case "dropped":
-                    dropped++;
-                    break;
-                default:
-                    pass++;
-                    break;
-            }
-        }
-
-        _dirAll.Text = Count(all.Count);
-        _dirOut.Text = Count(outCount);
-        _dirIn.Text = Count(inCount);
-        _protoTcp.Text = Count(tcp);
-        _protoUdp.Text = Count(udp);
-        _protoHttp.Text = Count(http);
-        _statusAll.Text = Count(all.Count);
-        _statusPass.Text = Count(pass);
-        _statusBlocked.Text = Count(blocked);
-        _statusModified.Text = Count(modified);
-        _statusDropped.Text = Count(dropped);
         RefreshChips();
     }
 
-    private static string Count(int value) => value.ToString(CultureInfo.InvariantCulture);
+    private string CurrentExpr => (_exprBox.Text ?? string.Empty).Trim();
 
-    private static TextBlock Caption(string text)
-    {
-        var block = Ui.Text(text, 10.5, Ui.P.Muted);
-        block.Margin = new Thickness(4, 0, 2, 0);
-        return block;
-    }
-
-    private static Border Separator() => new()
-    {
-        Width = 1,
-        Height = 12,
-        Background = Ui.P.Divider,
-        Margin = new Thickness(6, 0, 6, 0),
-        VerticalAlignment = VerticalAlignment.Center,
-    };
-
-    private void AddChip(StackPanel row, string label, Func<bool> isSelected, Action onClick, out TextBlock countBlock)
-    {
-        var palette = Ui.P;
-        var labelBlock = Ui.Text(label, 10.5, palette.Muted);
-        countBlock = Ui.Text(string.Empty, 9.5, palette.Muted, mono: true);
-        var content = Ui.HStack(4);
-        content.Children.Add(labelBlock);
-        content.Children.Add(countBlock);
-        var chip = new Chip
-        {
-            Root = new Border
-            {
-                Child = content,
-                CornerRadius = new CornerRadius(999),
-                Padding = new Thickness(8, 0, 8, 0),
-                Height = 20,
-                Cursor = new Cursor(StandardCursorType.Hand),
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-            Label = labelBlock,
-            Count = countBlock,
-            IsSelected = isSelected,
-        };
-        chip.Root.PointerEntered += (_, _) =>
-        {
-            if (!isSelected())
-            {
-                chip.Root.Background = palette.Hover;
-            }
-        };
-        chip.Root.PointerExited += (_, _) =>
-        {
-            if (!isSelected())
-            {
-                chip.Root.Background = palette.Transparent;
-            }
-        };
-        chip.Root.PointerPressed += (_, e) =>
-        {
-            if (!e.GetCurrentPoint(chip.Root).Properties.IsLeftButtonPressed)
-            {
-                return;
-            }
-
-            onClick();
-            RefreshChips();
-            Changed?.Invoke();
-            e.Handled = true;
-        };
-        chip.Apply();
-        row.Children.Add(chip.Root);
-        _chips.Add(chip);
-    }
+    private bool IsChipOn(string expr) => string.Equals(CurrentExpr, expr, StringComparison.OrdinalIgnoreCase);
 
     private void RefreshChips()
     {
-        foreach (var chip in _chips)
+        var palette = Ui.P;
+        foreach (var (root, label, expr) in _chips)
         {
-            chip.Apply();
-        }
-    }
-
-    private sealed class Chip
-    {
-        private static readonly FontWeight Normal = FontWeight.Normal;
-
-        public required Border Root { get; init; }
-
-        public required TextBlock Label { get; init; }
-
-        public required TextBlock Count { get; init; }
-
-        public required Func<bool> IsSelected { get; init; }
-
-        public void Apply()
-        {
-            var palette = Ui.P;
-            var selected = IsSelected();
-            Root.Background = selected ? palette.AccentSoft : palette.Transparent;
-            Label.Foreground = selected ? palette.AccentText : palette.Muted;
-            Label.FontWeight = selected ? FontWeight.SemiBold : Normal;
-            Count.Foreground = selected ? palette.AccentText : palette.Muted;
+            var on = IsChipOn(expr);
+            root.Background = on ? palette.AccentSoft : palette.Transparent;
+            root.BorderBrush = on ? palette.Accent : palette.Border;
+            label.Foreground = on ? palette.AccentText : palette.Muted;
+            label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
         }
     }
 }

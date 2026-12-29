@@ -13,60 +13,93 @@ using NetLens.Kernel.Models;
 using NetLens.UI.Services;
 
 /// <summary>
-/// 应用 / Web 抓包工作台（原型 <c>renderTxnWs</c> §29.13）：四视图（请求列表 / 应用或域名会话 / 统计分析 / 拦截或断点改写）。
+/// 应用 / Web 抓包工作台（原型 <c>renderTxnWs</c> §29.13 / FatbeansCreater · Reqable 布局）：
+/// 左侧 136px 分组导航卡片（请求分类 / 会话 / 统计分析 / 拦截改写）+ 主卡片（过滤表达式查询行 + 请求列表 / 批量解码 +
+/// 分页脚 + 底部请求详情面板 + 列表筛选条）+ 可收起右侧功能坞（由外壳承载）。
 /// 应用通道读实时应用抓包（<see cref="CaptureViewModel"/>），Web 通道读导入会话（<see cref="MainViewModel"/> 的当前会话包）；
 /// 视图数据全部由 <see cref="TrafficAnalysis"/> 纯函数派生，未解析字段按 CH25 显示「—」，不伪造方法 / 路径。
 /// </summary>
 internal sealed class TxnWorkbenchPage
 {
-    private static readonly (string Key, string Label)[] AppReqTabs =
+    private const int PageSize = 200;
+
+    private static readonly (string Label, string Expr)[] AppQuickChips =
     [
-        ("all", "全部请求"),
-        ("http", "HTTP"),
-        ("https", "HTTPS"),
-        ("ws", "WebSocket"),
-        ("blocked", "已拦截"),
-        ("modified", "已修改"),
+        ("GET", "method == GET"),
+        ("POST", "method == POST"),
+        ("HTTPS", "https"),
+        ("WS", "ws"),
+        ("已拦截", "status == blocked"),
+        ("已修改", "status == modified"),
     ];
 
-    private static readonly (string Key, string Label)[] AppGroupTabs =
+    private static readonly (string Label, string Expr)[] WebQuickChips =
     [
-        ("all", "全部应用"),
-        ("running", "运行中"),
-        ("other", "其他应用"),
+        ("HTTP/1.1", "http1"),
+        ("HTTP/2", "http2"),
+        ("WS", "ws"),
+        ("隧道", "tunnel"),
+        ("已拦截", "status == blocked"),
     ];
 
-    private static readonly (string Key, string Label)[] AppStatsTabs =
+    private static readonly IReadOnlyList<NavGroup> AppNav =
     [
-        ("app", "应用"),
-        ("host", "域名"),
-        ("status", "处理结果"),
-        ("proto", "协议"),
+        new("请求分类", [
+            new NavItem("req", "all", "全部请求"),
+            new NavItem("req", "http", "HTTP"),
+            new NavItem("req", "https", "HTTPS"),
+            new NavItem("req", "ws", "WebSocket"),
+            new NavItem("req", "blocked", "已拦截"),
+            new NavItem("req", "modified", "已修改"),
+        ]),
+        new("应用会话", [
+            new NavItem("group", "all", "全部应用"),
+            new NavItem("group", "running", "运行中"),
+            new NavItem("group", "other", "其他应用"),
+        ]),
+        new("统计分析", [
+            new NavItem("stats", "app", "按应用"),
+            new NavItem("stats", "host", "按域名"),
+            new NavItem("stats", "status", "按处理结果"),
+            new NavItem("stats", "proto", "按协议"),
+        ]),
+        new("拦截改写", [
+            new NavItem("block", "all", "拦截改写队列"),
+        ]),
     ];
 
-    private static readonly (string Key, string Label)[] WebReqTabs =
+    private static readonly IReadOnlyList<NavGroup> WebNav =
     [
-        ("all", "全部请求"),
-        ("http1", "HTTP/1.1"),
-        ("http2", "HTTP/2"),
-        ("ws", "WebSocket"),
-        ("tunnel", "隧道"),
-        ("blocked", "已拦截"),
+        new("请求分类", [
+            new NavItem("req", "all", "全部请求"),
+            new NavItem("req", "http1", "HTTP/1.1"),
+            new NavItem("req", "http2", "HTTP/2"),
+            new NavItem("req", "ws", "WebSocket"),
+            new NavItem("req", "tunnel", "隧道"),
+            new NavItem("req", "blocked", "已拦截"),
+        ]),
+        new("域名会话", [
+            new NavItem("group", "all", "全部域名"),
+            new NavItem("group", "dec", "已解密"),
+            new NavItem("group", "tunnel", "隧道"),
+        ]),
+        new("统计分析", [
+            new NavItem("stats", "host", "按域名"),
+            new NavItem("stats", "status", "按处理结果"),
+            new NavItem("stats", "method", "按方法"),
+            new NavItem("stats", "proto", "按协议"),
+        ]),
+        new("断点改写", [
+            new NavItem("block", "all", "断点改写队列"),
+        ]),
     ];
 
-    private static readonly (string Key, string Label)[] WebGroupTabs =
+    private static readonly (string Key, string Label)[] Views =
     [
-        ("all", "全部域名"),
-        ("dec", "已解密"),
-        ("tunnel", "隧道"),
-    ];
-
-    private static readonly (string Key, string Label)[] WebStatsTabs =
-    [
-        ("host", "域名"),
-        ("status", "处理结果"),
-        ("method", "方法"),
-        ("proto", "协议"),
+        ("req", "请求列表"),
+        ("group", "应用会话"),
+        ("stats", "统计分析"),
+        ("block", "拦截改写"),
     ];
 
     private readonly string _mode;
@@ -76,26 +109,37 @@ internal sealed class TxnWorkbenchPage
     private readonly IUiDispatcher _dispatcher;
     private readonly IPanelService _panels;
     private readonly string _panelRegion;
-    private readonly (string Key, string Label)[] _views;
     private readonly DetailDock _dock;
-    private readonly FilterBar _filterBar = new();
-    private readonly ViewBar _viewBar;
-    private readonly SubBar _subBar;
+    private readonly FilterBar _filterBar;
+    private readonly GroupNav _nav;
+    private readonly PagerBar _pager;
+    private readonly ShellToolButton _inspectButton;
+    private readonly ShellToolButton _batchButton;
+    private readonly Border _inspectHost;
+    private readonly Border _listFilter;
+    private readonly TextBlock _listFilterChip;
+    private readonly TextBlock _listFilterSelected;
+    private readonly TextBlock _footNote;
     // F299：事务工作台的请求/分组/统计/阻塞表随抓包实时刷新，改用批量集合合并通知。
     private readonly BatchObservableCollection<TxnRow> _reqRows = [];
     private readonly BatchObservableCollection<TxnGroupRow> _groupRows = [];
     private readonly BatchObservableCollection<StatRow> _statRows = [];
     private readonly BatchObservableCollection<TxnRow> _blockRows = [];
+    private readonly BatchObservableCollection<BatchRow> _batchRows = [];
     private readonly Control _reqTable;
     private readonly Control _groupTable;
     private readonly ContentControl _statHost = new();
     private readonly Control _blockTable;
+    private readonly Control _batchTable;
     private readonly Grid _body;
     private readonly Control _dockSplitter;
+    private readonly Grid _tableHost;
     private IReadOnlyList<TxnGroupRow> _groups = [];
     private string _view = "req";
     private string _tab = "all";
     private string _statDim = string.Empty;
+    private bool _inspectOpen = true;
+    private bool _batch;
     private bool _posted;
 
     /// <summary>构建应用 / Web 工作台页。</summary>
@@ -122,14 +166,6 @@ internal sealed class TxnWorkbenchPage
         _panelRegion = mode == "app" ? "应用工作台" : "Web 工作台";
         var app = mode == "app";
 
-        _views =
-        [
-            ("req", "请求列表"),
-            ("group", app ? "应用会话" : "域名会话"),
-            ("stats", "统计分析"),
-            ("block", app ? "拦截改写" : "断点改写"),
-        ];
-
         _dock = new DetailDock(
             host,
             (packetId, source, offset) => app
@@ -153,18 +189,25 @@ internal sealed class TxnWorkbenchPage
         {
             _library.NotesChanged += (_, change) => _dock.RefreshNotes(change);
         }
+
         _dock.SetChannel(app ? "应用通道" : "Web 通道");
 
         // §26.3 W1：面板显式注册（禁止反射扫描）；注册后由配置中心控制显隐，切换逻辑只在 ApplyPanelLayout。
-        foreach (var (key, label) in _views)
+        foreach (var (key, label) in Views)
         {
-            _panels.Register(new UiPanelDescriptor(PanelId(key), label, _panelRegion));
+            _panels.Register(new UiPanelDescriptor(PanelId(key), app || key != "block" ? label : "断点改写", _panelRegion));
         }
 
         _panels.Register(new UiPanelDescriptor(PanelId(DockPanelKey), "详情坞", _panelRegion));
         _panels.Changed += OnPanelsChanged;
-        _viewBar = new ViewBar(_views, _view, OnViewSelected);
-        _subBar = new SubBar(OnTabSelected);
+
+        _filterBar = new FilterBar(
+            app
+                ? "过滤表达式：method == POST · host contains api.weixin.qq.com · status == blocked · pid == 7312 …"
+                : "过滤表达式：http2 · host contains api.weixin.qq.com · method == GET · tunnel …",
+            app ? AppQuickChips : WebQuickChips);
+        _pager = new PagerBar(OnPageChanged);
+        _nav = new GroupNav(app ? AppNav : WebNav, _view, _tab, OnNavSelected);
 
         _reqTable = Ui.TableList(
             app ? BuildAppReqColumns() : BuildWebReqColumns(),
@@ -195,33 +238,127 @@ internal sealed class TxnWorkbenchPage
             app
                 ? "拦截与修改是 FatbeansCreater 的核心改写路径：命中拦截规则的事务停在这里等待放行，被修改的事务标注处理结果并可回放。"
                 : "断点与改写是 Reqable 的核心调试路径：命中断点的事务在这里排队，修改后放行；未命中的请求不会进入本视图。");
+        _batchTable = Ui.TableList(
+            BuildBatchColumns(),
+            _batchRows,
+            null,
+            "暂无可解码的包",
+            "批量解码只处理当前通道的封包（取前 2 条预览 Hex）；逐字节核对请选中行后在底部详情面板查看。",
+            28);
 
-        var tableHost = new Grid();
-        tableHost.Children.Add(_reqTable);
-        tableHost.Children.Add(_groupTable);
-        tableHost.Children.Add(_statHost);
-        tableHost.Children.Add(_blockTable);
+        _tableHost = new Grid();
+        _tableHost.Children.Add(_reqTable);
+        _tableHost.Children.Add(_groupTable);
+        _tableHost.Children.Add(_statHost);
+        _tableHost.Children.Add(_blockTable);
+        _tableHost.Children.Add(_batchTable);
 
-        var left = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
-        left.Children.Add(_viewBar.Root);
-        Grid.SetRow(_subBar.Root, 1);
-        left.Children.Add(_subBar.Root);
-        Grid.SetRow(tableHost, 2);
-        left.Children.Add(tableHost);
-        tableHost.Margin = new Thickness(0, 8, 0, 0);
+        _footNote = Ui.Text(string.Empty, 10.5, Ui.P.Muted);
+        _footNote.VerticalAlignment = VerticalAlignment.Center;
+        _inspectButton = new ShellToolButton("详情面板", "cube", ToggleInspect, on: _inspectOpen);
+        ToolTip.SetTip(_inspectButton.Root, "显示 / 收起底部请求详情面板");
+        var foot = new Border
+        {
+            BorderBrush = Ui.P.Divider,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(10, 4, 8, 4),
+            Child = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
+                ColumnSpacing = 8,
+                Children = { _footNote, _pager.Root, _inspectButton.Root },
+            },
+        };
+        Grid.SetColumn(_pager.Root, 1);
+        Grid.SetColumn(_inspectButton.Root, 2);
 
-        _dockSplitter = Ui.DockSplitter(_panels);
+        _batchButton = new ShellToolButton("批量解码", "cube", ToggleBatch, on: false);
+        ToolTip.SetTip(_batchButton.Root, "批量解码：展示封包 Hex 预览");
+        var toolButton = new ShellToolButton("工具", "sliders", () => _host.ToggleDock());
+        ToolTip.SetTip(toolButton.Root, "打开 / 收起右侧工具面板（功能坞）");
+        _filterBar.AddRightExtra(_batchButton.Root);
+        _filterBar.AddRightExtra(toolButton.Root);
+
+        _inspectHost = new Border
+        {
+            Child = _dock.Root,
+            Margin = new Thickness(8, 4, 8, 8),
+            Height = 236,
+            IsVisible = _inspectOpen,
+        };
+        _dock.Root.Margin = default;
+
+        _listFilterChip = Ui.Text(string.Empty, 10, Ui.P.AccentText, mono: true, ellipsis: true);
+        _listFilterSelected = Ui.Text("已选中 0 字节", 10, Ui.P.Muted);
+        var clearFilter = Ui.Clickable(
+            Ui.Text("清空", 10, Ui.P.Muted),
+            () =>
+            {
+                if (string.IsNullOrEmpty(_filterBar.DisplayExpression))
+                {
+                    return;
+                }
+
+                _filterBar.DisplayExpression = string.Empty;
+                _ = _host.RunSafeAsync(ApplyExpressionAsync);
+            },
+            radius: 4,
+            padding: new Thickness(6, 2, 6, 2));
+        var chipRow = Ui.HStack(6);
+        chipRow.Children.Add(Ui.Text("列表筛选", 10, Ui.P.Muted, FontWeight.SemiBold));
+        chipRow.Children.Add(new Border
+        {
+            Height = 20,
+            Padding = new Thickness(7, 0, 7, 0),
+            CornerRadius = new CornerRadius(999),
+            Background = Ui.P.AccentSoft,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _listFilterChip,
+        });
+        chipRow.Children.Add(clearFilter);
+        _listFilter = new Border
+        {
+            Background = Ui.P.SurfaceAlt,
+            BorderBrush = Ui.P.Divider,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(10, 5, 10, 5),
+            IsVisible = false,
+            Child = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                Children = { chipRow, _listFilterSelected },
+            },
+        };
+        Grid.SetColumn(_listFilterSelected, 1);
+
+        var mainCard = new Border
+        {
+            Background = Ui.P.Surface,
+            BorderBrush = Ui.P.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            ClipToBounds = true,
+            Child = new Grid
+            {
+                RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto,Auto"),
+                Children = { _filterBar.Root, _tableHost, foot, _inspectHost, _listFilter },
+            },
+        };
+        Grid.SetRow(_tableHost, 1);
+        Grid.SetRow(foot, 2);
+        Grid.SetRow(_inspectHost, 3);
+        Grid.SetRow(_listFilter, 4);
+
+        _dockSplitter = new Border { Width = 0, IsVisible = false };
         _body = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions($"*,Auto,{_panels.DockWidth:0}"),
-            Margin = new Thickness(12, 10, 12, 10),
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnSpacing = 10,
+            Margin = new Thickness(10, 8, 10, 8),
         };
-        _body.Children.Add(left);
-        Grid.SetColumn(_dockSplitter, 1);
-        _body.Children.Add(_dockSplitter);
-        Grid.SetColumn(_dock.Root, 2);
-        _body.Children.Add(_dock.Root);
-        _dock.Root.Margin = new Thickness(6, 0, 0, 0);
+        _body.Children.Add(_nav.Root);
+        Grid.SetColumn(mainCard, 1);
+        _body.Children.Add(mainCard);
         Root = _body;
 
         if (app)
@@ -235,7 +372,6 @@ internal sealed class TxnWorkbenchPage
             _library.PropertyChanged += OnLibraryChanged;
         }
 
-        _filterBar.Changed += RefreshAll;
         _filterBar.ExpressionApplied += () => _ = _host.RunSafeAsync(ApplyExpressionAsync);
         SetView("req", "all");
         ApplyPanelLayout();
@@ -244,7 +380,7 @@ internal sealed class TxnWorkbenchPage
     /// <summary>页面根控件。</summary>
     public Control Root { get; }
 
-    /// <summary>本通道的筛选栏控件（由主窗口放进筛选栏行）。</summary>
+    /// <summary>本通道的查询行控件（查询行已内嵌在工作台主卡片，保留属性供外部只读引用）。</summary>
     public Control FilterRoot => _filterBar.Root;
 
     /// <summary>当前筛选后显示的包数（工具栏「已显示」计数）。</summary>
@@ -262,20 +398,47 @@ internal sealed class TxnWorkbenchPage
 
     private string OwnerKey => IsApp && _capture.SelectedApp is not null ? "inferred" : "unknown";
 
+    /// <summary>切换底部请求详情面板显隐（分页脚「详情面板」/ 命令面板共用）。</summary>
+    public void ToggleInspect() => SetInspect(!_inspectOpen);
+
+    /// <summary>设置底部请求详情面板显隐。</summary>
+    /// <param name="open">是否展开。</param>
+    public void SetInspect(bool open)
+    {
+        _inspectOpen = open;
+        _inspectHost.IsVisible = open && _view == "req" && !_batch;
+        _inspectButton.SetOn(open);
+    }
+
+    /// <summary>切换批量解码视图（查询行「批量解码」/ 命令面板共用）。</summary>
+    public void ToggleBatch() => SetBatch(!_batch);
+
+    /// <summary>程序化切换视图分类（命令面板 / 测试用）。</summary>
+    /// <param name="view">视图键。</param>
+    /// <param name="tab">分类键。</param>
+    public void ShowView(string view, string tab) => SetView(view, tab);
+
     private static IReadOnlyList<UiColumn<TxnRow>> BuildAppReqColumns()
     {
         var palette = Ui.P;
         return
         [
+            new UiColumn<TxnRow>("序号", new GridLength(44), row => Ui.Text(row.Packet.Sequence.ToString(CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
             new UiColumn<TxnRow>("时间", new GridLength(62), row => Ui.Text(row.Time, 10, palette.Muted, mono: true)),
-            new UiColumn<TxnRow>("进程", new GridLength(82), row => Ui.Text(row.ProcessName, 11.5, palette.Text, FontWeight.SemiBold, ellipsis: true)),
-            new UiColumn<TxnRow>("方法", new GridLength(38), row => Ui.Text(row.Method, 10, palette.Muted, mono: true)),
+            new UiColumn<TxnRow>("进程", new GridLength(84), row => Ui.Text(row.ProcessName, 11, palette.Text, FontWeight.SemiBold, ellipsis: true)),
+            new UiColumn<TxnRow>("方法", new GridLength(46), row => Ui.Text(row.Method, 10, palette.Muted, mono: true)),
             new UiColumn<TxnRow>("协议", new GridLength(64), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey)),
-            new UiColumn<TxnRow>("主机", new GridLength(116), row => Ui.Text(row.Host, 10.5, palette.Text, mono: true, ellipsis: true)),
-            new UiColumn<TxnRow>("路径", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Path, 10.5, palette.Muted, ellipsis: true)),
+            new UiColumn<TxnRow>("访问地址", new GridLength(1, GridUnitType.Star), AddressCell),
             new UiColumn<TxnRow>("状态", new GridLength(62), StatusCell),
-            new UiColumn<TxnRow>("大小", new GridLength(42), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
-            new UiColumn<TxnRow>("归属", new GridLength(50), row => Ui.OwnerTag(row.OwnerLabel, row.OwnerKey)),
+            new UiColumn<TxnRow>("大小", new GridLength(44), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<TxnRow>("归属", new GridLength(52), row => Ui.OwnerTag(row.OwnerLabel, row.OwnerKey)),
+            new UiColumn<TxnRow>("备注", new GridLength(40), row => Ui.Text(row.StatusKey switch
+            {
+                "blocked" => "拦截",
+                "modified" => "改写",
+                "sent" => "发送",
+                _ => string.Empty,
+            }, 10, palette.Muted)),
         ];
     }
 
@@ -284,15 +447,33 @@ internal sealed class TxnWorkbenchPage
         var palette = Ui.P;
         return
         [
+            new UiColumn<TxnRow>("序号", new GridLength(44), row => Ui.Text(row.Packet.Sequence.ToString(CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
             new UiColumn<TxnRow>("时间", new GridLength(62), row => Ui.Text(row.Time, 10, palette.Muted, mono: true)),
-            new UiColumn<TxnRow>("进程", new GridLength(82), row => Ui.Text(row.ProcessName, 11, palette.Text, ellipsis: true)),
-            new UiColumn<TxnRow>("方法", new GridLength(38), row => Ui.Text(row.Method, 10, palette.Muted, mono: true)),
+            new UiColumn<TxnRow>("进程", new GridLength(80), row => Ui.Text(row.ProcessName, 11, palette.Text, ellipsis: true)),
+            new UiColumn<TxnRow>("方法", new GridLength(46), row => Ui.Text(row.Method, 10, palette.Muted, mono: true)),
             new UiColumn<TxnRow>("协议", new GridLength(64), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey)),
-            new UiColumn<TxnRow>("域名", new GridLength(136), row => Ui.Text(row.Host, 10.5, palette.Text, mono: true, ellipsis: true)),
-            new UiColumn<TxnRow>("路径", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Path, 10.5, palette.Muted, ellipsis: true)),
+            new UiColumn<TxnRow>("访问地址", new GridLength(1, GridUnitType.Star), AddressCell),
             new UiColumn<TxnRow>("状态", new GridLength(62), StatusCell),
-            new UiColumn<TxnRow>("大小", new GridLength(42), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
+            new UiColumn<TxnRow>("大小", new GridLength(44), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true),
             new UiColumn<TxnRow>("加密", new GridLength(56), row => CryptoCell(row)),
+            new UiColumn<TxnRow>("备注", new GridLength(40), row => Ui.Text(row.StatusKey switch
+            {
+                "blocked" => "拦截",
+                "modified" => "改写",
+                "sent" => "发送",
+                _ => string.Empty,
+            }, 10, palette.Muted)),
+        ];
+    }
+
+    private static IReadOnlyList<UiColumn<BatchRow>> BuildBatchColumns()
+    {
+        var palette = Ui.P;
+        return
+        [
+            new UiColumn<BatchRow>("包", new GridLength(56), row => Ui.Text(row.Sequence, 10.5, palette.Text, mono: true)),
+            new UiColumn<BatchRow>("协议", new GridLength(80), row => Ui.Text(row.Proto, 10.5, palette.Muted, mono: true)),
+            new UiColumn<BatchRow>("Hex 预览", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Hex, 10, palette.Muted, mono: true, ellipsis: true)),
         ];
     }
 
@@ -379,20 +560,23 @@ internal sealed class TxnWorkbenchPage
     private static StackPanel AddressCell(TxnRow row)
     {
         var stack = Ui.HStack(4);
-        stack.Children.Add(Ui.Text(row.Host, 10.5, Ui.P.Text, mono: true));
-        stack.Children.Add(Ui.Text(row.Path, 10.5, Ui.P.Muted));
+        var host = Ui.Text(row.Host, 10.5, Ui.P.Text, FontWeight.SemiBold, ellipsis: true);
+        stack.Children.Add(host);
+        stack.Children.Add(Ui.Text(row.Path, 10.5, Ui.P.Muted, ellipsis: true));
         return stack;
     }
 
     private List<PacketRowDto> SourcePackets() =>
         IsApp ? _capture.Packets.ToList() : _library.PacketRows.ToList();
 
-    private void OnViewSelected(string view) => SetView(view, DefaultTab(view));
+    private void OnNavSelected(string view, string tab) => SetView(view, tab);
 
-    private void OnTabSelected(string tab)
+    private void OnPageChanged(int page)
     {
-        _tab = tab;
-        RefreshAll();
+        if (_view == "req" && !_batch)
+        {
+            RefreshAll();
+        }
     }
 
     private string DefaultTab(string view) => view switch
@@ -405,13 +589,78 @@ internal sealed class TxnWorkbenchPage
     {
         _view = view;
         _tab = tab;
-        _viewBar.SetActive(view);
-        _reqTable.IsVisible = view == "req";
+        _batch = false;
+        _batchButton.SetOn(false);
+        _nav.SetActive(view, tab);
+        _reqTable.IsVisible = view == "req" && !_batch;
         _groupTable.IsVisible = view == "group";
         _statHost.IsVisible = view == "stats";
         _blockTable.IsVisible = view == "block";
-        _subBar.Root.IsVisible = view != "block";
+        _batchTable.IsVisible = _batch;
+        _pager.Root.IsVisible = view == "req" && !_batch;
+        _footNote.IsVisible = !(view == "req" && !_batch);
+        _inspectHost.IsVisible = _inspectOpen && view == "req" && !_batch;
         RefreshAll();
+    }
+
+    private void SetBatch(bool on)
+    {
+        _batch = on;
+        _batchButton.SetOn(on);
+        _reqTable.IsVisible = !on && _view == "req";
+        _groupTable.IsVisible = !on && _view == "group";
+        _statHost.IsVisible = !on && _view == "stats";
+        _blockTable.IsVisible = !on && _view == "block";
+        _batchTable.IsVisible = on;
+        _pager.Root.IsVisible = !on && _view == "req";
+        _footNote.IsVisible = on || _view != "req";
+        _inspectHost.IsVisible = !on && _inspectOpen && _view == "req";
+        if (on)
+        {
+            _footNote.Text = "共 0 条可解码 · 仅处理当前通道封包 · 单行失败只在该行标注";
+            _ = _host.RunSafeAsync(LoadBatchAsync);
+        }
+        else
+        {
+            RefreshAll();
+        }
+    }
+
+    private async Task LoadBatchAsync()
+    {
+        _batchRows.Clear();
+        var packets = SourcePackets().Take(2).ToList();
+        foreach (var packet in packets)
+        {
+            string preview;
+            try
+            {
+                var hex = IsApp
+                    ? await _capture.LoadPacketHexAsync(packet.Id, 48, ByteViewSource.RawFrame, 0).ConfigureAwait(true)
+                    : await _library.LoadPacketHexAsync(packet.Id, 48, ByteViewSource.RawFrame, 0).ConfigureAwait(true);
+                if (hex is null)
+                {
+                    preview = "（无字节数据）";
+                }
+                else
+                {
+                    var parts = hex.Hex.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    preview = string.Join(' ', parts.Take(24)) + (parts.Length > 24 ? " …" : string.Empty);
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                preview = $"（读取失败：{ex.Message}）";
+            }
+
+            _batchRows.Add(new BatchRow(
+                $"#{packet.Sequence.ToString(CultureInfo.InvariantCulture)}",
+                TrafficAnalysis.ProtoLabel(packet),
+                preview));
+        }
+
+        _batchRows.Flush();
+        _footNote.Text = $"共 {_batchRows.Count.ToString(CultureInfo.InvariantCulture)} 条可解码 · 仅处理当前通道封包 · 单行失败只在该行标注";
     }
 
     /// <summary>请求行右键菜单（§24）：复制 URL / 包号 / 查看详情 / 追踪流（有会话时）。</summary>
@@ -453,26 +702,24 @@ internal sealed class TxnWorkbenchPage
 
     private void OnPanelsChanged(object? sender, EventArgs e) => ApplyPanelLayout();
 
-    /// <summary>面板显隐 → 视图条页签与详情坞列宽（§26.3）；当前视图被隐藏时切到第一个可见视图。</summary>
+    /// <summary>面板显隐 → 导航条目与详情坞显隐（§26.3）；当前视图被隐藏时切到请求列表。</summary>
     private void ApplyPanelLayout()
     {
-        foreach (var (key, _) in _views)
+        foreach (var (key, _) in Views)
         {
-            _viewBar.SetVisible(key, IsPanelVisible(key));
+            _nav.SetViewVisible(key, IsPanelVisible(key));
         }
 
         var dockVisible = IsPanelVisible(DockPanelKey);
-        _dock.Root.IsVisible = dockVisible;
-        _dockSplitter.IsVisible = dockVisible;
-        _dock.Root.Margin = dockVisible ? new Thickness(6, 0, 0, 0) : default;
-        _body.ColumnDefinitions[2].Width = dockVisible ? new GridLength(_panels.DockWidth) : new GridLength(0);
+        _dockSplitter.IsVisible = false;
+        _inspectHost.IsVisible = dockVisible && _inspectOpen && _view == "req" && !_batch;
 
         if (IsPanelVisible(_view))
         {
             return;
         }
 
-        foreach (var (key, _) in _views)
+        foreach (var (key, _) in Views)
         {
             if (IsPanelVisible(key))
             {
@@ -482,7 +729,7 @@ internal sealed class TxnWorkbenchPage
         }
 
         // 全部隐藏（配置中心已拒绝，这里兜底外部直接调服务）：强制回到请求列表。
-        _viewBar.SetVisible("req", true);
+        _nav.SetViewVisible("req", true);
         SetView("req", DefaultTab("req"));
     }
 
@@ -498,6 +745,17 @@ internal sealed class TxnWorkbenchPage
             _library.FilterExpression = _filterBar.DisplayExpression;
             await _library.ApplyFilterAsync().ConfigureAwait(true);
         }
+
+        UpdateListFilter();
+    }
+
+    private void UpdateListFilter()
+    {
+        var expr = _filterBar.DisplayExpression.Trim();
+        _listFilter.IsVisible = expr.Length > 0 && _view == "req" && !_batch;
+        _listFilterChip.Text = expr;
+        var selected = SelectedPacket;
+        _listFilterSelected.Text = $"已选中 {((selected?.CapturedLength ?? 0)).ToString(CultureInfo.InvariantCulture)} 字节";
     }
 
     private void RefreshAll()
@@ -507,14 +765,12 @@ internal sealed class TxnWorkbenchPage
         _filterBar.Refresh(all);
         var filtered = TrafficAnalysis.ApplyFilter(all, _filterBar.Filter);
         DisplayedCount = filtered.Count;
+        _filterBar.SetCount(filtered.Count);
         var processName = ProcessName;
         var ownerKey = OwnerKey;
         var rows = TrafficAnalysis.TxnRows(filtered, processName, ownerKey);
         _groups = TrafficAnalysis.TxnGroups(_mode, rows, processName, ownerKey);
-        _viewBar.SetRight(IsApp
-            ? $"已捕获 {all.Count.ToString(CultureInfo.InvariantCulture)} · 应用 {_groups.Count.ToString(CultureInfo.InvariantCulture)}"
-            : $"已捕获 {all.Count.ToString(CultureInfo.InvariantCulture)} · 域名 {_groups.Count.ToString(CultureInfo.InvariantCulture)}");
-        UpdateSubs(rows);
+        UpdateNavCounts(rows);
         UpdateBody(rows);
         // F299：一批行写入结束后显式冲刷——挂起的尾批不通知会让 ListBox 的 ItemCount 停留在旧值，
         // 点击行时 UpdateSelection 因 index >= ItemCount 被丢弃（表现为点行不选中、详情不联动）。
@@ -527,6 +783,7 @@ internal sealed class TxnWorkbenchPage
             _dock.ShowEmpty();
         }
 
+        UpdateListFilter();
         // 计数变化放在刷新末尾通知：此时表格行已冲刷，主窗口读到的行数与「已显示」一致。
         if (DisplayedCount != previousDisplayed)
         {
@@ -534,32 +791,26 @@ internal sealed class TxnWorkbenchPage
         }
     }
 
-    private void UpdateSubs(IReadOnlyList<TxnRow> rows)
+    private void UpdateNavCounts(IReadOnlyList<TxnRow> rows)
     {
-        if (_view == "block")
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var groups = IsApp ? AppNav : WebNav;
+        foreach (var group in groups)
         {
-            return;
-        }
-
-        var definitions = _view switch
-        {
-            "group" => IsApp ? AppGroupTabs : WebGroupTabs,
-            "stats" => IsApp ? AppStatsTabs : WebStatsTabs,
-            _ => IsApp ? AppReqTabs : WebReqTabs,
-        };
-        var items = new List<(string Key, string Label, int? Count)>(definitions.Length);
-        foreach (var (key, label) in definitions)
-        {
-            int? count = _view switch
+            foreach (var item in group.Items)
             {
-                "req" => rows.Count(row => MatchesReqTab(key, row)),
-                "group" => GroupCount(key),
-                _ => null,
-            };
-            items.Add((key, label, count));
+                counts[item.Key] = item.View switch
+                {
+                    "req" => rows.Count(row => MatchesReqTab(item.Tab, row)),
+                    "group" => GroupCount(item.Tab),
+                    "stats" => TrafficAnalysis.TxnStats(item.Tab, rows).Count,
+                    "block" => TrafficAnalysis.TxnBlock(rows).Count,
+                    _ => 0,
+                };
+            }
         }
 
-        _subBar.SetItems(items, _tab);
+        _nav.SetCounts(counts);
     }
 
     private int GroupCount(string key) => key switch
@@ -624,6 +875,7 @@ internal sealed class TxnWorkbenchPage
                     }
                 }
 
+                _footNote.Text = $"共 {_groupRows.Count.ToString(CultureInfo.InvariantCulture)} 条{(IsApp ? "应用" : "域名")}会话 · 聚合键 = {(IsApp ? "进程 PID / 归属" : "主机名（域名）")}";
                 break;
             case "stats":
                 if (_statDim != _tab)
@@ -632,13 +884,20 @@ internal sealed class TxnWorkbenchPage
                     _statHost.Content = BuildStatTable(_tab);
                 }
 
-                ReplaceAll(_statRows, TrafficAnalysis.TxnStats(_tab, rows));
+                var stats = TrafficAnalysis.TxnStats(_tab, rows);
+                ReplaceAll(_statRows, stats);
+                _footNote.Text = $"共 {stats.Count.ToString(CultureInfo.InvariantCulture)} 项统计 · 占比按请求数计算 · 合计恒等于全量";
                 break;
             case "block":
-                ReplaceAll(_blockRows, TrafficAnalysis.TxnBlock(rows));
+                var block = TrafficAnalysis.TxnBlock(rows);
+                ReplaceAll(_blockRows, block);
+                _footNote.Text = $"共 {block.Count.ToString(CultureInfo.InvariantCulture)} 条待处理记录 · 只列非「放行」事务";
                 break;
             default:
-                SyncReqRows(rows.Where(row => MatchesReqTab(_tab, row)).ToList());
+                var matched = rows.Where(row => MatchesReqTab(_tab, row)).ToList();
+                _pager.SetTotal(matched.Count, PageSize);
+                var (start, end) = _pager.Slice(matched.Count);
+                SyncReqRows(matched.Skip(start).Take(end - start).ToList());
                 break;
         }
     }
@@ -680,6 +939,11 @@ internal sealed class TxnWorkbenchPage
     private void SelectPacket(PacketRowDto packet)
     {
         _dock.ShowPacket(packet);
+        if (!_inspectOpen)
+        {
+            SetInspect(true);
+        }
+
         _ = _host.RunSafeAsync(async () =>
         {
             if (IsApp)
@@ -756,4 +1020,6 @@ internal sealed class TxnWorkbenchPage
             RefreshAll();
         });
     }
+
+    private sealed record BatchRow(string Sequence, string Proto, string Hex);
 }

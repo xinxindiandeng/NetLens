@@ -9,18 +9,21 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
 using Avalonia.Input;
-using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using NetLens.Application.Dto;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
+using NetLens.Kernel.Workspaces;
 using NetLens.UI.Services;
 
 /// <summary>
-/// 主窗口（原型桌面外壳 §26.2 / §29.10）：左侧导航（抓包工作台 / 应用抓包 / Web 抓包 / 归属诊断 / 微信与小程序 +
-/// 会话管理 / 协议工具箱 / 配置中心）+ 抓包通道页的会话条 / 目标条 / 工具栏 / 菜单栏 / 筛选栏 + 工作台 + 状态栏。
+/// 主窗口（原型桌面外壳 §26.2 / §29.10，v3.13 布局）：
+/// 64px 图标轨导航（抓包工作台 / 应用抓包 / Web 抓包 / 归属诊断 / 微信小程序 / 会话 / 配置）+
+/// 42px 合并顶栏（会话按钮 + 目标摘要两行 + 通道入口 / 命令面板 / 列表显隐 / 配置 / 主题三态 / 强调色预设）+
+/// 38px 单行工具栏（当前通道采集动作 + 右侧六分组面板二级菜单）+ 工作台（左侧选择列表卡片 + 页面 + 可收起右侧功能坞）+ 28px 状态栏（计数 + 服务开关）。
 /// 视图零业务逻辑（ADR-0001/ADR-0002）：只做绑定命令、把选择事件转发给视图模型、用 500ms 定时器驱动增量拉取。
 /// </summary>
 public sealed class MainWindow : Window
@@ -29,7 +32,7 @@ public sealed class MainWindow : Window
     private readonly UiServices _ui;
     private readonly DispatcherTimer _pollTimer;
     private readonly Dictionary<ShellPage, Control> _pageRoots = [];
-    private readonly Dictionary<ShellPage, NavEntry> _nav = [];
+    private readonly Dictionary<ShellPage, RailEntry> _nav = [];
     private readonly CapturePage _nicPage;
     private readonly TxnWorkbenchPage _appPage;
     private readonly TxnWorkbenchPage _webPage;
@@ -37,39 +40,48 @@ public sealed class MainWindow : Window
     private readonly PanelWorkbenchPage _panelsPage;
     private readonly WeChatPage _weChatPage;
     private readonly PluginCenterPage? _pluginCenterPage;
-    private readonly Border _sessBar;
-    private readonly Grid _targetHost;
-    private readonly Border _nicBar;
-    private readonly Border _appBar;
-    private readonly Border _webBar;
+    private readonly CommandPalette _palette;
+    private readonly Border _rail;
+    private readonly Border _topBar;
     private readonly Border _pickerHost;
-    private StackPanel? _appPickerList;
-    private const double PickerWidth = 264;
-    private bool _pickerCollapsed;
-    private string _appFilter = string.Empty;
+    private readonly Border _dockHost;
     private readonly Grid _toolHost;
-    private readonly Border _captureToolbar;
-    private readonly Border _webToolbar;
-    private readonly Border _menuBar;
-    private readonly ContentControl _filterHost;
-    private readonly Border _startBtn;
-    private readonly Border _stopBtn;
-    private readonly Border _restartBtn;
-    private readonly Border _clearBtn;
-    private readonly TextBlock _captureCountText;
-    private readonly TextBlock _webCountText;
+    private readonly Border _statusBar;
+    private readonly Dictionary<string, Border> _toolbars = new(StringComparer.Ordinal);
+    private readonly List<ToolEntry> _toolButtons = [];
+    private readonly Dictionary<string, Border> _groupMenus = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Border> _svcButtons = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> _svcState = new(StringComparer.Ordinal) { ["api"] = false, ["webhook"] = false, ["mcp"] = false };
+    // 顶栏会话按钮
+    private readonly Border _sessButton;
     private readonly Border _sessDot;
     private readonly TextBlock _sessName;
     private readonly StackPanel _sessTags;
-    private readonly TextBlock _sessInfo;
+    // 顶栏目标摘要
+    private readonly TextBlock _tbMain;
+    private readonly TextBlock _tbSub;
+    private readonly ContentControl _tbActionHost;
+    private readonly Border _pickerToggleBtn;
+    // 左侧选择列表
+    private readonly TextBlock _pickerRailCount = Ui.Text("0", 10, Ui.P.Muted, mono: true);
+    private StackPanel? _appPickerList;
+    private bool _pickerCollapsed;
+    private string _appFilter = string.Empty;
+    // 右侧功能坞
+    private string _dockPanelId = "detail";
+    private bool _dockCollapsed = true;
+    // 状态栏
     private readonly Border _statusDot;
     private readonly TextBlock _statusCapture;
     private readonly TextBlock _statusCounts;
+    private readonly TextBlock _statusDisplay;
     private readonly TextBlock _statusBlocked;
     private readonly TextBlock _statusModified;
-    private readonly Border _navFootDot;
-    private readonly TextBlock _navFootText;
+    private readonly TextBlock _statusSent;
     private readonly TextBlock _statusRight;
+    // 分组菜单弹层
+    private Popup? _openMenuPopup;
+    private string? _openMenuGroup;
     private readonly DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromSeconds(6) };
     private readonly List<(Key Key, KeyModifiers Modifiers, Func<bool> Invoke)> _shortcuts = [];
     private string? _noticeText;
@@ -87,17 +99,17 @@ public sealed class MainWindow : Window
         _ui = ui;
         DataContext = shell;
         Title = ui.Localization["app.title"];
-        Width = 1320;
-        Height = 860;
+        Width = 1300;
+        Height = 730;
         MinWidth = 1120;
-        MinHeight = 680;
+        MinHeight = 640;
         Background = Ui.P.Bg;
 
         _nicPage = new CapturePage(shell.Capture, this, ui.Dispatcher, ui.Panels);
         _appPage = new TxnWorkbenchPage("app", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
         _webPage = new TxnWorkbenchPage("web", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
-        // 清空 / 筛选 / 收到新包导致显示数量变化时刷新工具栏「已显示」：
-        // 清空后 RefreshAll 经调度器异步执行，仅靠 UpdateChrome 的同步刷新会把旧计数留在工具栏。
+        // 清空 / 筛选 / 收到新包导致显示数量变化时刷新状态栏「显示」：
+        // 清空后 RefreshAll 经调度器异步执行，仅靠 UpdateChrome 的同步刷新会把旧计数留在状态栏。
         _nicPage.DisplayedCountChanged += OnDisplayedCountChanged;
         _appPage.DisplayedCountChanged += OnDisplayedCountChanged;
         _webPage.DisplayedCountChanged += OnDisplayedCountChanged;
@@ -126,40 +138,47 @@ public sealed class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        _sessBar = BuildSessBar(out _sessDot, out _sessName, out _sessTags, out _sessInfo);
-        _targetHost = new Grid();
-        _nicBar = BuildBarHost();
-        _appBar = BuildBarHost();
-        _webBar = BuildBarHost();
-        _targetHost.Children.Add(_nicBar);
-        _targetHost.Children.Add(_appBar);
-        _targetHost.Children.Add(_webBar);
+        _rail = BuildRail();
+        _topBar = BuildTopBar(
+            out _sessButton,
+            out _sessDot,
+            out _sessName,
+            out _sessTags,
+            out _tbMain,
+            out _tbSub,
+            out _tbActionHost,
+            out _pickerToggleBtn);
+        _toolHost = BuildToolbars();
 
-        // 网卡 / 应用页左侧选择列表（列表选择替代原先挤在目标条里的全部 chip）
+        // 网卡 / 应用页左侧选择列表（卡片 228px；折叠后 34px 细轨可一键展开）
         _pickerHost = new Border
         {
-            Width = PickerWidth,
+            Width = ShellMetrics.PickerWidth,
             Background = Ui.P.Surface,
             BorderBrush = Ui.P.Divider,
             BorderThickness = new Thickness(0, 0, 1, 0),
             IsVisible = false,
         };
 
-        _toolHost = new Grid();
-        _captureToolbar = BuildCaptureToolbar(out _startBtn, out _stopBtn, out _restartBtn, out _clearBtn, out _captureCountText);
-        _webToolbar = BuildWebToolbar(out _webCountText);
-        _toolHost.Children.Add(_captureToolbar);
-        _toolHost.Children.Add(_webToolbar);
-        _menuBar = new Border
+        // 右侧功能坞（256px 卡片，默认收起；工具栏分组菜单 / 查询行「工具」展开）
+        _dockHost = new Border
         {
+            Width = ShellMetrics.DockWidth,
             Background = Ui.P.Surface,
-            BorderBrush = Ui.P.Divider,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Height = 30,
+            BorderBrush = Ui.P.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(ShellMetrics.CardRadius),
+            ClipToBounds = true,
+            Margin = new Thickness(10, 8, 10, 8),
+            IsVisible = false,
         };
-        _filterHost = new ContentControl();
 
-        Content = BuildContent(out _statusDot, out _statusCapture, out _statusCounts, out _statusBlocked, out _statusModified, out _statusRight, out _navFootDot, out _navFootText);
+        _statusBar = BuildStatusBar(out _statusDot, out _statusCapture, out _statusCounts, out _statusDisplay, out _statusBlocked, out _statusModified, out _statusSent, out _statusRight);
+
+        _palette = new CommandPalette(BuildPaletteCommands(), OnPaletteRun);
+        _palette.OpenChanged += OnPaletteOpenChanged;
+
+        Content = BuildContent();
 
         _shell.PropertyChanged += OnShellChanged;
         _shell.Capture.PropertyChanged += OnCaptureChanged;
@@ -201,6 +220,7 @@ public sealed class MainWindow : Window
         Closed += (_, _) =>
         {
             _pollTimer.Stop();
+            CloseMenu();
             // 服务是单例：窗口重建（外观切换）后旧窗必须退订，否则事件会留住已关闭窗口。
             _ui.Notifications.Notified -= OnNotified;
             _ui.Busy.Changed -= OnBusyChanged;
@@ -217,32 +237,32 @@ public sealed class MainWindow : Window
     /// <summary>外壳视图模型（供页面导航）。</summary>
     internal ShellViewModel Shell => _shell;
 
-    private Grid BuildContent(
-        out Border statusDot,
-        out TextBlock statusCapture,
-        out TextBlock statusCounts,
-        out TextBlock statusBlocked,
-        out TextBlock statusModified,
-        out TextBlock statusRight,
-        out Border navFootDot,
-        out TextBlock navFootText)
+    /// <summary>切换右侧功能坞显隐（工具栏「工具」/ 查询行「工具」/ 命令面板共用）。</summary>
+    internal void ToggleDock() => SetDock(_dockCollapsed);
+
+    /// <summary>设置右侧功能坞显隐。</summary>
+    /// <param name="open">是否展开。</param>
+    internal void SetDock(bool open)
     {
-        var palette = Ui.P;
-        var root = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Background = palette.Bg };
+        _dockCollapsed = !open;
+        _dockHost.IsVisible = _shell.IsChannelPage && open;
+        if (open)
+        {
+            RebuildDock();
+        }
+    }
 
-        var body = new Grid { ColumnDefinitions = new ColumnDefinitions("172,*") };
-        body.Children.Add(BuildSide(out navFootDot, out navFootText));
+    private Grid BuildContent()
+    {
+        var root = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Background = Ui.P.Bg };
 
-        var main = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,*") };
-        main.Children.Add(_sessBar);
-        Grid.SetRow(_targetHost, 1);
-        main.Children.Add(_targetHost);
-        Grid.SetRow(_toolHost, 2);
+        var body = new Grid { ColumnDefinitions = new ColumnDefinitions($"{ShellMetrics.RailWidth:0},*") };
+        body.Children.Add(_rail);
+
+        var main = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
+        main.Children.Add(_topBar);
+        Grid.SetRow(_toolHost, 1);
         main.Children.Add(_toolHost);
-        Grid.SetRow(_menuBar, 3);
-        main.Children.Add(_menuBar);
-        Grid.SetRow(_filterHost, 4);
-        main.Children.Add(_filterHost);
 
         var pageHost = new Grid();
         foreach (var page in _pageRoots.Values)
@@ -251,165 +271,166 @@ public sealed class MainWindow : Window
             pageHost.Children.Add(page);
         }
 
-        var pageArea = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        var content = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
         Grid.SetColumn(_pickerHost, 0);
         Grid.SetColumn(pageHost, 1);
-        pageArea.Children.Add(_pickerHost);
-        pageArea.Children.Add(pageHost);
+        Grid.SetColumn(_dockHost, 2);
+        content.Children.Add(_pickerHost);
+        content.Children.Add(pageHost);
+        content.Children.Add(_dockHost);
+        Grid.SetRow(content, 2);
+        main.Children.Add(content);
 
-        Grid.SetRow(pageArea, 5);
-        main.Children.Add(pageArea);
         Grid.SetColumn(main, 1);
         body.Children.Add(main);
         root.Children.Add(body);
 
-        var status = BuildStatusBar(out statusDot, out statusCapture, out statusCounts, out statusBlocked, out statusModified, out statusRight);
-        Grid.SetRow(status, 1);
-        root.Children.Add(status);
+        Grid.SetRow(_statusBar, 1);
+        root.Children.Add(_statusBar);
+
+        // 命令面板浮层覆盖整个窗口（含状态栏）
+        Grid.SetRowSpan(_palette.Root, 2);
+        root.Children.Add(_palette.Root);
         return root;
     }
 
-    private Border BuildSide(out Border footDot, out TextBlock footText)
+    // ───────────────────────── 64px 图标轨 ─────────────────────────
+
+    private Border BuildRail()
     {
         var palette = Ui.P;
-        var stack = Ui.VStack(2);
-        stack.Margin = new Thickness(8, 10, 8, 8);
-
-        var brand = Ui.HStack(8);
-        brand.Margin = new Thickness(6, 2, 6, 10);
-        brand.Children.Add(new Border
+        var top = new StackPanel { Spacing = 2 };
+        top.Margin = new Thickness(0, 8, 0, 0);
+        var brand = new Border
         {
-            Width = 20,
-            Height = 20,
+            Width = 26,
+            Height = 26,
             CornerRadius = new CornerRadius(6),
             Background = palette.Accent,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 8),
             Child = new TextBlock
             {
                 Text = "N",
-                FontSize = 11,
+                FontSize = 12,
                 FontWeight = FontWeight.ExtraBold,
                 Foreground = palette.AccentFg,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
             },
-        });
-        brand.Children.Add(Ui.Text("NetLens", 13, palette.Text, FontWeight.Bold));
-        stack.Children.Add(brand);
-
-        stack.Children.Add(Cap("抓包"));
-        AddNav(stack, ShellPage.Nic, "抓包工作台", "pulse");
-        AddNav(stack, ShellPage.App, "应用抓包", "apps");
-        AddNav(stack, ShellPage.Web, "Web 抓包", "share");
-        stack.Children.Add(SideSeparator());
-        stack.Children.Add(Cap("诊断"));
-        AddNav(stack, ShellPage.Diag, "归属诊断", "diag");
-        stack.Children.Add(SideSeparator());
-        stack.Children.Add(Cap("专项"));
-        AddNav(stack, ShellPage.WeChat, "微信与小程序", "cube");
-        AddNav(stack, ShellPage.Toolbox, "协议工具箱", "sliders");
-        AddNav(stack, ShellPage.Panels, "面板工作台", "apps");
-
-        var spacer = new Border { Height = 12 };
-        stack.Children.Add(spacer);
-        AddNav(stack, ShellPage.Sessions, "会话管理", "clock", "0");
-        AddNav(stack, ShellPage.Config, "配置中心", "gear");
-        AddNav(stack, ShellPage.Plugins, "插件中心", "cube");
-
-        footDot = new Border
-        {
-            Width = 7,
-            Height = 7,
-            CornerRadius = new CornerRadius(4),
-            Background = palette.TagSlateFg,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 4, 0, 0),
         };
-        footText = new TextBlock
-        {
-            Text = "已停止",
-            FontSize = 10.5,
-            Foreground = palette.Muted,
-            TextWrapping = TextWrapping.Wrap,
-            LineHeight = 15,
-        };
-        var foot = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 6, Margin = new Thickness(8, 8, 8, 2) };
-        Grid.SetColumn(footDot, 0);
-        Grid.SetColumn(footText, 1);
-        foot.Children.Add(footDot);
-        foot.Children.Add(footText);
-        stack.Children.Add(foot);
+        ToolTip.SetTip(brand, "NetLens");
+        top.Children.Add(brand);
+
+        AddRailItem(top, ShellPage.Nic, "抓包工作台", "pulse", "nic");
+        AddRailItem(top, ShellPage.App, "应用抓包", "apps", "app");
+        AddRailItem(top, ShellPage.Web, "Web 抓包", "share", "web");
+        top.Children.Add(new Border { Height = 1, Width = 32, Background = palette.Divider, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 6) });
+        AddRailItem(top, ShellPage.Diag, "归属诊断", "diag");
+        AddRailItem(top, ShellPage.WeChat, "微信小程序", "cube");
+
+        var bottom = new StackPanel { Spacing = 2 };
+        bottom.Margin = new Thickness(0, 0, 0, 6);
+        AddRailItem(bottom, ShellPage.Sessions, "会话", "clock", badge: "0");
+        AddRailItem(bottom, ShellPage.Config, "配置", "gear");
+
+        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
+        grid.Children.Add(top);
+        Grid.SetRow(bottom, 2);
+        grid.Children.Add(bottom);
 
         return new Border
         {
             Background = palette.SurfaceAlt,
-            BorderBrush = palette.Border,
+            BorderBrush = palette.Divider,
             BorderThickness = new Thickness(0, 0, 1, 0),
-            Child = new ScrollViewer
-            {
-                Content = stack,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            },
+            Child = grid,
         };
     }
 
-    private static TextBlock Cap(string text)
-    {
-        var block = Ui.Text(text, 10.5, Ui.P.Muted);
-        block.Margin = new Thickness(8, 6, 8, 4);
-        return block;
-    }
-
-    private static Border SideSeparator() => new()
-    {
-        Height = 1,
-        Background = Ui.P.Divider,
-        Margin = new Thickness(6, 8, 6, 8),
-    };
-
-    private void AddNav(StackPanel host, ShellPage page, string label, string icon, string? badge = null)
+    private void AddRailItem(StackPanel host, ShellPage page, string label, string icon, string? channel = null, string? badge = null)
     {
         var palette = Ui.P;
-        var indicator = new Border
+        var iconHost = new Grid { Width = 26, Height = 20 };
+        var iconControl = Ui.Icon(icon, 18, palette.Text);
+        iconControl.HorizontalAlignment = HorizontalAlignment.Center;
+        iconControl.VerticalAlignment = VerticalAlignment.Center;
+        iconHost.Children.Add(iconControl);
+
+        Border? live = null;
+        if (channel is not null)
         {
-            Width = 3,
-            CornerRadius = new CornerRadius(2),
-            Background = palette.Accent,
-            Margin = new Thickness(0, 7, 0, 7),
-            IsVisible = false,
-        };
-        var iconControl = Ui.Icon(icon, 15, palette.Text);
-        iconControl.Opacity = 0.82;
-        iconControl.Margin = new Thickness(8, 0, 8, 0);
-        var labelBlock = Ui.Text(label, 12.5, palette.Text, ellipsis: true);
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("3,Auto,*,Auto") };
-        Grid.SetColumn(indicator, 0);
-        Grid.SetColumn(iconControl, 1);
-        Grid.SetColumn(labelBlock, 2);
-        grid.Children.Add(indicator);
-        grid.Children.Add(iconControl);
-        grid.Children.Add(labelBlock);
+            live = new Border
+            {
+                Width = 6,
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Background = palette.TagSlateFg,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 1, 0, 0),
+            };
+            iconHost.Children.Add(live);
+        }
+
         TextBlock? badgeBlock = null;
         if (badge is not null)
         {
             badgeBlock = new TextBlock
             {
                 Text = badge,
-                FontSize = 9.5,
+                FontSize = 9,
                 FontWeight = FontWeight.SemiBold,
-                Foreground = palette.Muted,
+                Foreground = palette.AccentFg,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(4, 0, 8, 0),
             };
-            Grid.SetColumn(badgeBlock, 3);
-            grid.Children.Add(badgeBlock);
+            var badgeHost = new Border
+            {
+                MinWidth = 15,
+                Height = 15,
+                Padding = new Thickness(3, 0, 3, 0),
+                CornerRadius = new CornerRadius(8),
+                Background = palette.Accent,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, -2, -4, 0),
+                Child = badgeBlock,
+            };
+            iconHost.Children.Add(badgeHost);
         }
+
+        var labelBlock = Ui.Text(label, 10, palette.Muted, ellipsis: true);
+        labelBlock.HorizontalAlignment = HorizontalAlignment.Center;
+        labelBlock.TextAlignment = TextAlignment.Center;
+        labelBlock.Margin = new Thickness(0, 3, 0, 0);
+        labelBlock.MaxWidth = 56;
+
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        stack.Children.Add(iconHost);
+        stack.Children.Add(labelBlock);
+
+        var indicator = new Border
+        {
+            Width = 3,
+            Height = 22,
+            CornerRadius = new CornerRadius(2),
+            Background = palette.Accent,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsVisible = false,
+        };
+        var grid = new Grid();
+        grid.Children.Add(indicator);
+        grid.Children.Add(stack);
 
         var root = new Border
         {
-            Height = 32,
-            CornerRadius = new CornerRadius(4),
+            Width = 54,
+            Height = 50,
+            CornerRadius = new CornerRadius(6),
             Background = palette.Transparent,
+            HorizontalAlignment = HorizontalAlignment.Center,
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = grid,
         };
@@ -435,42 +456,139 @@ public sealed class MainWindow : Window
                 e.Handled = true;
             }
         };
+        ToolTip.SetTip(root, channel is null ? label : $"{label} · {(channel == "nic" ? "网卡" : channel == "app" ? "应用" : "Web")}通道");
         host.Children.Add(root);
-        _nav[page] = new NavEntry(root, indicator, labelBlock, badgeBlock);
+        _nav[page] = new RailEntry(root, labelBlock, indicator, live, badgeBlock, channel);
     }
 
-    private Border BuildSessBar(out Border dot, out TextBlock name, out StackPanel tags, out TextBlock info)
+    // ───────────────────────── 42px 合并顶栏 ─────────────────────────
+
+    private Border BuildTopBar(
+        out Border sessButton,
+        out Border sessDot,
+        out TextBlock sessName,
+        out StackPanel sessTags,
+        out TextBlock mainText,
+        out TextBlock subText,
+        out ContentControl actionHost,
+        out Border pickerToggle)
     {
         var palette = Ui.P;
-        dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = palette.TagSlateFg };
-        name = Ui.Text("未开始会话", 12, palette.Text, FontWeight.SemiBold, ellipsis: true);
-        tags = Ui.HStack(6);
-        info = Ui.Text(string.Empty, 11, palette.Muted, ellipsis: true);
-        var actions = Ui.HStack(6);
-        actions.Children.Add(SmallAction("切换", () => _ui.Navigation.Navigate(ShellPage.Sessions)));
-        var export = SmallAction("导出", () => _ = RunSafeAsync(ExportCurrentAsync));
-        ToolTip.SetTip(export, $"{GestureExport} 导出当前会话");
-        actions.Children.Add(export);
+        sessDot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = palette.TagSlateFg };
+        sessName = Ui.Text("未开始会话", 11.5, palette.Text, FontWeight.SemiBold, ellipsis: true);
+        sessName.MaxWidth = 170;
+        sessTags = Ui.HStack(4);
+        var sessContent = Ui.HStack(6);
+        sessContent.VerticalAlignment = VerticalAlignment.Center;
+        sessContent.Children.Add(sessDot);
+        sessContent.Children.Add(sessName);
+        sessContent.Children.Add(sessTags);
+        var sessRoot = new Border
+        {
+            Height = 28,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(ShellMetrics.CtrlRadius),
+            Background = palette.Transparent,
+            Cursor = new Cursor(StandardCursorType.Hand),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = sessContent,
+        };
+        sessRoot.PointerEntered += (_, _) => sessRoot.Background = palette.Hover;
+        sessRoot.PointerExited += (_, _) => sessRoot.Background = palette.Transparent;
+        sessRoot.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(sessRoot).Properties.IsLeftButtonPressed)
+            {
+                _ui.Navigation.Navigate(ShellPage.Sessions);
+                e.Handled = true;
+            }
+        };
+        ToolTip.SetTip(sessRoot, "会话管理：切换 / 新建 / 保存 / 导出");
+        sessButton = sessRoot;
+
+        mainText = Ui.Text(string.Empty, 11.5, palette.Text, FontWeight.SemiBold, ellipsis: true);
+        subText = Ui.Text(string.Empty, 10, palette.Muted, ellipsis: true);
+        var target = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+        target.Children.Add(mainText);
+        target.Children.Add(subText);
+
+        actionHost = new ContentControl { VerticalAlignment = VerticalAlignment.Center };
+
+        var search = ShellUi.IconButton("search", "命令面板 Ctrl+K", () => _palette.Open());
+        pickerToggle = ShellUi.IconButton("panel", "隐藏左侧列表，让抓包区更宽", TogglePicker);
+        var config = ShellUi.IconButton("gear", "配置中心 F4", () => _ui.Navigation.Navigate(ShellPage.Config));
+        var themeBtn = BuildThemeButton();
+
+        var accentRow = Ui.HStack(2);
+        accentRow.VerticalAlignment = VerticalAlignment.Center;
+        accentRow.Margin = new Thickness(4, 0, 0, 0);
+        var dark = IsDarkTheme();
+        foreach (var preset in UiTheme.AccentPresets)
+        {
+            var swatchHex = preset.Id.Length == 0
+                ? (dark ? "#4CC2FF" : "#0067C0")
+                : (dark ? preset.Dark![0] : preset.Light![0]);
+            var selected = string.Equals(preset.Id, UiTheme.AccentId, StringComparison.Ordinal);
+            var dot = new Border
+            {
+                Width = 18,
+                Height = 18,
+                CornerRadius = new CornerRadius(9),
+                BorderBrush = selected ? palette.Text : palette.Transparent,
+                BorderThickness = new Thickness(2),
+                Padding = new Thickness(2),
+                Cursor = new Cursor(StandardCursorType.Hand),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    Background = new SolidColorBrush(Color.Parse(swatchHex)),
+                },
+            };
+            var capturedId = preset.Id;
+            dot.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(dot).Properties.IsLeftButtonPressed || string.Equals(capturedId, UiTheme.AccentId, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                UiTheme.SetAccent(capturedId);
+                Recreate();
+                e.Handled = true;
+            };
+            ToolTip.SetTip(dot, $"强调色：{preset.Name}");
+            accentRow.Children.Add(dot);
+        }
+
+        var right = Ui.HStack(2);
+        right.VerticalAlignment = VerticalAlignment.Center;
+        right.Children.Add(actionHost);
+        right.Children.Add(search);
+        right.Children.Add(pickerToggle);
+        right.Children.Add(config);
+        right.Children.Add(themeBtn);
+        right.Children.Add(accentRow);
 
         var grid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto"),
-            ColumnSpacing = 7,
-            Margin = new Thickness(12, 0, 12, 0),
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"),
+            ColumnSpacing = 8,
+            Margin = new Thickness(10, 0, 10, 0),
         };
-        Grid.SetColumn(dot, 0);
-        Grid.SetColumn(name, 1);
-        Grid.SetColumn(tags, 2);
-        Grid.SetColumn(info, 3);
-        Grid.SetColumn(actions, 4);
-        grid.Children.Add(dot);
-        grid.Children.Add(name);
-        grid.Children.Add(tags);
-        grid.Children.Add(info);
-        grid.Children.Add(actions);
+        Grid.SetColumn(sessRoot, 0);
+        var sep = ShellUi.VSep(18, 0);
+        Grid.SetColumn(sep, 1);
+        Grid.SetColumn(target, 2);
+        Grid.SetColumn(right, 3);
+        grid.Children.Add(sessRoot);
+        grid.Children.Add(sep);
+        grid.Children.Add(target);
+        grid.Children.Add(right);
+
         return new Border
         {
-            Height = 32,
+            Height = ShellMetrics.TopBarHeight,
             Background = palette.Surface,
             BorderBrush = palette.Divider,
             BorderThickness = new Thickness(0, 0, 0, 1),
@@ -478,123 +596,487 @@ public sealed class MainWindow : Window
         };
     }
 
-    private static Border BuildBarHost() => new()
+    private Border BuildThemeButton()
     {
-        Height = 46,
-        Background = Ui.P.Bg,
-        BorderBrush = Ui.P.Divider,
-        BorderThickness = new Thickness(0, 0, 0, 1),
+        var appearance = _ui.Theme.Appearance;
+        var (icon, label) = appearance switch
+        {
+            UiAppearance.Light => ("sun", "亮色"),
+            UiAppearance.Dark => ("moon", "暗色"),
+            _ => ("monitor", "跟随系统"),
+        };
+        return ShellUi.IconButton(icon, $"主题：{label}（点击切换 跟随系统 / 亮色 / 暗色）", () => _ = RunSafeAsync(CycleThemeAsync));
+    }
+
+    private async Task CycleThemeAsync()
+    {
+        var next = _ui.Theme.Appearance switch
+        {
+            UiAppearance.System => UiAppearance.Light,
+            UiAppearance.Light => UiAppearance.Dark,
+            _ => UiAppearance.System,
+        };
+        await _ui.Theme.ApplyAsync(next, _ui.Theme.Motion).ConfigureAwait(true);
+        Recreate();
+    }
+
+    private static bool IsDarkTheme()
+    {
+        try
+        {
+            return Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    // ───────────────────────── 38px 单行工具栏 ─────────────────────────
+
+    private Grid BuildToolbars()
+    {
+        var host = new Grid();
+        _toolbars["nic"] = BuildToolbar("nic");
+        _toolbars["app"] = BuildToolbar("app");
+        _toolbars["web"] = BuildToolbar("web");
+        foreach (var bar in _toolbars.Values)
+        {
+            bar.IsVisible = false;
+            host.Children.Add(bar);
+        }
+
+        return host;
+    }
+
+    private Border BuildToolbar(string mode)
+    {
+        var palette = Ui.P;
+        var left = Ui.HStack(4);
+        left.Margin = new Thickness(8, 0, 8, 0);
+        left.VerticalAlignment = VerticalAlignment.Center;
+
+        void AddTool(string label, string icon, Action onClick, Func<bool> enabled, bool primary = false, Func<bool>? on = null)
+        {
+            var button = new ShellToolButton(label, icon, onClick, primary: primary, on: on?.Invoke() ?? false);
+            button.Root.Margin = new Thickness(0);
+            left.Children.Add(button.Root);
+            _toolButtons.Add(new ToolEntry(mode, button, enabled, on));
+        }
+
+        void AddSep() => left.Children.Add(ShellUi.VSep(16, 4));
+
+        var capture = _shell.Capture;
+        if (mode == "nic")
+        {
+            AddTool("开始抓包", "play", () => _ = RunSafeAsync(() => capture.StartAsync()), () => !capture.IsCapturing, primary: true);
+            AddTool("停止抓包", "stop", () => _ = RunSafeAsync(() => capture.StopAsync()), () => capture.IsCapturing);
+            AddSep();
+            AddTool("分析文件", "menu", () => _ui.Navigation.Navigate(ShellPage.Sessions), () => true);
+            AddTool("保存", "check", () => _ = RunSafeAsync(ExportCurrentAsync), () => true);
+            AddSep();
+            AddTool("捕获过滤…", "sliders", () => _ui.Navigation.Navigate(ShellPage.Config), () => true);
+            AddTool("断点", "sliders", () => _ui.Navigation.Navigate(ShellPage.Config), () => true);
+        }
+        else if (mode == "app")
+        {
+            AddTool("获取进程", "apps", () => _ = RunSafeAsync(PickStartupAppsAsync), () => true);
+            AddSep();
+            AddTool("启动", "play", () => _ = RunSafeAsync(() => capture.StartAsync()), () => !capture.IsCapturing, primary: true);
+            AddTool("停止", "stop", () => _ = RunSafeAsync(() => capture.StopAsync()), () => capture.IsCapturing);
+            AddTool("挂机", "pulse", () => _ = RunSafeAsync(() => capture.StopAsync()), () => capture.IsCapturing);
+            AddTool("重开", "pulse", () => _ = RunSafeAsync(() => capture.RestartAsync()), () => true);
+            AddTool("清空", "x", () => _ = RunSafeAsync(ClearPacketsAsync), () => capture.Packets.Count > 0);
+            AddTool("断点", "sliders", () => _ui.Navigation.Navigate(ShellPage.Config), () => true);
+        }
+        else
+        {
+            AddTool($"代理 {capture.ProxyPortText}", "share", () => _ui.Navigation.Navigate(ShellPage.Config), () => true);
+            AddSep();
+            AddTool("启动", "play", () => _ = RunSafeAsync(() => capture.StartAsync()), () => !capture.IsCapturing, primary: true);
+            AddTool("停止", "stop", () => _ = RunSafeAsync(() => capture.StopAsync()), () => capture.IsCapturing);
+            AddTool("挂机", "pulse", () => _ = RunSafeAsync(() => capture.StopAsync()), () => capture.IsCapturing);
+            AddTool("重开", "pulse", () => _ = RunSafeAsync(() => capture.RestartAsync()), () => true);
+            AddTool("清空", "x", () => _ = RunSafeAsync(ClearPacketsAsync), () => capture.Packets.Count > 0);
+            AddTool("断点", "sliders", () => _ui.Navigation.Navigate(ShellPage.Config), () => true);
+        }
+
+        var right = Ui.HStack(2);
+        right.VerticalAlignment = VerticalAlignment.Center;
+        right.Margin = new Thickness(0, 0, 8, 0);
+        foreach (var (group, label) in MenuGroups)
+        {
+            var items = WorkspacePanelCatalog.Descriptors.Where(panel => panel.Group == group).ToList();
+            if (items.Count == 0)
+            {
+                continue;
+            }
+
+            var menuButton = new ShellToolButton(label, "chevron", () => ToggleGroupMenu(group), on: false);
+            menuButton.Root.Padding = new Thickness(8, 0, 6, 0);
+            ToolTip.SetTip(menuButton.Root, $"面板分组：{label}（点选面板在右侧功能坞展开）");
+            right.Children.Add(menuButton.Root);
+            _groupMenus[group.ToString()] = menuButton.Root;
+        }
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        Grid.SetColumn(left, 0);
+        Grid.SetColumn(right, 1);
+        grid.Children.Add(left);
+        grid.Children.Add(right);
+
+        return new Border
+        {
+            Height = ShellMetrics.ToolbarHeight,
+            Background = palette.Surface,
+            BorderBrush = palette.Divider,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = grid,
+        };
+    }
+
+    private static readonly (WorkspacePanelGroup Group, string Label)[] MenuGroups =
+    [
+        (WorkspacePanelGroup.Inspect, "检查"),
+        (WorkspacePanelGroup.Analyze, "分析"),
+        (WorkspacePanelGroup.Modify, "改写"),
+        (WorkspacePanelGroup.Send, "发送"),
+        (WorkspacePanelGroup.Service, "服务"),
+        (WorkspacePanelGroup.Tool, "工具"),
+        (WorkspacePanelGroup.System, "系统"),
+    ];
+
+    private void ToggleGroupMenu(WorkspacePanelGroup group)
+    {
+        var key = group.ToString();
+        if (_openMenuGroup == key)
+        {
+            CloseMenu();
+            return;
+        }
+
+        CloseMenu();
+        if (!_groupMenus.TryGetValue(key, out var anchor))
+        {
+            return;
+        }
+
+        var palette = Ui.P;
+        var items = WorkspacePanelCatalog.Descriptors.Where(panel => panel.Group == group).ToList();
+        var stack = new StackPanel { Spacing = 1, Margin = new Thickness(4) };
+        foreach (var panel in items)
+        {
+            var id = panel.Id;
+            var row = Ui.HStack(8);
+            row.Children.Add(Ui.Icon(string.IsNullOrEmpty(panel.IconKey) ? "cube" : panel.IconKey, 12, palette.Text));
+            row.Children.Add(Ui.Text(panel.Title, 11.5, palette.Text, ellipsis: true));
+            var item = Ui.Clickable(row, () => OpenDockPanel(id), radius: 4, padding: new Thickness(8, 6, 12, 6));
+            if (string.Equals(id, _dockPanelId, StringComparison.Ordinal) && !_dockCollapsed)
+            {
+                item.Background = palette.AccentSoft;
+            }
+
+            stack.Children.Add(item);
+        }
+
+        var popup = new Popup
+        {
+            PlacementTarget = anchor,
+            Placement = PlacementMode.BottomEdgeAlignedLeft,
+            IsLightDismissEnabled = true,
+            Child = new Border
+            {
+                Margin = new Thickness(0, 2, 0, 0),
+                Padding = new Thickness(2),
+                Background = palette.Surface,
+                BorderBrush = palette.Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                MinWidth = 170,
+                BoxShadow = new BoxShadows(new BoxShadow { Blur = 16, OffsetY = 6, Color = Color.FromArgb(0x30, 0, 0, 0) }),
+                Child = stack,
+            },
+        };
+        popup.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_openMenuPopup, popup))
+            {
+                _openMenuPopup = null;
+                _openMenuGroup = null;
+                RefreshGroupMenuStates();
+            }
+        };
+        _openMenuPopup = popup;
+        _openMenuGroup = key;
+        RefreshGroupMenuStates();
+        popup.Open();
+    }
+
+    private void CloseMenu()
+    {
+        if (_openMenuPopup is { } popup)
+        {
+            _openMenuPopup = null;
+            _openMenuGroup = null;
+            popup.Close();
+            RefreshGroupMenuStates();
+        }
+    }
+
+    private void RefreshGroupMenuStates()
+    {
+        foreach (var (key, root) in _groupMenus)
+        {
+            var on = _openMenuGroup == key;
+            var palette = Ui.P;
+            root.Background = on ? palette.AccentSoft : palette.Transparent;
+            root.BorderBrush = on ? palette.Accent : palette.Transparent;
+        }
+    }
+
+    private void OpenDockPanel(string id)
+    {
+        _dockPanelId = id;
+        CloseMenu();
+        SetDock(true);
+    }
+
+    private void RebuildDock()
+    {
+        var palette = Ui.P;
+        var panels = WorkspacePanelCatalog.Descriptors;
+        var active = panels.FirstOrDefault(panel => string.Equals(panel.Id, _dockPanelId, StringComparison.Ordinal)) ?? panels[0];
+        var channel = _shell.Page switch
+        {
+            ShellPage.Nic => "网卡",
+            ShellPage.App => "应用",
+            ShellPage.Web => "Web",
+            _ => "网卡",
+        };
+
+        var tabs = Ui.HStack(2);
+        tabs.Margin = new Thickness(4, 4, 4, 2);
+        foreach (var panel in panels)
+        {
+            var id = panel.Id;
+            var on = string.Equals(id, active.Id, StringComparison.Ordinal);
+            var tab = new Border
+            {
+                Width = 26,
+                Height = 26,
+                CornerRadius = new CornerRadius(4),
+                Background = on ? palette.AccentSoft : palette.Transparent,
+                Cursor = new Cursor(StandardCursorType.Hand),
+                Child = Ui.Icon(string.IsNullOrEmpty(panel.IconKey) ? "cube" : panel.IconKey, 13, on ? palette.AccentText : palette.Muted),
+            };
+            tab.PointerEntered += (_, _) =>
+            {
+                if (!on)
+                {
+                    tab.Background = palette.Hover;
+                }
+            };
+            tab.PointerExited += (_, _) => tab.Background = on ? palette.AccentSoft : palette.Transparent;
+            tab.PointerPressed += (_, e) =>
+            {
+                if (e.GetCurrentPoint(tab).Properties.IsLeftButtonPressed)
+                {
+                    OpenDockPanel(id);
+                    e.Handled = true;
+                }
+            };
+            ToolTip.SetTip(tab, $"{panel.Title} · {WorkspacePanelCatalog.GroupLabel(panel.Group)}");
+            tabs.Children.Add(tab);
+        }
+
+        var tabsScroll = new ScrollViewer
+        {
+            Content = tabs,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        // 页签行窄时用滚轮横向滚动（原型 .dock-tabs 横向滑动）
+        tabsScroll.PointerWheelChanged += (_, e) =>
+        {
+            var max = Math.Max(0, tabs.Bounds.Width - tabsScroll.Bounds.Width);
+            var x = Math.Clamp(tabsScroll.Offset.X + (e.Delta.Y * 28), 0, max);
+            tabsScroll.Offset = new Vector(x, 0);
+            e.Handled = true;
+        };
+
+        var head = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto"),
+            ColumnSpacing = 6,
+            Margin = new Thickness(10, 4, 6, 8),
+        };
+        var headIcon = Ui.Icon(string.IsNullOrEmpty(active.IconKey) ? "cube" : active.IconKey, 13, palette.Text);
+        var title = Ui.Text(active.Title, 12, palette.Text, FontWeight.SemiBold);
+        var groupTag = ShellUi.Pill(WorkspacePanelCatalog.GroupLabel(active.Group));
+        var close = ShellUi.IconButton("x", "收起功能坞", () => SetDock(false), size: 12);
+        close.Width = 24;
+        close.Height = 24;
+        Grid.SetColumn(headIcon, 0);
+        Grid.SetColumn(title, 1);
+        Grid.SetColumn(groupTag, 2);
+        Grid.SetColumn(close, 4);
+        head.Children.Add(headIcon);
+        head.Children.Add(title);
+        head.Children.Add(groupTag);
+        head.Children.Add(close);
+
+        var body = new StackPanel { Spacing = 8, Margin = new Thickness(12, 2, 12, 8) };
+        body.Children.Add(new TextBlock
+        {
+            Text = DescribePanel(active),
+            FontSize = 11,
+            Foreground = palette.Muted,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,
+        });
+        var info = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto"), RowSpacing = 5, ColumnSpacing = 8 };
+        AddDockKv(info, 0, "分组", WorkspacePanelCatalog.GroupLabel(active.Group));
+        AddDockKv(info, 1, "标识", active.Id);
+        AddDockKv(info, 2, "模块", active.ModuleId ?? "内置");
+        AddDockKv(info, 3, "能力", active.RequiredCapability ?? "无");
+        body.Children.Add(info);
+        body.Children.Add(Ui.Clickable(
+            Ui.Text("在面板工作台中打开 →", 11, palette.AccentText, FontWeight.SemiBold),
+            () => OpenPanelInWorkbench(active.Id),
+            bg: palette.AccentSoft,
+            radius: 4,
+            padding: new Thickness(10, 6, 10, 6)));
+        var bodyScroll = new ScrollViewer
+        {
+            Content = body,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+
+        var index = 1;
+        for (var i = 0; i < panels.Count; i++)
+        {
+            if (string.Equals(panels[i].Id, active.Id, StringComparison.Ordinal))
+            {
+                index = i + 1;
+                break;
+            }
+        }
+
+        var foot = new Border
+        {
+            BorderBrush = palette.Divider,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(10, 6, 10, 6),
+            Child = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+                ColumnSpacing = 5,
+                Children =
+                {
+                    Ui.Icon("cube", 11, palette.Muted),
+                    Ui.Text($"{index.ToString(CultureInfo.InvariantCulture)} / {panels.Count.ToString(CultureInfo.InvariantCulture)} · {channel}通道", 10, palette.Muted, ellipsis: true),
+                    Ui.Text(_shell.Capture.IsCapturing ? "采集运行中" : "采集已停止", 10, palette.Muted),
+                },
+            },
+        };
+        Grid.SetColumn((Control)((Grid)foot.Child!).Children[1], 1);
+        Grid.SetColumn((Control)((Grid)foot.Child!).Children[2], 2);
+
+        _dockHost.Child = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"),
+            Children = { tabsScroll, head, bodyScroll, foot },
+        };
+        Grid.SetRow(head, 1);
+        Grid.SetRow(bodyScroll, 2);
+        Grid.SetRow(foot, 3);
+    }
+
+    private static void AddDockKv(Grid grid, int row, string key, string value)
+    {
+        var palette = Ui.P;
+        var keyText = Ui.Text(key, 10.5, palette.Muted);
+        var valueText = Ui.Text(value, 10.5, palette.Text, ellipsis: true);
+        Grid.SetRow(keyText, row);
+        Grid.SetRow(valueText, row);
+        Grid.SetColumn(valueText, 1);
+        grid.Children.Add(keyText);
+        grid.Children.Add(valueText);
+    }
+
+    private static string DescribePanel(WorkspacePanelDescriptor panel) => panel.Group switch
+    {
+        WorkspacePanelGroup.Inspect => "检查类面板：查看选中包 / 请求的协议树、字节、备注与处理结论。",
+        WorkspacePanelGroup.Modify => "改写类面板：拦截、修改、回复与重定向规则；命中后事务在改写队列中等待放行。",
+        WorkspacePanelGroup.Send => "发送类面板：构造并发送自定义请求（HTTP / 原始报文）。",
+        WorkspacePanelGroup.Analyze => "分析类面板：取值、流量统计、封包比对与 AI 辅助分析。",
+        WorkspacePanelGroup.Tool => "工具类面板：解码器与协议工具箱。",
+        WorkspacePanelGroup.Service => "服务类面板：日志、本地 API、WebHook 与转发器。",
+        _ => "系统类面板：MCP、更新、AI 提供方与主页。",
     };
 
-    private Border BuildCaptureToolbar(
-        out Border start,
-        out Border stop,
-        out Border restart,
-        out Border clear,
-        out TextBlock countText)
+    private void OpenPanelInWorkbench(string id)
     {
-        var palette = Ui.P;
-        var row = Ui.HStack(4);
-        row.Margin = new Thickness(9, 0, 9, 0);
-        start = ToolButton("启动", "play", () => _ = RunSafeAsync(() => _shell.Capture.StartAsync()), () => !_shell.Capture.IsCapturing, primary: true);
-        stop = ToolButton("停止", "stop", () => _ = RunSafeAsync(() => _shell.Capture.StopAsync()), () => _shell.Capture.IsCapturing);
-        restart = ToolButton("重新开始", "pulse", () => _ = RunSafeAsync(() => _shell.Capture.RestartAsync()), () => true);
-        clear = ToolButton("清空", "x", () => _ = RunSafeAsync(ClearPacketsAsync), () => _shell.Capture.Packets.Count > 0);
-        row.Children.Add(start);
-        row.Children.Add(stop);
-        row.Children.Add(restart);
-        row.Children.Add(clear);
-        row.Children.Add(ToolSeparator());
-        row.Children.Add(ToolButton("配置", "gear", () => _ui.Navigation.Navigate(ShellPage.Config), () => true));
-        row.Children.Add(ToolButton("断点", "sliders", () => _ui.Navigation.Navigate(ShellPage.Config), () => false));
-        var follow = ToolButton("追踪流", "send", OpenFollowFromCurrent, () => FollowSessionId() is not null);
-        ToolTip.SetTip(follow, $"{GestureFollow} 追踪流");
-        row.Children.Add(follow);
-        var modify = ToolButton("改包", "sliders", OpenModifyFromCurrent, () => CurrentSelectedPacket() is not null);
-        ToolTip.SetTip(modify, "改包 / 封包 / 回抓验证（先选中一个包）");
-        row.Children.Add(modify);
-
-        countText = Ui.Text(string.Empty, 11, palette.Muted);
-        countText.HorizontalAlignment = HorizontalAlignment.Right;
-        countText.Margin = new Thickness(0, 0, 12, 0);
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        Grid.SetColumn(row, 0);
-        Grid.SetColumn(countText, 1);
-        grid.Children.Add(row);
-        grid.Children.Add(countText);
-        return new Border
-        {
-            Height = 40,
-            Background = palette.Surface,
-            BorderBrush = palette.Divider,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = grid,
-        };
+        CloseMenu();
+        _panelsPage.RequestOpen(id);
     }
 
-    private Border BuildWebToolbar(out TextBlock countText)
-    {
-        var palette = Ui.P;
-        var row = Ui.HStack(4);
-        row.Margin = new Thickness(9, 0, 9, 0);
-        row.Children.Add(ToolButton("会话管理", "clock", () => _ui.Navigation.Navigate(ShellPage.Sessions), () => true));
-        row.Children.Add(ToolButton("刷新会话", "pulse", () => _ = RunSafeAsync(() => _shell.Library.RefreshAsync()), () => true));
-        row.Children.Add(ToolButton("导出", "share", () => _ = RunSafeAsync(() => _shell.Library.ExportAsync()), () => _shell.Library.SelectedSession is not null));
-        var webModify = ToolButton("改包", "sliders", OpenModifyFromCurrent, () => CurrentSelectedPacket() is not null);
-        ToolTip.SetTip(webModify, "改包 / 封包 / 回抓验证（先选中一个包）");
-        row.Children.Add(webModify);
-        countText = Ui.Text(string.Empty, 11, palette.Muted);
-        countText.HorizontalAlignment = HorizontalAlignment.Right;
-        countText.Margin = new Thickness(0, 0, 12, 0);
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        Grid.SetColumn(row, 0);
-        Grid.SetColumn(countText, 1);
-        grid.Children.Add(row);
-        grid.Children.Add(countText);
-        return new Border
-        {
-            Height = 40,
-            Background = palette.Surface,
-            BorderBrush = palette.Divider,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = grid,
-        };
-    }
+    // ───────────────────────── 28px 状态栏 ─────────────────────────
 
-    private static Border BuildStatusBar(
+    private Border BuildStatusBar(
         out Border dot,
         out TextBlock capture,
         out TextBlock counts,
+        out TextBlock display,
         out TextBlock blocked,
         out TextBlock modified,
+        out TextBlock sent,
         out TextBlock right)
     {
         var palette = Ui.P;
-        dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = palette.TagSlateFg };
-        capture = Ui.Text("已停止", 11, palette.Muted);
-        var statusText = Ui.Text(string.Empty, 11, palette.Muted, ellipsis: true);
-        statusText.Bind(TextBlock.TextProperty, new Binding(nameof(ShellViewModel.StatusText)));
-        counts = Ui.Text("0 已捕获", 11, palette.Muted);
-        blocked = Ui.Text("拦截 0", 11, palette.Muted);
-        modified = Ui.Text("修改 0", 11, palette.Muted);
-        right = Ui.Text("NetLens 桌面 · 本地处理", 10.5, palette.Muted, ellipsis: true);
+        dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = palette.TagSlateFg, VerticalAlignment = VerticalAlignment.Center };
+        capture = Ui.Text("已停止", 10.5, palette.Muted);
+        counts = Ui.Text("数据包总数：0 个", 10.5, palette.Muted);
+        display = Ui.Text("显示 0", 10.5, palette.Muted);
+        blocked = Ui.Text("已拦截 0", 10.5, palette.Muted);
+        modified = Ui.Text("已修改 0", 10.5, palette.Muted);
+        sent = Ui.Text("已发送 0", 10.5, palette.Muted);
+        right = Ui.Text("NetLens 桌面 · 本地处理", 10, palette.Muted, ellipsis: true);
+        right.MaxWidth = 260;
 
-        var grid = new Grid
+        var left = Ui.HStack(12);
+        left.VerticalAlignment = VerticalAlignment.Center;
+        left.Margin = new Thickness(10, 0, 0, 0);
+        left.Children.Add(dot);
+        left.Children.Add(capture);
+        left.Children.Add(counts);
+        left.Children.Add(display);
+        left.Children.Add(blocked);
+        left.Children.Add(modified);
+        left.Children.Add(sent);
+        left.Children.Add(right);
+
+        var services = Ui.HStack(4);
+        services.VerticalAlignment = VerticalAlignment.Center;
+        services.Margin = new Thickness(0, 0, 10, 0);
+        foreach (var (key, label) in new[] { ("proxy", "代理"), ("api", "API"), ("webhook", "WebHook"), ("mcp", "MCP") })
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto,Auto,Auto"),
-            ColumnSpacing = 10,
-            Margin = new Thickness(10, 0, 10, 0),
-        };
-        var children = new Control[] { dot, capture, statusText, counts, blocked, modified, right };
-        for (var i = 0; i < children.Length; i++)
-        {
-            Grid.SetColumn(children[i], i);
-            grid.Children.Add(children[i]);
+            var button = BuildServiceToggle(key, label);
+            _svcButtons[key] = button;
+            services.Children.Add(button);
         }
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        Grid.SetColumn(left, 0);
+        Grid.SetColumn(services, 1);
+        grid.Children.Add(left);
+        grid.Children.Add(services);
 
         return new Border
         {
-            Height = 28,
+            Height = ShellMetrics.StatusHeight,
             Background = palette.SurfaceAlt,
             BorderBrush = palette.Border,
             BorderThickness = new Thickness(0, 1, 0, 0),
@@ -602,275 +1084,129 @@ public sealed class MainWindow : Window
         };
     }
 
-    private static Border ToolButton(string label, string icon, Action onClick, Func<bool> isEnabled, bool primary = false)
+    private Border BuildServiceToggle(string key, string label)
     {
         var palette = Ui.P;
-        var content = Ui.HStack(5);
-        content.Children.Add(Ui.Icon(icon, 12, primary ? palette.AccentFg : palette.Text));
-        content.Children.Add(Ui.Text(label, 11.5, primary ? palette.AccentFg : palette.Text, primary ? FontWeight.SemiBold : FontWeight.Normal));
+        var dot = new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), VerticalAlignment = VerticalAlignment.Center };
+        var text = Ui.Text(label, 10, palette.Muted);
+        var content = Ui.HStack(4);
+        content.VerticalAlignment = VerticalAlignment.Center;
+        content.Children.Add(dot);
+        content.Children.Add(text);
         var button = new Border
         {
-            Child = content,
-            Background = primary ? palette.Accent : palette.Transparent,
+            Height = 22,
+            Padding = new Thickness(7, 0, 7, 0),
             CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(9, 5, 9, 5),
+            Background = palette.Transparent,
             Cursor = new Cursor(StandardCursorType.Hand),
             VerticalAlignment = VerticalAlignment.Center,
+            Child = content,
         };
-        button.PointerEntered += (_, _) =>
-        {
-            if (isEnabled())
-            {
-                button.Background = primary ? palette.Accent : palette.Hover;
-            }
-        };
-        button.PointerExited += (_, _) => button.Background = primary ? palette.Accent : palette.Transparent;
+        button.PointerEntered += (_, _) => button.Background = palette.Hover;
+        button.PointerExited += (_, _) => button.Background = palette.Transparent;
         button.PointerPressed += (_, e) =>
         {
-            if (isEnabled() && e.GetCurrentPoint(button).Properties.IsLeftButtonPressed)
+            if (e.GetCurrentPoint(button).Properties.IsLeftButtonPressed)
             {
-                onClick();
+                _ = RunSafeAsync(() => ToggleServiceAsync(key, label));
                 e.Handled = true;
             }
         };
+        ToolTip.SetTip(button, $"{label}：点击启停（二次确认）");
+        ApplyServiceVisual(button, key);
         return button;
     }
 
-    private static Border ToolSeparator() => new()
-    {
-        Width = 1,
-        Height = 16,
-        Background = Ui.P.Divider,
-        Margin = new Thickness(4, 0, 4, 0),
-        VerticalAlignment = VerticalAlignment.Center,
-    };
+    private bool IsServiceOn(string key) => key == "proxy" ? _shell.Capture.ProxyEnabled : _svcState.GetValueOrDefault(key);
 
-    private static Border SmallAction(string label, Action onClick)
+    private void ApplyServiceVisual(Border button, string key)
     {
         var palette = Ui.P;
-        return Ui.Clickable(
-            Ui.Text(label, 10.5, palette.Text),
-            onClick,
-            bg: palette.Surface,
-            border: palette.Border,
-            radius: 4,
-            padding: new Thickness(7, 3, 7, 3));
+        var on = IsServiceOn(key);
+        var content = (StackPanel)button.Child!;
+        ((Border)content.Children[0]).Background = on ? palette.OkFg : palette.TagSlateFg;
+        ((TextBlock)content.Children[1]).Foreground = on ? palette.AccentText : palette.Muted;
     }
 
-    private static Border MakeChip(Control content, bool selected, Action onClick, bool dashed = false)
+    private async Task ToggleServiceAsync(string key, string label)
     {
-        var palette = Ui.P;
-        var chip = new Border
+        var on = IsServiceOn(key);
+        var confirmed = await _ui.Dialogs.ConfirmAsync(
+            "服务开关",
+            $"{label}：{(on ? "停用" : "启用")}本地服务？（{label} 服务随桌面客户端启停）",
+            _ui.Localization["action.confirm"],
+            _ui.Localization["action.cancel"]).ConfigureAwait(true);
+        if (!confirmed)
         {
-            Height = 26,
-            Padding = new Thickness(9, 0, 9, 0),
-            CornerRadius = new CornerRadius(999),
-            Background = selected ? palette.AccentSoft : (dashed ? palette.Transparent : palette.Surface),
-            BorderBrush = selected ? palette.Transparent : palette.Border,
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = content,
-        };
-        chip.PointerEntered += (_, _) =>
-        {
-            if (!selected)
-            {
-                chip.Background = palette.Hover;
-            }
-        };
-        chip.PointerExited += (_, _) => chip.Background = selected ? palette.AccentSoft : (dashed ? palette.Transparent : palette.Surface);
-        chip.PointerPressed += (_, e) =>
-        {
-            if (e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed)
-            {
-                onClick();
-                e.Handled = true;
-            }
-        };
-        return chip;
-    }
-
-    private void ApplyPage()
-    {
-        var page = _shell.Page;
-        if (!_shell.Capture.IsCapturing)
-        {
-            if (page == ShellPage.App)
-            {
-                _shell.Capture.SelectedMode = "应用";
-            }
-            else if (page == ShellPage.Nic)
-            {
-                _shell.Capture.SelectedMode = "网卡";
-            }
+            return;
         }
 
-        foreach (var (key, control) in _pageRoots)
+        if (key == "proxy")
         {
-            control.IsVisible = key == page;
+            _shell.Capture.ProxyEnabled = !on;
+        }
+        else
+        {
+            _svcState[key] = !on;
         }
 
-        var channel = _shell.IsChannelPage;
-        _sessBar.IsVisible = channel;
-        _targetHost.IsVisible = channel;
-        _toolHost.IsVisible = channel;
-        _menuBar.IsVisible = channel;
-        _filterHost.IsVisible = channel;
-        _pickerHost.IsVisible = channel && !_pickerCollapsed && page is (ShellPage.Nic or ShellPage.App);
-        if (channel)
+        if (_svcButtons.TryGetValue(key, out var button))
         {
-            _filterHost.Content = page switch
-            {
-                ShellPage.Nic => _nicPage.FilterRoot,
-                ShellPage.App => _appPage.FilterRoot,
-                _ => _webPage.FilterRoot,
-            };
-            _captureToolbar.IsVisible = page is ShellPage.Nic or ShellPage.App;
-            _webToolbar.IsVisible = page == ShellPage.Web;
-            UpdateMenuBar();
-            UpdateTargetBar();
-            UpdateToolbar();
+            ApplyServiceVisual(button, key);
         }
 
-        ApplyNav();
         UpdateChrome();
-        UpdateStatusBar();
-        if (page == ShellPage.Sessions)
-        {
-            // 进入会话管理即刷新会话列表：刚结束的网卡 / 应用 / 代理会话无需先点「刷新」才出现。
-            _libraryPage.OnShown();
-        }
-
-        if (page == ShellPage.Panels)
-        {
-            _panelsPage.OnShown();
-        }
-
-        if (page == ShellPage.WeChat)
-        {
-            _ = RunSafeAsync(_weChatPage.ActivateAsync);
-        }
-
-        if (page == ShellPage.Plugins && _pluginCenterPage is { } pluginCenterPage)
-        {
-            _ = RunSafeAsync(pluginCenterPage.ActivateAsync);
-        }
-
-        if (page == ShellPage.Diag && _shell.AttributionDiagnostics is { } diagnostics)
-        {
-            _ = RunSafeAsync(() => diagnostics.RefreshAsync());
-        }
     }
 
-    private void ApplyNav()
-    {
-        var palette = Ui.P;
-        foreach (var (page, entry) in _nav)
-        {
-            var on = page == _shell.Page;
-            entry.Root.Background = on ? palette.Selected : palette.Transparent;
-            entry.Label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
-            entry.Indicator.IsVisible = on;
-        }
-    }
-
-    private void UpdateTargetBar(bool rebuildPicker = true)
-    {
-        var page = _shell.Page;
-        _nicBar.IsVisible = page == ShellPage.Nic;
-        _appBar.IsVisible = page == ShellPage.App;
-        _webBar.IsVisible = page == ShellPage.Web;
-        _pickerHost.IsVisible = !_pickerCollapsed && page is (ShellPage.Nic or ShellPage.App);
-        switch (page)
-        {
-            case ShellPage.Nic:
-                _nicBar.Child = BuildNicBar();
-                if (rebuildPicker && !_pickerCollapsed)
-                {
-                    _pickerHost.Child = BuildNicPicker();
-                }
-
-                break;
-            case ShellPage.App:
-                _appBar.Child = BuildAppBar();
-                if (rebuildPicker && !_pickerCollapsed)
-                {
-                    _pickerHost.Child = BuildAppPicker();
-                }
-
-                break;
-            case ShellPage.Web:
-                _webBar.Child = BuildWebBar();
-                break;
-            default:
-                break;
-        }
-    }
+    // ───────────────────────── 左侧选择列表（网卡 / 应用） ─────────────────────────
 
     private void TogglePicker()
     {
         _pickerCollapsed = !_pickerCollapsed;
-        UpdateTargetBar();
+        UpdatePicker();
     }
 
-    private Grid BuildNicBar()
+    private void UpdatePicker()
     {
         var palette = Ui.P;
-        var selected = _shell.Capture.SelectedInterfaces;
-        var summaryText = selected.Count switch
+        var page = _shell.Page;
+        var show = _shell.IsChannelPage && page is ShellPage.Nic or ShellPage.App;
+        _pickerHost.IsVisible = show;
+        _pickerToggleBtn.Background = !_pickerCollapsed && show ? palette.AccentSoft : palette.Transparent;
+        ToolTip.SetTip(_pickerToggleBtn, _pickerCollapsed ? "显示左侧列表" : "隐藏左侧列表，让抓包区更宽");
+        if (!show)
         {
-            0 => "未选网卡：在左侧列表点击选择",
-            1 => selected[0].Addresses.Count == 0
-                ? $"{selected[0].Name} · {selected[0].Id}"
-                : $"{selected[0].Name} · {string.Join(" · ", selected[0].Addresses.Take(2))}",
-            _ => $"已选 {selected.Count.ToString(CultureInfo.InvariantCulture)} 张：{string.Join(" + ", selected.Select(item => item.Name))}",
-        };
-        var summary = Ui.Text(summaryText, 11.5, selected.Count == 0 ? palette.Muted : palette.Text, selected.Count == 0 ? FontWeight.Normal : FontWeight.SemiBold, ellipsis: true);
-        var bpf = Ui.Input(text: _shell.Capture.BpfFilter, watermark: "BPF 过滤（如 tcp port 80）", mono: true, height: 24);
-        bpf.Width = 180;
-        bpf.Bind(TextBox.TextProperty, new Binding(nameof(CaptureViewModel.BpfFilter)) { Source = _shell.Capture, Mode = BindingMode.TwoWay });
-        var proxyPort = Ui.Input(text: _shell.Capture.ProxyPortText, watermark: "代理端口", mono: true, height: 24);
-        proxyPort.Width = 66;
-        proxyPort.Bind(TextBox.TextProperty, new Binding(nameof(CaptureViewModel.ProxyPortText)) { Source = _shell.Capture, Mode = BindingMode.TwoWay });
-        var driverOk = !_shell.Capture.DriverText.StartsWith("抓包驱动不可用", StringComparison.Ordinal);
-        var driverTag = Ui.Tag(driverOk ? "驱动可用" : "驱动不可用", driverOk ? palette.OkBg : palette.BadBg, driverOk ? palette.OkFg : palette.BadFg, 9.5, 17, 3);
+            return;
+        }
 
-        var right = Ui.HStack(6);
-        right.Children.Add(ListToggleChip());
-        right.Children.Add(proxyPort);
-        right.Children.Add(bpf);
-        right.Children.Add(driverTag);
-
-        var label = Ui.Text("网卡", 11.5, palette.Muted);
-        var grid = new Grid
+        if (_pickerCollapsed)
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-            ColumnSpacing = 8,
-            Margin = new Thickness(12, 0, 12, 0),
-        };
-        Grid.SetColumn(label, 0);
-        Grid.SetColumn(summary, 1);
-        Grid.SetColumn(right, 2);
-        grid.Children.Add(label);
-        grid.Children.Add(summary);
-        grid.Children.Add(right);
-        return grid;
+            _pickerHost.Width = ShellMetrics.PickerRailWidth;
+            var count = page == ShellPage.Nic
+                ? _shell.Capture.Interfaces.Count
+                : _shell.Capture.RunningApps.Count;
+            _pickerRailCount.Text = count.ToString(CultureInfo.InvariantCulture);
+            var expand = ShellUi.IconButton("panel", page == ShellPage.Nic ? "显示网卡列表" : "显示应用列表", TogglePicker, size: 15);
+            var stack = new StackPanel { Spacing = 8, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
+            stack.Children.Add(expand);
+            stack.Children.Add(_pickerRailCount);
+            ToolTip.SetTip(_pickerRailCount, page == ShellPage.Nic ? $"网卡 {count.ToString(CultureInfo.InvariantCulture)} 张" : $"应用 {count.ToString(CultureInfo.InvariantCulture)} 个");
+            _pickerHost.Child = stack;
+            return;
+        }
+
+        _pickerHost.Width = ShellMetrics.PickerWidth;
+        _pickerHost.Child = page == ShellPage.Nic ? BuildNicPicker() : BuildAppPicker();
     }
 
-    /// <summary>网卡选择列表（左栏）：多选，抓包中点击热增删采集源（至少保留一张）。</summary>
-    private Border BuildNicPicker()
+    /// <summary>网卡选择列表（左栏卡片）：多选，抓包中点击热增删采集源（至少保留一张）。</summary>
+    private Grid BuildNicPicker()
     {
         var palette = Ui.P;
         var capture = _shell.Capture;
         var capturing = capture.IsCapturing && !capture.IsAppMode;
         var header = PickerHeader("网卡列表", $"{capture.Interfaces.Count.ToString(CultureInfo.InvariantCulture)} 张", () => _ = RunSafeAsync(() => capture.RefreshInterfacesAsync()));
-        var hint = Ui.Text(
-            capturing ? "抓包中：点击切换采集网卡（热增删，至少保留 1 张）" : "点击选择 / 取消；可多选，多张网卡按多源归并采集",
-            10.5,
-            palette.Muted);
-        hint.TextWrapping = TextWrapping.Wrap;
-        hint.LineHeight = 15;
 
         // 已选网卡置顶（主选在前），未选按系统顺序跟随，避免已选项被长列表埋没。
         var ordered = new List<NetworkInterfaceDto>(capture.Interfaces.Count);
@@ -896,14 +1232,9 @@ public sealed class MainWindow : Window
         {
             var on = capture.SelectedInterfaces.Any(item => string.Equals(item.Id, iface.Id, StringComparison.Ordinal));
             var captured = iface;
-            var nameRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 5 };
-            var statusIcon = Ui.Icon(iface.IsUp ? "pulse" : "stop", 11, iface.IsUp ? palette.OkFg : palette.Muted);
-            statusIcon.VerticalAlignment = VerticalAlignment.Center;
-            var nameText = Ui.Text(iface.Name, 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true);
-            Grid.SetColumn(statusIcon, 0);
-            Grid.SetColumn(nameText, 1);
-            nameRow.Children.Add(statusIcon);
-            nameRow.Children.Add(nameText);
+            var nameRow = Ui.HStack(4);
+            nameRow.Children.Add(Ui.Icon(iface.IsUp ? "pulse" : "stop", 11, iface.IsUp ? palette.OkFg : palette.Muted));
+            nameRow.Children.Add(Ui.Text(iface.Name, 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
 
             var subText = iface.Addresses.Count > 0
                 ? string.Join(" · ", iface.Addresses.Take(2))
@@ -911,22 +1242,24 @@ public sealed class MainWindow : Window
                     ? description
                     : "无地址";
 
-            var body = Ui.VStack(1);
+            var body = new StackPanel { Spacing = 1 };
             body.Children.Add(nameRow);
             body.Children.Add(Ui.Text(subText, 10, palette.Muted, ellipsis: true));
 
             Control? trailing = null;
             if (iface.IsPrimary)
             {
-                trailing = Ui.Tag("主选", palette.AccentSoft, palette.AccentText, 9, 16, 3);
+                trailing = PickerTag("主选", false);
             }
             else if (!iface.IsUp)
             {
-                trailing = Ui.Tag("离线", palette.TagSlateBg, palette.TagSlateFg, 9, 16, 3);
+                trailing = PickerTag("离线", true);
             }
 
             var row = PickerRow(on, () => _ = RunSafeAsync(() => capture.ToggleInterfaceDuringCaptureAsync(captured)), body, trailing);
-            ToolTip.SetTip(row, iface.Description is { Length: > 0 } tipDescription && !string.Equals(tipDescription, iface.Name, StringComparison.Ordinal) ? $"{iface.Name} · {tipDescription}" : iface.Name);
+            ToolTip.SetTip(row, iface.Description is { Length: > 0 } tipDescription && !string.Equals(tipDescription, iface.Name, StringComparison.Ordinal)
+                ? $"{iface.Name} · {tipDescription}{(capturing ? " · 抓包中可热增删" : string.Empty)}"
+                : $"{iface.Name}{(capturing ? " · 抓包中可热增删" : string.Empty)}");
             list.Children.Add(row);
         }
 
@@ -935,94 +1268,37 @@ public sealed class MainWindow : Window
             list.Children.Add(PickerEmpty("未发现可抓包接口（需要 Npcap + 管理员权限）"));
         }
 
-        return PickerLayout(header, hint, list);
+        return PickerLayout(header, list);
     }
 
-    private Grid BuildAppBar()
-    {
-        var palette = Ui.P;
-        var bar = _shell.TargetsBar;
-        var capture = _shell.Capture;
-        var right = Ui.HStack(6);
-        string line1;
-        string line2;
-        var line1Muted = false;
-        var line2Bad = false;
-
-        if (bar.IsActive)
-        {
-            var targets = bar.Chips.Count == 0
-                ? "等待首个目标…"
-                : $"目标 {bar.Chips.Count.ToString(CultureInfo.InvariantCulture)} 个：{string.Join("、", bar.Chips.Take(4).Select(chip => chip.InstanceCount > 1 ? $"{chip.Name} ×{chip.InstanceCount.ToString(CultureInfo.InvariantCulture)}" : chip.Name))}{(bar.Chips.Count > 4 ? " 等" : string.Empty)}";
-            line1 = $"抓包中 · {targets}";
-            line2Bad = bar.StatusText.StartsWith("失败：", StringComparison.Ordinal);
-            var summary = line2Bad
-                ? bar.StatusText
-                : bar.IsUpdating ? "目标更新中…" : bar.AttributionSummaryText;
-            line2 = bar.Warning is { Length: > 0 } warning ? $"{summary} · 警告：{warning}" : summary;
-
-            right.Children.Add(ListToggleChip());
-            right.Children.Add(MakeChip(ChipLabel("选择应用…", palette.AccentText), selected: false, () => _ = RunSafeAsync(() => bar.PickAppsAsync())));
-
-            var childrenOn = bar.IncludeChildren;
-            right.Children.Add(MakeChip(ChipLabel($"含子进程：{(childrenOn ? "开" : "关")}", childrenOn ? palette.AccentText : palette.Muted), childrenOn, () => _ = RunSafeAsync(() => bar.ToggleChildrenAsync())));
-
-            // 独立「含未来实例」开关：关闭固定为当前运行实例，开启还原为应用身份（会话中热更新）。
-            var futureOn = bar.IncludeFutureInstances;
-            right.Children.Add(MakeChip(ChipLabel(bar.FutureInstancesToggleText, futureOn ? palette.AccentText : palette.Muted), futureOn, () => _ = RunSafeAsync(() => bar.ToggleFutureInstancesAsync())));
-
-            right.Children.Add(DiagnosticsChip(bar));
-        }
-        else
-        {
-            // 未抓包：左侧列表单选运行中应用，或「选择应用…」打开多选选择器（多目标 / 排除项 / 含子进程）。
-            var selected = capture.SelectedApp;
-            line1Muted = !capture.HasAppSelection && selected is null;
-            line1 = capture.HasAppSelection
-                ? capture.AppSelectionText
-                : selected is null
-                    ? "未选择目标应用：在左侧列表点击应用，或「选择应用…」多选"
-                    : $"已选 {selected.Name}（PID {selected.Pid.ToString(CultureInfo.InvariantCulture)}）";
-            line2 = $"运行中应用 {capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个 · 归属 推断（按目标应用）";
-
-            right.Children.Add(ListToggleChip());
-            right.Children.Add(MakeChip(ChipLabel("选择应用…", palette.AccentText), selected: false, () => _ = RunSafeAsync(PickStartupAppsAsync)));
-            right.Children.Add(DiagnosticsChip(bar));
-        }
-
-        var texts = Ui.VStack(1);
-        texts.VerticalAlignment = VerticalAlignment.Center;
-        texts.Children.Add(Ui.Text(line1, 11.5, line1Muted ? palette.Muted : palette.Text, line1Muted ? FontWeight.Normal : FontWeight.SemiBold, ellipsis: true));
-        texts.Children.Add(Ui.Text(line2, 10.5, line2Bad ? palette.BadFg : palette.Muted, ellipsis: true));
-
-        var label = Ui.Text("目标应用", 11.5, palette.Muted);
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-            ColumnSpacing = 8,
-            Margin = new Thickness(12, 0, 12, 0),
-        };
-        Grid.SetColumn(label, 0);
-        Grid.SetColumn(texts, 1);
-        Grid.SetColumn(right, 2);
-        grid.Children.Add(label);
-        grid.Children.Add(texts);
-        grid.Children.Add(right);
-        return grid;
-    }
-
-    /// <summary>应用选择列表（左栏）：未抓包时单选，抓包中点击勾选/取消目标（热更新）。</summary>
+    /// <summary>应用选择列表（左栏卡片）：未抓包时单选，抓包中点击勾选/取消目标（热更新）。</summary>
     private Grid BuildAppPicker()
     {
         var palette = Ui.P;
         var capture = _shell.Capture;
         var bar = _shell.TargetsBar;
-        var header = PickerHeader("应用列表", $"运行中 {capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个", () => _ = RunSafeAsync(() => capture.RefreshAppsAsync()));
+        var header = PickerHeader(
+            "应用列表",
+            $"运行中 {capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个",
+            () => _ = RunSafeAsync(() => capture.RefreshAppsAsync()),
+            extra: ShellUi.IconButton("plus", "获取系统进程：选择更多程序", () => _ = RunSafeAsync(PickStartupAppsAsync), size: 13));
 
-        var search = Ui.Input(text: _appFilter, watermark: "搜索应用名 / PID / 路径", height: 26);
-        search.TextChanged += (_, _) =>
+        var searchBox = new TextBox
         {
-            var text = search.Text ?? string.Empty;
+            Text = _appFilter,
+            PlaceholderText = "搜索应用名 / PID / 路径",
+            FontSize = 11,
+            Background = palette.Transparent,
+            Foreground = palette.Text,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            MinHeight = 0,
+            Height = 24,
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        searchBox.TextChanged += (_, _) =>
+        {
+            var text = searchBox.Text ?? string.Empty;
             if (string.Equals(_appFilter, text, StringComparison.Ordinal))
             {
                 return;
@@ -1031,15 +1307,29 @@ public sealed class MainWindow : Window
             _appFilter = text;
             RefreshAppPickerList();
         };
+        var searchRow = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            ColumnSpacing = 5,
+            Height = 28,
+            Margin = new Thickness(8, 4, 8, 4),
+        };
+        var searchIcon = Ui.Icon("search", 13, palette.Muted);
+        Grid.SetColumn(searchIcon, 0);
+        Grid.SetColumn(searchBox, 1);
+        searchRow.Children.Add(searchIcon);
+        searchRow.Children.Add(searchBox);
+        var searchField = new Border
+        {
+            Background = palette.SurfaceAlt,
+            BorderBrush = palette.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(ShellMetrics.CtrlRadius),
+            Margin = new Thickness(8, 4, 8, 4),
+            Child = searchRow,
+        };
 
-        var hint = Ui.Text(
-            bar.IsActive ? "抓包中：点击勾选 / 取消目标（热更新，不中断抓包）" : "点击选择一个应用；多目标 / 排除项 / 含子进程请点「选择应用…」",
-            10.5,
-            palette.Muted);
-        hint.TextWrapping = TextWrapping.Wrap;
-        hint.LineHeight = 15;
-
-        _appPickerList = new StackPanel { Spacing = 2 };
+        _appPickerList = new StackPanel { Spacing = 2, Margin = new Thickness(6, 0, 6, 6) };
         var scroll = new ScrollViewer
         {
             Content = _appPickerList,
@@ -1047,20 +1337,18 @@ public sealed class MainWindow : Window
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
         RefreshAppPickerList();
+        _ = bar;
 
         var grid = new Grid
         {
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"),
-            RowSpacing = 8,
-            Margin = new Thickness(10, 10, 10, 8),
+            RowDefinitions = new RowDefinitions("Auto,Auto,*"),
+            RowSpacing = 2,
         };
         Grid.SetRow(header, 0);
-        Grid.SetRow(search, 1);
-        Grid.SetRow(hint, 2);
-        Grid.SetRow(scroll, 3);
+        Grid.SetRow(searchField, 1);
+        Grid.SetRow(scroll, 2);
         grid.Children.Add(header);
-        grid.Children.Add(search);
-        grid.Children.Add(hint);
+        grid.Children.Add(searchField);
         grid.Children.Add(scroll);
         return grid;
     }
@@ -1134,7 +1422,7 @@ public sealed class MainWindow : Window
             top.Children.Add(nameText);
             top.Children.Add(pidText);
 
-            var body = Ui.VStack(1);
+            var body = new StackPanel { Spacing = 1 };
             body.Children.Add(top);
             if (!string.IsNullOrWhiteSpace(app.Path))
             {
@@ -1142,54 +1430,67 @@ public sealed class MainWindow : Window
             }
 
             var row = PickerRow(selected, onClick, body);
-            ToolTip.SetTip(row, app.Path is { Length: > 0 } path ? $"{app.Name} · {path}" : app.Name);
+            ToolTip.SetTip(row, app.Path is { Length: > 0 } path ? $"{app.Name} · PID {app.Pid.ToString(CultureInfo.InvariantCulture)} · {path}" : $"{app.Name} · PID {app.Pid.ToString(CultureInfo.InvariantCulture)}");
             _appPickerList.Children.Add(row);
         }
     }
 
-    private static Grid PickerHeader(string title, string countText, Action onRefresh)
+    private Grid PickerHeader(string title, string countText, Action onRefresh, Control? extra = null)
     {
         var palette = Ui.P;
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), ColumnSpacing = 6 };
-        var titleText = Ui.Text(title, 12, palette.Text, FontWeight.SemiBold);
-        var countTag = Ui.Tag(countText, palette.TagSlateBg, palette.TagSlateFg, 9.5, 17, 3);
-        var refresh = SmallAction("刷新", onRefresh);
+        var titleText = Ui.Text(title, 11.5, palette.Text, FontWeight.SemiBold);
+        var countTextBlock = Ui.Text(countText, 10, palette.Muted);
+        var refresh = ShellUi.IconButton("refresh", "刷新列表", onRefresh, size: 13);
+        refresh.Width = 24;
+        refresh.Height = 24;
+        var hide = ShellUi.IconButton("panel", "隐藏列表（收起左侧栏）", TogglePicker, size: 13);
+        hide.Width = 24;
+        hide.Height = 24;
+        var acts = Ui.HStack(1);
+        if (extra is not null)
+        {
+            if (extra is Border border)
+            {
+                border.Width = 24;
+                border.Height = 24;
+            }
+
+            acts.Children.Add(extra);
+        }
+
+        acts.Children.Add(refresh);
+        acts.Children.Add(hide);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), ColumnSpacing = 5, Height = 36, Margin = new Thickness(8, 0, 4, 0) };
         Grid.SetColumn(titleText, 0);
-        Grid.SetColumn(countTag, 1);
-        Grid.SetColumn(refresh, 3);
+        Grid.SetColumn(countTextBlock, 1);
+        Grid.SetColumn(acts, 3);
         grid.Children.Add(titleText);
-        grid.Children.Add(countTag);
-        grid.Children.Add(refresh);
+        grid.Children.Add(countTextBlock);
+        grid.Children.Add(acts);
         return grid;
     }
 
-    private static Border PickerLayout(Control header, Control hint, StackPanel list)
+    private static Grid PickerLayout(Control header, StackPanel list)
     {
-        var grid = new Grid
-        {
-            RowDefinitions = new RowDefinitions("Auto,Auto,*"),
-            RowSpacing = 8,
-            Margin = new Thickness(10, 10, 10, 8),
-        };
         var scroll = new ScrollViewer
         {
             Content = list,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Margin = new Thickness(6, 0, 6, 6),
         };
+        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
         Grid.SetRow(header, 0);
-        Grid.SetRow(hint, 1);
-        Grid.SetRow(scroll, 2);
+        Grid.SetRow(scroll, 1);
         grid.Children.Add(header);
-        grid.Children.Add(hint);
         grid.Children.Add(scroll);
-        return new Border { Child = grid };
+        return grid;
     }
 
     private static Border PickerRow(bool selected, Action onClick, Control body, Control? trailing = null)
     {
         var palette = Ui.P;
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 6 };
         var mark = Ui.Text(selected ? "☑" : "☐", 13, selected ? palette.AccentText : palette.Muted);
         mark.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(mark, 0);
@@ -1206,10 +1507,25 @@ public sealed class MainWindow : Window
         return Ui.Clickable(
             grid,
             onClick,
-            bg: selected ? palette.Selected : palette.Transparent,
+            bg: selected ? palette.AccentSoft : palette.Transparent,
+            hover: selected ? palette.AccentSoft : palette.Hover,
             border: selected ? palette.Accent : null,
             radius: 6,
-            padding: new Thickness(7, 5, 7, 5));
+            padding: new Thickness(6, 5, 6, 5));
+    }
+
+    private static Border PickerTag(string text, bool off)
+    {
+        var palette = Ui.P;
+        return new Border
+        {
+            Height = 16,
+            Padding = new Thickness(5, 0, 5, 0),
+            CornerRadius = new CornerRadius(3),
+            Background = off ? palette.TagSlateBg : palette.AccentSoft,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = Ui.Text(text, 9, off ? palette.TagSlateFg : palette.AccentText, FontWeight.SemiBold),
+        };
     }
 
     private static TextBlock PickerEmpty(string text)
@@ -1217,24 +1533,484 @@ public sealed class MainWindow : Window
         var block = Ui.Text(text, 11, Ui.P.Muted);
         block.TextWrapping = TextWrapping.Wrap;
         block.LineHeight = 16;
+        block.Margin = new Thickness(4, 8, 4, 4);
         return block;
     }
 
-    private static StackPanel ChipLabel(string text, IBrush fg)
+    // ───────────────────────── 页面切换与刷新 ─────────────────────────
+
+    private void ApplyPage()
     {
-        var content = Ui.HStack(4);
-        content.Children.Add(Ui.Text(text, 10.5, fg));
-        return content;
+        var page = _shell.Page;
+        if (!_shell.Capture.IsCapturing)
+        {
+            if (page == ShellPage.App)
+            {
+                _shell.Capture.SelectedMode = "应用";
+            }
+            else if (page == ShellPage.Nic)
+            {
+                _shell.Capture.SelectedMode = "网卡";
+            }
+        }
+
+        foreach (var (key, control) in _pageRoots)
+        {
+            control.IsVisible = key == page;
+        }
+
+        var channel = _shell.IsChannelPage;
+        _topBar.IsVisible = channel;
+        _toolHost.IsVisible = channel;
+        _dockHost.IsVisible = channel && !_dockCollapsed;
+        CloseMenu();
+        if (channel)
+        {
+            foreach (var (mode, bar) in _toolbars)
+            {
+                bar.IsVisible = page switch
+                {
+                    ShellPage.Nic => mode == "nic",
+                    ShellPage.App => mode == "app",
+                    _ => mode == "web",
+                };
+            }
+
+            UpdatePicker();
+            if (!_dockCollapsed)
+            {
+                RebuildDock();
+            }
+
+            UpdateToolbar();
+        }
+        else
+        {
+            _pickerHost.IsVisible = false;
+        }
+
+        ApplyNav();
+        UpdateChrome();
+        UpdateStatusBar();
+        if (page == ShellPage.Sessions)
+        {
+            // 进入会话管理即刷新会话列表：刚结束的网卡 / 应用 / 代理会话无需先点「刷新」才出现。
+            _libraryPage.OnShown();
+        }
+
+        if (page == ShellPage.Panels)
+        {
+            _panelsPage.OnShown();
+        }
+
+        if (page == ShellPage.WeChat)
+        {
+            _ = RunSafeAsync(_weChatPage.ActivateAsync);
+        }
+
+        if (page == ShellPage.Plugins && _pluginCenterPage is { } pluginCenterPage)
+        {
+            _ = RunSafeAsync(pluginCenterPage.ActivateAsync);
+        }
+
+        if (page == ShellPage.Diag && _shell.AttributionDiagnostics is { } diagnostics)
+        {
+            _ = RunSafeAsync(() => diagnostics.RefreshAsync());
+        }
     }
 
-    private Border ListToggleChip()
+    private void ApplyNav()
     {
         var palette = Ui.P;
-        var content = Ui.HStack(4);
-        content.Children.Add(Ui.Icon("sliders", 11, palette.AccentText));
-        content.Children.Add(Ui.Text(_pickerCollapsed ? "显示列表" : "隐藏列表", 10.5, palette.AccentText));
-        return MakeChip(content, selected: false, TogglePicker);
+        foreach (var (page, entry) in _nav)
+        {
+            var on = page == _shell.Page;
+            entry.Root.Background = on ? palette.Selected : palette.Transparent;
+            entry.Label.Foreground = on ? palette.Text : palette.Muted;
+            entry.Label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
+            entry.Indicator.IsVisible = on;
+            if (entry.Live is not null)
+            {
+                var live = entry.Channel switch
+                {
+                    "nic" => _shell.Capture.IsCapturing && !_shell.Capture.IsAppMode,
+                    "app" => _shell.Capture.IsCapturing && _shell.Capture.IsAppMode,
+                    _ => false,
+                };
+                entry.Live.Background = live ? palette.OkFg : palette.TagSlateFg;
+            }
+        }
+
+        if (_nav.TryGetValue(ShellPage.Sessions, out var sessions) && sessions.Badge is not null)
+        {
+            sessions.Badge.Text = _shell.Library.SessionItems.Count.ToString(CultureInfo.InvariantCulture);
+        }
     }
+
+    private void UpdateToolbar()
+    {
+        foreach (var entry in _toolButtons)
+        {
+            entry.Button.SetEnabled(entry.Enabled());
+            if (entry.On is not null)
+            {
+                entry.Button.SetOn(entry.On());
+            }
+        }
+    }
+
+    private void UpdateStatusBar() => UpdateChrome();
+
+    private void OnDisplayedCountChanged()
+    {
+        if (_shell.IsChannelPage)
+        {
+            UpdateChrome();
+        }
+    }
+
+    private void UpdateChrome()
+    {
+        if (_updating)
+        {
+            return;
+        }
+
+        _updating = true;
+        try
+        {
+            var palette = Ui.P;
+            var page = _shell.Page;
+            var capturing = _shell.Capture.IsCapturing;
+            var channel = page switch
+            {
+                ShellPage.App => "应用通道",
+                ShellPage.Web => "Web 通道",
+                ShellPage.Nic => "网卡通道",
+                _ => _shell.Capture.LastCaptureChannel,
+            };
+
+            UpdateSessionButton(page, capturing, channel, palette);
+            UpdateTargetSummary(page, capturing, channel, palette);
+            ApplyNav();
+
+            // 状态栏
+            _statusDot.Background = capturing ? palette.OkFg : palette.TagSlateFg;
+            var packets = page == ShellPage.Web ? _shell.Library.PacketRows : _shell.Capture.Packets;
+            var displayed = page switch
+            {
+                ShellPage.Nic => _nicPage.DisplayedCount,
+                ShellPage.App => _appPage.DisplayedCount,
+                ShellPage.Web => _webPage.DisplayedCount,
+                _ => packets.Count,
+            };
+            var blocked = 0;
+            var modified = 0;
+            var sent = 0;
+            long totalBytes = 0;
+            foreach (var packet in packets)
+            {
+                totalBytes += packet.CapturedLength;
+                if (packet.Verdict == PacketVerdict.Blocked)
+                {
+                    blocked++;
+                }
+                else if (packet.Verdict == PacketVerdict.Modified)
+                {
+                    modified++;
+                }
+                else if (packet.Verdict == PacketVerdict.None)
+                {
+                    sent++;
+                }
+            }
+
+            if (page == ShellPage.Nic)
+            {
+                var nics = _shell.Capture.SelectedInterfaces.Count > 0
+                    ? string.Join(" + ", _shell.Capture.SelectedInterfaces.Select(item => item.Name))
+                    : "未选网卡";
+                _statusCapture.Text = $"{(capturing ? "抓包中" : "已停止")} · {channel}";
+                _statusCounts.Text = $"数据包总数：{packets.Count.ToString(CultureInfo.InvariantCulture)} 个";
+                _statusDisplay.Text = $"总字节数：{totalBytes.ToString(CultureInfo.InvariantCulture)} · 显示 {displayed.ToString(CultureInfo.InvariantCulture)} · {nics}";
+                _statusDisplay.IsVisible = true;
+                _statusBlocked.IsVisible = false;
+                _statusModified.IsVisible = false;
+                _statusSent.IsVisible = false;
+            }
+            else
+            {
+                _statusCapture.Text = $"当前配置：默认配置 · {(capturing ? "抓包中" : "已停止")} · {channel}";
+                _statusCounts.Text = $"已捕获 {packets.Count.ToString(CultureInfo.InvariantCulture)}";
+                _statusDisplay.Text = $"已显示 {displayed.ToString(CultureInfo.InvariantCulture)}";
+                _statusDisplay.IsVisible = true;
+                _statusBlocked.Text = $"已拦截 {blocked.ToString(CultureInfo.InvariantCulture)}";
+                _statusModified.Text = $"已修改 {modified.ToString(CultureInfo.InvariantCulture)}";
+                _statusSent.Text = $"已发送 {sent.ToString(CultureInfo.InvariantCulture)}";
+                _statusBlocked.IsVisible = true;
+                _statusModified.IsVisible = true;
+                _statusSent.IsVisible = true;
+            }
+
+            foreach (var (key, button) in _svcButtons)
+            {
+                ApplyServiceVisual(button, key);
+            }
+
+            if (_shell.IsChannelPage)
+            {
+                UpdateToolbar();
+            }
+
+            if (!_dockCollapsed && _shell.IsChannelPage)
+            {
+                RebuildDockFoot();
+            }
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    private void RebuildDockFoot()
+    {
+        if (_dockHost.Child is not Grid grid || grid.Children.Count < 4 || grid.Children[3] is not Border foot || foot.Child is not Grid footGrid || footGrid.Children.Count < 3)
+        {
+            return;
+        }
+
+        if (footGrid.Children[2] is TextBlock text)
+        {
+            text.Text = _shell.Capture.IsCapturing ? "采集运行中" : "采集已停止";
+        }
+    }
+
+    private void UpdateSessionButton(ShellPage page, bool capturing, string channel, UiPalette palette)
+    {
+        _sessTags.Children.Clear();
+        if (page == ShellPage.Web)
+        {
+            var session = _shell.Library.SelectedSession;
+            _sessDot.Background = session is null ? palette.TagSlateFg : palette.OkFg;
+            _sessName.Text = session?.Name ?? "未选择会话";
+            _sessTags.Children.Add(ShellUi.Pill("Web 通道"));
+            _sessTags.Children.Add(session is null ? ShellUi.Pill("未选择") : ShellUi.Pill("只读", warn: true));
+            return;
+        }
+
+        _sessDot.Background = capturing ? palette.OkFg : palette.TagSlateFg;
+        _sessName.Text = _shell.Capture.SessionId is { } id ? $"抓包会话 #{id.ToString(CultureInfo.InvariantCulture)}" : "未开始会话";
+        _sessTags.Children.Add(ShellUi.Pill(channel));
+        _sessTags.Children.Add(capturing ? ShellUi.Pill("抓包中") : ShellUi.Pill("已停止"));
+    }
+
+    private void UpdateTargetSummary(ShellPage page, bool capturing, string channel, UiPalette palette)
+    {
+        var capture = _shell.Capture;
+        string main;
+        string sub;
+        var muted = false;
+        switch (page)
+        {
+            case ShellPage.Nic:
+            {
+                var selected = capture.SelectedInterfaces;
+                muted = selected.Count == 0;
+                main = selected.Count switch
+                {
+                    0 => "未选网卡：在左侧列表点击选择",
+                    1 => selected[0].Addresses.Count == 0
+                        ? $"{selected[0].Name} · {selected[0].Id}"
+                        : $"{selected[0].Name} · {string.Join(" · ", selected[0].Addresses.Take(2))}",
+                    _ => $"已选 {selected.Count.ToString(CultureInfo.InvariantCulture)} 张：{string.Join(" + ", selected.Select(item => item.Name))}",
+                };
+                var bpf = string.IsNullOrWhiteSpace(capture.BpfFilter) ? "无" : capture.BpfFilter;
+                sub = $"{capture.Interfaces.Count.ToString(CultureInfo.InvariantCulture)} 张网卡 · BPF {bpf}{(capturing ? " · " + capture.StatisticsText : string.Empty)}";
+                _tbActionHost.Content = ShellUi.IconButton("sliders", "网卡与捕获过滤器（配置中心）", () => _ui.Navigation.Navigate(ShellPage.Config));
+                _tbActionHost.IsVisible = true;
+                break;
+            }
+            case ShellPage.App:
+            {
+                var bar = _shell.TargetsBar;
+                if (bar.IsActive)
+                {
+                    var targets = bar.Chips.Count == 0
+                        ? "等待首个目标…"
+                        : $"目标 {bar.Chips.Count.ToString(CultureInfo.InvariantCulture)} 个：{string.Join("、", bar.Chips.Take(4).Select(chip => chip.InstanceCount > 1 ? $"{chip.Name} ×{chip.InstanceCount.ToString(CultureInfo.InvariantCulture)}" : chip.Name))}{(bar.Chips.Count > 4 ? " 等" : string.Empty)}";
+                    main = $"抓包中 · {targets}";
+                    var bad = bar.StatusText.StartsWith("失败：", StringComparison.Ordinal);
+                    sub = bad ? bar.StatusText : bar.IsUpdating ? "目标更新中…" : bar.AttributionSummaryText;
+                    if (bar.Warning is { Length: > 0 } warning)
+                    {
+                        sub = $"{sub} · 警告：{warning}";
+                    }
+                }
+                else
+                {
+                    var selected = capture.SelectedApp;
+                    muted = !capture.HasAppSelection && selected is null;
+                    main = capture.HasAppSelection
+                        ? capture.AppSelectionText
+                        : selected is null
+                            ? "未选择目标应用：点「获取进程」选择程序"
+                            : $"已选 {selected.Name}（PID {selected.Pid.ToString(CultureInfo.InvariantCulture)}）";
+                    sub = $"运行中应用 {capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个 · 归属 推断（按目标应用）";
+                }
+
+                _tbActionHost.Content = ShellUi.IconButton("apps", "获取系统进程：选择一个或多个程序", () => _ = RunSafeAsync(PickStartupAppsAsync));
+                _tbActionHost.IsVisible = true;
+                break;
+            }
+            case ShellPage.Web:
+            {
+                var session = _shell.Library.SelectedSession;
+                main = $"Web 代理 · {capture.ProxyPortText}";
+                sub = $"代理 {(capture.ProxyEnabled ? "开" : "关")} · 系统代理 {(capture.SystemProxyEnabled ? "开" : "关")} · 会话 {_shell.Library.SessionItems.Count.ToString(CultureInfo.InvariantCulture)} 个{(session is null ? string.Empty : " · " + session.Name)}";
+                _tbActionHost.Content = ShellUi.IconButton("gear", "代理设置（配置中心）", () => _ui.Navigation.Navigate(ShellPage.Config));
+                _tbActionHost.IsVisible = true;
+                break;
+            }
+            default:
+            {
+                main = page switch
+                {
+                    ShellPage.Diag => "归属诊断",
+                    ShellPage.WeChat => "微信与小程序",
+                    ShellPage.Sessions => "会话管理",
+                    ShellPage.Toolbox => "协议工具箱",
+                    ShellPage.Config => "配置中心",
+                    ShellPage.Panels => "面板工作台",
+                    _ => "插件中心",
+                };
+                sub = "NetLens 桌面 · 本地处理";
+                _tbActionHost.IsVisible = false;
+                break;
+            }
+        }
+
+        _tbMain.Text = main;
+        _tbMain.Foreground = muted ? palette.Muted : palette.Text;
+        _tbMain.FontWeight = muted ? FontWeight.Normal : FontWeight.SemiBold;
+        _tbSub.Text = sub;
+    }
+
+    // ───────────────────────── 命令面板 ─────────────────────────
+
+    private List<PaletteCommand> BuildPaletteCommands()
+    {
+        var commands = new List<PaletteCommand>
+        {
+            new("跳转页面", "page:workspace", "抓包工作台", "网卡通道 · easytshark 布局", "pulse", "page workspace nic", () => _ui.Navigation.Navigate(ShellPage.Nic)),
+            new("跳转页面", "page:apps", "应用抓包", "应用通道 · 进程定向抓包", "apps", "page apps app", () => _ui.Navigation.Navigate(ShellPage.App)),
+            new("跳转页面", "page:web", "Web 抓包", "Web 通道 · 本地代理 + HTTPS 解密", "share", "page web", () => _ui.Navigation.Navigate(ShellPage.Web)),
+            new("跳转页面", "page:diag", "归属诊断", "归属质量分布与组件状态", "diag", "page diag", () => _ui.Navigation.Navigate(ShellPage.Diag)),
+            new("跳转页面", "page:wechat", "微信与小程序", "§32 专项工作台", "cube", "page wechat", () => _ui.Navigation.Navigate(ShellPage.WeChat)),
+            new("跳转页面", "page:panels", "面板工作台", "工作区 20+ 面板集中入口", "panel", "page panels workspace", () => _ui.Navigation.Navigate(ShellPage.Panels)),
+            new("跳转页面", "page:toolbox", "协议工具箱", "编解码 / 校验 / 时间戳等工具", "sliders", "page toolbox", () => _ui.Navigation.Navigate(ShellPage.Toolbox)),
+            new("跳转页面", "page:plugins", "插件中心", "插件安装与状态", "cube", "page plugins", () => _ui.Navigation.Navigate(ShellPage.Plugins)),
+            new("跳转页面", "page:sessions", "会话管理", "切换 / 新建 / 导出会话", "clock", "page sessions", () => _ui.Navigation.Navigate(ShellPage.Sessions)),
+            new("跳转页面", "page:config", "配置中心", "捕获 / 代理 / 外观 / 快捷键 F4", "gear", "page config", () => _ui.Navigation.Navigate(ShellPage.Config)),
+        };
+
+        foreach (var panel in WorkspacePanelCatalog.Descriptors)
+        {
+            var id = panel.Id;
+            var groupLabel = WorkspacePanelCatalog.GroupLabel(panel.Group);
+            commands.Add(new PaletteCommand(
+                "打开面板",
+                $"panel:{id}",
+                panel.Title,
+                $"{groupLabel} · 右侧功能坞",
+                string.IsNullOrEmpty(panel.IconKey) ? "cube" : panel.IconKey,
+                $"panel {id} {panel.Group}",
+                () => OpenDockPanel(id)));
+        }
+
+        commands.AddRange(
+        [
+            new("常用动作", "act:capture-start", "开始 / 继续抓包", "启动当前通道采集 F5", "play", "start capture f5", () => _ = RunSafeAsync(() => _shell.Capture.StartAsync())),
+            new("常用动作", "act:capture-stop", "停止抓包", "停止当前通道采集 F6", "stop", "stop capture f6", () => _ = RunSafeAsync(() => _shell.Capture.StopAsync())),
+            new("常用动作", "act:capture-pause", "挂机（暂停采集）", "会话与已捕获包保持", "pulse", "pause", () => _ = RunSafeAsync(() => _shell.Capture.StopAsync())),
+            new("常用动作", "act:capture-restart", "重新开始", "清空本通道当前会话并重新采集 F7", "refresh", "restart f7", () => _ = RunSafeAsync(() => _shell.Capture.RestartAsync())),
+            new("常用动作", "act:capture-clear", "清空当前会话", "清空本通道当前会话的包", "x", "clear", () => _ = RunSafeAsync(ClearPacketsAsync)),
+            new("常用动作", "dialog:nic", "捕获过滤…", "网卡与 BPF 捕获过滤器", "sliders", "nic bpf filter", () => _ui.Navigation.Navigate(ShellPage.Config)),
+            new("常用动作", "dialog:procs", "获取系统进程", "选择应用抓包目标进程", "apps", "process app", () => _ = RunSafeAsync(PickStartupAppsAsync)),
+            new("常用动作", "dialog:proxy", "代理设置", "Web 通道代理监听与上游", "gear", "proxy web", () => _ui.Navigation.Navigate(ShellPage.Config)),
+            new("常用动作", "dialog:sessions", "会话管理", "切换 / 新建 / 导出会话", "clock", "session", () => _ui.Navigation.Navigate(ShellPage.Sessions)),
+            new("常用动作", "dialog:config", "配置中心", "捕获 / 代理 / 外观 / 快捷键 F4", "gear", "config f4", () => _ui.Navigation.Navigate(ShellPage.Config)),
+            new("常用动作", "act:sess-new", "新建会话", "在当前通道新建会话并开始采集", "plus", "new session", () => _ = RunSafeAsync(() => _shell.Capture.StartAsync())),
+            new("常用动作", "act:sess-save", "保存当前会话", "落盘（append-only + Checkpoint）", "check", "save session", () => _ui.Navigation.Navigate(ShellPage.Sessions)),
+            new("常用动作", "act:sess-export", "导出当前会话", "按存储配置导出当前通道会话", "share", "export session", () => _ = RunSafeAsync(ExportCurrentAsync)),
+            new("常用动作", "act:toggle-picker", "显示 / 隐藏左侧列表", "把宽度让给抓包区（网卡 / 应用页）", "panel", "picker list", TogglePicker),
+            new("常用动作", "act:txn-batch", "切换批量解码", "应用 / Web 通道：封包列表 ↔ 批量解码", "cube", "batch decode", ToggleBatchFromPalette),
+            new("常用动作", "act:bin", "打开字节查看器", "当前包的 Hex / 文本双栏视图 Ctrl+Shift+B", "search", "hex bin viewer", ToggleInspectFromPalette),
+            new("常用动作", "act:theme", "切换主题（亮色 / 暗色 / 跟随系统）", "三态循环切换", "sun", "theme dark light system", () => _ = RunSafeAsync(CycleThemeAsync)),
+            new("常用动作", "act:dock-open", "展开右侧功能坞", "显示当前面板", "panel", "dock open", () => SetDock(true)),
+            new("常用动作", "act:dock-close", "收起右侧功能坞", "隐藏当前面板", "x", "dock close", () => SetDock(false)),
+        ]);
+        return commands;
+    }
+
+    private void OnPaletteRun(PaletteCommand command) => command.Invoke();
+
+    private void OnPaletteOpenChanged()
+    {
+        if (_palette.IsOpen)
+        {
+            CloseMenu();
+        }
+    }
+
+    private void TogglePalette()
+    {
+        if (_palette.IsOpen)
+        {
+            _palette.Close();
+        }
+        else
+        {
+            _palette.Open();
+        }
+    }
+
+    private void ToggleBatchFromPalette()
+    {
+        if (_shell.Page == ShellPage.Web)
+        {
+            _webPage.ToggleBatch();
+            return;
+        }
+
+        if (_shell.Page != ShellPage.App)
+        {
+            _shell.Navigate(ShellPage.App);
+        }
+
+        _appPage.ToggleBatch();
+    }
+
+    private void ToggleInspectFromPalette()
+    {
+        switch (_shell.Page)
+        {
+            case ShellPage.Nic:
+                _nicPage.ToggleInspect();
+                break;
+            case ShellPage.App:
+                _appPage.ToggleInspect();
+                break;
+            case ShellPage.Web:
+                _webPage.ToggleInspect();
+                break;
+            default:
+                _shell.Navigate(ShellPage.Nic);
+                break;
+        }
+    }
+
+    // ───────────────────────── 对话框与外部动作 ─────────────────────────
 
     /// <summary>启动前选择应用：确认后切到按应用模式并保存完整待启动范围，供「开始抓包」直接使用。</summary>
     private async Task PickStartupAppsAsync()
@@ -1264,15 +2040,6 @@ public sealed class MainWindow : Window
         return await dialog.ShowDialog<AppCaptureSelection?>(this).ConfigureAwait(true);
     }
 
-    /// <summary>目标条上的「归属诊断」chip（走目标条命令，未注入打开委托时只写可读提示）。</summary>
-    private static Border DiagnosticsChip(CaptureTargetsBarViewModel bar)
-    {
-        var palette = Ui.P;
-        var content = Ui.HStack(4);
-        content.Children.Add(Ui.Text("归属诊断", 10.5, palette.AccentText));
-        return MakeChip(content, selected: false, bar.OpenAttributionDiagnostics);
-    }
-
     /// <summary>打开归属诊断页（目标条「归属诊断」）：未在当前页时导航触发刷新；已在该页则直接刷新诊断。</summary>
     private void OpenAttributionDiagnostics()
     {
@@ -1295,272 +2062,6 @@ public sealed class MainWindow : Window
         var path = await _ui.Files.PickSaveAsync(new UiFilePickerOptions("导出诊断包（.json）", ["*.json"])).ConfigureAwait(true);
         return string.IsNullOrWhiteSpace(path) ? null : path;
     }
-
-    private Grid BuildWebBar()
-    {
-        var palette = Ui.P;
-        var chips = Ui.HStack(6);
-        foreach (var session in _shell.Library.SessionItems)
-        {
-            var on = _shell.Library.SelectedSession?.Id == session.Id;
-            var content = Ui.HStack(5);
-            content.Children.Add(Ui.Text($"#{session.Id.ToString(CultureInfo.InvariantCulture)} {session.Name}", 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
-            var captured = session;
-            chips.Children.Add(MakeChip(content, on, () => _ = RunSafeAsync(() => _shell.Library.OpenSessionAsync(captured.Id))));
-        }
-
-        if (_shell.Library.SessionItems.Count == 0)
-        {
-            chips.Children.Add(Ui.Text("还没有会话：请到「会话管理」导入抓包文件", 11, palette.Muted));
-        }
-
-        var right = Ui.HStack(8);
-        right.Children.Add(Ui.Text($"会话 {_shell.Library.SessionItems.Count.ToString(CultureInfo.InvariantCulture)} 个", 11, palette.Muted));
-        return BuildTargetRow("数据源", chips, right);
-    }
-
-    private static Grid BuildTargetRow(string labelText, StackPanel chips, StackPanel right)
-    {
-        var label = Ui.Text(labelText, 11.5, Ui.P.Muted);
-        var chipScroll = new ScrollViewer
-        {
-            Content = chips,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-            ColumnSpacing = 8,
-            Margin = new Thickness(12, 0, 12, 0),
-        };
-        Grid.SetColumn(label, 0);
-        Grid.SetColumn(chipScroll, 1);
-        Grid.SetColumn(right, 2);
-        grid.Children.Add(label);
-        grid.Children.Add(chipScroll);
-        grid.Children.Add(right);
-        return grid;
-    }
-
-    private void UpdateMenuBar()
-    {
-        var palette = Ui.P;
-        var page = _shell.Page;
-        var caption = page switch
-        {
-            ShellPage.Nic => "网卡工具 · 参考 Wireshark / easytshark",
-            ShellPage.App => "应用工具 · 参考 FatbeansCreater",
-            _ => "Web 工具 · 参考 Reqable + Fatbeans",
-        };
-        var left = Ui.HStack(4);
-        left.Children.Add(Ui.Text(caption, 10, palette.Muted));
-        left.Children.Add(ToolSeparator());
-        left.Children.Add(MenuLink("会话管理", () => _ui.Navigation.Navigate(ShellPage.Sessions)));
-        left.Children.Add(MenuLink("协议工具箱", () => _ui.Navigation.Navigate(ShellPage.Toolbox)));
-        left.Children.Add(MenuLink("配置中心", () => _ui.Navigation.Navigate(ShellPage.Config)));
-        left.Children.Add(MenuLink("追踪流", OpenFollowFromCurrent));
-
-        var right = Ui.HStack(4);
-        if (page is ShellPage.Nic or ShellPage.App)
-        {
-            var proxyOn = _shell.Capture.ProxyEnabled;
-            right.Children.Add(MenuChip(proxyOn ? "代理：开" : "代理：关", proxyOn, () =>
-            {
-                _shell.Capture.ProxyEnabled = !proxyOn;
-                UpdateMenuBar();
-            }));
-            if (proxyOn)
-            {
-                var systemOn = _shell.Capture.SystemProxyEnabled;
-                right.Children.Add(MenuChip(systemOn ? "系统代理：开" : "系统代理：关", systemOn, () =>
-                {
-                    _shell.Capture.SystemProxyEnabled = !systemOn;
-                    UpdateMenuBar();
-                }));
-            }
-
-            right.Children.Add(MenuLink("安装根证书", () => _ = RunSafeAsync(() => _shell.Capture.InstallCertificateAsync())));
-            right.Children.Add(Ui.Text("捕获数量：", 10.5, palette.Muted));
-            foreach (var option in new[] { ("不限", string.Empty), ("500", "500"), ("1000", "1000"), ("10000", "10000") })
-            {
-                var on = string.Equals(_shell.Capture.MaxPacketsText, option.Item2, StringComparison.Ordinal);
-                var label = Ui.Text(option.Item1, 10.5, on ? palette.AccentText : palette.Muted, on ? FontWeight.SemiBold : FontWeight.Normal);
-                right.Children.Add(Ui.Clickable(
-                    label,
-                    () =>
-                    {
-                        _shell.Capture.MaxPacketsText = option.Item2;
-                        UpdateMenuBar();
-                    },
-                    bg: on ? palette.AccentSoft : palette.Transparent,
-                    radius: 999,
-                    padding: new Thickness(7, 2, 7, 2)));
-            }
-        }
-        else
-        {
-            right.Children.Add(Ui.Text("Web 事务来自导入会话（pcap / pcapng / har）", 10.5, palette.Muted));
-        }
-
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            Margin = new Thickness(9, 0, 9, 0),
-        };
-        Grid.SetColumn(left, 0);
-        Grid.SetColumn(right, 1);
-        grid.Children.Add(left);
-        grid.Children.Add(right);
-        _menuBar.Child = grid;
-    }
-
-    private static Border MenuLink(string text, Action onClick)
-    {
-        var palette = Ui.P;
-        return Ui.Clickable(
-            Ui.Text(text, 10.5, palette.Text),
-            onClick,
-            radius: 4,
-            padding: new Thickness(7, 3, 7, 3));
-    }
-
-    private static Border MenuChip(string text, bool on, Action onClick)
-    {
-        var palette = Ui.P;
-        return Ui.Clickable(
-            Ui.Text(text, 10.5, on ? palette.AccentText : palette.Muted, on ? FontWeight.SemiBold : FontWeight.Normal),
-            onClick,
-            bg: on ? palette.AccentSoft : palette.Transparent,
-            radius: 999,
-            padding: new Thickness(7, 2, 7, 2));
-    }
-
-    /// <summary>通道页筛选结果数量变化：刷新工具栏「已捕获 / 已显示」（仅在通道页生效，其余页面无该计数条）。</summary>
-    private void OnDisplayedCountChanged()
-    {
-        if (_shell.IsChannelPage)
-        {
-            UpdateToolbar();
-        }
-    }
-
-    private void UpdateToolbar()
-    {
-        var capturing = _shell.Capture.IsCapturing;
-        SetEnabled(_startBtn, !capturing);
-        SetEnabled(_stopBtn, capturing);
-        SetEnabled(_restartBtn, true);
-        SetEnabled(_clearBtn, _shell.Capture.Packets.Count > 0);
-        var page = _shell.Page;
-        var total = page == ShellPage.Web ? _shell.Library.PacketRows.Count : _shell.Capture.Packets.Count;
-        var displayed = page switch
-        {
-            ShellPage.Nic => _nicPage.DisplayedCount,
-            ShellPage.App => _appPage.DisplayedCount,
-            _ => _webPage.DisplayedCount,
-        };
-        _captureCountText.Text = $"已捕获 {total.ToString(CultureInfo.InvariantCulture)} · 已显示 {displayed.ToString(CultureInfo.InvariantCulture)}";
-        _webCountText.Text = $"已捕获 {total.ToString(CultureInfo.InvariantCulture)} · 已显示 {displayed.ToString(CultureInfo.InvariantCulture)}";
-    }
-
-    private static void SetEnabled(Border button, bool enabled)
-    {
-        button.Opacity = enabled ? 1 : 0.45;
-        button.Cursor = enabled ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
-    }
-
-    private void UpdateChrome()
-    {
-        if (_updating)
-        {
-            return;
-        }
-
-        _updating = true;
-        try
-        {
-            var palette = Ui.P;
-            var page = _shell.Page;
-            var capturing = _shell.Capture.IsCapturing;
-            // 非通道页（会话管理 / 配置 / 诊断等）沿用最近一次抓包的通道，而不是一律落到「网卡通道」：
-            // 刚结束应用通道会话再进会话管理，页脚应显示「已停止 · 应用通道 · 会话 #7」。
-            var channel = page switch
-            {
-                ShellPage.App => "应用通道",
-                ShellPage.Web => "Web 通道",
-                ShellPage.Nic => "网卡通道",
-                _ => _shell.Capture.LastCaptureChannel,
-            };
-
-            // 会话条
-            _sessTags.Children.Clear();
-            if (page == ShellPage.Web)
-            {
-                var session = _shell.Library.SelectedSession;
-                _sessDot.Background = session is null ? palette.TagSlateFg : palette.OkFg;
-                _sessName.Text = session?.Name ?? "未选择会话";
-                _sessTags.Children.Add(Ui.Tag("Web 通道", palette.TagSlateBg, palette.TagSlateFg, 9.5, 18, 3));
-                _sessTags.Children.Add(Ui.Tag(session is null ? "未选择" : "只读", session is null ? palette.UnkBg : palette.InfBg, session is null ? palette.UnkFg : palette.InfFg, 9.5, 18, 3));
-                _sessInfo.Text = session is null
-                    ? "在「会话管理」导入并选择会话后查看 Web 事务"
-                    : $"开始 {session.StartedAt.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)} · {session.PacketCount.ToString(CultureInfo.InvariantCulture)} 包 · {session.ByteCount.ToString(CultureInfo.InvariantCulture)} 字节";
-            }
-            else
-            {
-                _sessDot.Background = capturing ? palette.OkFg : palette.TagSlateFg;
-                _sessName.Text = _shell.Capture.SessionId is { } id ? $"抓包会话 #{id.ToString(CultureInfo.InvariantCulture)}" : "未开始会话";
-                _sessTags.Children.Add(Ui.Tag(channel, palette.TagSlateBg, palette.TagSlateFg, 9.5, 18, 3));
-                _sessTags.Children.Add(Ui.Tag(capturing ? "抓包中" : "已停止", capturing ? palette.OkBg : palette.UnkBg, capturing ? palette.OkFg : palette.UnkFg, 9.5, 18, 3));
-                _sessInfo.Text = $"已采集 {_shell.Capture.SeenCount.ToString(CultureInfo.InvariantCulture)} 包 · 表内 {_shell.Capture.Packets.Count.ToString(CultureInfo.InvariantCulture)} 行 · {(capturing ? "采集中" : "已停止")}";
-            }
-
-            // 侧栏页脚与徽标
-            _navFootDot.Background = capturing ? palette.OkFg : palette.TagSlateFg;
-            var sessionShort = page == ShellPage.Web
-                ? (_shell.Library.SelectedSession?.Name ?? "未选择会话")
-                : (_shell.Capture.SessionId is { } sid ? $"会话 #{sid.ToString(CultureInfo.InvariantCulture)}" : "未开始会话");
-            _navFootText.Text = $"{(capturing ? "抓包中" : "已停止")} · {channel} · {sessionShort}";
-            if (_nav.TryGetValue(ShellPage.Sessions, out var sessionsNav) && sessionsNav.Badge is not null)
-            {
-                sessionsNav.Badge.Text = _shell.Library.SessionItems.Count.ToString(CultureInfo.InvariantCulture);
-            }
-
-            // 状态栏
-            _statusDot.Background = capturing ? palette.OkFg : palette.TagSlateFg;
-            _statusCapture.Text = $"{(capturing ? "抓包中" : "已停止")} · {channel}";
-            var packets = page == ShellPage.Web ? _shell.Library.PacketRows : _shell.Capture.Packets;
-            var blocked = 0;
-            var modified = 0;
-            foreach (var packet in packets)
-            {
-                if (packet.Verdict == PacketVerdict.Blocked)
-                {
-                    blocked++;
-                }
-                else if (packet.Verdict == PacketVerdict.Modified)
-                {
-                    modified++;
-                }
-            }
-
-            _statusCounts.Text = $"{packets.Count.ToString(CultureInfo.InvariantCulture)} 已捕获";
-            _statusBlocked.Text = $"拦截 {blocked.ToString(CultureInfo.InvariantCulture)}";
-            _statusModified.Text = $"修改 {modified.ToString(CultureInfo.InvariantCulture)}";
-
-            if (_shell.IsChannelPage)
-            {
-                UpdateToolbar();
-            }
-        }
-        finally
-        {
-            _updating = false;
-        }
-    }
-
-    private void UpdateStatusBar() => UpdateChrome();
 
     private async Task ExportCurrentAsync()
     {
@@ -1729,6 +2230,7 @@ public sealed class MainWindow : Window
         AddShortcut(Key.E, KeyModifiers.Control, GestureExport, "会话·导出", () => _ = RunSafeAsync(ExportCurrentAsync));
         AddShortcut(Key.F5, KeyModifiers.None, "F5", "当前页刷新", () => _ = RunSafeAsync(RefreshCurrentAsync));
         AddShortcut(Key.F, KeyModifiers.Control | KeyModifiers.Shift, GestureFollow, "追踪流", OpenFollowFromCurrent);
+        AddShortcut(Key.K, KeyModifiers.Control, "Ctrl+K", "命令面板", TogglePalette);
 
         // 冲突在启动时暴露，避免重复手势静默失效（§30.3 IShortcutService.Validate）。
         var conflicts = _ui.Shortcuts.Validate();
@@ -1757,6 +2259,18 @@ public sealed class MainWindow : Window
     /// <inheritdoc />
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (_palette.IsOpen && _palette.HandleKey(e))
+        {
+            return;
+        }
+
+        if (e.Key == Key.Escape && _openMenuPopup is not null)
+        {
+            CloseMenu();
+            e.Handled = true;
+            return;
+        }
+
         foreach (var (key, modifiers, invoke) in _shortcuts)
         {
             if (e.Key == key && e.KeyModifiers == modifiers && invoke())
@@ -1877,7 +2391,12 @@ public sealed class MainWindow : Window
             return;
         }
 
-        var next = new MainWindow(_shell, _ui);
+        var position = Position;
+        var next = new MainWindow(_shell, _ui)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Position = position,
+        };
         desktop.MainWindow = next;
         next.Show();
         Close();
@@ -1898,13 +2417,20 @@ public sealed class MainWindow : Window
             return;
         }
 
-        // 范围事件可能来自抓包线程、统计刷新来自 UI 轮询：统一投递到 UI 线程重建目标条。
+        // 范围事件可能来自抓包线程、统计刷新来自 UI 轮询：统一投递到 UI 线程刷新顶栏摘要。
         // 只有目标范围相关变化才重建左侧列表（统计 / 状态文本每 500ms 刷新，重建会打断搜索框输入）。
         var rebuildPicker = e.PropertyName is nameof(CaptureTargetsBarViewModel.Chips)
             or nameof(CaptureTargetsBarViewModel.IsActive)
             or nameof(CaptureTargetsBarViewModel.IncludeChildren)
             or nameof(CaptureTargetsBarViewModel.IncludeFutureInstances);
-        _ui.Dispatcher.Post(() => UpdateTargetBar(rebuildPicker));
+        _ui.Dispatcher.Post(() =>
+        {
+            UpdateChrome();
+            if (rebuildPicker)
+            {
+                UpdatePicker();
+            }
+        });
     }
 
     private void OnCaptureChanged(object? sender, PropertyChangedEventArgs e)
@@ -1914,7 +2440,7 @@ public sealed class MainWindow : Window
             // 抓包开始 / 结束会改变左侧列表的提示语义（可热增删 / 仅改选择）。
             if (e.PropertyName == nameof(CaptureViewModel.IsCapturing) && _shell.Page is (ShellPage.Nic or ShellPage.App))
             {
-                UpdateTargetBar();
+                UpdatePicker();
             }
 
             UpdateChrome();
@@ -1925,7 +2451,7 @@ public sealed class MainWindow : Window
         {
             if (_shell.IsChannelPage)
             {
-                UpdateTargetBar();
+                UpdatePicker();
             }
 
             UpdateChrome();
@@ -1936,30 +2462,18 @@ public sealed class MainWindow : Window
     {
         if (e.PropertyName is nameof(MainViewModel.SelectedSession) or nameof(MainViewModel.CurrentSessionId) or nameof(MainViewModel.StatusText))
         {
-            if (_shell.IsChannelPage)
-            {
-                UpdateTargetBar();
-            }
-
             UpdateChrome();
         }
     }
 
-    private void OnSessionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_shell.IsChannelPage)
-        {
-            UpdateTargetBar();
-        }
-
-        UpdateChrome();
-    }
+    private void OnSessionsChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateChrome();
 
     private void OnInterfacesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         if (_shell.Page == ShellPage.Nic)
         {
-            UpdateTargetBar();
+            UpdatePicker();
+            UpdateChrome();
         }
     }
 
@@ -1967,7 +2481,8 @@ public sealed class MainWindow : Window
     {
         if (_shell.Page == ShellPage.App)
         {
-            UpdateTargetBar();
+            UpdatePicker();
+            UpdateChrome();
         }
     }
 
@@ -1981,5 +2496,7 @@ public sealed class MainWindow : Window
         }
     }
 
-    private sealed record NavEntry(Border Root, Border Indicator, TextBlock Label, TextBlock? Badge);
+    private sealed record RailEntry(Border Root, TextBlock Label, Border Indicator, Border? Live, TextBlock? Badge, string? Channel);
+
+    private sealed record ToolEntry(string Mode, ShellToolButton Button, Func<bool> Enabled, Func<bool>? On);
 }

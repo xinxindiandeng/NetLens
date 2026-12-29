@@ -6,66 +6,66 @@ using System.ComponentModel;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using NetLens.Application.Dto;
-using NetLens.Kernel.Workspaces;
 using NetLens.UI.Services;
 
 /// <summary>
-/// 抓包工作台（网卡通道，原型 <c>renderNicWs</c> §29.12）：四视图（数据包 / 通信会话 / 统计分析 / 进程分析）
-/// + 分类子标签 + 右侧详情坞。视图数据全部由 <see cref="TrafficAnalysis"/> 纯函数从实时包表派生，
-/// 分类与筛选只影响显示（CH22），不丢包、不改序号。
+/// 抓包工作台（网卡通道，原型 <c>renderNicWs</c> §29.12 / easytshark 布局）：
+/// 左侧 136px 分组导航卡片（数据包 / 通信会话 / 进程分析 / 统计分析）+ 主卡片（过滤表达式查询行 + 数据表 + 分页脚 +
+/// 底部协议解析与字节面板）+ 可收起右侧功能坞（由外壳承载）。分类与筛选只影响显示（CH22），不丢包、不改序号。
 /// </summary>
 internal sealed class CapturePage
 {
-    private static readonly (string Key, string Label)[] Views =
+    private const int PageSize = 200;
+
+    private static readonly IReadOnlyList<NavGroup> NavGroups =
     [
-        ("packet", "数据包"),
-        ("flow", "通信会话"),
-        ("stats", "统计分析"),
-        ("process", "进程分析"),
+        new("数据包", [
+            new NavItem("packet", "all", "全部数据包"),
+            new NavItem("packet", "arp", "ARP 数据包"),
+            new NavItem("packet", "icmp", "ICMP 数据包"),
+            new NavItem("packet", "icmpv6", "ICMPv6 数据包"),
+        ]),
+        new("通信会话", [
+            new NavItem("flow", "tcp", "TCP 会话"),
+            new NavItem("flow", "udp", "UDP 会话"),
+            new NavItem("flow", "dns", "DNS 会话"),
+            new NavItem("flow", "http", "HTTP 会话"),
+            new NavItem("flow", "tls", "SSL/TLS 会话"),
+            new NavItem("flow", "ssh", "SSH 会话"),
+        ]),
+        new("进程分析", [
+            new NavItem("process", "all", "进程分析"),
+        ]),
+        new("统计分析", [
+            new NavItem("stats", "ip", "IP 统计"),
+            new NavItem("stats", "protocol", "协议统计"),
+            new NavItem("stats", "country", "国家统计"),
+        ]),
     ];
 
-    private static readonly (string Key, string Label)[] PacketTabs =
+    private static readonly (string Label, string Expr)[] QuickChips =
     [
-        ("all", "全部数据包"),
-        ("arp", "ARP"),
-        ("icmp", "ICMP"),
-        ("icmpv6", "ICMPv6"),
-        ("tcp", "TCP"),
-        ("udp", "UDP"),
-        ("dns", "DNS"),
-        ("http", "HTTP"),
-        ("tls", "TLS"),
-        ("ssh", "SSH"),
-    ];
-
-    private static readonly (string Key, string Label)[] FlowTabs =
-    [
-        ("all", "全部会话"),
-        ("tcp", "TCP"),
-        ("udp", "UDP"),
-        ("dns", "DNS"),
-        ("http", "HTTP"),
-        ("tls", "TLS"),
-        ("ssh", "SSH"),
-    ];
-
-    private static readonly (string Key, string Label)[] StatsTabs =
-    [
-        ("ip", "IP 统计"),
-        ("protocol", "协议统计"),
-        ("country", "国家统计"),
+        ("TCP", "tcp"),
+        ("UDP", "udp"),
+        ("DNS", "dns"),
+        ("TLS", "tls"),
+        ("HTTP", "http"),
+        ("ARP", "arp"),
     ];
 
     private readonly CaptureViewModel _vm;
     private readonly MainWindow _host;
     private readonly IUiDispatcher _dispatcher;
-    private readonly IPanelService? _panels;
     private readonly DetailDock _dock;
-    private readonly FilterBar _filterBar = new();
-    private readonly ViewBar _viewBar;
-    private readonly SubBar _subBar;
+    private readonly FilterBar _filterBar = new(quickChips: QuickChips);
+    private readonly GroupNav _nav;
+    private readonly PagerBar _pager;
+    private readonly ShellToolButton _inspectButton;
+    private readonly Border _inspectHost;
+    private readonly TextBlock _footNote;
     // F299：高频刷新的四张表改用批量集合，每轮刷新只发一条合并通知（30 Hz）。
     private readonly BatchObservableCollection<NicPacketRow> _packetRows = [];
     private readonly BatchObservableCollection<NicFlowRow> _flowRows = [];
@@ -78,14 +78,13 @@ internal sealed class CapturePage
     private List<NicFlowRow> _flows = [];
     private string _view = "packet";
     private string _tab = "all";
+    private bool _inspectOpen = true;
     private bool _posted;
     // F201 列头排序（仅视图）：空键表示按默认顺序；键值见 TrafficAnalysis.PacketSortKeys / FlowSortKeys。
     private string _packetSortKey = string.Empty;
     private bool _packetSortDesc;
     private string _flowSortKey = string.Empty;
     private bool _flowSortDesc;
-    // 参考 easytshark「监控网卡流量趋势」：视图栏右侧的最近 60 秒流量趋势条。
-    private readonly TrafficTrendStrip _trend = new();
 
     /// <summary>构建网卡工作台页。</summary>
     /// <param name="vm">抓包视图模型。</param>
@@ -100,7 +99,7 @@ internal sealed class CapturePage
         _vm = vm;
         _host = host;
         _dispatcher = dispatcher;
-        _panels = panels;
+        _ = panels;
         _dock = new DetailDock(
             host,
             (packetId, source, offset) => _vm.LoadPacketHexAsync(packetId, HexDumpFormatter.MaxBytes, source, offset),
@@ -110,16 +109,16 @@ internal sealed class CapturePage
         // 备注在任一页面增删都发 NoteChanged：本页详情坞按「包 + 来源」增量刷新
         _vm.NotesChanged += (_, change) => _dock.RefreshNotes(change);
         _dock.SetChannel("网卡通道");
-        _viewBar = new ViewBar(Views, _view, OnViewSelected);
-        _viewBar.SetRightExtra(_trend);
-        _subBar = new SubBar(OnTabSelected);
+
+        _nav = new GroupNav(NavGroups, _view, _tab, OnNavSelected);
+        _pager = new PagerBar(OnPageChanged);
 
         _packetTable = Ui.TableList(
             BuildPacketColumns(),
             _packetRows,
             row => SelectPacket(row.Packet),
             "暂无数据包",
-            "选择网卡后点击「启动」开始抓包；若已选分类，切回「全部数据包」可查看全部。",
+            "选择网卡后点击工具栏「开始抓包」；若已选分类，切回「全部数据包」可查看全部。",
             30,
             onSort: OnPacketSort);
         _flowTable = Ui.TableList(
@@ -152,35 +151,68 @@ internal sealed class CapturePage
         tableHost.Children.Add(_statTable);
         tableHost.Children.Add(_processTable);
 
-        var left = new Grid
+        _footNote = Ui.Text(string.Empty, 10.5, Ui.P.Muted);
+        _footNote.VerticalAlignment = VerticalAlignment.Center;
+        _inspectButton = new ShellToolButton("字节面板", "cube", ToggleInspect, on: _inspectOpen);
+        ToolTip.SetTip(_inspectButton.Root, "显示 / 收起底部协议解析与字节面板");
+        var foot = new Border
         {
-            RowDefinitions = new RowDefinitions("Auto,Auto,*"),
+            BorderBrush = Ui.P.Divider,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(10, 4, 8, 4),
+            Child = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
+                ColumnSpacing = 8,
+                Children = { _footNote, _pager.Root, _inspectButton.Root },
+            },
         };
-        left.Children.Add(_viewBar.Root);
-        Grid.SetRow(_subBar.Root, 1);
-        left.Children.Add(_subBar.Root);
-        Grid.SetRow(tableHost, 2);
-        left.Children.Add(tableHost);
-        tableHost.Margin = new Thickness(0, 8, 0, 0);
+        Grid.SetColumn(_pager.Root, 1);
+        Grid.SetColumn(_inspectButton.Root, 2);
 
-        var splitter = Ui.DockSplitter(panels);
-        var dockWidth = panels?.DockWidth ?? WorkspaceLayoutDefaults.DefaultDockWidth;
+        var toolButton = new ShellToolButton("工具", "sliders", () => _host.ToggleDock());
+        ToolTip.SetTip(toolButton.Root, "打开 / 收起右侧工具面板（功能坞）");
+        _filterBar.AddRightExtra(toolButton.Root);
+
+        _inspectHost = new Border
+        {
+            Child = _dock.Root,
+            Margin = new Thickness(8, 4, 8, 8),
+            Height = 236,
+            IsVisible = _inspectOpen,
+        };
+        _dock.Root.Margin = default;
+
+        var mainCard = new Border
+        {
+            Background = Ui.P.Surface,
+            BorderBrush = Ui.P.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            ClipToBounds = true,
+            Child = new Grid
+            {
+                RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto"),
+                Children = { _filterBar.Root, tableHost, foot, _inspectHost },
+            },
+        };
+        Grid.SetRow(tableHost, 1);
+        Grid.SetRow(foot, 2);
+        Grid.SetRow(_inspectHost, 3);
+
         var root = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions($"*,Auto,{dockWidth:0}"),
-            Margin = new Thickness(12, 10, 12, 10),
+            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            ColumnSpacing = 10,
+            Margin = new Thickness(10, 8, 10, 8),
         };
-        root.Children.Add(left);
-        Grid.SetColumn(splitter, 1);
-        root.Children.Add(splitter);
-        Grid.SetColumn(_dock.Root, 2);
-        root.Children.Add(_dock.Root);
-        _dock.Root.Margin = new Thickness(6, 0, 0, 0);
-
+        root.Children.Add(_nav.Root);
+        Grid.SetColumn(mainCard, 1);
+        root.Children.Add(mainCard);
         Root = root;
+
         _vm.Packets.CollectionChanged += OnPacketsChanged;
         _vm.PropertyChanged += OnVmChanged;
-        _filterBar.Changed += RefreshAll;
         _filterBar.ExpressionApplied += () => _ = _host.RunSafeAsync(ApplyExpressionAsync);
         SetView("packet", "all");
     }
@@ -188,7 +220,7 @@ internal sealed class CapturePage
     /// <summary>页面根控件。</summary>
     public Control Root { get; }
 
-    /// <summary>本通道的筛选栏控件（由主窗口放进筛选栏行；各通道筛选状态互不影响）。</summary>
+    /// <summary>本通道的查询行控件（查询行已内嵌在工作台主卡片，保留属性供外部只读引用）。</summary>
     public Control FilterRoot => _filterBar.Root;
 
     /// <summary>当前筛选后显示的包数（工具栏「已显示」计数）。</summary>
@@ -197,22 +229,37 @@ internal sealed class CapturePage
     /// <summary>筛选结果数量变化（刷新后同步触发；主窗口据此刷新工具栏「已显示」，避免清空/筛选后计数滞后）。</summary>
     public event Action? DisplayedCountChanged;
 
-    private IReadOnlyList<UiColumn<NicPacketRow>> BuildPacketColumns()
+    /// <summary>切换底部协议解析与字节面板显隐（分页脚「字节面板」/ 命令面板共用）。</summary>
+    public void ToggleInspect() => SetInspect(!_inspectOpen);
+
+    /// <summary>设置底部协议解析与字节面板显隐。</summary>
+    /// <param name="open">是否展开。</param>
+    public void SetInspect(bool open)
+    {
+        _inspectOpen = open;
+        _inspectHost.IsVisible = open;
+        _inspectButton.SetOn(open);
+    }
+
+    /// <summary>程序化切换视图分类（命令面板 / 测试用）。</summary>
+    /// <param name="view">视图键。</param>
+    /// <param name="tab">分类键。</param>
+    public void ShowView(string view, string tab) => SetView(view, tab);
+
+    private static IReadOnlyList<UiColumn<NicPacketRow>> BuildPacketColumns()
     {
         var palette = Ui.P;
         return
         [
-            new UiColumn<NicPacketRow>("时间", new GridLength(62), row => Ui.Text(row.Time, 10, palette.Muted, mono: true), SortKey: "time"),
-            new UiColumn<NicPacketRow>("源 IP", new GridLength(108), row => IpCell(row.Endpoints.SrcIp, row.SrcGeo), SortKey: "srcIp"),
-            new UiColumn<NicPacketRow>("归属地", new GridLength(74), row => Ui.Text(row.SrcGeo.Region, 10, palette.Muted, ellipsis: true)),
-            new UiColumn<NicPacketRow>("源端口", new GridLength(42), row => Ui.Text(row.Endpoints.SrcPort, 10, palette.Muted, mono: true), SortKey: "srcPort"),
-            new UiColumn<NicPacketRow>("目的 IP", new GridLength(108), row => IpCell(row.Endpoints.DstIp, row.DstGeo), SortKey: "dstIp"),
-            new UiColumn<NicPacketRow>("归属地", new GridLength(74), row => Ui.Text(row.DstGeo.Region, 10, palette.Muted, ellipsis: true)),
-            new UiColumn<NicPacketRow>("目的端口", new GridLength(48), row => Ui.Text(row.Endpoints.DstPort, 10, palette.Muted, mono: true), SortKey: "dstPort"),
-            new UiColumn<NicPacketRow>("协议", new GridLength(62), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey), SortKey: "protocol"),
-            new UiColumn<NicPacketRow>("大小", new GridLength(44), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true, SortKey: "size"),
-            new UiColumn<NicPacketRow>("信息", new GridLength(1, GridUnitType.Star), row => Ui.Text(row.Info, 10.5, palette.Text, ellipsis: true), SortKey: "info"),
-            new UiColumn<NicPacketRow>("操作", new GridLength(44), row => FlowJumpButton(row)),
+            new UiColumn<NicPacketRow>("序号", new GridLength(46), row => Ui.Text(row.Packet.Sequence.ToString(CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
+            new UiColumn<NicPacketRow>("时间", new GridLength(74), row => Ui.Text(row.Time, 10, palette.Muted, mono: true), SortKey: "time"),
+            new UiColumn<NicPacketRow>("源 IP", new GridLength(1.1, GridUnitType.Star), row => IpCell(row.Endpoints.SrcIp, row.SrcGeo), SortKey: "srcIp"),
+            new UiColumn<NicPacketRow>("源端口", new GridLength(56), row => Ui.Text(row.Endpoints.SrcPort, 10, palette.Muted, mono: true), SortKey: "srcPort"),
+            new UiColumn<NicPacketRow>("目的 IP", new GridLength(1.1, GridUnitType.Star), row => IpCell(row.Endpoints.DstIp, row.DstGeo), SortKey: "dstIp"),
+            new UiColumn<NicPacketRow>("目的端口", new GridLength(60), row => Ui.Text(row.Endpoints.DstPort, 10, palette.Muted, mono: true), SortKey: "dstPort"),
+            new UiColumn<NicPacketRow>("协议", new GridLength(70), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey), SortKey: "protocol"),
+            new UiColumn<NicPacketRow>("长度", new GridLength(52), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true, SortKey: "size"),
+            new UiColumn<NicPacketRow>("信息", new GridLength(1.6, GridUnitType.Star), row => Ui.Text(row.Info, 10.5, palette.Text, ellipsis: true), SortKey: "info"),
         ];
     }
 
@@ -269,6 +316,7 @@ internal sealed class CapturePage
         Grid.SetColumn(text, 1);
         grid.Children.Add(tag);
         grid.Children.Add(text);
+        ToolTip.SetTip(grid, string.IsNullOrEmpty(geo.Region) ? ip : $"{ip} · {geo.Region}");
         return grid;
     }
 
@@ -292,46 +340,27 @@ internal sealed class CapturePage
         return stack;
     }
 
-    private Border FlowJumpButton(NicPacketRow row)
-    {
-        var button = Ui.Clickable(
-            Ui.Text("会话", 10, Ui.P.Muted),
-            () => OpenFlowOf(row.Packet),
-            radius: 999,
-            padding: new Thickness(6, 2, 6, 2));
-        return button;
-    }
+    private void OnNavSelected(string view, string tab) => SetView(view, tab);
 
-    private void OpenFlowOf(PacketRowDto packet)
+    private void OnPageChanged(int page)
     {
-        if (TrafficAnalysis.FlowKeyOf(packet).Length == 0)
+        if (_view == "packet")
         {
-            return;
+            RefreshAll();
         }
-
-        SetView("flow", "all");
     }
-
-    private void OnViewSelected(string view) => SetView(view, DefaultTab(view));
-
-    private void OnTabSelected(string tab)
-    {
-        _tab = tab;
-        RefreshAll();
-    }
-
-    private static string DefaultTab(string view) => view == "stats" ? "ip" : "all";
 
     private void SetView(string view, string tab)
     {
         _view = view;
         _tab = tab;
-        _viewBar.SetActive(view);
+        _nav.SetActive(view, tab);
         _packetTable.IsVisible = view == "packet";
         _flowTable.IsVisible = view == "flow";
         _statTable.IsVisible = view == "stats";
         _processTable.IsVisible = view == "process";
-        _subBar.Root.IsVisible = view != "process";
+        _pager.Root.IsVisible = view == "packet";
+        _footNote.IsVisible = view != "packet";
         RefreshAll();
     }
 
@@ -348,17 +377,9 @@ internal sealed class CapturePage
         _filterBar.Refresh(all);
         var filtered = TrafficAnalysis.ApplyFilter(all, _filterBar.Filter);
         DisplayedCount = filtered.Count;
+        _filterBar.SetCount(filtered.Count);
         _flows = TrafficAnalysis.Flows(filtered, null).ToList();
-        // F199：多选网卡时状态栏展示「A + B」，单张仍显示名称。
-        var iface = _vm.SelectedInterfaces.Count > 1
-            ? string.Join(" + ", _vm.SelectedInterfaces.Select(item => item.Name))
-            : _vm.SelectedInterface?.Name ?? "未选网卡";
-        // 参考 easytshark「监控网卡流量趋势」：按捕获时间戳归桶出最近 60 秒每秒流量，柱条 + 当前速率读数。
-        var trend = TrafficTrend.Build(all, DateTimeOffset.UtcNow, TrafficTrend.DefaultWindowSeconds);
-        _trend.Update(trend);
-        ToolTip.SetTip(_trend, $"最近 {trend.WindowSeconds} 秒流量趋势（柱高 = 每秒字节）· 峰值 {trend.PeakPackets} 包/s · {TrafficTrend.FormatByteRate(trend.PeakBytes)}");
-        _viewBar.SetRight($"已捕获 {all.Count.ToString(CultureInfo.InvariantCulture)} · 会话 {_flows.Count.ToString(CultureInfo.InvariantCulture)} · {trend.LatestPackets.ToString(CultureInfo.InvariantCulture)} 包/s {TrafficTrend.FormatByteRate(trend.LatestBytes)} · {iface}");
-        UpdateSubs(filtered);
+        UpdateNavCounts(filtered);
         UpdateBody(filtered);
         // F299：一批行写入结束后显式冲刷——挂起的尾批不通知会让 ListBox 的 ItemCount 停留在旧值，
         // 点击行时 UpdateSelection 因 index >= ItemCount 被丢弃（表现为点行不选中、详情不联动）。
@@ -378,32 +399,26 @@ internal sealed class CapturePage
         }
     }
 
-    private void UpdateSubs(IReadOnlyList<PacketRowDto> filtered)
+    private void UpdateNavCounts(IReadOnlyList<PacketRowDto> filtered)
     {
-        if (_view == "process")
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var group in NavGroups)
         {
-            return;
-        }
-
-        var definitions = _view switch
-        {
-            "flow" => FlowTabs,
-            "stats" => StatsTabs,
-            _ => PacketTabs,
-        };
-        var items = new List<(string Key, string Label, int? Count)>(definitions.Length);
-        foreach (var (key, label) in definitions)
-        {
-            int? count = _view switch
+            foreach (var item in group.Items)
             {
-                "packet" => filtered.Count(packet => TrafficAnalysis.MatchesNicCat(packet, key)),
-                "flow" => _flows.Count(flow => key == "all" || flow.Cats.Contains(key, StringComparer.Ordinal)),
-                _ => null,
-            };
-            items.Add((key, label, count));
+                if (item.View == "packet")
+                {
+                    counts[item.Key] = filtered.Count(packet => TrafficAnalysis.MatchesNicCat(packet, item.Tab));
+                }
+                else if (item.View == "flow")
+                {
+                    counts[item.Key] = _flows.Count(flow => flow.Cats.Contains(item.Tab, StringComparer.Ordinal));
+                }
+            }
         }
 
-        _subBar.SetItems(items, _tab);
+        counts["process:all"] = TrafficAnalysis.Processes(filtered, null).Count;
+        _nav.SetCounts(counts);
     }
 
     private void UpdateBody(IReadOnlyList<PacketRowDto> filtered)
@@ -422,12 +437,17 @@ internal sealed class CapturePage
                     }
                 }
 
+                _footNote.Text = $"共 {_flowRows.Count.ToString(CultureInfo.InvariantCulture)} 条会话 · 聚合键 = 传输层 + 端点对（不分方向）";
                 break;
             case "stats":
-                ReplaceAll(_statRows, TrafficAnalysis.Stats(_tab, filtered));
+                var stats = TrafficAnalysis.Stats(_tab, filtered);
+                ReplaceAll(_statRows, stats);
+                _footNote.Text = $"共 {stats.Count.ToString(CultureInfo.InvariantCulture)} 项统计 · 占比按字节计算 · 合计恒等于全量";
                 break;
             case "process":
-                ReplaceAll(_processRows, TrafficAnalysis.Processes(filtered, null));
+                var processes = TrafficAnalysis.Processes(filtered, null);
+                ReplaceAll(_processRows, processes);
+                _footNote.Text = $"共 {processes.Count.ToString(CultureInfo.InvariantCulture)} 个进程 · 归属来自 PID / 套接字证据";
                 break;
             default:
                 IReadOnlyList<NicPacketRow> packetRows = TrafficAnalysis.PacketRows(filtered.Where(packet => TrafficAnalysis.MatchesNicCat(packet, _tab)).ToList());
@@ -436,12 +456,14 @@ internal sealed class CapturePage
                     packetRows = TrafficAnalysis.SortPacketRows(packetRows, _packetSortKey, _packetSortDesc);
                 }
 
-                SyncPacketRows(packetRows);
+                _pager.SetTotal(packetRows.Count, PageSize);
+                var (start, end) = _pager.Slice(packetRows.Count);
+                SyncPacketRows(packetRows.Skip(start).Take(end - start).ToList());
                 break;
         }
     }
 
-    private void SyncPacketRows(IReadOnlyList<NicPacketRow> next)
+    private void SyncPacketRows(List<NicPacketRow> next)
     {
         if (_packetSortKey.Length > 0)
         {
@@ -491,7 +513,7 @@ internal sealed class CapturePage
     /// <summary>比较两份数据包行序列的包 Id 顺序是否一致（行内容随包 DTO 不变，Id 一致即同一行）。</summary>
     /// <param name="current">当前行序列。</param>
     /// <param name="next">新行序列。</param>
-    private static bool SamePacketRows(BatchObservableCollection<NicPacketRow> current, IReadOnlyList<NicPacketRow> next)
+    private static bool SamePacketRows(BatchObservableCollection<NicPacketRow> current, List<NicPacketRow> next)
     {
         if (current.Count != next.Count)
         {
@@ -542,6 +564,11 @@ internal sealed class CapturePage
     {
         _vm.SelectedPacket = packet;
         _dock.ShowPacket(packet);
+        if (!_inspectOpen)
+        {
+            SetInspect(true);
+        }
+
         _ = _host.RunSafeAsync(async () =>
         {
             await _vm.InspectSelectedAsync().ConfigureAwait(true);

@@ -385,6 +385,20 @@ internal sealed class PanelWorkbenchPage
     /// <summary>页面根控件。</summary>
     public Control Root { get; }
 
+    /// <summary>请求打开指定面板（功能坞「在面板工作台中打开」/ 命令面板共用）：记录激活面板并切到面板工作台页。</summary>
+    /// <param name="id">面板 id。</param>
+    public void RequestOpen(string id)
+    {
+        if (_vm.Find(id) is null)
+        {
+            return;
+        }
+
+        _activeId = id;
+        _vm.ActivePanelId = id;
+        _shell.Navigate(ShellPage.Panels);
+    }
+
     /// <summary>页面切到前台时调用（由主窗口页面切换触发）：首次加载会话库后展示当前面板。</summary>
     public void OnShown()
     {
