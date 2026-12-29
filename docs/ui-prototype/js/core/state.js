@@ -16,7 +16,9 @@ const CTX = {
 const state = {
   platform:'windows',
   page:'workspace',
-  theme:'light',
+  theme:'light',            // 解析后的主题（light | dark；themePref = system 时跟随系统）
+  themePref:'light',         // v3.15：主题偏好 light | dark | system
+  accent:'',                 // v3.15：强调色预设 id（'' = 平台默认；见 ACCENT_PRESETS）
   selectedApps:['chrome','wechat'],
   detailId:1042,
   detailOpen:true,      // 桌面：详情面板是否打开；移动：包详情底部抽屉是否打开
@@ -112,7 +114,8 @@ const state = {
   /* v3.14：命令面板（Ctrl/⌘+K 快速跳页 / 打开面板 / 执行常用动作） */
   cmdOpen:false,
   cmdQuery:'',
-  cmdIndex:0
+  cmdIndex:0,
+  cmdRecent:[]               // v3.15：最近执行的命令（最多 5 条，命令面板「最近使用」分组）
 };
 /* 选区备注存储（原型内存：键 = pktId:source；正式实现经 ManagePacketNotesUseCase → INoteStore） */
 const BIN_NOTES = new Map();

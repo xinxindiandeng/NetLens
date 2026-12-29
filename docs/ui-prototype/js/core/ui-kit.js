@@ -54,9 +54,30 @@ function ownerBadge(owner){
   return '<span class="owner own-' + owner + '">' + OWNER_LABEL[owner] + '</span>';
 }
 
-/* 将当前平台/主题令牌写入 :root CSS 变量（原型唯一注入点） */
+/* v3.15：主题偏好 → 实际主题（light | dark；system 跟随 prefers-color-scheme） */
+const THEME_PREFS = [['light', '亮色'], ['dark', '暗色'], ['system', '跟随系统']];
+function resolveTheme(){
+  if (state.themePref === 'system'){
+    const dark = (typeof window !== 'undefined' && window.matchMedia) ? window.matchMedia('(prefers-color-scheme: dark)').matches : false;
+    state.theme = dark ? 'dark' : 'light';
+  } else {
+    state.theme = state.themePref === 'dark' ? 'dark' : 'light';
+  }
+  return state.theme;
+}
+function themePrefLabel(pref){ const f = THEME_PREFS.find(x => x[0] === (pref || state.themePref)); return f ? f[1] : '亮色'; }
+/* 外壳「主题」按钮：亮色 → 暗色 → 跟随系统 三态循环 */
+function cycleTheme(){
+  const i = THEME_PREFS.findIndex(x => x[0] === state.themePref);
+  state.themePref = THEME_PREFS[(i + 1) % THEME_PREFS.length][0];
+  render();
+  toast(state.themePref === 'system'
+    ? '主题：跟随系统（当前' + (state.theme === 'dark' ? '暗色' : '亮色') + '）'
+    : '主题：' + themePrefLabel(state.themePref));
+}
+/* 将当前平台/主题令牌写入 :root CSS 变量（原型唯一注入点）；v3.15：叠加强调色预设 */
 function applyTokens(){
-  const p = state.platform, t = state.theme, tk = TOKENS[p][t], m = META[p];
+  const p = state.platform, t = resolveTheme(), tk = tokensOf(p, t, state.accent), m = META[p];
   const root = document.documentElement;
   for (const k in TOKEN_VAR) root.style.setProperty(TOKEN_VAR[k], tk[k]);
   const st = STATUS[t];

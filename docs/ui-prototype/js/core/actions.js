@@ -15,6 +15,8 @@ function addRule(kind){
 function runCmdk(id){
   state.cmdOpen = false; state.cmdQuery = ''; state.cmdIndex = 0;
   if (!id){ render(); return; }
+  /* v3.15：记录最近使用（最多 5 条，命令面板顶部「最近使用」分组） */
+  state.cmdRecent = [id].concat((state.cmdRecent || []).filter(x => x !== id)).slice(0, 5);
   if (id.indexOf('page:') === 0){ setPage(id.slice(5)); return; }
   if (id.indexOf('panel:') === 0){
     state.dockPanel = id.slice(6); state.menuGroup = null; state.dockOpen = true; render(); return;
@@ -26,9 +28,24 @@ function runCmdk(id){
     render(); return;
   }
   const a = id.slice(4);
-  if (a === 'theme'){ state.theme = state.theme === 'light' ? 'dark' : 'light'; render(); return; }
+  if (a === 'theme'){ cycleTheme(); return; }
   if (a === 'dock-open'){ state.dockOpen = true; render(); return; }
   if (a === 'dock-close'){ state.dockOpen = false; render(); return; }
+  /* v3.15：命令面板扩展到更多常用动作——字节查看器 / 批量解码 / 挂机 / 重开 / 清空 / 列表显隐 / 会话新建·保存·导出 */
+  if (a === 'bin'){
+    const pid = PAGE_CHANNEL[state.page] ? (state.detailId != null ? state.detailId : (PACKETS[0] && PACKETS[0].seq)) : null;
+    render();
+    if (pid != null) openBin(pid, 'raw');
+    else toast('请先在抓包工作台选择一条包，再打开二进制与文本视图');
+    return;
+  }
+  if (a === 'txn-batch'){
+    if (state.captureMode === 'nic'){ render(); toast('批量解码属于应用 / Web 通道'); return; }
+    state.listTab = state.listTab === 'batch' ? 'packets' : 'batch'; render(); return;
+  }
+  if (a === 'capture-pause' || a === 'capture-restart' || a === 'capture-clear' || a === 'toggle-picker' || a === 'sess-new' || a === 'sess-save' || a === 'sess-export'){
+    return doPanelAction(a, { dataset:{} });
+  }
   if (a === 'capture-start' || a === 'capture-stop'){
     if (readonlySession()){ render(); toast('历史会话只读：请先新建会话再采集'); return; }
     state.capturing = a === 'capture-start';

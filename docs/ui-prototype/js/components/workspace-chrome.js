@@ -110,12 +110,21 @@ function cmdkCommands(){
   const acts = [
     { id:'act:capture-start', label:'开始 / 继续抓包', hint:'启动当前通道采集 F5', icon:'play', kw:'start capture f5' },
     { id:'act:capture-stop', label:'停止抓包', hint:'停止当前通道采集 F6', icon:'stop', kw:'stop capture f6' },
+    { id:'act:capture-pause', label:'挂机（暂停采集）', hint:'会话与已捕获包保持', icon:'pulse', kw:'pause' },
+    { id:'act:capture-restart', label:'重新开始', hint:'清空本通道当前会话并重新采集 F7', icon:'refresh', kw:'restart f7' },
+    { id:'act:capture-clear', label:'清空当前会话', hint:'清空本通道当前会话的包', icon:'x', kw:'clear' },
     { id:'dialog:nic', label:'捕获过滤…', hint:'网卡与 BPF 捕获过滤器', icon:'sliders', kw:'nic bpf filter' },
     { id:'dialog:procs', label:'获取系统进程', hint:'选择应用抓包目标进程', icon:'apps', kw:'process app' },
     { id:'dialog:proxy', label:'代理设置', hint:'Web 通道代理监听与上游', icon:'gear', kw:'proxy web' },
     { id:'dialog:sessions', label:'会话管理', hint:'切换 / 新建 / 导出会话', icon:'clock', kw:'session' },
     { id:'dialog:config', label:'配置中心', hint:'捕获 / 代理 / 外观 / 快捷键 F4', icon:'gear', kw:'config f4' },
-    { id:'act:theme', label:'切换亮色 / 暗色主题', hint:'在亮色与暗色之间切换', icon:'sun', kw:'theme dark light' },
+    { id:'act:sess-new', label:'新建会话', hint:'在当前通道新建会话并开始采集', icon:'plus', kw:'new session' },
+    { id:'act:sess-save', label:'保存当前会话', hint:'落盘（append-only + Checkpoint）', icon:'check', kw:'save session' },
+    { id:'act:sess-export', label:'导出当前会话', hint:'按存储配置导出当前通道会话', icon:'share', kw:'export session' },
+    { id:'act:toggle-picker', label:'显示 / 隐藏左侧列表', hint:'把宽度让给抓包区（网卡 / 应用页）', icon:'panel', kw:'picker list' },
+    { id:'act:txn-batch', label:'切换批量解码', hint:'应用 / Web 通道：封包列表 ↔ 批量解码', icon:'cube', kw:'batch decode' },
+    { id:'act:bin', label:'打开字节查看器', hint:'当前包的 Hex / 文本双栏视图 Ctrl+Shift+B', icon:'search', kw:'hex bin viewer' },
+    { id:'act:theme', label:'切换主题（亮色 / 暗色 / 跟随系统）', hint:'三态循环切换', icon:'sun', kw:'theme dark light system' },
     { id:'act:dock-open', label:'展开右侧功能坞', hint:'显示当前面板', icon:'panel', kw:'dock open' },
     { id:'act:dock-close', label:'收起右侧功能坞', hint:'隐藏当前面板', icon:'x', kw:'dock close' }
   ].map(c => Object.assign({ group:'常用动作' }, c));
@@ -124,8 +133,25 @@ function cmdkCommands(){
 function cmdkFiltered(){
   const q = state.cmdQuery.trim().toLowerCase();
   const all = cmdkCommands();
-  if (!q) return all;
-  return all.filter(c => (c.label + ' ' + c.hint + ' ' + c.kw).toLowerCase().indexOf(q) >= 0);
+  if (q){
+    /* v3.15：相关度排序——标题前缀命中 > 标题包含 > 关键字命中，同分保持原顺序 */
+    const score = c => {
+      const l = c.label.toLowerCase();
+      if (l.indexOf(q) === 0) return 0;
+      if (l.indexOf(q) > 0) return 1;
+      if ((c.kw || '').toLowerCase().indexOf(q) >= 0) return 2;
+      return 3;
+    };
+    return all.filter(c => (c.label + ' ' + c.hint + ' ' + c.kw).toLowerCase().indexOf(q) >= 0)
+      .map((c, i) => ({ c, i, s: score(c) }))
+      .sort((a, b) => a.s - b.s || a.i - b.i)
+      .map(x => x.c);
+  }
+  /* v3.15：空查询时把最近使用的命令置顶为「最近使用」分组（最多 5 条，其余保持原分组顺序） */
+  const recent = (state.cmdRecent || []).map(id => all.find(c => c.id === id)).filter(Boolean)
+    .map(c => Object.assign({}, c, { group:'最近使用' }));
+  const seen = recent.map(c => c.id);
+  return recent.concat(all.filter(c => seen.indexOf(c.id) < 0));
 }
 function renderCmdk(){
   if (!state.cmdOpen) return '';

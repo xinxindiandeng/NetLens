@@ -109,7 +109,8 @@ document.addEventListener('click', e => {
   switch (act){
     case 'platform': setPlatform(el.dataset.value); break;
     case 'page': setPage(el.dataset.value); break;
-    case 'theme': state.theme = state.theme === 'light' ? 'dark' : 'light'; render(); break;
+    case 'theme': cycleTheme(); break;
+    case 'accent': state.accent = el.dataset.value || ''; render(); toast('强调色：' + accentPreset(state.accent).name); break;
     case 'select-packet':
       state.detailId = Number(el.dataset.id);
       state.detailOpen = true;
@@ -706,7 +707,9 @@ document.addEventListener('keydown', e => {
     const q = new URLSearchParams(window.location.search);
     const p = q.get('platform');  if (p && TOKENS[p]) state.platform = p;
     const pg = q.get('page');     if (pg && ['workspace','apps','web','diag','wechat','tools'].includes(pg)) state.page = pg;
-    const th = q.get('theme');    if (th === 'dark' || th === 'light') state.theme = th;
+    const th = q.get('theme');
+    if (th === 'dark' || th === 'light' || th === 'system'){ state.themePref = th; if (th !== 'system') state.theme = th; }
+    const ac = q.get('accent');   if (ac && ACCENT_PRESETS.some(a => a.id === ac)) state.accent = ac;
     /* v3.0 直达：&panel=composer 切右侧功能坞；&dialog=capture 打开配置；移动端 &panel 打开全屏面板
      * v3.1 增量：&dialog=sessions 会话管理 / &dialog=config&cfg=storage 配置中心指定页签 */
     const pn = q.get('panel');    if (pn && PANEL_BY_ID[pn]) state.dockPanel = pn;

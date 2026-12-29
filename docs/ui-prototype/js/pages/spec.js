@@ -3,26 +3,78 @@
 /* =========================================================================
  * 10. 右侧设计规范面板
  * ========================================================================= */
+/* v3.15：对比度自检（WCAG 2.1 AA：正文 ≥ 4.5:1；大字 / 图形 ≥ 3:1）——纯函数，直接对当前令牌求值 */
+function _parseColor(str){
+  if (!str) return null;
+  const s = String(str).trim();
+  let m = /^#([0-9a-f]{3})$/i.exec(s);
+  if (m) return [parseInt(m[1][0] + m[1][0], 16), parseInt(m[1][1] + m[1][1], 16), parseInt(m[1][2] + m[1][2], 16), 1];
+  m = /^#([0-9a-f]{6})$/i.exec(s);
+  if (m) return [parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16), 1];
+  m = /^rgba?\(([^)]+)\)$/i.exec(s);
+  if (m){
+    const p = m[1].split(',').map(x => parseFloat(x));
+    return [p[0] || 0, p[1] || 0, p[2] || 0, p.length > 3 ? p[3] : 1];
+  }
+  return null;
+}
+function _blend(fg, bg){
+  const a = fg[3] == null ? 1 : fg[3];
+  return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
+}
+function _lum(c){
+  const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+}
+function contrastRatio(fgStr, bgStr, baseStr){
+  const base = _parseColor(baseStr || bgStr);
+  let bg = _parseColor(bgStr), fg = _parseColor(fgStr);
+  if (!bg || !fg || !base) return 0;
+  bg = bg[3] < 1 ? _blend(bg, base) : [bg[0], bg[1], bg[2], 1];
+  fg = _blend(fg, bg);
+  const l1 = _lum(fg), l2 = _lum(bg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+function contrastRows(tk){
+  const rows = [
+    ['正文 / 背景', tk.text, tk.bg],
+    ['正文 / 表面', tk.text, tk.surface],
+    ['次要文字 / 背景', tk.muted, tk.bg],
+    ['主按钮文字 / 主色', tk.accentFg, tk.accent],
+    ['强调文字 / 浅底', tk.accentText, tk.accentSoft],
+    ['选中行 / 正文', tk.text, tk.selected]
+  ];
+  return rows.map(([label, fg, bg]) => {
+    const r = contrastRatio(fg, bg, tk.bg);
+    const lvl = r >= 4.5 ? 'ok' : (r >= 3 ? 'warn' : 'bad');
+    return { label, ratio: Math.round(r * 100) / 100, lvl };
+  });
+}
 function renderSpec(){
-  const p = state.platform, m = META[p], t = state.theme, tk = TOKENS[p][t];
+  const p = state.platform, m = META[p], t = state.theme, tk = tokensOf(p, t, state.accent);
+  const prefTag = state.themePref === 'system' ? '（跟随系统）' : '';
+  const ap = accentPreset(state.accent);
   const sw = [['主色 accent', tk.accent],['背景 bg', tk.bg],['表面 surface', tk.surface],['卡片 card', tk.card],['正文 text', tk.text],['次要 muted', tk.muted],['描边 border', tk.border]];
   const kvRows = [
     ['圆角', m.radius], ['字体', m.fontLabel], ['密度', m.density], ['最小触控', m.target],
-    ['导航', m.nav], ['窗口/标题栏', m.win], ['动效', m.motion], ['复选形状', m.checkShape + '形']
+    ['导航', m.nav], ['窗口/标题栏', m.win], ['动效', m.motion], ['复选形状', m.checkShape + '形'], ['强调色', ap.name + (state.accent ? '（预设）' : '')]
   ];
-  return '<div class="sp-head"><span class="sp-kicker">设计规范 · ' + (t === 'light' ? '亮色' : '暗色') + '</span>'
+  return '<div class="sp-head"><span class="sp-kicker">设计规范 · ' + (t === 'light' ? '亮色' : '暗色') + prefTag + '</span>'
     + '<h2>' + esc(m.name) + '<small>' + esc(m.style) + '</small></h2>'
     + '<p>' + esc(m.form) + '</p></div>'
     + '<div class="sp-group"><h4>设计令牌（' + (t === 'light' ? 'light' : 'dark') + '）</h4><div class="swatches">'
     + sw.map(([n, v]) => '<div class="sw"><i style="background:' + v + '"></i><div><b>' + esc(n) + '</b><span>' + esc(v) + '</span></div></div>').join('')
     + '</div></div>'
+    + '<div class="sp-group"><h4>对比度自检（WCAG AA · 正文 ≥ 4.5 : 1）</h4><div class="ct-list">'
+    + contrastRows(tk).map(r => '<div class="ct-row"><span class="ct-name">' + esc(r.label) + '</span><span class="ct-ratio">' + r.ratio.toFixed(2) + ' : 1</span><span class="ct-badge ct-' + r.lvl + '">' + (r.lvl === 'ok' ? 'AA' : r.lvl === 'warn' ? '大字' : '不足') + '</span></div>').join('')
+    + '</div><p class="ct-note">按当前令牌实时计算（含强调色预设）；带透明度令牌先叠到底色再求比值。</p></div>'
     + '<div class="sp-group"><h4>平台形态</h4><dl class="sp-kv">'
     + kvRows.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>').join('')
     + '</dl></div>'
     + '<div class="sp-group"><h4>当前页面 · ' + esc(PAGE_NAME[state.page]) + '</h4><p>' + esc(m.notes[state.page] || '移动端子集：只读面板按能力下发（W5），发送/改写类面板仅桌面端。') + '</p></div>'
-    + '<div class="sp-group"><h4>工作台结构（v3.14 · §26 / §27 / §30）</h4><dl class="sp-kv">'
-    + '<dt>命令面板（v3.14 · Ctrl/⌘+K）</dt><dd>顶栏搜索图标或 Ctrl/⌘+K 打开：一个浮层统一搜索跳转页面（抓包工作台 / 应用抓包 / Web 抓包 / 归属诊断 / 微信与小程序）· 打开右侧面板（当前通道全部面板）· 常用动作（开始 / 停止抓包、捕获过滤、获取系统进程、代理设置、会话管理、配置中心、切换主题、展开 / 收起功能坞）；↑/↓ 选择、Enter 执行、Esc 关闭，输入焦点与选中项在重渲染后保持</dd>'
-    + '<dt>视觉基准（v3.14）</dt><dd>外壳改为中性炭底 + 极弱单色顶光（去掉蓝紫渐变）；图标轨与主区同底退后、仅选中项用主色浅底 + 左侧强调条，标签 10px；层级靠亮度微差与 1px 发丝描边，少用实色分割线；单一强调色 + 独立状态色；纯图标按钮带 aria-label / title，当前页 aria-current；窗口内键盘焦点统一 2px 主色描边；弹窗 / 菜单 / 命令面板短促进入动效并支持 prefers-reduced-motion；表格空态为图标 + 说明块</dd>'
+    + '<div class="sp-group"><h4>工作台结构（v3.15 · §26 / §27 / §30）</h4><dl class="sp-kv">'
+    + '<dt>命令面板（v3.15 · Ctrl/⌘+K）</dt><dd>顶栏搜索图标或 Ctrl/⌘+K 打开：一个浮层统一搜索跳转页面（抓包工作台 / 应用抓包 / Web 抓包 / 归属诊断 / 微信与小程序）· 打开右侧面板（当前通道全部面板）· 常用动作 19 项（开始 / 停止 / 挂机 / 重新开始 / 清空抓包、捕获过滤、获取系统进程、代理设置、会话管理、配置中心、新建 / 保存 / 导出会话、显示与隐藏左侧列表、切换批量解码、打开字节查看器、切换主题、展开 / 收起功能坞）；最近执行的命令置顶为「最近使用」分组（最多 5 条）；↑/↓ 选择、Enter 执行、Esc 关闭，输入焦点与选中项在重渲染后保持</dd>'
+    + '<dt>视觉基准（v3.15）</dt><dd>外壳中性炭底 + 极弱单色顶光（无蓝紫渐变）；图标轨与主区同底退后、仅选中项用主色浅底 + 左侧强调条，标签 10px；层级靠亮度微差与 1px 发丝描边；主题三态（亮色 / 暗色 / 跟随系统，跟随 prefers-color-scheme）；强调色 7 档预设（平台默认 + 海洋蓝 / 靛蓝 / 青碧 / 琥珀 / 玫红 / 紫罗兰，仅覆盖 accent 系列令牌）；规范面板实时计算 WCAG AA 对比度（正文 / 表面 / 次要文字 / 主按钮 / 强调文字 / 选中行）；纯图标按钮带 aria-label / title，当前页 aria-current；窗口内键盘焦点统一 2px 主色描边；弹窗 / 菜单 / 命令面板短促进入动效并支持 prefers-reduced-motion；表格空态为图标 + 说明块</dd>'
     + '<dt>导航与工具菜单（v3.13）</dt><dd>左侧导航收为 64px 图标轨（图标 + 9.5px 标签 + 通道采集点 + 悬停提示）：抓包工作台（网卡）/ 应用抓包 / Web 抓包 / 归属诊断 / 微信小程序 / 会话 / 配置；一页对应一条通道，进页面即载入该通道自己的会话、采集开关与筛选；原左栏面板收进主工具栏右侧的「分类管理 / 分析 / 改写 / 发送 / 服务 / 工具」六组二级菜单，点选后面板进入右侧功能坞，当前通道不可用的面板不出现</dd>'
     + '<dt>顶栏（v3.13）</dt><dd>合并旧「会话条 + 目标条」为单行 42px 顶栏：会话（采集点 + 名称 + 通道 / 只读标签，点击打开会话管理）· 目标摘要（网卡 / 应用 / Web 代理，主行 + 次行统计，悬停看完整）· 右侧图标入口（捕获过滤 / 代理设置 / 列表显示隐藏 / 配置中心）</dd>'
     + '<dt>网卡工作台（v3.13 · easytshark）</dt><dd>左侧分组导航：数据包（全部 / ARP / ICMP / ICMPv6）· 通信会话（TCP / UDP / DNS / HTTP / SSL·TLS / SSH）· 进程分析 · 统计分析（IP / 协议 / 国家），每项带实时计数；上方过滤表达式输入框 +「查找」按钮 + 快捷表达式 chips（TCP / UDP / DNS / TLS / HTTP / ARP）；数据包表列：序号 / 时间 / 源 IP + 归属地 / 源端口 / 目的 IP + 归属地 / 目的端口 / 协议 / 长度 / 信息 / 操作；表下分页条（共 N 条 · 页码 · 每页 50/100/200 条）；底部协议解析树 + Hex/ASCII 字节面板（可收起）；左侧网卡列表可用顶栏 / 列表头的面板图标一键隐藏为 34px 细轨（带数量徽标，点击即展开）</dd>'

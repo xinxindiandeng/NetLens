@@ -6,7 +6,40 @@
 function syncBar(){
   document.querySelectorAll('#seg-platform button').forEach(b => b.classList.toggle('on', b.dataset.value === state.platform));
   document.querySelectorAll('#seg-page button').forEach(b => b.classList.toggle('on', b.dataset.value === state.page));
-  document.getElementById('themeBtn').textContent = state.theme === 'light' ? '主题：亮色' : '主题：暗色';
+  const th = document.getElementById('themeBtn');
+  if (th){
+    const pref = state.themePref || 'light';
+    th.textContent = '主题：' + themePrefLabel(pref);
+    th.dataset.pref = pref;
+    th.title = pref === 'system'
+      ? '跟随系统（当前' + (state.theme === 'dark' ? '暗色' : '亮色') + '）· 点击切换为亮色'
+      : (pref === 'light' ? '点击切换：暗色 → 跟随系统' : '点击切换：跟随系统 → 亮色');
+  }
+  syncAccentPick();
+}
+/* v3.15：外壳强调色预设点（默认 = 平台主色，其余 6 个预设覆盖 accent 系列令牌） */
+function syncAccentPick(){
+  const box = document.getElementById('accentPick');
+  if (!box) return;
+  if (!box.children.length){
+    box.innerHTML = ACCENT_PRESETS.map(a => '<button class="accent-dot" data-act="accent" data-value="' + a.id + '" title="强调色：' + esc(a.name) + '" aria-label="强调色：' + esc(a.name) + '"></button>').join('');
+  }
+  const cur = state.accent || '';
+  Array.from(box.children).forEach(b => {
+    const id = b.dataset.value || '';
+    const ap = accentPreset(id), c = ap && ap[state.theme];
+    b.classList.toggle('on', id === cur);
+    b.setAttribute('aria-pressed', id === cur ? 'true' : 'false');
+    if (id && c) b.style.background = c.accent;
+  });
+}
+/* v3.15：偏好为「跟随系统」时，系统亮暗切换即重渲染 */
+if (typeof window !== 'undefined' && window.matchMedia){
+  try {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if (state.themePref === 'system') render();
+    });
+  } catch (e) {}
 }
 
 let toastTimer = null;

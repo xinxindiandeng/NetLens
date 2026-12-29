@@ -41,6 +41,24 @@ Object.keys(TOKENS).forEach(p => {
   Object.assign(TOKENS[p].dark, REGION_TOKENS.dark);
 });
 
+/* v3.15：强调色预设（外壳栏可切换；只覆盖 accent 系列令牌，其余仍随平台与亮暗主题走）
+ * 每个预设给出亮 / 暗两套：accent 主色 · accentFg 主色上的文字 · accentSoft 浅底 · accentText 浅底上的文字 · selected 选中行底色 */
+const ACCENT_PRESETS = [
+  { id:'', name:'平台默认', light:null, dark:null },
+  { id:'blue', name:'海洋蓝', light:{ accent:'#2563EB', accentFg:'#FFFFFF', accentSoft:'#E8EEFD', accentText:'#1D4ED8', selected:'#DCE7FD' }, dark:{ accent:'#6EA8FF', accentFg:'#0B1B33', accentSoft:'#1C2B45', accentText:'#9CC0FF', selected:'#213A5C' } },
+  { id:'indigo', name:'靛蓝', light:{ accent:'#4F46E5', accentFg:'#FFFFFF', accentSoft:'#ECEBFD', accentText:'#4338CA', selected:'#E0DFFC' }, dark:{ accent:'#8B8CF8', accentFg:'#14123A', accentSoft:'#23224A', accentText:'#B3B4FF', selected:'#2B2A5C' } },
+  { id:'teal', name:'青碧', light:{ accent:'#0D9488', accentFg:'#FFFFFF', accentSoft:'#E0F4F1', accentText:'#0F766E', selected:'#D2EEE9' }, dark:{ accent:'#2DD4BF', accentFg:'#052E2B', accentSoft:'#12332F', accentText:'#5EEAD4', selected:'#16403B' } },
+  { id:'amber', name:'琥珀', light:{ accent:'#B45309', accentFg:'#FFFFFF', accentSoft:'#FDF0DD', accentText:'#92400E', selected:'#FBE7C8' }, dark:{ accent:'#F5B24C', accentFg:'#3A2503', accentSoft:'#3A2E16', accentText:'#F8CC7A', selected:'#4A3A1B' } },
+  { id:'rose', name:'玫红', light:{ accent:'#BE123C', accentFg:'#FFFFFF', accentSoft:'#FCE7EC', accentText:'#9F1239', selected:'#FAD7DF' }, dark:{ accent:'#FB7185', accentFg:'#3B0713', accentSoft:'#3A1E26', accentText:'#FDA4AF', selected:'#4A2530' } },
+  { id:'violet', name:'紫罗兰', light:{ accent:'#7C3AED', accentFg:'#FFFFFF', accentSoft:'#EFE8FD', accentText:'#6D28D9', selected:'#E6DBFB' }, dark:{ accent:'#A78BFA', accentFg:'#1E123D', accentSoft:'#2C2445', accentText:'#C4B5FD', selected:'#382C55' } }
+];
+function accentPreset(id){ return ACCENT_PRESETS.find(a => a.id === (id || '')) || ACCENT_PRESETS[0]; }
+/* 当前平台 × 主题的令牌（叠加用户选的强调色预设） */
+function tokensOf(platform, theme, accent){
+  const base = TOKENS[platform][theme], ap = accentPreset(accent), ov = ap && ap[theme];
+  return ov ? Object.assign({}, base, ov) : base;
+}
+
 /* 状态语义色（归属徽标 / 诊断 / 迟到标记），仅随亮暗主题变化 */
 const STATUS = {
   light: { okBg:'#E3F4E8', okFg:'#1A7F37', hiBg:'#E7EEFF', hiFg:'#1D4ED8', infBg:'#FFF1D6', infFg:'#92400E', unkBg:'#ECEFF3', unkFg:'#5B6573', badBg:'#FDE8E6', badFg:'#B42318', lateBg:'#FFF4D6', lateFg:'#8A5A00' },
