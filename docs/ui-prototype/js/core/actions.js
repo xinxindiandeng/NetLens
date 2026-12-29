@@ -93,8 +93,36 @@ function doPanelAction(act, el){
         ? '已开启 HTTPS 解密：代理对命中域名做 MITM（需 CA 已信任），明文仅本机显示'
         : '已关闭 HTTPS 解密：只剩 CONNECT 隧道元数据，看不到请求头与正文');
       return true;
+    /* v3.10：目标条「隐藏列表 / 显示列表」开关（对应 MainWindow.TogglePicker） */
+    case 'toggle-picker':
+      state.pickerCollapsed = !state.pickerCollapsed;
+      render(); return true;
+    /* v3.10：左侧列表「刷新」（原型示意：重绘并回显） */
+    case 'picker-refresh':
+      render();
+      toast('已刷新' + (state.captureMode === 'nic' ? '网卡列表' : '运行中应用列表') + '（原型示意）');
+      return true;
+    /* v3.10：左侧网卡列表多选（至少保留 1 张；抓包中即热增删采集源，主选 = 最后选中） */
+    case 'nic-pick': {
+      const id = el.dataset.id;
+      if (!NICS.some(n => n.id === id)) return true;
+      const picked = selectedNics().map(n => n.id);
+      const i = picked.indexOf(id);
+      if (i >= 0){
+        if (picked.length === 1){ toast('至少保留一张网卡：最后一张不可取消'); return true; }
+        picked.splice(i, 1);
+      } else picked.push(id);
+      state.nicIds = picked;
+      state.nicId = picked[picked.length - 1] || 'wlan';
+      NIC_CFG.adapter = state.nicId;
+      render();
+      toast('已' + (i >= 0 ? '移除' : '加入') + '采集网卡「' + nicById(id).name + '」（当前 ' + picked.length + ' 张）');
+      return true;
+    }
     case 'nic-select':
-      state.nicId = el.dataset.id; NIC_CFG.adapter = state.nicId; render();
+      state.nicId = el.dataset.id; NIC_CFG.adapter = state.nicId;
+      state.nicIds = [state.nicId];
+      render();
       toast('已选择网卡「' + curNic().name + '」（重启采集后按新接口抓包）'); return true;
     case 'bpf-preset': {
       const p = BPF_PRESETS.find(x => x[0] === el.dataset.value);

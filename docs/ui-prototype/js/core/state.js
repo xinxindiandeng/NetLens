@@ -50,6 +50,12 @@ const state = {
   menuGroup:null,            // 当前展开的工具菜单分组（inspect/analyze/modify/...）
   appPicker:false,           // 应用页是否叠开应用选择器（选择器并入应用抓包页）
   nicId:'wlan',
+  /* v3.10：网卡 / 应用改为左侧列表选择（目标条只留摘要与入口）；pickerCollapsed 控制列表折叠 */
+  nicIds:['wlan'],           // 网卡多选（至少保留一张；主选 = 最后选中）
+  pickerCollapsed:false,     // 左侧选择列表是否收起（目标条「隐藏列表 / 显示列表」）
+  pickerQuery:'',            // 左侧应用列表搜索词
+  /* v3.10：抓包列表表头可拖拽调列宽（按表键存像素宽，重渲染保持）；超宽时列表横向滚动 */
+  colWidths:{},
   /* v3.7：网卡工作台四视图（对齐 easytshark）——数据包 / 通信会话 / 统计分析 / 进程分析 */
   nicView:'packet',
   nicTab:'all',              // 当前视图的子标签（包类别 / 会话协议 / 统计维度）

@@ -305,10 +305,82 @@ document.addEventListener('pointerup', () => {
 }, true);
 document.addEventListener('pointercancel', () => { cancelLongPress(); }, true);
 
+/* =========================================================================
+ * v3.10：抓包列表表头拖拽调列宽（双击恢复默认；表格超宽由 .pkt-list 横向滚动）
+ *  - 列宽按表键存 state.colWidths[key][idx]，重渲染保持；
+ *  - 拖拽开始时把当前实际渲染宽度固化为显式像素宽（表格可能被 min-width:100% 拉伸），
+ *    之后只改目标列与表格总宽，保证拖动跟手、不跳列。
+ * ========================================================================= */
+let colDrag = null;
+function materializeTableCols(key, table){
+  const ths = Array.from(table.querySelectorAll('thead th'));
+  if (!ths.length) return [];
+  const widths = ths.map(th => Math.max(36, Math.round(th.getBoundingClientRect().width)));
+  state.colWidths[key] = widths;
+  ths.forEach((th, i) => {
+    const col = table.querySelector('col[data-col="' + key + ':' + i + '"]');
+    if (col) col.style.width = widths[i] + 'px';
+  });
+  table.style.width = widths.reduce((a, b) => a + b, 0) + 'px';
+  return widths;
+}
+function applyTableColWidth(key, table, idx, width){
+  const widths = (state.colWidths[key] || tableColWidths(key)).slice();
+  widths[idx] = Math.max(36, Math.round(width));
+  state.colWidths[key] = widths;
+  const col = table.querySelector('col[data-col="' + key + ':' + idx + '"]');
+  if (col) col.style.width = widths[idx] + 'px';
+  table.style.width = widths.reduce((a, b) => a + b, 0) + 'px';
+}
+document.addEventListener('pointerdown', e => {
+  const handle = e.target && e.target.closest ? e.target.closest('.col-resize') : null;
+  if (!handle) return;
+  const spec = String(handle.dataset.resize || '').split(':');
+  if (spec.length !== 2) return;
+  const key = spec[0], idx = Number(spec[1]);
+  const th = handle.closest('th');
+  const table = handle.closest('table');
+  if (!th || !table || !TABLE_COLS[key] || !(idx >= 0)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const widths = materializeTableCols(key, table);
+  colDrag = { key, idx, table, th, startX: e.clientX, startWidth: widths[idx] };
+  th.classList.add('resizing');
+  document.documentElement.classList.add('col-resizing');
+}, true);
+document.addEventListener('pointermove', e => {
+  if (!colDrag) return;
+  e.preventDefault();
+  applyTableColWidth(colDrag.key, colDrag.table, colDrag.idx, colDrag.startWidth + (e.clientX - colDrag.startX));
+});
+function endColDrag(){
+  if (!colDrag) return;
+  if (colDrag.th) colDrag.th.classList.remove('resizing');
+  document.documentElement.classList.remove('col-resizing');
+  colDrag = null;
+}
+document.addEventListener('pointerup', endColDrag, true);
+document.addEventListener('pointercancel', endColDrag, true);
+/* 双击列分隔条：该列恢复默认宽度 */
+document.addEventListener('dblclick', e => {
+  const handle = e.target && e.target.closest ? e.target.closest('.col-resize') : null;
+  if (!handle) return;
+  const spec = String(handle.dataset.resize || '').split(':');
+  if (spec.length !== 2) return;
+  const key = spec[0], idx = Number(spec[1]);
+  const table = handle.closest('table');
+  if (!table || !TABLE_COLS[key]) return;
+  const widths = tableColWidths(key).slice();
+  widths[idx] = TABLE_COLS[key][idx];
+  state.colWidths[key] = widths;
+  applyTableColWidth(key, table, idx, widths[idx]);
+  toast('已恢复该列默认宽度');
+});
+
 /* 搜索框 / 查看器查找框：输入时过滤或查找；输入法组合中不重渲染（避免打断中文 IME 组合） */
 let composing = false;
 document.addEventListener('compositionstart', e => {
-  if (e.target && e.target.closest && e.target.closest('[data-role="app-search"], [data-role="bin-find"], [data-role="bin-note-input"]')) composing = true;
+  if (e.target && e.target.closest && e.target.closest('[data-role="app-search"], [data-role="picker-search"], [data-role="bin-find"], [data-role="bin-note-input"]')) composing = true;
 });
 document.addEventListener('compositionend', e => {
   const t = e.target;
@@ -316,6 +388,10 @@ document.addEventListener('compositionend', e => {
   if (t.closest('[data-role="app-search"]')){
     composing = false;
     state.appQuery = t.value;
+    render();
+  } else if (t.closest('[data-role="picker-search"]')){
+    composing = false;
+    state.pickerQuery = t.value;
     render();
   } else if (t.closest('[data-role="bin-find"]')){
     composing = false;
@@ -332,6 +408,13 @@ document.addEventListener('input', e => {
   if (srch){
     if (composing) return;
     state.appQuery = srch.value;
+    render();
+    return;
+  }
+  const pks = t.closest('[data-role="picker-search"]');
+  if (pks){
+    if (composing) return;
+    state.pickerQuery = pks.value;
     render();
     return;
   }
@@ -496,7 +579,7 @@ document.addEventListener('keydown', e => {
     else if (PAGE_CHANNEL[state.page]) loadChannel(PAGE_CHANNEL[state.page]);
     /* v3.9：微信与小程序页深链 —— ?page=wechat&wx=flow|packages|source|links&pkg=<id>&file=<path> */
     if (state.page === 'wechat' && typeof wxApplyQuery === 'function') wxApplyQuery(q);
-    const nc = q.get('nic');      if (nc && NICS.some(n => n.id === nc)) { state.nicId = nc; NIC_CFG.adapter = nc; }
+    const nc = q.get('nic');      if (nc && NICS.some(n => n.id === nc)) { state.nicId = nc; state.nicIds = [nc]; NIC_CFG.adapter = nc; }
     const pr = q.get('proto');    if (pr && FAMILY_BY_ID[pr]) { state.protoFocus = pr; state.toolGroup = pr; }
     const tl = q.get('tool');     if (tl && PROTO_TOOLSETS[state.toolGroup] && PROTO_TOOLSETS[state.toolGroup].some(t => t.id === tl)) state.protoTool = tl;
     const desk = META[state.platform].desktop;

@@ -23,7 +23,7 @@ function render(){
   const stage = document.getElementById('stage');
   /* 记录滚动与焦点，重渲染后恢复，避免交互时“跳回顶部 / 输入失焦” */
   const scroll = {};
-  stage.querySelectorAll('[data-scroll]').forEach(el => { scroll[el.dataset.scroll] = el.scrollTop; });
+  stage.querySelectorAll('[data-scroll]').forEach(el => { scroll[el.dataset.scroll] = { top: el.scrollTop, left: el.scrollLeft }; });
   const af = document.activeElement;
   const focusKey = af && af.dataset ? af.dataset.focus : null;
   let focusSel = null;
@@ -37,7 +37,7 @@ function render(){
 
   for (const k in scroll){
     const el = stage.querySelector('[data-scroll="' + k + '"]');
-    if (el) el.scrollTop = scroll[k];
+    if (el){ el.scrollTop = scroll[k].top; el.scrollLeft = scroll[k].left; }
   }
   if (focusKey){
     const el = stage.querySelector('[data-focus="' + focusKey + '"]');

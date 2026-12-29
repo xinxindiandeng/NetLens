@@ -117,3 +117,42 @@
 .ot-unknown{background:rgba(239,68,68,.14);color:#DC2626}
 .c-host{font-family:var(--font-mono);font-size:10.5px;color:var(--tk-text)}
 .c-path{font-size:10.5px;color:var(--tk-muted)}
+
+/* ============ v3.10：网卡 / 应用左侧选择列表（替代目标条横向 chips） ============
+ * 目标条只留「目标摘要 + 隐藏/显示列表 + 入口」；列表在工作台左侧 264px，
+ * 支持搜索（应用）、多选、已选置顶；其他面板与右侧功能坞不变。 */
+.page-area{display:flex;height:100%;min-height:0;min-width:0}
+.page-body{flex:1;min-width:0;min-height:0;overflow:hidden}
+.picker{width:264px;flex:0 0 264px;min-width:0;display:flex;flex-direction:column;background:var(--tk-surface);border-right:1px solid var(--tk-divider);overflow:hidden}
+.picker-head{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:10px 10px 0}
+.picker-title{font-size:12px;font-weight:600;color:var(--tk-text);white-space:nowrap}
+.picker-count{display:inline-flex;align-items:center;height:17px;padding:0 5px;border-radius:3px;font-family:var(--font-mono);font-size:9.5px;font-weight:700;background:rgba(127,127,127,.16);color:var(--tk-muted);white-space:nowrap}
+.picker-refresh{margin-left:auto;height:21px;padding:0 7px;border:1px solid var(--tk-border);border-radius:4px;background:var(--tk-surface);color:var(--tk-text);font:inherit;font-size:10px;white-space:nowrap}
+.picker-refresh:hover{background:rgba(127,127,127,.12)}
+.picker-search{flex:0 0 auto;padding:8px 10px 0}
+.picker-search .search-field{width:100%;height:26px}
+.picker-search .search-field input{font-size:11px}
+.picker-hint{flex:0 0 auto;padding:6px 10px 8px;font-size:10.5px;line-height:1.45;color:var(--tk-muted)}
+.picker-list{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding:0 8px 10px;display:flex;flex-direction:column;gap:2px}
+.picker-row{display:flex;align-items:center;gap:7px;width:100%;padding:5px 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--tk-text);text-align:left;font:inherit;flex:0 0 auto}
+.picker-row:hover{background:var(--tk-surface-alt)}
+.picker-row.on{background:var(--tk-selected);border-color:var(--tk-accent)}
+.picker-mark{flex:0 0 auto;width:13px;text-align:center;font-size:12px;line-height:1;color:var(--tk-muted)}
+.picker-row.on .picker-mark{color:var(--tk-accent-text)}
+.picker-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.picker-name-row{display:flex;align-items:center;gap:5px;min-width:0}
+.picker-name-row svg{flex:0 0 auto;opacity:.8}
+.picker-name{font-size:11.5px;color:var(--tk-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.picker-row.on .picker-name{color:var(--tk-accent-text);font-weight:600}
+.picker-pid{margin-left:auto;flex:0 0 auto;font-family:var(--font-mono);font-size:9px;color:var(--tk-muted)}
+.picker-sub{font-size:9.5px;color:var(--tk-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-mono)}
+.picker-tag{flex:0 0 auto;display:inline-flex;align-items:center;height:16px;padding:0 4px;border-radius:3px;font-size:9px;font-weight:700;background:var(--tk-accent-soft);color:var(--tk-accent-text);white-space:nowrap}
+.picker-tag.off{background:rgba(127,127,127,.16);color:var(--tk-muted)}
+.picker-empty{padding:18px 8px;text-align:center;font-size:11px;line-height:1.6;color:var(--tk-muted)}
+
+/* 目标条摘要（两行：主目标 + 次级统计）；横向 chips 只留给 Web 代理条 */
+.tb-summary{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;overflow:hidden}
+.tb-summary .tb-main{font-size:11.5px;font-weight:600;color:var(--tk-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-summary .tb-main.muted{color:var(--tk-muted);font-weight:400}
+.tb-summary .tb-sub{font-size:10.5px;color:var(--tk-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tb-summary .tb-sub b{color:var(--tk-text);font-weight:600}

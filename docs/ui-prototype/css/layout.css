@@ -3,7 +3,7 @@
 /* ============ 桌面窗口通用（--tk-* 由 JS 按平台/主题注入） ============ */
 .deck{width:100%;display:flex;justify-content:center}
 .win{
-  position:relative;width:min(1080px,100%);min-width:1000px;height:706px;
+  position:relative;width:min(1300px,100%);min-width:1000px;height:706px;
   display:flex;flex-direction:column;overflow:hidden;
   background:var(--tk-bg);color:var(--tk-text);font-family:var(--font-ui);font-size:12.5px;
   border-radius:var(--win-radius);
@@ -110,12 +110,24 @@
 
 /* 桌面抓包工作台 */
 .ws{display:grid;grid-template-columns:minmax(0,1fr) 264px;gap:10px;height:100%;min-height:0;padding:10px 12px}
-.pkt-list{min-width:0;min-height:0;overflow:auto;border:1px solid var(--tk-border);border-radius:var(--card-radius);background:var(--tk-surface)}
-.pkt-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11.5px}
+.pkt-list{min-width:0;min-height:0;overflow:auto;border:1px solid var(--tk-border);border-radius:var(--card-radius);background:var(--tk-surface);scrollbar-width:thin;scrollbar-color:rgba(127,127,127,.45) transparent}
+/* v3.10：列表超宽时横向滚动（表头不再被压缩）；滚动条常显可拖 */
+.pkt-list::-webkit-scrollbar{width:10px;height:10px}
+.pkt-list::-webkit-scrollbar-track{background:transparent}
+.pkt-list::-webkit-scrollbar-thumb{background:rgba(127,127,127,.42);border-radius:5px;border:2px solid transparent;background-clip:padding-box}
+.pkt-list::-webkit-scrollbar-thumb:hover{background:rgba(127,127,127,.66);background-clip:padding-box}
+.pkt-list::-webkit-scrollbar-corner{background:transparent}
+.pkt-table{width:auto;min-width:100%;border-collapse:collapse;table-layout:fixed;font-size:11.5px}
 .pkt-table thead th{
-  position:sticky;top:0;z-index:1;text-align:left;padding:7px 6px;white-space:nowrap;
+  position:sticky;top:0;z-index:1;text-align:left;padding:7px 8px 7px 6px;white-space:nowrap;user-select:none;
   background:var(--tk-surface-alt);color:var(--tk-muted);font-size:10.5px;font-weight:600;border-bottom:1px solid var(--tk-border);
 }
+/* v3.10：表头列宽拖拽手柄（右缘 8px 命中区；悬停高亮，拖动时整列高亮） */
+.pkt-table thead th .col-resize{position:absolute;top:0;right:0;z-index:2;width:8px;height:100%;cursor:col-resize;touch-action:none}
+.pkt-table thead th .col-resize::after{content:"";position:absolute;right:3px;top:22%;bottom:22%;width:1px;background:transparent}
+.pkt-table thead th:hover .col-resize::after{background:var(--tk-border)}
+.pkt-table thead th .col-resize:hover::after,.pkt-table thead th.resizing .col-resize::after{top:0;bottom:0;background:var(--tk-accent)}
+html.col-resizing,html.col-resizing *{cursor:col-resize !important;user-select:none !important}
 .pkt-table td{padding:0 5px;height:var(--row-h);border-bottom:1px solid var(--tk-divider);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
 .pkt-table thead th.c-len{text-align:right}
 .pkt-row{cursor:pointer}

@@ -1,9 +1,9 @@
-# NetLens UI 设计与交互规范 v3.108（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.109（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
 > 不在本文范围：内核契约、模块、服务、应用层、日志与异常、许可证、依赖选型 → 见《架构设计-v2-内核模块服务应用UI.md》**§0–§22、§30**。
-> 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，零构建，`node docs/ui-prototype/tests/channels.check.js` 与 `node docs/ui-prototype/tests/wechat.check.js` 自检）。
+> 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.10，零构建，`node docs/ui-prototype/tests/channels.check.js` 与 `node docs/ui-prototype/tests/wechat.check.js` 自检）。
 
 > **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.70 跨层条目已回填主文档版本记录，细节以主文档为准）
 > - **v2.8**：多平台支持与跨端 UI 规范（§23）。
@@ -77,6 +77,7 @@
 > - **v3.98**：**F199 抓包中网卡增减（热更新）**：目标条网卡 chips 的点击语义按会话状态分档——**未抓包**时仍是启动前多选（至少保留一张）；**抓包中**点击 chip 直接热增删该采集源（`CaptureViewModel.ToggleInterfaceDuringCaptureAsync`：先切选中态，再经 `UpdateCaptureInterfacesUseCase` 落到服务层；成功状态行回显「已加入 / 已移除采集网卡：名称 · 会话 N · 已有包与序号不变（当前 M 张）」，失败回滚 chip 选中态并回显「失败：加入 / 移除采集网卡：原因」）；抓包中**最后一张**不可取消（点击无效，服务层另有 `capture.multi.last_interface` 兜底，避免会话被静默结束）；应用模式与非抓包态不触发热更新，只改启动前选择。已采到的包与序号不因增删而改写，热加入源若时间戳落后已释放游标按迟到包追加队尾。无新增页面元素。
 > - **v3.107**：**抓包工作台参考 easytshark 补齐流量趋势与表头排序**：① 视图栏右侧新增最近 60 秒流量趋势条（`TrafficTrendStrip`：每秒一柱、柱高按该秒字节数归一峰值，悬停显示峰值读数），右侧计数文本追加当前「N 包/s · 吞吐」；数据来自 `TrafficTrend.Build`（按包时间戳归桶、固定 60 秒窗口、空秒补零、晚于 now 归末桶）。② 数据包表（时间 / 源 IP / 源端口 / 目的 IP / 目的端口 / 协议 / 大小 / 信息）与会话表（端点 1 / 端点 2 / 进程 / 应用协议 / 开始 / 包·字节 / 域名信息）表头可点击排序：带 `SortKey` 的列显示 ▲ / ▼，同列点击切换升序 → 降序 → 取消，排序仅视图（不改数据与序号）；排序态刷新以整表替换呈现，行序未变时不重建。测试 `TrafficTrendTests` 7 项 + `TrafficSortTests` 9 项，全量 1263/1263。
 > - **v3.108**：**全链路 UI 实机测试（三通道）后的交互修复与一致性补齐**：① 列表行右键菜单可达（`Ui.AttachContextMenu` 以 `handledEventsToo: true` 接收被 `ListBoxItem` 选中吞掉的右键，通道页 / 会话管理包表 / Web 事务行弹出「复制 URL · 复制包号 · 查看详情 · 改包 / 封包… · 在追踪流中查看」）。② 清空 / 筛选后工具栏「已捕获 · 已显示」即时刷新（`CapturePage` / `TxnWorkbenchPage` 发 `DisplayedCountChanged`，`MainWindow` 在通道页刷新）。③ 会话管理搜索结果点击联动详情坞（当前页行完整选中；不在当前页用 `LastInspectedDetail` 组最小行填充头部与协议树 / 字节）。④ 进入会话管理自动刷新会话列表（`OnShown`）；非通道页页脚 / 状态栏通道标签沿用最近一次抓包通道（`LastCaptureChannel`），不再一律显示「网卡通道」。⑤ 改包对话框：应用 / 代理会话点「封包发送」即提示回抓不会命中及替代方案（「发送改后字节」配合本地监听），回抓说明与代理模式措辞统一。⑥ 应用模式不继承网卡 BPF（按应用抓包不再被残留 BPF 滤成 0 包）；日志落点队列排空即刷盘（日志尾部不再缺行）。全量 1265/1265。
+> - **v3.109**：**UI 原型同步（网卡 / 应用左侧列表 + 抓包列表列宽可调与横向滚动）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.10。① **网卡 / 应用改为左侧列表**：目标条横向 chips 移到工作台左侧 264 px 的 `.picker`（网卡多选至少保留 1 张、主选 = 最后选中；应用支持搜索、已选置顶、PID / 路径副行；标题 + 数量 + 刷新 + 空态），目标条只留两行摘要（目标 / 次级统计）+「隐藏列表 / 显示列表」折叠开关 + 入口 chip（`toggle-picker` / `picker-refresh` / `nic-pick`）；Web 代理条与其他面板不变。② **抓包列表表头可调列宽 + 超宽横向滚动**：网卡四视图、应用 / Web 四视图与批量解码表头右缘加拖拽手柄（`.col-resize`，最小 36 px，双击恢复默认，列宽按表键写入 `state.colWidths` 并在重渲染保持）；表格宽度 = 列宽之和且 `min-width:100%`，超过容器时 `.pkt-list` 横向滚动（滚动条常显可拖，`render()` 同时恢复 `scrollLeft`）。③ **验证**：`channels.check.js` / `toolbox.check.js` / `wechat.check.js` 全绿，`node --check` 全量脚本通过；无头 Chrome 实测网卡列表 4 行、目标条摘要与折叠、列宽 64→144 px（表宽 992→1072）、应用搜索「微信」只剩 1 行、双击恢复 64 px，控制台 0 报错。
 > - **v3.97**：**F199 桌面多选网卡（目标条网卡 chips 可多选）**：`CaptureViewModel` 新增有序多选 `SelectedInterfaces` 与 `ToggleInterfaceSelection(iface)`——点击 chip 选中 / 取消，**至少保留一张**（只剩一张时点击不生效，避免空选择退回自动选卡）；`SelectedInterface` 保留为主选读写入口（赋值即重置为单张、`null` 清空）。目标条网卡 chips 选中态按 `SelectedInterfaces` 判定，右侧摘要多选时显示「A + B」（单选仍显示地址）；网卡页页脚同步显示「A + B」；`BuildStartRequest` 选中 >1 张时填 `Interfaces` 走多源归并，单张仍只传 `Interface`，应用模式不带网卡选择；`CaptureViewModelTests` +1（多选进请求、回退单张、最后一张不可取消、应用模式不带网卡），全量 **1176/1176**。
 > - **v3.96**：**`MainViewModel.PacketRows` 切换批量集合（无界面元素变更）**：库页 / 工作台共用的包列表 DTO 集合改 `BatchObservableCollection<PacketRowDto>`，`LoadPacketsAsync` 由「清空 + 逐条 `Add`」改为 `ReplaceAll` + `Flush`，一整页（默认 `PacketPageSize` 条）只发一条 `Reset`，选中态与右键菜单逻辑不变；`AiAssistantViewModel` 在代码库中不存在（AI 侧为 `AiService` + `AnalysisInsightPanelViewModel`，无消息集合），原计划项结案；其余面板小集合（协议树、下拉选项等）保持 `ObservableCollection<T>`——它们一次性整体重建而非高频追加，批量窗口只会增加刷新延迟。
 > - **v3.95**：**F299 扩展（其余高频视图集合切换）**：`CapturePage`（`_packetRows` / `_flowRows` / `_statRows` / `_processRows`）、`TxnWorkbenchPage`（`_reqRows` / `_groupRows` / `_statRows` / `_blockRows`）、`LogPanel`（`_rows`）由 `ObservableCollection<T>` 改为 `BatchObservableCollection<T>`——每轮刷新把 N 条追加合并为一条多元素 `Add`，批次末尾 `Flush()` 冲刷尾批；`MainViewModel.PacketRows` 与各面板小集合未切换（详见主文档 §7.1 落地现状）。同时代理侧 HTTPS 解密内 HTTP/1.1 请求接入 WebHook 决策闸（拒绝回 403，不新增界面元素）。
@@ -1900,6 +1901,7 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 7. `node tests/channels.check.js` 全绿（含第 9 节网卡分析断言）；`node --check` 25 个脚本通过；浏览器实测四视图切换无控制台报错。
 8. （`v3.107`）视图栏右侧显示最近 60 秒流量趋势条（每秒一柱，柱高按该秒字节数归一峰值；右侧读数带当前「N 包/s · 速率」，悬停提示峰值）；数据包 / 会话表点击表头按「升序 → 降序 → 取消」排序（表头显示 ▲ / ▼），仅视图排序、不改数据与序号。
 9. （`v3.108`）通道页 / 会话管理包表 / Web 事务行右键弹出上下文菜单；清空后工具栏显示「已捕获 0 · 已显示 0」；会话管理进入即刷新会话列表，搜索结果点击联动详情坞；非通道页页脚通道标签沿用最近一次抓包通道；改包对话框在应用 / 代理会话封包后提示回抓不命中原因。
+10. （`v3.109`）网卡页目标条为两行摘要 +「隐藏列表 / 显示列表」开关，接口选择在左侧列表（多选至少保留 1 张、已选置顶）；数据包 / 会话 / 统计 / 进程表头右缘可拖拽调列宽（双击恢复默认），超宽时列表横向滚动且重渲染保持滚动位置。
 
 ### 29.13 应用 / Web 工作台视图（`v3.8`）
 
@@ -1951,6 +1953,7 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 5. Web「域名会话」：6 条请求聚成 4 个域名（`api.weixin.qq.com` / `stream.dingtalk.com` / `neverssl.com` / `example.org`）；处理结果列只显示非放行计数。
 6. 两页「统计分析」各维度均有数据，请求数合计 = 全量；视图条右侧「批量解码」可切回，勾选与页脚计数不被视图切换清空。
 7. `node tests/channels.check.js` 全绿（含第 10 节应用 / Web 分析断言）；`node --check` 26 个脚本通过；浏览器实测两页八视图切换无运行时错误。
+8. （`v3.109`）应用页目标条为两行摘要 + 左侧应用列表（搜索 / 已选置顶 / 折叠）；应用 / Web 请求、会话、统计、拦截与批量解码表头同样支持拖拽调列宽与超宽横向滚动。
 
 
 ---
@@ -2375,6 +2378,6 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 
 ## 25. 文档结束标记（UI 设计与交互）
 
-> 本文档为 NetLens **UI 与交互规范**（v3.108），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
+> 本文档为 NetLens **UI 与交互规范**（v3.109），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
 > 内核 / 模块 / 服务 / 应用层契约、日志与异常、许可证与依赖选型见《架构设计-v2-内核模块服务应用UI.md》§0–§22、§30；微信/小程序格式与合规细节见《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》；若与其他文档冲突，以两侧文档各自的不变量（§21 / §29 / §30）为准。
-> UI 参考原型：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，入口薄壳 + `css/` 8 个 + `js/` 28 个 + `tests/channels.check.js` 与 `tests/wechat.check.js`，零构建）；§32 微信工作台原型同步已补齐（验收第 15 项，`?page=wechat` 视图与 `tests/wechat.check.js`）。
+> UI 参考原型：`docs/ui-prototype/netlens-ui-platforms.html`（v3.10，入口薄壳 + `css/` 8 个 + `js/` 28 个 + `tests/channels.check.js` 与 `tests/wechat.check.js`，零构建）；§32 微信工作台原型同步已补齐（验收第 15 项，`?page=wechat` 视图与 `tests/wechat.check.js`）。
