@@ -211,9 +211,11 @@ document.addEventListener('change', e => {
   }
   const el = e.target.closest ? e.target.closest('[data-field]') : null;
   if (!el){
-    /* v3.12：网卡过滤表达式面板的「每页条数」下拉 */
+    /* v3.12：网卡过滤表达式面板的「每页条数」下拉；v3.13：应用 / Web 同步 */
     const ps = e.target.closest ? e.target.closest('[data-role="nic-pagesize"]') : null;
-    if (ps){ state.nicPageSize = Number(ps.value) || 100; state.nicPage = 1; render(); }
+    if (ps){ state.nicPageSize = Number(ps.value) || 100; state.nicPage = 1; render(); return; }
+    const ts = e.target.closest ? e.target.closest('[data-role="txn-pagesize"]') : null;
+    if (ts){ state.txnPageSize = Number(ts.value) || 100; state.txnPage = 1; render(); }
     return;
   }
   setField(el.dataset.field, el.type === 'checkbox' ? el.checked : el.value);
@@ -436,7 +438,7 @@ document.addEventListener('wheel', e => {
 /* 搜索框 / 查看器查找框：输入时过滤或查找；输入法组合中不重渲染（避免打断中文 IME 组合） */
 let composing = false;
 document.addEventListener('compositionstart', e => {
-  if (e.target && e.target.closest && e.target.closest('[data-role="app-search"], [data-role="picker-search"], [data-role="nic-query"], [data-role="bin-find"], [data-role="bin-note-input"]')) composing = true;
+  if (e.target && e.target.closest && e.target.closest('[data-role="app-search"], [data-role="picker-search"], [data-role="nic-query"], [data-role="txn-query"], [data-role="proc-query"], [data-role="bin-find"], [data-role="bin-note-input"]')) composing = true;
 });
 document.addEventListener('compositionend', e => {
   const t = e.target;
@@ -452,6 +454,14 @@ document.addEventListener('compositionend', e => {
   } else if (t.closest('[data-role="nic-query"]')){
     composing = false;
     state.nicQuery = t.value; state.nicPage = 1;
+    render();
+  } else if (t.closest('[data-role="txn-query"]')){
+    composing = false;
+    state.txnQuery = t.value; state.txnPage = 1;
+    render();
+  } else if (t.closest('[data-role="proc-query"]')){
+    composing = false;
+    state.procQuery = t.value;
     render();
   } else if (t.closest('[data-role="bin-find"]')){
     composing = false;
@@ -482,6 +492,20 @@ document.addEventListener('input', e => {
   if (nq){
     if (composing) return;
     state.nicQuery = nq.value; state.nicPage = 1;
+    render();
+    return;
+  }
+  const tq = t.closest('[data-role="txn-query"]');
+  if (tq){
+    if (composing) return;
+    state.txnQuery = tq.value; state.txnPage = 1;
+    render();
+    return;
+  }
+  const pq = t.closest('[data-role="proc-query"]');
+  if (pq){
+    if (composing) return;
+    state.procQuery = pq.value;
     render();
     return;
   }
@@ -522,9 +546,17 @@ document.addEventListener('keydown', e => {
       if (e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); cancelNote(); return; }
       return;
     }
-    /* v3.12：过滤表达式回车 = 查找（输入法组合中不拦截） */
+    /* v3.12：过滤表达式回车 = 查找（输入法组合中不拦截）；v3.13：应用 / Web 同步 */
     if (t.closest('[data-role="nic-query"]')){
       if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); e.stopPropagation(); doPanelAction('nic-find', t); return; }
+      return;
+    }
+    if (t.closest('[data-role="txn-query"]')){
+      if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); e.stopPropagation(); doPanelAction('txn-find', t); return; }
+      return;
+    }
+    if (t.closest('[data-role="proc-query"]')){
+      if (e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); return; }
       return;
     }
   }

@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>NetLens 跨端 UI 参考原型 · v3.12</title>
+<title>NetLens 跨端 UI 参考原型 · v3.13</title>
 <!--
-  NetLens 跨端 UI 参考原型 v3.12（六端 × 工作台面板 + 一页一通道导航 + 三通道工具目录（Wireshark / Fatbeans / Reqable）+ 网卡工作台 easytshark 布局 + 应用 / Web 工作台 FatbeansCreater 布局 + 会话绑定 + 协议自适应 + 微信与小程序工作台（§32，?page=wechat））
+  NetLens 跨端 UI 参考原型 v3.13（六端 × 图标轨导航 + 合并顶栏 + 三通道工作台（网卡 easytshark / 应用与 Web 对齐网卡分类与过滤）+ 系统进程选择对话框 + 三通道工具目录（Wireshark / Fatbeans / Reqable）+ 协议自适应 + 微信与小程序工作台（§32，?page=wechat））
+  - v3.13：外壳与布局简洁化 + 应用抓包补齐进程选择——① 左侧导航收为 64 px 图标轨（图标 + 9.5 px 标签 + 通道采集点），旧「会话条 + 目标条 + 筛选栏 + 菜单栏」合并为单行 42 px 顶栏（会话 + 目标摘要 + 捕获过滤 / 代理设置 / 列表显示隐藏 / 配置图标），主工具栏只留当前通道最常用的采集动作 + 右侧六组面板菜单（弹层 position:fixed 不被工具栏裁剪）；② 网卡 / 应用左侧列表标题行与顶栏均带隐藏图标，隐藏后收成 34 px 细轨（展开图标 + 数量徽标），宽度让给表格；③ 应用页工具栏「获取进程」/ 列表「＋」打开系统进程对话框（19 个进程按桌面应用 / 后台进程 / 系统服务分组，搜索 + 分组 chips + 全选当前 / 全选全部 / 清空 + 多选 + 开始定向抓包）；④ 应用 / Web 工作台对齐网卡：左侧分类导航（请求分类 / 应用或域名会话 / 统计分析 / 拦截改写队列）+ 过滤表达式（method == POST · host contains X · status == blocked · pid == 7312 · len >= 1000 · && 组合）+ 快捷 chips + 分页条 + 底部请求详情 + 列表筛选条；请求表字段优化为应用 10 列（序号 / 时间 / 进程 / PID / 方法 / 协议 / 访问地址 / 状态 / 大小 / 备注）与 Web 10 列（序号 / 时间 / 来源 / 方法 / 协议 / 访问地址 / 状态 / 大小 / 加密 / 备注），列宽按 1600 视口收窄不横向滚动
   - v3.12：整体视觉现代化 + 工作台布局按参考软件重排——网卡工作台对齐 easytshark（左侧分组导航：数据包 / 通信会话 / 进程分析 / 统计分析 + 过滤表达式与「查找」+ 数据包表 序号/时间/源 IP+归属地/源端口/目的 IP+归属地/目的端口/协议/长度/信息 + 分页条 + 底部协议解析树与 Hex/ASCII 字节面板 + 状态栏数据包总数/总字节数，右侧功能坞改可收起抽屉）；应用 / Web 工作台对齐 FatbeansCreater（主工具栏：配置/目标进程/启动/挂机/停止/重开/清空/断点 + 快捷工具，列表页签「封包列表 | 批量解码」，快捷筛选行，封包列表 序号/备注/时间/进程/协议/方法/访问地址/状态/数据长度/归属或加密，底部列表筛选条，功能坞顶部图标页签行）；外壳与组件（外壳栏 / 规范面板 / 工具栏 / 筛选 / 表格选中与异常行 / 滚动条）同步美化
   - v3.11：所有面板在数据被遮挡时支持横向滑动——数据包 / 会话 / 统计 / 进程列表统一加粗滚动条，功能坞 / 弹窗 / 微信 / 移动端面板内表格按内容展开不挤压，工具条 / 会话条 / 状态栏 / 目标条 / 视图条超宽可滑；溢出面板支持按住拖动平移与滚轮转横向；修复拆分残留的 <style> 标签导致 *{box-sizing:border-box} 失效
   - v3.10：网卡 / 应用目标条横向 chips 改为左侧列表（搜索 / 多选 / 已选置顶 / 隐藏列表）；抓包列表表头可拖拽调列宽（双击恢复默认），超宽时横向滚动
@@ -26,7 +27,7 @@
 <body>
 <div class="shell">
   <header class="shell-bar">
-    <div class="brand"><b>NetLens 跨端 UI 参考原型</b><span>v3.12 · 网卡工作台对齐 easytshark（分组导航 / 过滤表达式 / 分页 / 协议树与字节面板）· 应用与 Web 工作台对齐 FatbeansCreater（主工具栏 / 列表页签 / 快捷筛选 / 列表筛选条）· 整体视觉现代化 · 微信与小程序工作台（?page=wechat）</span></div>
+    <div class="brand"><b>NetLens 跨端 UI 参考原型</b><span>v3.13 · 图标轨导航 + 合并顶栏 · 左侧列表可隐藏为细轨 · 系统进程选择对话框 · 应用 / Web 工作台对齐网卡（分类导航 / 过滤表达式 / 分页 / 请求详情）· 微信与小程序工作台（?page=wechat）</span></div>
     <div class="seg" id="seg-platform" role="tablist" aria-label="切换平台">
       <button data-act="platform" data-value="windows"><i class="pdot" style="background:#0067C0"></i>Windows</button>
       <button data-act="platform" data-value="linux"><i class="pdot" style="background:#3584E4"></i>Linux</button>

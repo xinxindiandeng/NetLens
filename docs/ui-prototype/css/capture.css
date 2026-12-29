@@ -20,6 +20,7 @@
 .tool-menus{display:flex;align-items:center;gap:2px}
 .pmenu{position:relative;display:inline-flex}
 .pmenu-pop{position:absolute;top:calc(100% + 4px);left:0;z-index:60;min-width:136px;padding:4px;display:flex;flex-direction:column;gap:1px;background:var(--tk-surface);border:1px solid var(--tk-border);border-radius:8px;box-shadow:0 10px 26px rgba(0,0,0,.18)}
+.pmenu-pop.pop-fix{position:fixed;top:0;left:0;z-index:90;max-height:70vh;overflow-y:auto}
 .pmenu-item{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;border:0;border-radius:5px;background:transparent;color:var(--tk-text);font-size:11px;text-align:left;white-space:nowrap;cursor:pointer}
 .pmenu-item svg{flex:0 0 auto;opacity:.75}
 .pmenu-item:hover{background:rgba(127,127,127,.14)}
@@ -127,8 +128,8 @@
  * 支持搜索（应用）、多选、已选置顶；其他面板与右侧功能坞不变。 */
 .page-area{display:flex;height:100%;min-height:0;min-width:0}
 .page-body{flex:1;min-width:0;min-height:0;overflow:hidden}
-.picker{width:264px;flex:0 0 264px;min-width:0;display:flex;flex-direction:column;background:var(--tk-surface);border-right:1px solid var(--tk-divider);overflow:hidden}
-.picker-head{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:10px 10px 0}
+.picker{width:228px;flex:0 0 228px;min-width:0;display:flex;flex-direction:column;background:var(--tk-surface);border-right:1px solid var(--tk-divider);overflow:hidden}
+.picker-head{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:9px 8px 0}
 .picker-title{font-size:12px;font-weight:600;color:var(--tk-text);white-space:nowrap}
 .picker-count{display:inline-flex;align-items:center;height:17px;padding:0 5px;border-radius:3px;font-family:var(--font-mono);font-size:9.5px;font-weight:700;background:rgba(127,127,127,.16);color:var(--tk-muted);white-space:nowrap}
 .picker-refresh{margin-left:auto;height:21px;padding:0 7px;border:1px solid var(--tk-border);border-radius:4px;background:var(--tk-surface);color:var(--tk-text);font:inherit;font-size:10px;white-space:nowrap}
@@ -167,8 +168,8 @@
  * 数据包表（序号 / 时间 / 源 IP + 归属地 / 源端口 / 目的 IP + 归属地 / 目的端口 / 协议 / 长度 / 信息）+
  * 分页条 + 底部协议解析树与 Hex/ASCII 字节面板；右侧功能坞为可收起抽屉。
  * ========================================================================= */
-.ws-nic{display:flex;gap:10px;height:100%;min-height:0;min-width:0;padding:8px 10px}
-.et-nav{width:150px;flex:0 0 150px;min-width:0;display:flex;flex-direction:column;gap:2px;padding:6px 6px 10px;overflow-y:auto;overflow-x:hidden;border:1px solid var(--tk-border);border-radius:var(--card-radius);background:var(--tk-surface);overscroll-behavior:contain}
+.ws-nic{display:flex;gap:8px;height:100%;min-height:0;min-width:0;padding:8px}
+.et-nav{width:136px;flex:0 0 136px;min-width:0;display:flex;flex-direction:column;gap:2px;padding:6px 6px 10px;overflow-y:auto;overflow-x:hidden;border:1px solid var(--tk-border);border-radius:var(--card-radius);background:var(--tk-surface);overscroll-behavior:contain}
 .et-group{display:flex;flex-direction:column;gap:1px}
 .et-group + .et-group{margin-top:6px;padding-top:6px;border-top:1px solid var(--tk-divider)}
 .et-cap{font-size:10px;font-weight:700;color:var(--tk-muted);letter-spacing:.3px;padding:4px 6px 3px;white-space:nowrap}
@@ -277,3 +278,30 @@
 .c-url b{font-weight:600;font-family:var(--font-mono);font-size:10.5px;color:var(--tk-text);overflow:hidden;text-overflow:ellipsis}
 .c-url .c-path{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:10.5px}
 .note-tag{display:inline-flex;align-items:center;height:17px;padding:0 5px;border-radius:3px;background:rgba(127,127,127,.16);color:var(--tk-muted);font-size:9.5px;font-weight:600;white-space:nowrap}
+
+/* =========================================================================
+ * v3.13：列表折叠图标 / 应用工作台（对齐网卡 easytshark）/ 方法标签 / 进程对话框配套
+ * ========================================================================= */
+.picker-acts{margin-left:auto;display:inline-flex;align-items:center;gap:1px;flex:0 0 auto}
+.picker-ico{width:22px;height:22px;border:0;border-radius:5px;background:transparent;color:var(--tk-muted);display:grid;place-items:center;padding:0}
+.picker-ico:hover{background:rgba(127,127,127,.14);color:var(--tk-text)}
+.picker-rail{width:34px;flex:0 0 34px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:9px 0;background:var(--tk-surface);border-right:1px solid var(--tk-divider)}
+.rail-expand{width:26px;height:26px;border:1px solid var(--tk-border);border-radius:6px;background:var(--tk-surface);color:var(--tk-muted);display:grid;place-items:center;padding:0}
+.rail-expand:hover{background:var(--tk-accent-soft);border-color:transparent;color:var(--tk-accent-text)}
+.rail-count{font-family:var(--font-mono);font-size:9px;color:var(--tk-muted);background:var(--tk-surface-alt);border-radius:999px;padding:1px 5px}
+.picker-list{padding:4px 8px 10px}
+.picker-row{padding:6px 7px}
+.picker-search{padding:8px 8px 0}
+
+/* 应用 / Web 工作台：沿用网卡 .ws-nic 结构，底部请求详情面板略矮，给列表留更多空间 */
+.ws-txn .et-inspect{height:148px}
+.ws-txn .et-inspect-body{grid-template-columns:minmax(190px,44%) minmax(0,1fr)}
+.ws-txn .et-inspect .eth-row{gap:8px}
+.eq-toolbtn.on{background:var(--tk-accent-soft);border-color:transparent;color:var(--tk-accent-text);font-weight:600}
+.mtag{display:inline-flex;align-items:center;height:17px;padding:0 5px;border-radius:3px;font-family:var(--font-mono);font-size:9px;font-weight:700;background:rgba(127,127,127,.14);color:var(--tk-muted);white-space:nowrap}
+.mt-get{background:rgba(45,164,78,.16);color:#2DA44E}
+.mt-post{background:rgba(59,130,246,.16);color:#2563EB}
+.mt-put{background:rgba(245,158,11,.18);color:#B45309}
+.mt-delete{background:rgba(239,68,68,.14);color:#DC2626}
+.mt-patch{background:rgba(139,92,246,.16);color:#7C3AED}
+.c-pid{font-family:var(--font-mono);font-size:9.5px;color:var(--tk-muted)}

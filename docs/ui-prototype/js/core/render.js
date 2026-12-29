@@ -69,4 +69,23 @@ function render(){
     }
   }
   markOverflowScroll(stage);
+  positionToolMenus(stage);
+}
+/* v3.13：.toolbar 为横向可滚动容器（overflow-x:auto 会同时裁剪纵向溢出），
+ * 展开的二级菜单 .pmenu-pop 改为 position:fixed 并按触发按钮定位，保证浮层完整可见。 */
+function positionToolMenus(root){
+  const scope = root || document.getElementById('stage');
+  if (!scope) return;
+  const pop = scope.querySelector('.toolbar .pmenu-pop');
+  if (!pop) return;
+  const btn = pop.parentElement.querySelector('.pmenu > .tool');
+  if (!btn) return;
+  pop.classList.add('pop-fix');
+  const b = btn.getBoundingClientRect();
+  const w = pop.offsetWidth || 140, h = pop.offsetHeight || 0;
+  let left = Math.max(8, Math.min(b.left, window.innerWidth - w - 8));
+  let top = b.bottom + 4;
+  if (h && top + h > window.innerHeight - 8) top = Math.max(8, b.top - h - 4);
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
 }

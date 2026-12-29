@@ -32,112 +32,94 @@ function renderTitlebar(){
 }
 
 function renderSide(){
-  /* v3.5：左侧导航只留三个抓包页（一页 = 一条通道）+ 诊断；面板改由工具栏二级菜单进入 */
+  /* v3.13：左侧导航改为 64px 图标轨（现代设计：少占宽度、低干扰、悬停提示）；
+   * 三个抓包页（一页 = 一条通道）+ 诊断 + 微信专项 + 会话 / 配置入口 */
   const items = [
     ['workspace', '抓包工作台', 'pulse', 'nic'],
     ['apps', '应用抓包', 'apps', 'app'],
     ['web', 'Web 抓包', 'share', 'web']
   ];
-  const navItem = ([k, label, icon, mode]) => '<button class="side-item ' + (state.page === k ? 'on' : '') + '" data-act="page" data-value="' + k + '">'
-    + ic(icon, 15) + '<span>' + label + '</span>'
-    + '<span class="live ' + (CHANNELS[mode].capturing ? '' : 'off') + '" title="' + MODE_LABEL[mode] + '通道' + (CHANNELS[mode].capturing ? '采集中' : '已停止') + '"></span></button>';
-  const sess = curSession();
-  return '<aside class="side">'
-    + '<div class="side-brand"><span class="app-mark">N</span>NetLens</div>'
-    + '<div class="side-cap">抓包</div>'
-    + '<nav class="side-nav">' + items.map(navItem).join('') + '</nav>'
-    + '<div class="side-sep"></div>'
-    + '<div class="side-cap">诊断</div>'
-    + '<nav class="side-nav"><button class="side-item ' + (state.page === 'diag' ? 'on' : '') + '" data-act="page" data-value="diag">'
-    + ic('diag', 15) + '<span>归属诊断</span></button></nav>'
-    + '<div class="side-sep"></div>'
-    + '<div class="side-cap">专项</div>'
-    + '<nav class="side-nav"><button class="side-item ' + (state.page === 'wechat' ? 'on' : '') + '" data-act="page" data-value="wechat">'
-    + ic('cube', 15) + '<span>微信与小程序</span>'
-    + (!state.wxModuleEnabled ? '<span class="side-badge">关</span>' : (!state.wxConsent ? '<span class="side-badge">!</span>' : ''))
-    + '</button></nav>'
-    + '<div class="side-spacer"></div>'
-    + '<button class="side-item" data-act="open-dialog" data-dialog="sessions">' + ic('clock', 15) + '<span>会话管理</span><span class="side-badge">' + SESSIONS.length + '</span></button>'
-    + '<button class="side-item" data-act="open-dialog" data-dialog="config">' + ic('gear', 15) + '<span>配置中心</span></button>'
-    + '<div class="side-foot"><span class="live ' + (state.capturing ? '' : 'off') + '"></span><span>' + (state.capturing ? '抓包中' : '已停止') + ' · ' + MODE_LABEL[state.captureMode] + '通道 · ' + esc(sess.name.length > 10 ? sess.name.slice(0, 10) + '…' : sess.name) + '</span></div>'
+  const railItem = ([k, label, icon, mode]) => '<button class="rail-item ' + (state.page === k ? 'on' : '') + '" data-act="page" data-value="' + k + '" title="' + label + ' · ' + MODE_LABEL[mode] + '通道' + (CHANNELS[mode].capturing ? '采集中' : '已停止') + '">'
+    + ic(icon, 18) + '<span>' + label + '</span>'
+    + '<i class="live rail-live ' + (CHANNELS[mode].capturing ? '' : 'off') + '"></i></button>';
+  return '<aside class="side rail" aria-label="主导航">'
+    + '<div class="rail-brand" title="NetLens"><span class="app-mark">N</span></div>'
+    + '<nav class="rail-nav">' + items.map(railItem).join('') + '</nav>'
+    + '<div class="rail-sep"></div>'
+    + '<button class="rail-item ' + (state.page === 'diag' ? 'on' : '') + '" data-act="page" data-value="diag" title="归属诊断">' + ic('diag', 18) + '<span>归属诊断</span></button>'
+    + '<button class="rail-item ' + (state.page === 'wechat' ? 'on' : '') + '" data-act="page" data-value="wechat" title="微信与小程序">' + ic('cube', 18) + '<span>微信小程序</span>'
+    + (!state.wxModuleEnabled ? '<i class="rail-badge">关</i>' : (!state.wxConsent ? '<i class="rail-badge">!</i>' : '')) + '</button>'
+    + '<div class="rail-spacer"></div>'
+    + '<button class="rail-item" data-act="open-dialog" data-dialog="sessions" title="会话管理（' + SESSIONS.length + '）">' + ic('clock', 18) + '<span>会话</span><i class="rail-badge">' + SESSIONS.length + '</i></button>'
+    + '<button class="rail-item" data-act="open-dialog" data-dialog="config" title="配置中心 F4">' + ic('gear', 18) + '<span>配置</span></button>'
     + '</aside>';
 }
 
-/* v3.10：网卡 / 应用改为左侧列表选择——目标条只留「当前目标摘要 + 列表开关 + 入口」，
- * 原先横向堆叠的接口 / 应用 chips 移到左栏 .picker（可搜索、多选、已选置顶），
- * 目标一多不再挤成一行；Web 代理条保持原样（其他面板内容不动）。 */
-function renderTargetBar(){
-  if (state.captureMode === 'nic'){
+/* v3.13：顶栏合并（会话 + 目标摘要 + 图标入口）——去掉旧的「会话条 + 目标条」两行，
+ * 左侧列表折叠改为图标按钮（顶栏 + 列表头各一个），隐藏后留下 34px 细轨可一键展开。 */
+function renderTopBar(){
+  const s = curSession();
+  const ro = s.status !== 'active';
+  const mode = state.captureMode;
+  const live = state.capturing && typeof engineLiveText === 'function' ? engineLiveText().replace(/^ · /, '') : '';
+  let target = '', sub = '', act = '';
+  if (mode === 'nic'){
     const picked = selectedNics();
-    const main = picked.length === 0
-      ? '未选网卡：在左侧列表点击选择'
-      : picked.length === 1
-        ? picked[0].name + ' · ' + (picked[0].ipv4 && picked[0].ipv4 !== '—' ? picked[0].ipv4 : picked[0].id)
-        : '已选 ' + picked.length + ' 张：' + picked.map(x => x.name).join(' + ');
-    return '<div class="targetbar">'
-      + '<span class="tb-label">网卡</span>'
-      + '<div class="tb-summary">'
-      + '<span class="tb-main' + (picked.length ? '' : ' muted') + '" title="' + esc(main) + '">' + esc(main) + '</span>'
-      + '<span class="tb-sub">' + NICS.length + ' 张网卡可选 · 混杂 <b>' + (NIC_CFG.promisc ? '开' : '关') + '</b> · BPF <b>' + esc(NIC_CFG.bpf || '无') + '</b></span>'
-      + '</div>'
-      + '<div class="tb-right">'
-      + listToggleChip()
-      + '<button class="chip add" data-act="open-dialog" data-dialog="nic">' + ic('gear', 12) + '<span>捕获过滤…</span></button>'
-      + '</div></div>';
+    target = picked.length === 0 ? '未选网卡：在左侧列表点击选择'
+      : picked.length === 1 ? picked[0].name + ' · ' + (picked[0].ipv4 && picked[0].ipv4 !== '—' ? picked[0].ipv4 : picked[0].id)
+      : '已选 ' + picked.length + ' 张：' + picked.map(x => x.name).join(' + ');
+    sub = NICS.length + ' 张网卡 · 混杂 ' + (NIC_CFG.promisc ? '开' : '关') + ' · BPF ' + esc(NIC_CFG.bpf || '无') + (live ? ' · ' + esc(live) : '');
+    act = '<button class="icon-btn" data-act="open-dialog" data-dialog="nic" title="网卡与捕获过滤器" aria-label="捕获过滤">' + ic('sliders', 15) + '</button>';
+  } else if (mode === 'web'){
+    target = 'Web 代理 · ' + WEB_CFG.listen;
+    sub = 'HTTPS 解密 ' + (WEB_CFG.httpsDecrypt ? '开' : '关') + ' · CA ' + esc(WEB_CFG.ca) + ' · 上游 ' + esc(PROXY_CFG.upstream ? PROXY_CFG.upstreamAddr : '直连') + ' · ' + esc(WEB_CFG.scope) + (live ? ' · ' + esc(live) : '');
+    act = '<button class="icon-btn" data-act="open-dialog" data-dialog="proxy" title="代理设置" aria-label="代理设置">' + ic('gear', 15) + '</button>';
+  } else {
+    const sel = state.selectedApps.map(id => APP_BY_ID[id]).filter(Boolean);
+    const names = sel.map(a => a.name);
+    const listText = names.slice(0, 4).join('、') + (names.length > 4 ? ' 等' : '');
+    target = sel.length ? '已选 ' + sel.length + ' 个：' + listText : '未选择目标应用：点「获取进程」选择程序';
+    sub = '系统进程 ' + APPS.length + ' 个 · 运行中 ' + APPS.filter(a => a.running).length + ' 个' + (live ? ' · ' + esc(live) : '');
   }
-  if (state.captureMode === 'web'){
-    const dec = WEB_CFG.httpsDecrypt;
-    return '<div class="targetbar">'
-      + '<span class="tb-label">Web 代理</span>'
-      + '<div class="tb-chips">'
-      + '<span class="chip on">' + ic('share', 11) + '<span>' + esc(WEB_CFG.listen) + '</span></span>'
-      + '<button class="chip ' + (dec ? 'on' : '') + '" data-act="web-toggle" data-value="https" title="HTTPS 解密（MITM）：需 CA 已安装并信任">'
-      + ic(dec ? 'check' : 'x', 11) + '<span>HTTPS 解密 ' + (dec ? '开' : '关') + '</span></button>'
-      + '<button class="chip" data-act="toast" data-msg="CA 证书：' + esc(WEB_CFG.ca) + '；系统级信任需手动确认（§23）">' + ic('gear', 12) + '<span>CA ' + esc(WEB_CFG.ca) + '</span></button>'
-      + '<button class="chip add" data-act="open-dialog" data-dialog="proxy">' + ic('gear', 12) + '<span>代理设置…</span></button></div>'
-      + '<div class="tb-right">'
-      + '<span class="tb-stat">上游 <b>' + (PROXY_CFG.upstream ? esc(PROXY_CFG.upstreamAddr) : '直连') + '</b> · 作用域 <b>' + esc(WEB_CFG.scope) + '</b></span>'
-      + '</div></div>';
-  }
-  const sel = state.selectedApps.map(id => APP_BY_ID[id]).filter(Boolean);
-  const names = sel.map(a => a.name);
-  const listText = names.slice(0, 4).join('、') + (names.length > 4 ? ' 等' : '');
-  const active = state.capturing && state.captureMode === 'app';
-  const main = active
-    ? (sel.length ? '抓包中 · 目标 ' + sel.length + ' 个：' + listText : '抓包中 · 等待首个目标…')
-    : (sel.length ? '已选 ' + sel.length + ' 个：' + listText : '未选择目标应用：在左侧列表点击应用，或「选择应用…」多选');
-  const running = APPS.filter(a => a.group === 'running').length;
-  return '<div class="targetbar">'
-    + '<span class="tb-label">目标应用</span>'
-    + '<div class="tb-summary">'
-    + '<span class="tb-main' + (sel.length ? '' : ' muted') + '" title="' + esc(main) + '">' + esc(main) + '</span>'
-    + '<span class="tb-sub">运行中应用 ' + running + ' 个 · 精确归属 <b>86%</b> · 未归属 <b>2.1%</b></span>'
-    + '</div>'
-    + '<div class="tb-right">'
-    + listToggleChip()
-    + '<button class="chip add" data-act="open-picker">' + ic('plus', 12) + '<span>选择应用…</span></button>'
+  return '<div class="topbar">'
+    + '<button class="tb-sess" data-act="open-dialog" data-dialog="sessions" title="会话管理：切换 / 新建 / 保存 / 导出">'
+    + '<span class="ss-dot ' + (state.capturing ? 'on' : '') + '"></span><b>' + esc(s.name) + '</b>'
+    + '<span class="tb-tag">' + MODE_LABEL[s.mode] + '</span>' + (ro ? '<span class="tb-tag warn">只读</span>' : '')
+    + '</button>'
+    + '<span class="tb-sep"></span>'
+    + '<div class="tb-target" title="' + esc(target + ' · ' + sub) + '"><span class="tb-main' + (target.indexOf('未选') === 0 ? ' muted' : '') + '">' + esc(target) + '</span><span class="tb-sub">' + sub + '</span></div>'
+    + '<div class="tb-right">' + act
+    + '<button class="icon-btn ' + (state.pickerCollapsed ? '' : 'on') + '" data-act="toggle-picker" title="' + (state.pickerCollapsed ? '显示左侧列表' : '隐藏左侧列表，让抓包区更宽') + '" aria-label="' + (state.pickerCollapsed ? '显示左侧列表' : '隐藏左侧列表') + '">' + ic('panel', 16) + '</button>'
+    + '<button class="icon-btn" data-act="open-dialog" data-dialog="config" title="配置中心 F4" aria-label="配置中心">' + ic('gear', 15) + '</button>'
     + '</div></div>';
 }
-/* 目标条上的列表折叠开关（对应实现 MainWindow.ListToggleChip） */
-function listToggleChip(){
-  return '<button class="chip" data-act="toggle-picker" title="' + (state.pickerCollapsed ? '展开左侧选择列表' : '收起左侧选择列表，让抓包列表更宽') + '">'
-    + ic('sliders', 11) + '<span>' + (state.pickerCollapsed ? '显示列表' : '隐藏列表') + '</span></button>';
-}
-/* v3.10：网卡 / 应用左侧选择列表（列表选择替代横向 chips；右侧工作台与功能坞不变） */
-function pickerHeader(title, countText){
+/* 左侧列表：可折叠（头部面板图标 / 顶栏图标），折叠后留 34px 细轨 + 数量徽标，点击即展开 */
+function pickerHeader(title, countText, extra){
   return '<div class="picker-head"><span class="picker-title">' + esc(title) + '</span>'
     + '<span class="picker-count">' + esc(countText) + '</span>'
-    + '<button class="picker-refresh" data-act="picker-refresh">刷新</button></div>';
+    + '<span class="picker-acts">' + (extra || '')
+    + '<button class="picker-ico" data-act="picker-refresh" title="刷新列表" aria-label="刷新列表">' + ic('refresh', 13) + '</button>'
+    + '<button class="picker-ico" data-act="toggle-picker" title="隐藏列表（收起左侧栏）" aria-label="隐藏列表">' + ic('panel', 13) + '</button>'
+    + '</span></div>';
+}
+function renderPickerRail(label, count){
+  return '<aside class="picker-rail" aria-label="' + esc(label) + '列表（已收起）">'
+    + '<button class="rail-expand" data-act="toggle-picker" title="显示' + esc(label) + '列表" aria-label="显示' + esc(label) + '列表">' + ic('panel', 15) + '</button>'
+    + '<span class="rail-count" title="' + esc(label) + ' ' + count + ' 个">' + count + '</span></aside>';
 }
 function renderPicker(){
-  if (state.page === 'workspace') return renderNicPicker();
-  if (state.page === 'apps') return renderAppPicker();
+  if (state.page === 'workspace'){
+    return state.pickerCollapsed ? renderPickerRail('网卡', NICS.length) : renderNicPicker();
+  }
+  if (state.page === 'apps'){
+    const running = APPS.filter(a => a.group === 'running').length;
+    return state.pickerCollapsed ? renderPickerRail('应用', running) : renderAppPicker();
+  }
   return '';
 }
 function renderNicPicker(){
   const picked = selectedNics();
   const capturing = state.capturing && state.captureMode === 'nic';
-  const hint = capturing ? '抓包中：点击切换采集网卡（热增删，至少保留 1 张）' : '点击选择 / 取消；可多选，多张网卡按多源归并采集';
   const rows = NICS.map(n => {
     const on = picked.some(x => x.id === n.id);
     const sub = n.ipv4 && n.ipv4 !== '—'
@@ -146,7 +128,7 @@ function renderNicPicker(){
     const tag = on && picked.length > 1 && picked[picked.length - 1].id === n.id
       ? '<span class="picker-tag">主选</span>'
       : (!n.up ? '<span class="picker-tag off">离线</span>' : '');
-    return '<button class="picker-row ' + (on ? 'on' : '') + '" data-act="nic-pick" data-id="' + esc(n.id) + '" title="' + esc(n.name + ' · ' + n.desc) + '" aria-pressed="' + on + '">'
+    return '<button class="picker-row ' + (on ? 'on' : '') + '" data-act="nic-pick" data-id="' + esc(n.id) + '" title="' + esc(n.name + ' · ' + n.desc + (capturing ? ' · 抓包中可热增删' : '')) + '" aria-pressed="' + on + '">'
       + '<span class="picker-mark">' + (on ? '☑' : '☐') + '</span>'
       + '<span class="picker-body"><span class="picker-name-row">' + ic(n.up ? 'pulse' : 'stop', 11)
       + '<span class="picker-name">' + esc(n.name) + '</span></span>'
@@ -155,7 +137,6 @@ function renderNicPicker(){
   }).join('');
   return '<aside class="picker" aria-label="网卡列表">'
     + pickerHeader('网卡列表', NICS.length + ' 张')
-    + '<div class="picker-hint">' + esc(hint) + '</div>'
     + '<div class="picker-list" data-scroll="picker">' + (rows || '<div class="picker-empty">未发现可抓包接口（需要 Npcap + 管理员权限）</div>') + '</div>'
     + '</aside>';
 }
@@ -163,15 +144,11 @@ function renderAppPicker(){
   const running = APPS.filter(a => a.group === 'running');
   const q = state.pickerQuery.trim().toLowerCase();
   const matched = running.filter(a => !q || a.name.toLowerCase().includes(q) || a.id.includes(q)
-    || (a.detail || '').toLowerCase().includes(q) || (a.instances || '').toLowerCase().includes(q));
-  /* 已选目标置顶，避免被长列表埋没（与实现 RefreshAppPickerList 一致） */
+    || (a.detail || '').toLowerCase().includes(q) || (a.instances || '').toLowerCase().includes(q) || (a.path || '').toLowerCase().includes(q));
   const ordered = matched.slice().sort((a, b) => (state.selectedApps.includes(b.id) ? 1 : 0) - (state.selectedApps.includes(a.id) ? 1 : 0));
-  const hint = state.capturing && state.captureMode === 'app'
-    ? '抓包中：点击勾选 / 取消目标（热更新，不中断抓包）'
-    : '点击勾选目标应用；多目标 / 排除项 / 含子进程请点「选择应用…」';
   const rows = ordered.map(a => {
     const on = state.selectedApps.includes(a.id);
-    return '<button class="picker-row ' + (on ? 'on' : '') + '" data-act="toggle-app" data-app="' + esc(a.id) + '" aria-pressed="' + on + '" title="' + esc(a.name + ' · ' + a.detail) + '">'
+    return '<button class="picker-row ' + (on ? 'on' : '') + '" data-act="toggle-app" data-app="' + esc(a.id) + '" aria-pressed="' + on + '" title="' + esc(a.name + ' · ' + a.detail + (a.path ? ' · ' + a.path : '')) + '">'
       + '<span class="picker-mark">' + (on ? '☑' : '☐') + '</span>'
       + '<span class="picker-body"><span class="picker-name-row">'
       + '<span class="picker-name">' + esc(a.name) + '</span>'
@@ -181,10 +158,10 @@ function renderAppPicker(){
   }).join('');
   const empty = running.length === 0 ? '未发现运行中应用（可点「刷新」）' : '没有匹配「' + esc(state.pickerQuery.trim()) + '」的应用';
   return '<aside class="picker" aria-label="应用列表">'
-    + pickerHeader('应用列表', '运行中 ' + running.length + ' 个')
+    + pickerHeader('应用列表', '运行中 ' + running.length + ' 个',
+        '<button class="picker-ico" data-act="open-dialog" data-dialog="procs" title="获取系统进程：选择更多程序" aria-label="获取系统进程">' + ic('plus', 13) + '</button>')
     + '<div class="picker-search"><label class="search-field">' + ic('search', 13)
     + '<input data-role="picker-search" data-focus="picker-search" type="text" placeholder="搜索应用名 / PID / 路径" value="' + esc(state.pickerQuery) + '" autocomplete="off" aria-label="搜索应用"></label></div>'
-    + '<div class="picker-hint">' + esc(hint) + '</div>'
     + '<div class="picker-list" data-scroll="picker">' + (rows || '<div class="picker-empty">' + empty + '</div>') + '</div>'
     + '</aside>';
 }
@@ -222,8 +199,8 @@ const TABLE_COLS = {
   'nic-flow': [168, 168, 96, 96, 64, 56, 88, 220],
   'nic-stats': [44, 240, 70, 84, 220],
   'nic-process': [120, 260, 64, 84, 56, 180],
-  'txn-req-app': [50, 54, 90, 110, 70, 56, 240, 72, 62, 64],
-  'txn-req-web': [50, 54, 90, 104, 70, 56, 260, 72, 62, 64],
+  'txn-req-app': [42, 76, 104, 46, 48, 58, 220, 52, 50, 44],
+  'txn-req-web': [42, 72, 92, 46, 56, 236, 50, 48, 54, 42],
   'txn-group-app': [110, 66, 60, 60, 80, 150, 56, 150],
   'txn-group-web': [170, 60, 150, 80, 140, 86, 150],
   'txn-stats': [44, 240, 70, 84, 220],
@@ -333,8 +310,9 @@ function nicProcessTable(list){
  * 左侧分组导航（数据包 / 通信会话 / 进程分析 / 统计分析）+ 过滤表达式与「查找」+
  * 数据包表（序号 / 时间 / 源 IP + 归属地 / 源端口 / 目的 IP + 归属地 / 目的端口 / 协议 / 长度 / 信息）+
  * 分页条 + 底部协议解析树与 Hex/ASCII 字节面板；右侧功能坞改为可收起抽屉（菜单选面板时展开）。 */
-function nicPager(slice){
+function nicPager(slice, act, role){
   const page = slice.page, pages = slice.pages, total = slice.total, per = slice.per;
+  const action = act || 'nic-page', roleName = role || 'nic-pagesize';
   const nums = [];
   const push = n => { if (n >= 1 && n <= pages && nums.indexOf(n) < 0) nums.push(n); };
   push(1);
@@ -344,14 +322,14 @@ function nicPager(slice){
   let pageBtns = '';
   nums.forEach((n, i) => {
     if (i && n - nums[i - 1] > 1) pageBtns += '<span class="pg-gap">…</span>';
-    pageBtns += '<button class="pg' + (n === page ? ' on' : '') + '" data-act="nic-page" data-value="' + n + '">' + n + '</button>';
+    pageBtns += '<button class="pg' + (n === page ? ' on' : '') + '" data-act="' + action + '" data-value="' + n + '">' + n + '</button>';
   });
   return '<div class="et-pager">'
     + '<span class="pg-total">共 <b>' + total + '</b> 条 · 第 ' + page + ' / ' + pages + ' 页</span>'
-    + '<button class="pg" data-act="nic-page" data-value="' + Math.max(1, page - 1) + '" ' + (page <= 1 ? 'disabled' : '') + ' aria-label="上一页">‹</button>'
+    + '<button class="pg" data-act="' + action + '" data-value="' + Math.max(1, page - 1) + '" ' + (page <= 1 ? 'disabled' : '') + ' aria-label="上一页">‹</button>'
     + pageBtns
-    + '<button class="pg" data-act="nic-page" data-value="' + Math.min(pages, page + 1) + '" ' + (page >= pages ? 'disabled' : '') + ' aria-label="下一页">›</button>'
-    + '<span class="pg-size">每页 <select data-role="nic-pagesize" aria-label="每页条数">'
+    + '<button class="pg" data-act="' + action + '" data-value="' + Math.min(pages, page + 1) + '" ' + (page >= pages ? 'disabled' : '') + ' aria-label="下一页">›</button>'
+    + '<span class="pg-size">每页 <select data-role="' + roleName + '" aria-label="每页条数">'
     + [50, 100, 200].map(n => '<option value="' + n + '"' + (per === n ? ' selected' : '') + '>' + n + ' 条</option>').join('')
     + '</select></span></div>';
 }
@@ -411,6 +389,41 @@ function renderNicInspect(){
     + '<div class="pt-tree" data-scroll="ptree">' + nicProtoTree(pkt) + '</div>'
     + '<div class="eth-pane" data-scroll="hexmini">' + nicHexRows(view, 128) + '</div>'
     + '</div></div>';
+}
+/* v3.13：应用 / Web 底部请求详情面板（对齐网卡底部协议解析面板）——
+ * 左侧字段树（请求行 / 进程归属 / 访问地址），右侧等宽摘要；收起后列表更宽。 */
+function renderTxnInspect(mode){
+  if (!state.txnInspect) return '';
+  const p = PACKETS.find(x => x.seq === state.detailId);
+  if (!p){
+    return '<div class="et-inspect txn-inspect"><div class="et-inspect-head"><b>请求详情</b><span class="ei-hint">选择一条请求查看字段与处理结果</span>'
+      + '<button class="ei-toggle" data-act="txn-inspect-toggle" title="收起详情面板">▾ 收起</button></div>'
+      + '<div class="eth-empty">未选择请求</div></div>';
+  }
+  const appMode = mode === 'app';
+  const app = appOf(p);
+  const node = (label, fields) => '<div class="pt-node"><div class="pt-head"><span class="pt-caret">▾</span><b>' + esc(label) + '</b></div><div class="pt-fields">'
+    + fields.map(f => '<div class="pt-f"><span>' + esc(f[0]) + '</span><em title="' + esc(f[1]) + '">' + esc(f[1]) + '</em></div>').join('') + '</div></div>';
+  const tree = node('请求行', [['序号', '#' + p.seq], ['时间', p.time], ['方法 / 协议', p.method + ' · ' + p.proto], ['处理结果', (PKT_STATUS[p.status] || {}).label || p.status], ['数据长度', p.len + ' B']])
+    + node(appMode ? '进程归属' : '来源与加密', appMode
+      ? [['进程', app.name], ['PID', String(app.pid || '—')], ['路径', app.path || '—'], ['归属', OWNER_LABEL[p.owner] || p.owner]]
+      : [['来源', p.src], ['加密状态', txnCrypto(p).label], ['归属', OWNER_LABEL[p.owner] || p.owner], ['协议栈', p.stack]])
+    + node('访问地址', [['主机', pktHost(p)], ['路径', pktPath(p)], ['完整 URL', p.url]]);
+  const lines = [
+    ['请求', p.method + ' ' + p.url],
+    ['Host', pktHost(p)],
+    ['协议', p.proto + '  ·  ' + p.stack],
+    ['状态', ((PKT_STATUS[p.status] || {}).label || p.status) + (txnNote(p) ? ' · ' + txnNote(p) : '')],
+    ['归属', (OWNER_LABEL[p.owner] || p.owner) + (appMode && app.pid ? '  ·  PID ' + app.pid : '')],
+    ['长度', p.len + ' B  ·  ' + p.time]
+  ];
+  const pane = lines.map(([k, v]) => '<div class="eth-row"><span class="eth-off">' + esc(k) + '</span><span class="eth-hex" style="font-family:var(--font-ui)">' + esc(v) + '</span></div>').join('');
+  return '<div class="et-inspect txn-inspect">'
+    + '<div class="et-inspect-head"><b>请求详情 · #' + p.seq + '</b>' + ntag(p.proto)
+    + '<span class="ei-hint">' + esc(p.method + ' ' + p.url) + '</span>'
+    + '<button class="ei-toggle" data-act="txn-inspect-toggle" title="收起详情面板">▾ 收起</button></div>'
+    + '<div class="et-inspect-body"><div class="pt-tree" data-scroll="txnptree">' + tree + '</div>'
+    + '<div class="eth-pane" data-scroll="txninfo">' + pane + '</div></div></div>';
 }
 function renderNicWs(){
   /* v3.12：过滤表达式作用于 workPkts() 之上（表达式只影响显示，不改序号、不丢包） */
@@ -508,31 +521,42 @@ function txnStatusTags(st){
 function txnNote(p){
   return p.status === 'blocked' ? '拦截' : p.status === 'modified' ? '改写' : p.status === 'sent' ? '发送' : '';
 }
-/* v3.12：封包列表列对齐 FatbeansCreater —— 序号 / 备注 / 时间 / 进程 / 协议 / 方法 / 访问地址 / 状态 / 数据长度 / 归属或加密 */
+/* v3.13：请求列表字段优化（对齐网卡数据包表的信息密度，但更简洁）——
+ * 序号 / 时间 / 进程（图标 + 名称，悬停显示 PID 与路径）/ 方法（彩色标签）/ 协议 /
+ * 访问地址（主机加粗 + 路径弱化）/ 状态 / 大小 / 加密（Web）/ 备注；归属质量放在详情面板与「按应用」视图，列表只留定位与判断所需字段（v3.13 收窄列宽，1600 视口下不横向滚动）。 */
+function methodTag(m){
+  if (!m || m === '—') return '<span class="dash">—</span>';
+  const c = String(m).toLowerCase().replace(/[^a-z]/g, '');
+  return '<span class="mtag mt-' + c + '">' + esc(m) + '</span>';
+}
 function txnReqTable(mode, list){
   const appMode = mode === 'app';
   const rows = list.map(p => {
     const on = state.detailOpen && state.detailId === p.seq;
     const note = txnNote(p);
+    const app = appOf(p);
     return '<tr class="pkt-row ' + (on ? 'on ' : '') + (p.late ? 'late ' : '') + (p.status === 'blocked' ? 'bad' : '') + '" data-act="select-packet" data-id="' + p.seq + '" tabindex="0">'
       + '<td class="c-seq">' + p.seq + '</td>'
-      + '<td>' + (note ? '<span class="note-tag">' + note + '</span>' : '<span class="dash">—</span>') + '</td>'
       + '<td class="c-time">' + esc(p.time) + '</td>'
       + (appMode
-        ? '<td class="c-app">' + appIco(appOf(p), 'sm') + '<span class="c-app-name">' + esc(appOf(p).name) + '</span></td>'
-        : '<td class="c-flow">' + esc(p.src) + '</td>')
+        ? '<td class="c-app" title="' + esc(app.name + (app.pid ? ' · PID ' + app.pid : '') + (app.path ? ' · ' + app.path : '')) + '">' + appIco(app, 'sm') + '<span class="c-app-name">' + esc(app.name) + '</span></td>'
+          + '<td class="c-pid">' + (app.pid ? app.pid : '<span class="dash">—</span>') + '</td>'
+        : '<td class="c-flow" title="' + esc(p.src) + '">' + esc(p.src) + '</td>')
+      + '<td class="c-method">' + methodTag(p.method) + '</td>'
       + '<td>' + ntag(p.proto) + '</td>'
-      + '<td class="c-method">' + (p.method === '—' ? '<span class="dash">—</span>' : esc(p.method)) + '</td>'
       + '<td class="c-url" title="' + esc(p.url) + '"><b>' + esc(pktHost(p)) + '</b><span class="c-path">' + esc(pktPath(p)) + '</span></td>'
       + '<td>' + stTag(p.status) + '</td>'
       + '<td class="c-len">' + p.len + '</td>'
-      + (appMode ? '<td>' + ownerTag(p.owner) + '</td>' : '<td>' + cryptoTag(p) + '</td>')
+      + (appMode ? '' : '<td>' + cryptoTag(p) + '</td>')
+      + '<td>' + (note ? '<span class="note-tag">' + note + '</span>' : '<span class="dash">—</span>') + '</td>'
       + '</tr>';
   }).join('');
   const key = appMode ? 'txn-req-app' : 'txn-req-web';
-  const head = ['序号', '备注', '时间', appMode ? '进程' : '来源', '协议', '方法', '访问地址', '状态', ['数据长度', 'c-len'], appMode ? '归属' : '加密'];
+  const head = appMode
+    ? ['序号', '时间', '进程', 'PID', '方法', '协议', '访问地址', '状态', ['大小', 'c-len'], '备注']
+    : ['序号', '时间', '来源', '方法', '协议', '访问地址', '状态', ['大小', 'c-len'], '加密', '备注'];
   return '<div class="pkt-list" data-scroll="txn">' + tableOpen(key) + tableColgroup(key) + tableThead(key, head) + '<tbody>'
-    + (rows || '<tr><td colspan="10" class="empty-row">当前分类无匹配请求（分类只影响显示，不丢包）</td></tr>')
+    + (rows || '<tr><td colspan="' + (appMode ? 10 : 10) + '" class="empty-row">当前分类无匹配请求（分类只影响显示，不丢包）</td></tr>')
     + '</tbody></table></div>';
 }
 function txnGroupTable(mode, list){
@@ -605,55 +629,79 @@ function txnBlockTable(mode, list){
     + '</div></div>';
 }
 function renderTxnWs(mode){
-  /* v3.12：应用 / Web 工作台对齐 FatbeansCreater ——
-   * 列表页签（封包列表 | 批量解码）+ 视图分类条（请求列表 / 会话 / 统计 / 拦截改写 + 子标签）+
-   * 封包列表（序号 / 备注 / 时间 / 进程 / 协议 / 方法 / 访问地址 / 状态 / 数据长度 / 归属或加密）+
-   * 底部列表筛选条（生效条件 chip + 清空 + 已选中字节）。 */
-  const copy = TXN_COPY[mode];
-  const list = workPkts();
+  /* v3.13：应用 / Web 工作台对齐网卡（easytshark 风格）——
+   * 左侧分组导航（请求分类 / 会话 / 统计分析 / 拦截改写）+ 过滤表达式与「查找」+
+   * 请求列表（分页 + 可调列宽）+ 底部请求详情面板 + 可收起右侧功能坞；
+   * 快捷表达式 chips（GET / POST / HTTPS / WS / 已拦截 …）与列表筛选条共用 txnQuery。 */
+  const appMode = mode === 'app';
+  const base = txnQueryFilter(mode, workPkts(), state.txnQuery);
   const view = state.wsView[mode] || 'req';
+  const navDefs = TXN_NAV[mode] || [];
   const subs = (TXN_SUBS[mode] || {})[view] || [];
-  /* 会话 / 统计视图没有「全部」语义，默认落到第一个子标签 */
-  const tab = subs.some(s => s[0] === state.wsTab[mode]) ? state.wsTab[mode]
-    : (view === 'req' || view === 'block' ? 'all' : (subs[0] || ['all'])[0]);
-  const groups = txnGroups(mode, list);
-  const num = id => view === 'req' ? txnFilter(mode, list, id).length
-    : view === 'group' ? txnGroups(mode, txnFilter(mode, list, id)).length : 0;
+  let tab = state.wsTab[mode] || 'all';
+  if (subs.length && !subs.some(s => s[0] === tab)) tab = (view === 'req' || view === 'block' ? 'all' : subs[0][0]);
+  if (!subs.length) tab = 'all';
   const batch = state.listTab === 'batch';
-  const tabs = '<div class="fb-tabs">'
-    + '<button class="fb-tab ' + (!batch ? 'on' : '') + '" data-act="list-tab" data-value="packets">封包列表</button>'
-    + '<button class="fb-tab ' + (batch ? 'on' : '') + '" data-act="list-tab" data-value="batch">批量解码</button>'
-    + '<span class="fb-tabs-r">已捕获 <b>' + PACKETS.length + '</b> · 已显示 <b>' + list.length + '</b> · ' + copy.group + ' <b>' + groups.length + '</b></span></div>';
-  const viewbar = '<div class="fb-views">' + copy.views.map(([v, label]) =>
-    '<button class="fv ' + (view === v && !batch ? 'on' : '') + '" data-act="txn-view" data-value="' + v + '">' + label + '</button>').join('')
-    + (subs.length ? '<span class="fv-sep"></span>' + subs.map(([id, label]) => {
-        const n = view === 'stats' ? null : num(id);
-        return '<button class="fv fv-sub ' + (tab === id ? 'on' : '') + (n === 0 ? ' zero' : '') + '" data-act="txn-tab" data-value="' + id + '">'
-          + esc(label) + (n == null ? '' : '<span class="n">' + n + '</span>') + '</button>';
-      }).join('') : '')
+  const navCount = it => {
+    if (it.view === 'req') return txnFilter(mode, base, it.tab).length;
+    if (it.view === 'group') return txnGroups(mode, txnFilter(mode, base, it.tab)).length;
+    if (it.view === 'stats') return txnStats(it.tab, base).length;
+    if (it.view === 'block') return txnBlock(base).length;
+    return null;
+  };
+  const nav = '<aside class="et-nav" aria-label="' + (appMode ? '应用抓包分类' : 'Web 抓包分类') + '">' + navDefs.map(g =>
+    '<div class="et-group"><div class="et-cap">' + esc(g.title) + '</div>'
+    + g.items.map(it => {
+      const n = navCount(it);
+      const on = view === it.view && tab === it.tab && !batch;
+      return '<button class="et-item ' + (on ? 'on ' : '') + (n === 0 ? 'zero' : '') + '" data-act="txn-nav" data-view="' + it.view + '" data-tab="' + it.tab + '" title="' + esc(it.label) + '">'
+        + '<span>' + esc(it.label) + '</span>' + (n == null ? '' : '<span class="n">' + n + '</span>') + '</button>';
+    }).join('') + '</div>').join('') + '</aside>';
+  const chips = appMode
+    ? [['GET', 'method == GET'], ['POST', 'method == POST'], ['HTTPS', 'https'], ['WS', 'ws'], ['已拦截', 'status == blocked'], ['已修改', 'status == modified']]
+    : [['HTTP/1.1', 'http1'], ['HTTP/2', 'http2'], ['WS', 'ws'], ['隧道', 'tunnel'], ['已拦截', 'status == blocked']];
+  const curQ = state.txnQuery.trim();
+  const query = '<div class="et-query">'
+    + '<span class="eq-ico">' + ic('search', 13) + '</span>'
+    + '<input class="eq-input" data-role="txn-query" data-focus="txn-query" type="text" spellcheck="false" autocomplete="off" placeholder="' + (appMode ? '过滤表达式：method == POST · host contains api.weixin.qq.com · status == blocked · pid == 7312 …' : '过滤表达式：http2 · host contains api.weixin.qq.com · method == GET · tunnel …') + '" value="' + esc(state.txnQuery) + '" aria-label="过滤表达式">'
+    + '<button class="eq-find" data-act="txn-find">查找</button>'
+    + (curQ ? '<button class="eq-clear" data-act="txn-query-clear" title="清空过滤表达式" aria-label="清空过滤表达式">' + ic('x', 11) + '</button>' : '')
+    + '<span class="eq-quick">' + chips.map(([label, expr]) =>
+        '<button class="eq-chip ' + (curQ.toLowerCase() === expr.toLowerCase() ? 'on' : '') + '" data-act="txn-query-chip" data-value="' + esc(expr) + '">' + esc(label) + '</button>').join('') + '</span>'
+    + '<span class="eq-count">共 <b>' + base.length + '</b> 条</span>'
+    + '<button class="eq-toolbtn ' + (batch ? 'on' : '') + '" data-act="txn-batch" title="批量解码：勾选包后显示 Hex / 文本预览">' + ic('cube', 11) + '<span>批量解码</span></button>'
+    + '<button class="eq-toolbtn" data-act="dock-open" title="打开工具面板（功能坞）">' + ic('sliders', 11) + '<span>工具</span></button>'
     + '</div>';
-  const body = batch ? renderBatchView(list)
-    : view === 'group' ? txnGroupTable(mode, txnFilter(mode, list, tab))
-    : view === 'stats' ? txnStatsTable(tab, list)
-    : view === 'block' ? txnBlockTable(mode, list)
-    : txnReqTable(mode, txnFilter(mode, list, tab));
-  /* 底部列表筛选条：当前生效的快捷筛选条件（点击 chip 移除该条件）+ 清空 + 已选中字节 */
-  const f = state.filter, active = [];
-  const fl = { dir:{ out:'发送', in:'接收' }, proto:{ TCP:'TCP', UDP:'UDP', HTTP:'HTTP', HTTPS:'HTTPS', WS:'WS/WSS' }, method:{ GET:'GET', POST:'POST' }, status:{ pass:'正常放行', blocked:'已拦截', modified:'已修改', sent:'已发送' } };
-  if (f.dir !== 'all') active.push(['dir', fl.dir[f.dir] || f.dir]);
-  if (f.proto !== 'all') active.push(['proto', fl.proto[f.proto] || f.proto]);
-  if (f.method !== 'all') active.push(['method', f.method]);
-  if (f.status !== 'all') active.push(['status', fl.status[f.status] || f.status]);
+  let body = '', foot = '', inspect = '';
+  if (batch){
+    body = renderBatchView(base);
+    foot = '<div class="et-foot"><span class="pg-total">共 <b>' + base.length + '</b> 条可解码</span><span class="pg-size">仅处理勾选包 · 单行失败只在该行标注</span></div>';
+  } else if (view === 'group'){
+    const rows = txnFilter(mode, base, tab);
+    body = txnGroupTable(mode, rows);
+    foot = '<div class="et-foot"><span class="pg-total">共 <b>' + txnGroups(mode, rows).length + '</b> 条' + (appMode ? '应用' : '域名') + '会话</span><span class="pg-size">聚合键 = ' + (appMode ? '进程 PID / 归属' : '主机名（域名）') + '</span></div>';
+  } else if (view === 'stats'){
+    body = txnStatsTable(tab, base);
+    foot = '<div class="et-foot"><span class="pg-total">共 <b>' + txnStats(tab, base).length + '</b> 项统计</span><span class="pg-size">占比按请求数计算 · 合计恒等于全量</span></div>';
+  } else if (view === 'block'){
+    body = txnBlockTable(mode, base);
+    foot = '<div class="et-foot"><span class="pg-total">共 <b>' + txnBlock(base).length + '</b> 条待处理记录</span><span class="pg-size">只列非「放行」事务</span></div>';
+  } else {
+    const rows = txnFilter(mode, base, tab);
+    const slice = nicPageSlice(rows, state.txnPage, state.txnPageSize);
+    body = txnReqTable(mode, slice.rows);
+    foot = '<div class="et-foot">' + nicPager(slice, 'txn-page', 'txn-pagesize')
+      + '<button class="ei-mini ' + (state.txnInspect ? 'on' : '') + '" data-act="txn-inspect-toggle" title="显示 / 收起底部请求详情面板">' + ic('cube', 11) + '<span>详情面板</span></button></div>';
+    inspect = renderTxnInspect(mode);
+  }
   const selPkt = state.detailOpen && state.detailId != null ? PACKETS.find(p => p.seq === state.detailId) : null;
-  const listFilter = '<div class="fb-listfilter">'
-    + '<span class="lf-cap">列表筛选（左键修改，右键删除）</span>'
-    + (active.length
-      ? active.map(([k, label]) => '<button class="lf-chip" data-act="filter-clear-key" data-key="' + k + '" title="点击移除该筛选条件">' + esc(label) + ic('x', 9) + '</button>').join('')
-      : '<span class="lf-none">无筛选条件 · 显示全部</span>')
-    + '<button class="lf-clear" data-act="filter-clear">清空</button>'
-    + '<span class="lf-right">已选中 <b>' + (selPkt ? selPkt.len : 0) + '</b> 字节</span>'
+  const listFilter = curQ
+    ? '<div class="fb-listfilter"><span class="lf-cap">列表筛选</span><button class="lf-chip" data-act="txn-query-clear" title="点击移除该筛选条件">' + esc(curQ) + ic('x', 9) + '</button><button class="lf-clear" data-act="txn-query-clear">清空</button><span class="lf-right">已选中 <b>' + (selPkt ? selPkt.len : 0) + '</b> 字节</span></div>'
+    : '';
+  return '<div class="ws ws-nic ws-txn' + (state.dockOpen ? ' dock-open' : '') + '">'
+    + nav + '<div class="et-main">' + query + '<div class="et-body">' + body + '</div>' + foot + inspect + listFilter + '</div>'
+    + (state.dockOpen ? renderDock(true) : '')
     + '</div>';
-  return '<div class="ws ws-txn"><div class="ws-left">' + tabs + viewbar + body + listFilter + '</div>' + renderDock() + '</div>';
 }
 function renderWsDesktop(){
   if (state.captureMode === 'nic') return renderNicWs();   /* v3.7：网卡页走 easytshark 式四视图 */
@@ -789,17 +837,15 @@ function renderPickerDialog(){
 function renderDesktop(){
   const m = META[state.platform];
   /* v3.5：一页一条通道——诊断页无抓包骨架，其余三页都是「单窗工作台 + 工具二级菜单」；v3.9 微信与小程序页为独立页面（自带环境条）
-   * v3.12：网卡页用 easytshark 布局（过滤表达式在数据包面板内，不再叠一条筛选栏）；
-   * 应用 / Web 页用 Fatbeans 布局（快捷筛选行在主工具栏下方）。 */
+   * v3.13：顶栏合并（会话 + 目标摘要 + 图标入口）+ 单行主工具栏；三页统一「左侧分类导航 + 过滤表达式 + 分页 + 底部详情面板」结构；
+   * 右侧功能坞为可收起抽屉（默认收起，点工具栏「工具」或面板菜单展开）。 */
   const content = state.page === 'diag' ? renderDiagDesktop() : state.page === 'wechat' ? renderWechatDesktop() : renderWsDesktop();
   const overlay = state.appPicker ? renderPickerDialog() : '';
   const svc = (k, label) => '<button class="sb-svc ' + (state.services[k] ? 'on' : '') + '" data-act="svc-toggle" data-svc="' + k + '" title="' + esc(label) + '：点击启停（二次确认）"><i class="d"></i>' + esc(label) + '</button>';
   const isCapPage = state.page === 'workspace' || state.page === 'apps' || state.page === 'web';
-  const chrome = isCapPage
-    ? renderSessBar() + renderTargetBar() + renderToolbar() + renderMenuBar() + (state.captureMode === 'nic' ? '' : renderFilterbar())
-    : '';
-  /* v3.10：网卡 / 应用页在工作台左侧加选择列表（列表选择替代目标条横向 chips），可折叠 */
-  const hasPicker = (state.page === 'workspace' || state.page === 'apps') && !state.pickerCollapsed;
+  const chrome = isCapPage ? renderTopBar() + renderToolbar() : '';
+  /* v3.10：网卡 / 应用页在工作台左侧加选择列表（列表选择替代目标条横向 chips）；v3.13：折叠后保留细轨可一键展开 */
+  const hasPicker = state.page === 'workspace' || state.page === 'apps';
   const pageContent = hasPicker
     ? '<div class="page-area">' + renderPicker() + '<div class="page-body">' + content + '</div></div>'
     : content;

@@ -6,6 +6,7 @@ function esc(s){
 function cap(s){ return s.charAt(0).toUpperCase() + s.slice(1); }
 function fmtLen(n){ return n.toLocaleString('en-US') + ' B'; }
 function fmtSize(n){ return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB'; }
+function clockNow(){ const d = new Date(); const p = n => String(n).padStart(2, '0'); return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); }
 function curSession(){ return SESSIONS.find(s => s.id === state.sessionId) || SESSIONS[0]; }
 const SESS_STATUS = { active:{ label:'进行中', cls:'stt-pass' }, closed:{ label:'已结束', cls:'stt-sent' }, dirty:{ label:'未保存', cls:'stt-mod' } };
 function appOf(pkt){ return pkt.app ? (APP_BY_ID[pkt.app] || UNKNOWN_APP) : UNKNOWN_APP; }
@@ -29,7 +30,10 @@ const ICONS = {
   chevron:'<path d="M6 3.6L10.4 8 6 12.4"/>',
   menu:'<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
   share:'<path d="M8 10.5V2.2M5 5.2l3-3 3 3M3 9.2v3.6h10V9.2"/>',
-  send:'<path d="M2 8l11-5-3.2 11L7 10.2 2 8z"/><path d="M7 10.2L13 3"/>'
+  send:'<path d="M2 8l11-5-3.2 11L7 10.2 2 8z"/><path d="M7 10.2L13 3"/>',
+  /* v3.13：左侧列表显示/隐藏、刷新系统进程 */
+  panel:'<rect x="1.8" y="2.6" width="12.4" height="10.8" rx="2"/><path d="M6 2.6v10.8"/>',
+  refresh:'<path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"/><path d="M13.4 2.2v3.1h-3.1"/>'
 };
 function ic(name, size){
   const s = size || 16;

@@ -35,6 +35,10 @@ function setPage(v){
   state.appPicker = false;
   /* v3.5：一页一条通道——进页面即换到该页通道（各通道自己的采集开关与会话都保留） */
   if (PAGE_CHANNEL[v]){
+    if (state.page !== v){
+      /* v3.13：切换页面时重置应用 / Web 过滤表达式、分页与批量解码，避免跨通道串筛选 */
+      state.txnQuery = ''; state.txnPage = 1; state.listTab = 'packets';
+    }
     loadChannel(PAGE_CHANNEL[v]);
     const cur = PANEL_BY_ID[state.dockPanel];
     if (!cur || !panelVisible(cur)) state.dockPanel = 'detail';   /* 该通道不可用的面板自动回落到详情 */
@@ -67,6 +71,7 @@ function applyApps(){
   const names = state.selectedApps.map(id => APP_BY_ID[id] ? APP_BY_ID[id].name : id);
   state.page = 'apps';                    /* v3.5：选择器并入应用抓包页，生效后留在本页看包 */
   state.appPicker = false;
+  state.dialog = null;                    /* v3.13：系统进程对话框应用后关闭 */
   state.appQuery = '';
   if (state.captureMode !== 'app') loadChannel('app');
   state.detailOpen = META[state.platform].desktop;

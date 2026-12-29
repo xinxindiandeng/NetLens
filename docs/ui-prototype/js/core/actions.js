@@ -27,8 +27,11 @@ function doPanelAction(act, el){
       render(); return true;
     /* v3.5：应用页内叠开应用选择器（选择器并入应用抓包页，不再单独成页） */
     case 'open-picker':
+      /* v3.13：应用选择统一走「系统进程」对话框（获取系统进程：单选 / 多选 / 全选） */
       state.page = 'apps';
-      state.appPicker = true;
+      if (state.captureMode !== 'app') loadChannel('app');
+      state.dialog = 'procs';
+      if (!state.procFetched) state.procFetched = clockNow();
       render(); return true;
 
     case 'list-tab': state.listTab = v; render(); return true;
@@ -59,6 +62,44 @@ function doPanelAction(act, el){
     case 'nic-inspect-toggle': state.nicInspect = !state.nicInspect; render(); return true;
     case 'dock-open': state.dockOpen = true; render(); return true;
     case 'dock-close': state.dockOpen = false; render(); return true;
+    /* v3.13：应用 / Web 工作台对齐网卡——左侧分类导航 / 过滤表达式 / 分页 / 详情面板 / 批量解码 */
+    case 'txn-nav': {
+      const m = state.captureMode;
+      state.wsView[m] = el.dataset.view;
+      state.wsTab[m] = el.dataset.tab || 'all';
+      state.txnPage = 1; state.wsFocus = null; state.listTab = 'packets';
+      render(); return true;
+    }
+    case 'txn-find': {
+      state.txnPage = 1; render();
+      const q = state.txnQuery.trim();
+      const n = txnQueryFilter(state.captureMode, workPkts(), q).length;
+      toast(q ? '过滤表达式「' + q + '」命中 ' + n + ' 条（仅影响显示，不改序号）' : '未填写过滤表达式：显示全部 ' + workPkts().length + ' 条');
+      return true;
+    }
+    case 'txn-query-clear': state.txnQuery = ''; state.txnPage = 1; render(); return true;
+    case 'txn-query-chip':
+      state.txnQuery = state.txnQuery.trim().toLowerCase() === String(v).toLowerCase() ? '' : v;
+      state.txnPage = 1; render(); return true;
+    case 'txn-page': state.txnPage = Math.max(1, Number(v) || 1); render(); return true;
+    case 'txn-inspect-toggle': state.txnInspect = !state.txnInspect; render(); return true;
+    case 'txn-batch': state.listTab = state.listTab === 'batch' ? 'packets' : 'batch'; render(); return true;
+    /* v3.13：系统进程对话框（获取系统进程）——分组 / 重新获取 / 全选当前 / 全选全部 / 清空 */
+    case 'proc-group': state.procGroup = v || 'all'; render(); return true;
+    case 'proc-refresh':
+      state.procFetched = clockNow(); render();
+      toast('已重新获取系统进程：共 ' + APPS.length + ' 个（运行中 ' + APPS.filter(a => a.running).length + ' 个 · 原型示意）');
+      return true;
+    case 'proc-select-all': {
+      const scope = el.dataset.value === 'all' ? 'all' : (state.procGroup || 'all');
+      const list = procFilterList(scope === 'selected' ? 'all' : scope, state.procQuery, state.selectedApps);
+      let added = 0;
+      list.forEach(a => { if (state.selectedApps.indexOf(a.id) < 0){ state.selectedApps.push(a.id); added++; } });
+      render();
+      toast('已选中 ' + list.length + ' 个进程' + (added ? '（新增 ' + added + ' 个）' : '（均已在目标中）'));
+      return true;
+    }
+    case 'proc-clear': state.selectedApps = []; render(); toast('已清空目标进程'); return true;
     /* 数据包行「查看会话」：跳到通信会话视图并高亮该条会话 */
     case 'nic-flow-open':
       state.nicView = 'flow'; state.nicTab = 'all';
@@ -188,7 +229,12 @@ function doPanelAction(act, el){
       render();
       toast(state.breakpoint === 'off' ? '断点已关闭：规则恢复放行' : '断点已开启（' + (state.breakpoint === 'http' ? '仅 HTTP' : '全部协议') + '）：命中包进入拦截队列');
       return true;
-    case 'open-dialog': state.dialog = el.dataset.dialog || 'capture'; render(); return true;
+    case 'open-dialog': {
+      const d = el.dataset.dialog || 'capture';
+      state.dialog = d;
+      if (d === 'procs' && !state.procFetched) state.procFetched = clockNow();
+      render(); return true;
+    }
     case 'dialog-close': state.dialog = null; render(); return true;
     case 'dialog-save':
       toast(state.dialog === 'capture' ? '捕获配置已保存：下次启动生效（协议解析 + 范围）' : '代理配置已保存：立即生效，端口冲突会明确报错');
