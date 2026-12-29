@@ -11,6 +11,34 @@ function addRule(kind){
   render();
   toast('已添加规则（默认未启用；空条件不可启用）');
 }
+/* v3.14：执行命令面板项（id 形如 page:apps / panel:composer / dialog:procs / act:theme） */
+function runCmdk(id){
+  state.cmdOpen = false; state.cmdQuery = ''; state.cmdIndex = 0;
+  if (!id){ render(); return; }
+  if (id.indexOf('page:') === 0){ setPage(id.slice(5)); return; }
+  if (id.indexOf('panel:') === 0){
+    state.dockPanel = id.slice(6); state.menuGroup = null; state.dockOpen = true; render(); return;
+  }
+  if (id.indexOf('dialog:') === 0){
+    const d = id.slice(7);
+    state.dialog = d;
+    if (d === 'procs' && !state.procFetched) state.procFetched = clockNow();
+    render(); return;
+  }
+  const a = id.slice(4);
+  if (a === 'theme'){ state.theme = state.theme === 'light' ? 'dark' : 'light'; render(); return; }
+  if (a === 'dock-open'){ state.dockOpen = true; render(); return; }
+  if (a === 'dock-close'){ state.dockOpen = false; render(); return; }
+  if (a === 'capture-start' || a === 'capture-stop'){
+    if (readonlySession()){ render(); toast('历史会话只读：请先新建会话再采集'); return; }
+    state.capturing = a === 'capture-start';
+    CHANNELS[state.captureMode].capturing = state.capturing;
+    render();
+    toast(MODE_LABEL[state.captureMode] + '通道' + (state.capturing ? '已开始采集' : '已停止采集'));
+    return;
+  }
+  render();
+}
 function doPanelAction(act, el){
   const v = el.dataset.value, kind = el.dataset.kind, id = Number(el.dataset.id);
   /* v3.9：微信与小程序工作台动作统一由 js/pages/wechat.js 的 wxAction() 处理 */
@@ -62,6 +90,13 @@ function doPanelAction(act, el){
     case 'nic-inspect-toggle': state.nicInspect = !state.nicInspect; render(); return true;
     case 'dock-open': state.dockOpen = true; render(); return true;
     case 'dock-close': state.dockOpen = false; render(); return true;
+    /* v3.14：命令面板（Ctrl/⌘+K）——键盘优先入口，参考 Linear / Raycast */
+    case 'cmdk-open':
+      state.cmdOpen = true; state.cmdQuery = ''; state.cmdIndex = 0; render(); return true;
+    case 'cmdk-close':
+      state.cmdOpen = false; state.cmdQuery = ''; render(); return true;
+    case 'cmdk-run':
+      runCmdk(v); return true;
     /* v3.13：应用 / Web 工作台对齐网卡——左侧分类导航 / 过滤表达式 / 分页 / 详情面板 / 批量解码 */
     case 'txn-nav': {
       const m = state.captureMode;

@@ -19,7 +19,7 @@
 .side-spacer{flex:1 1 auto}
 .tool-menus{display:flex;align-items:center;gap:2px}
 .pmenu{position:relative;display:inline-flex}
-.pmenu-pop{position:absolute;top:calc(100% + 4px);left:0;z-index:60;min-width:136px;padding:4px;display:flex;flex-direction:column;gap:1px;background:var(--tk-surface);border:1px solid var(--tk-border);border-radius:8px;box-shadow:0 10px 26px rgba(0,0,0,.18)}
+.pmenu-pop{position:absolute;top:calc(100% + 4px);left:0;z-index:60;min-width:136px;padding:4px;display:flex;flex-direction:column;gap:1px;background:var(--tk-surface);border:1px solid var(--tk-border);border-radius:8px;box-shadow:0 10px 26px rgba(0,0,0,.18);animation:popIn .12s ease-out}
 .pmenu-pop.pop-fix{position:fixed;top:0;left:0;z-index:90;max-height:70vh;overflow-y:auto}
 .pmenu-item{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;border:0;border-radius:5px;background:transparent;color:var(--tk-text);font-size:11px;text-align:left;white-space:nowrap;cursor:pointer}
 .pmenu-item svg{flex:0 0 auto;opacity:.75}

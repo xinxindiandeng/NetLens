@@ -42,11 +42,11 @@
 .win-macos .mac-right{position:absolute;right:10px;top:50%;transform:translateY(-50%);display:flex;gap:2px}
 
 /* 桌面侧栏（v3.13：改为 64px 图标轨，低干扰、悬停提示、选中左侧强调条） */
-.side.rail{width:64px;flex:0 0 64px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 5px;overflow:hidden;background:var(--tk-surface-alt);border-right:1px solid var(--tk-border)}
+.side.rail{width:64px;flex:0 0 64px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 5px;overflow:hidden;background:var(--tk-bg);border-right:1px solid var(--tk-divider)}
 .rail-brand{display:grid;place-items:center;padding:2px 0 8px;flex:0 0 auto}
 .rail-brand .app-mark{width:26px;height:26px;border-radius:8px;font-size:13px}
 .rail-nav{display:flex;flex-direction:column;align-items:center;gap:3px;width:100%}
-.rail-item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:54px;height:50px;padding:4px 2px;border:0;border-radius:9px;background:transparent;color:var(--tk-muted);font:inherit;font-size:9.5px;line-height:1.15;text-align:center;flex:0 0 auto;transition:background .12s,color .12s}
+.rail-item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:54px;height:50px;padding:4px 2px;border:0;border-radius:9px;background:transparent;color:var(--tk-muted);font:inherit;font-size:10px;line-height:1.15;text-align:center;flex:0 0 auto;transition:background .12s,color .12s}
 .rail-item span{max-width:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rail-item svg{opacity:.78;flex:0 0 auto}
 .rail-item:hover{background:rgba(127,127,127,.12);color:var(--tk-text)}
@@ -54,7 +54,7 @@
 .rail-item.on{background:var(--tk-selected);color:var(--tk-accent-text);font-weight:600}
 .rail-item.on svg{opacity:1}
 .rail-item.on::before{content:"";position:absolute;left:-5px;top:10px;bottom:10px;width:3px;border-radius:2px;background:var(--tk-accent)}
-.rail-live{position:absolute;top:6px;right:8px;width:6px;height:6px;box-shadow:0 0 0 2px var(--tk-surface-alt)}
+.rail-live{position:absolute;top:6px;right:8px;width:6px;height:6px;box-shadow:0 0 0 2px var(--tk-bg)}
 .rail-badge{position:absolute;top:4px;right:5px;min-width:14px;height:14px;padding:0 3px;border-radius:999px;background:var(--tk-accent);color:var(--tk-accent-fg);font-size:8.5px;font-weight:700;font-style:normal;display:inline-flex;align-items:center;justify-content:center;line-height:1}
 .rail-sep{width:28px;height:1px;background:var(--tk-divider);margin:4px 0;flex:0 0 auto}
 .rail-spacer{flex:1 1 auto}
@@ -128,7 +128,7 @@ html.h-panning,html.h-panning *{cursor:grabbing !important;user-select:none !imp
 .pkt-table{width:auto;min-width:100%;border-collapse:collapse;table-layout:fixed;font-size:11.5px}
 .pkt-table thead th{
   position:sticky;top:0;z-index:1;text-align:left;padding:7px 8px 7px 6px;white-space:nowrap;user-select:none;
-  background:var(--tk-surface-alt);color:var(--tk-muted);font-size:10.5px;font-weight:600;border-bottom:1px solid var(--tk-border);
+  background:var(--tk-surface-alt);color:var(--tk-muted);font-size:10.5px;font-weight:600;letter-spacing:.2px;border-bottom:1px solid var(--tk-border);
 }
 /* v3.10：表头列宽拖拽手柄（右缘 8px 命中区；悬停高亮，拖动时整列高亮） */
 .pkt-table thead th .col-resize{position:absolute;top:0;right:0;z-index:2;width:8px;height:100%;cursor:col-resize;touch-action:none}
@@ -156,7 +156,11 @@ html.col-resizing,html.col-resizing *{cursor:col-resize !important;user-select:n
 .c-chk{text-align:center}
 .c-chk .app-check{width:15px;height:15px;margin:0 auto}
 .c-chk .app-check svg{width:10px;height:10px}
-.empty-row{text-align:center;color:var(--tk-muted);font-size:11px;height:80px}
+.empty-row{text-align:center;color:var(--tk-muted);font-size:11.5px;padding:26px 10px}
+.empty-box{display:inline-flex;flex-direction:column;align-items:center;gap:7px;color:var(--tk-muted)}
+.empty-box svg{opacity:.4}
+.empty-box span{font-size:11.5px;line-height:1.5}
+.pkt-table td.empty-row{height:auto;white-space:normal;overflow:visible;text-overflow:clip}
 .dash{opacity:.45}
 .stt{display:inline-flex;align-items:center;height:19px;padding:0 6px;border-radius:999px;font-size:9.5px;font-weight:700;white-space:nowrap}
 .stt-pass{background:var(--st-ok-bg);color:var(--st-ok-fg)}

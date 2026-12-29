@@ -33,7 +33,9 @@ const ICONS = {
   send:'<path d="M2 8l11-5-3.2 11L7 10.2 2 8z"/><path d="M7 10.2L13 3"/>',
   /* v3.13：左侧列表显示/隐藏、刷新系统进程 */
   panel:'<rect x="1.8" y="2.6" width="12.4" height="10.8" rx="2"/><path d="M6 2.6v10.8"/>',
-  refresh:'<path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"/><path d="M13.4 2.2v3.1h-3.1"/>'
+  refresh:'<path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"/><path d="M13.4 2.2v3.1h-3.1"/>',
+  /* v3.14：命令面板「切换主题」 */
+  sun:'<circle cx="8" cy="8" r="2.9"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/>'
 };
 function ic(name, size){
   const s = size || 16;

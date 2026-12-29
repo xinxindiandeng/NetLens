@@ -509,6 +509,13 @@ document.addEventListener('input', e => {
     render();
     return;
   }
+  const ck = t.closest('[data-role="cmdk-q"]');
+  if (ck){
+    if (composing) return;
+    state.cmdQuery = ck.value; state.cmdIndex = 0;
+    render();
+    return;
+  }
   const fnd = t.closest('[data-role="bin-find"]');
   if (fnd){
     if (composing) return;
@@ -557,6 +564,37 @@ document.addEventListener('keydown', e => {
     }
     if (t.closest('[data-role="proc-query"]')){
       if (e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); return; }
+      return;
+    }
+  }
+
+  /* v3.14：命令面板 Ctrl/⌘+K 开关；打开时 ↑/↓ 选择、Enter 执行、Esc 关闭（IME 组合中不执行） */
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'k' || e.key === 'K')){
+    if (!META[state.platform].desktop) return;
+    e.preventDefault();
+    state.cmdOpen = !state.cmdOpen; state.cmdQuery = ''; state.cmdIndex = 0;
+    render();
+    return;
+  }
+  if (state.cmdOpen){
+    if (e.key === 'Escape'){ e.preventDefault(); state.cmdOpen = false; state.cmdQuery = ''; render(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+      e.preventDefault();
+      const list = cmdkFiltered();
+      if (list.length){
+        const cur = Math.min(Math.max(0, state.cmdIndex), list.length - 1);
+        state.cmdIndex = (cur + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+        render();
+        const on = document.querySelector('#stage .cmdk-item.on');
+        if (on && on.scrollIntoView) on.scrollIntoView({ block:'nearest' });
+      }
+      return;
+    }
+    if (e.key === 'Enter' && !e.isComposing){
+      e.preventDefault();
+      const list = cmdkFiltered();
+      const c = list[Math.min(Math.max(0, state.cmdIndex), list.length - 1)];
+      if (c) runCmdk(c.id);
       return;
     }
   }

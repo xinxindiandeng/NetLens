@@ -108,7 +108,11 @@ const state = {
   wxProfileOpen:false,
   wxProfileErrors:[],
   wxProfileOk:false,
-  wxAppidErr:false
+  wxAppidErr:false,
+  /* v3.14：命令面板（Ctrl/⌘+K 快速跳页 / 打开面板 / 执行常用动作） */
+  cmdOpen:false,
+  cmdQuery:'',
+  cmdIndex:0
 };
 /* 选区备注存储（原型内存：键 = pktId:source；正式实现经 ManagePacketNotesUseCase → INoteStore） */
 const BIN_NOTES = new Map();

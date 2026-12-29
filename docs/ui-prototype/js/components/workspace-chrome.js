@@ -93,3 +93,57 @@ function renderToolbar(){
     + bpBtn
     + menus + '</div>';
 }
+
+/* ============ v3.14：命令面板（Ctrl/⌘+K）——参考 Linear / Raycast 的键盘优先入口 ============
+ * 一个浮层统一入口：跳转页面 / 打开右侧面板 / 执行当前通道常用动作；↑↓ 选择、Enter 执行、Esc 关闭。 */
+function cmdkCommands(){
+  const pages = [
+    ['workspace', '抓包工作台', '网卡通道 · easytshark 布局', 'pulse'],
+    ['apps', '应用抓包', '应用通道 · 进程定向抓包', 'apps'],
+    ['web', 'Web 抓包', 'Web 通道 · 本地代理 + HTTPS 解密', 'share'],
+    ['diag', '归属诊断', '归属质量分布与组件状态', 'diag'],
+    ['wechat', '微信与小程序', '§32 专项工作台', 'cube']
+  ].map(([p, label, hint, icon]) => ({ group:'跳转页面', id:'page:' + p, label, hint, icon, kw:'page ' + p }));
+  const panels = PANEL_DEFS.filter(d => panelVisible(d)).map(d => ({
+    group:'打开面板', id:'panel:' + d.id, label:d.title, hint:(GROUP_NAME[d.group] || d.group) + ' · 右侧功能坞', icon:d.icon, kw:'panel ' + d.id + ' ' + d.group
+  }));
+  const acts = [
+    { id:'act:capture-start', label:'开始 / 继续抓包', hint:'启动当前通道采集 F5', icon:'play', kw:'start capture f5' },
+    { id:'act:capture-stop', label:'停止抓包', hint:'停止当前通道采集 F6', icon:'stop', kw:'stop capture f6' },
+    { id:'dialog:nic', label:'捕获过滤…', hint:'网卡与 BPF 捕获过滤器', icon:'sliders', kw:'nic bpf filter' },
+    { id:'dialog:procs', label:'获取系统进程', hint:'选择应用抓包目标进程', icon:'apps', kw:'process app' },
+    { id:'dialog:proxy', label:'代理设置', hint:'Web 通道代理监听与上游', icon:'gear', kw:'proxy web' },
+    { id:'dialog:sessions', label:'会话管理', hint:'切换 / 新建 / 导出会话', icon:'clock', kw:'session' },
+    { id:'dialog:config', label:'配置中心', hint:'捕获 / 代理 / 外观 / 快捷键 F4', icon:'gear', kw:'config f4' },
+    { id:'act:theme', label:'切换亮色 / 暗色主题', hint:'在亮色与暗色之间切换', icon:'sun', kw:'theme dark light' },
+    { id:'act:dock-open', label:'展开右侧功能坞', hint:'显示当前面板', icon:'panel', kw:'dock open' },
+    { id:'act:dock-close', label:'收起右侧功能坞', hint:'隐藏当前面板', icon:'x', kw:'dock close' }
+  ].map(c => Object.assign({ group:'常用动作' }, c));
+  return pages.concat(panels, acts);
+}
+function cmdkFiltered(){
+  const q = state.cmdQuery.trim().toLowerCase();
+  const all = cmdkCommands();
+  if (!q) return all;
+  return all.filter(c => (c.label + ' ' + c.hint + ' ' + c.kw).toLowerCase().indexOf(q) >= 0);
+}
+function renderCmdk(){
+  if (!state.cmdOpen) return '';
+  const list = cmdkFiltered();
+  const idx = list.length ? Math.min(Math.max(0, state.cmdIndex), list.length - 1) : 0;
+  let html = '', lastGroup = '';
+  list.forEach((c, i) => {
+    if (c.group !== lastGroup){ lastGroup = c.group; html += '<div class="cmdk-cap">' + esc(c.group) + '</div>'; }
+    html += '<button class="cmdk-item ' + (i === idx ? 'on' : '') + '" data-act="cmdk-run" data-value="' + esc(c.id) + '" data-idx="' + i + '" role="option" aria-selected="' + (i === idx) + '">'
+      + ic(c.icon, 14) + '<span class="cmdk-label">' + esc(c.label) + '</span><span class="cmdk-hint">' + esc(c.hint) + '</span></button>';
+  });
+  if (!list.length) html = '<div class="cmdk-empty">' + ic('search', 22) + '<span>没有匹配「' + esc(state.cmdQuery.trim()) + '」的命令</span></div>';
+  return '<div class="cmdk-mask" data-act="cmdk-close"></div>'
+    + '<div class="cmdk" role="dialog" aria-modal="true" aria-label="命令面板">'
+    + '<div class="cmdk-head">' + ic('search', 15)
+    + '<input data-role="cmdk-q" data-focus="cmdk-q" type="text" placeholder="搜索页面、面板或动作…（例如：进程 / 过滤 / 主题）" value="' + esc(state.cmdQuery) + '" autocomplete="off" spellcheck="false" aria-label="搜索命令">'
+    + '<kbd>Esc</kbd></div>'
+    + '<div class="cmdk-list" data-scroll="cmdk" role="listbox">' + html + '</div>'
+    + '<div class="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 执行</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> 开关</span><span class="cmdk-count">' + list.length + ' 项</span></div>'
+    + '</div>';
+}

@@ -1,9 +1,9 @@
-# NetLens UI 设计与交互规范 v3.112（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.113（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
 > 不在本文范围：内核契约、模块、服务、应用层、日志与异常、许可证、依赖选型 → 见《架构设计-v2-内核模块服务应用UI.md》**§0–§22、§30**。
-> 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.13，零构建，`node docs/ui-prototype/tests/channels.check.js` 与 `node docs/ui-prototype/tests/wechat.check.js` 自检）。
+> 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.14，零构建，`node docs/ui-prototype/tests/channels.check.js` 与 `node docs/ui-prototype/tests/wechat.check.js` 自检）。
 
 > **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.70 跨层条目已回填主文档版本记录，细节以主文档为准）
 > - **v2.8**：多平台支持与跨端 UI 规范（§23）。
@@ -81,6 +81,7 @@
 > - **v3.110**：**UI 原型同步（全工作台面板横向滑动与溢出提示）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.11。① **数据包 / 列表面板**：统一 `.pkt-list / .dock-body / .dlg-body / .pk-list / .detail / .diag / .wx / .wx-table-wrap / .binv-pane / 移动端滚动区` 的滚动条为 12 px 可见轨道 + 可拖 thumb（移除 Chromium 121+ 会屏蔽自定义滚动条的 `scrollbar-width`），数据包表超宽时横向滚动条明显可见；`render()` 末尾按实际溢出给容器加 `.hx` 并监听 `resize` 刷新。② **所有面板按内容展开不挤压**：功能坞 / 弹窗 / 微信（差异·关联）/ 移动端面板内 `.tiny-table / .mini-table` 改 `width:max-content; min-width:100%; table-layout:auto` 且单元格不再省略截断，超出由所在面板横向滑动；`.targetbar / .sessbar / .statusbar / .toolbar / .dock-foot / .nic-views / .nic-subs` 允许横向滚动（隐藏滚动条，菜单栏保持 `overflow:visible` 以免裁剪二级菜单）；修复 `base.css` 拆分残留的 `<style>` 标签，使 `*{box-sizing:border-box}` 生效、输入框不再撑出假溢出。③ **拖动平移与滚轮**：溢出容器（`.hx`）支持鼠标 / 笔按住横向拖动（位移 >4 px 进入平移并吞掉松手 click，列宽手柄 / 输入框 / 按钮 / 链接不参与，触摸走原生滚动）；仅横向溢出且无纵向滚动时滚轮转为横向滚动。④ **验证**：三个原型自检全绿，`node --check` 全量脚本通过；无头 Chrome 实测 1280 / 1000 宽下数据包列表 `scrollWidth 992 > clientWidth 439`、拖动表头 / 行平移 140→240 px 且选中包不变、点击行仍选中 #1039、协议分层坞拖动 110 px、列宽拖拽 64→114 px 与双击恢复、会话管理弹窗表格不挤压、移动端面板可横滑；`node tools/doc-lint.js` 通过。
 > - **v3.111**：**UI 原型同步（整体视觉现代化 + 网卡工作台对齐 easytshark + 应用 / Web 工作台对齐 FatbeansCreater）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.12。① **整体**：外壳栏 / 规范面板 / 窗口阴影 / 工具栏 / 筛选 / 表格选中与异常行 / 滚动条统一收口为更简洁的现代布局（去掉目标条上的占位搜索框，搜索与筛选由各工作台内的真实控件承担）。② **网卡工作台（easytshark）**：左侧分组导航（数据包：全部 / ARP / ICMP / ICMPv6；通信会话：TCP / UDP / DNS / HTTP / SSL·TLS / SSH；进程分析；统计分析：IP / 协议 / 国家，均带实时计数）；过滤表达式输入框 +「查找」+ 快捷表达式 chips（支持协议关键字 / `tcp.port == 443` / `ip.addr == …` / `host contains …` / `&&` 组合，纯函数 `nicExprMatch` / `nicQueryFilter`）；数据包表列改为 序号 / 时间 / 源 IP + 归属地 / 源端口 / 目的 IP + 归属地 / 目的端口 / 协议 / 长度 / 信息 / 操作（`nicPageSlice` 分页：共 N 条 · 页码 · 每页 50/100/200 条）；底部协议解析树 + Hex/ASCII 字节面板（可收起，固定取原始帧）；状态栏改为 数据包总数 / 总字节数 / 显示 / 网卡；右侧功能坞改为可收起抽屉（工具栏「工具」或菜单选面板展开）。③ **应用 / Web 工作台（FatbeansCreater）**：主工具栏按通道分化（配置 F4 / 目标进程 / 启动 / 停止 / 挂机 / 重开 / 清空 / 断点 + 快捷工具 工具箱·取值器·重定向·封包比对·日志·AI-MCP）；列表页签「封包列表 | 批量解码」；快捷筛选行（全部 / 发送 / 接收 / TCP / UDP / HTTP / HTTPS / WS·WSS / GET / POST / 正常放行 / 已拦截 / 已修改 / 已发送 / 重定向 / 已转发，`workPkts()` 增 HTTPS / WS 判定）；封包列表列改为 序号 / 备注 / 时间 / 进程（Web 为来源）/ 协议 / 方法 / 访问地址（主机 + 路径）/ 状态 / 数据长度 / 归属或加密；底部列表筛选条（生效条件 chip 点击移除 + 清空 + 已选中字节）；功能坞顶部图标页签行（`dock-tabs`）；状态栏改为 当前配置 · 已捕获 / 已显示 / 已拦截 / 已修改 / 已发送 · 已选中字节。④ **验证**：三个原型自检全绿，`node --check` 全量脚本通过；无头 Chrome 实测 1600 / 1280 宽与亮 / 暗主题：网卡 14 个分组导航项、12 列表头、分页条、协议树 4 节点 + 8 行字节、过滤表达式 `tcp.port == 443` 命中 9 条且输入焦点保持、功能坞抽屉 23 页签可开关、应用页 16 个快捷筛选与列表筛选条联动、Web 页 10 列、移动端 9 张包卡渲染，控制台 0 报错；`node tools/doc-lint.js` 通过。
 > - **v3.112**：**UI 原型同步（图标轨导航 + 合并顶栏 + 列表隐藏图标 + 系统进程对话框 + 应用 / Web 对齐网卡分类过滤）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.13。① **外壳与布局简洁化**：左侧导航收为 64 px 图标轨（图标 + 9.5 px 标签 + 通道采集点 + 悬停提示：抓包工作台 / 应用抓包 / Web 抓包 / 归属诊断 / 微信小程序 / 会话 / 配置）；旧「会话条 + 目标条 + 筛选栏 + 菜单栏」合并为单行 42 px 顶栏（会话 + 目标摘要 + 右侧图标入口：捕获过滤 / 代理设置 / 列表显示隐藏 / 配置中心）；主工具栏只保留当前通道最常用的采集动作，右侧固定六组面板二级菜单（弹层 `.pmenu-pop.pop-fix` 以 `position:fixed` 定位，不被工具栏横向滚动裁剪）；去掉重复计数与快捷工具堆叠。② **左侧列表可隐藏**：网卡 / 应用列表标题行加操作图标（应用为获取进程＋ / 刷新 / 隐藏，网卡为刷新 / 隐藏），顶栏也有同一开关；隐藏后收成 34 px 细轨（展开图标 + 数量徽标），列表区宽度让给表格（网卡表格 746 → 940 px）。③ **系统进程对话框**：应用页工具栏「获取进程」/ 应用列表「＋」打开 `procs` 对话框——顶部进程总数 / 运行中数量 / 更新时间 +「重新获取」；搜索（进程名 / PID / 路径 / 用户）+ 分组 chips（全部 / 桌面应用 / 后台进程 / 系统服务 / 已选，带计数）+ 全选当前 / 全选全部 / 清空；列表按类别分组，行内展示图标 / 名称 / 运行中标签 / 可执行文件路径 / PID / 用户 / 内存；点行即多选，底部回显已选并「开始定向抓包（N）」；`APPS` 扩至 19 项（新增 `kind` / `path` / `user` / `mem`，纯函数 `procKindOf` / `procFilterList`）。④ **应用 / Web 工作台对齐网卡**：`renderTxnWs(mode)` 改为与网卡同构——左侧分组导航 `TXN_NAV`（请求分类 / 应用会话或域名会话 / 统计分析 / 拦截改写队列，带实时计数）+ 过滤表达式条（`txnExprTerm` / `txnExprMatch` / `txnQueryFilter`：`method == POST` · `host contains X` · `status == blocked` · `pid == 7312` · `len >= 1000` · `&&` 组合）+ 快捷 chips + 命中计数 + 批量解码 / 工具入口 + 分页条（`txnPage` / `txnPageSize`）+ 底部请求详情面板（可收起）+ 生效筛选列表筛选条；请求表字段优化：应用 10 列 序号 / 时间 / 进程（图标 + 名称）/ PID / 方法（彩色标签）/ 协议 / 访问地址（主机加粗 + 路径弱化）/ 状态 / 大小 / 备注（归属质量移入详情面板与「按应用」视图），Web 10 列 序号 / 时间 / 来源 / 方法 / 协议 / 访问地址 / 状态 / 大小 / 加密 / 备注，列宽按 1600 视口收窄不横向滚动。⑤ **验证**：三个原型自检全绿，`node --check` 全量通过；无头 Chrome 实测 1600 / 1280 宽与亮 / 暗主题：图标轨 7 项、顶栏 42 px、网卡列表 4 行且可隐藏为 34 px 细轨（表格宽 746 → 940）、过滤 `tcp.port == 443` 命中 9 条且输入焦点保持、应用页 10 列 9 行无横向溢出（746 = 746）、进程对话框 19 行 / 三组 10·5·4 / 搜索 chrome 剩 1 行 / 切「系统服务」4 行、`method == GET` 命中 4 条 + 列表筛选条、菜单弹层 `position:fixed` 命中测试通过、功能坞 25 页签可开关、Web 页 10 列 4 行、移动端 12 卡片，控制台 0 报错；`node tools/doc-lint.js` 通过。
+> - **v3.113**：**UI 原型同步（现代设计规范对齐：中性画布 + 层级收敛 + 交互反馈 + 命令面板 Ctrl+K）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.14。调研基准：Linear 2026 界面刷新（「不为未赢得的注意力而竞争」「结构应被感知而非被看见」）、Raycast 设计系统（键盘优先 / 紧凑列表 / 中文不小于 12px 正文）、Vercel Geist 色阶（1–3 背景 / 4–6 边框 / 9–10 文字）、JetBrains Islands（圆角分区 / 活动项一眼可辨）、Proxyman / Reqable / Wireshark（列表 + 详情 + 检查器、主题跟随）。① **外壳去噪**：原型画布由蓝紫双径向渐变改为中性炭底 `#0A0B0D` + 极弱单色顶光，舞台 / 规范面板 / 分段控件 / 主题按钮改中性灰阶；修复外壳分段控件被窗口 `.win .seg` 覆盖为浅色并继承 `flex:1` + 省略号导致「Win… / mac…」截断的问题（窗口分段控件限定 `.win .seg`）。② **窗口内层级**：图标轨背景与主区同底（`--tk-bg`）退后、仅选中项用主色浅底 + 左侧强调条、标签 10px，采集点描边同步；表头加 0.2px 字距；窗口内键盘焦点统一 2px 主色描边（行 / 命令项内描边）；纯图标按钮补 `aria-label`、当前页补 `aria-current="page"`。③ **交互反馈**：弹窗 / 应用选择器 / 命令面板 / 工具二级菜单短促进入动效（`fadeIn` / `dlgIn` / `cmdkIn` / `popIn`），`prefers-reduced-motion` 降级；表格空态统一为图标 + 说明块（`emptyCell`，覆盖网卡 / 应用 / Web 的 8 处空态）。④ **命令面板（Ctrl/⌘+K）**：顶栏搜索图标或快捷键打开 `.cmdk` 浮层，统一搜索三类命令（跳转页面 / 打开当前通道面板 / 常用动作：开始与停止抓包、捕获过滤、获取系统进程、代理设置、会话管理、配置中心、切换主题、展开与收起功能坞）；↑/↓ 选择、Enter 执行、Esc 关闭，输入框焦点与选中项重渲染后保持；空搜索显示图标 + 提示。⑤ **验证**：三个原型自检全绿，`node --check` 全量通过；无头 Chrome 实测 1600 / 1280 与亮 / 暗：外壳分段控件为深色且不截断、图标轨与主区同底、命令面板 38 项分 3 组、搜索「进程」剩 2 项、↓ 后 Enter 打开系统进程对话框（19 行）、搜索「web」Enter 跳 Web 页（通道同步）、过滤无命中显示图标空态、主题命令切换暗色成功，控制台 0 报错；`node tools/doc-lint.js` 通过。
 > - **v3.97**：**F199 桌面多选网卡（目标条网卡 chips 可多选）**：`CaptureViewModel` 新增有序多选 `SelectedInterfaces` 与 `ToggleInterfaceSelection(iface)`——点击 chip 选中 / 取消，**至少保留一张**（只剩一张时点击不生效，避免空选择退回自动选卡）；`SelectedInterface` 保留为主选读写入口（赋值即重置为单张、`null` 清空）。目标条网卡 chips 选中态按 `SelectedInterfaces` 判定，右侧摘要多选时显示「A + B」（单选仍显示地址）；网卡页页脚同步显示「A + B」；`BuildStartRequest` 选中 >1 张时填 `Interfaces` 走多源归并，单张仍只传 `Interface`，应用模式不带网卡选择；`CaptureViewModelTests` +1（多选进请求、回退单张、最后一张不可取消、应用模式不带网卡），全量 **1176/1176**。
 > - **v3.96**：**`MainViewModel.PacketRows` 切换批量集合（无界面元素变更）**：库页 / 工作台共用的包列表 DTO 集合改 `BatchObservableCollection<PacketRowDto>`，`LoadPacketsAsync` 由「清空 + 逐条 `Add`」改为 `ReplaceAll` + `Flush`，一整页（默认 `PacketPageSize` 条）只发一条 `Reset`，选中态与右键菜单逻辑不变；`AiAssistantViewModel` 在代码库中不存在（AI 侧为 `AiService` + `AnalysisInsightPanelViewModel`，无消息集合），原计划项结案；其余面板小集合（协议树、下拉选项等）保持 `ObservableCollection<T>`——它们一次性整体重建而非高频追加，批量窗口只会增加刷新延迟。
 > - **v3.95**：**F299 扩展（其余高频视图集合切换）**：`CapturePage`（`_packetRows` / `_flowRows` / `_statRows` / `_processRows`）、`TxnWorkbenchPage`（`_reqRows` / `_groupRows` / `_statRows` / `_blockRows`）、`LogPanel`（`_rows`）由 `ObservableCollection<T>` 改为 `BatchObservableCollection<T>`——每轮刷新把 N 条追加合并为一条多元素 `Add`，批次末尾 `Flush()` 冲刷尾批；`MainViewModel.PacketRows` 与各面板小集合未切换（详见主文档 §7.1 落地现状）。同时代理侧 HTTPS 解密内 HTTP/1.1 请求接入 WebHook 决策闸（拒绝回 403，不新增界面元素）。
@@ -94,7 +95,7 @@
 
 | 文档 | 内容 | 版本 |
 |---|---|---|
-| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.112（文件名保留 v3.8） |
+| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.113（文件名保留 v3.8） |
 | 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.108 |
 | 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F345 归属 / 事件码前缀与码段 | v3.103 / v3.95 |
 | 《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》 | 微信/小程序：事实基础 · 格式 · 解密画像 · 工作流 · 解码矩阵 · 安全 · 测试 · 来源 | v1.3 |
@@ -1973,6 +1974,36 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 
 ---
 
+### 29.14 工作台外壳视觉基准与命令面板（`v3.14`）
+
+> 结论：信息密度高的抓包工具不是「元素越少越好」，而是**每层只承担一种信息层级**——主体（包表 / 详情）高对比，导航与辅助控件退后；层级靠亮度微差与 1px 发丝描边表达，不靠阴影与重色分割线（Linear 2026 刷新、Vercel Geist 色阶、JetBrains Islands 的共同结论）。键盘优先入口（命令面板）让高频动作不必在工具栏与菜单之间找（Raycast / Linear）。
+
+| 维度 | 基准（v3.14） | 说明 |
+|---|---|---|
+| 画布 | 中性炭底 `#0A0B0D` + 极弱单色顶光 | 去掉蓝紫径向渐变；外壳栏 / 舞台 / 规范面板用中性灰阶（`#0F1114` / `rgba(16,18,22,.92)`） |
+| 导航退后 | 图标轨背景 = 主区底色（`--tk-bg`） | 仅选中项用 `--tk-selected` 浅底 + 左侧 3px 主色条；标签 10px；采集点描边同步底色 |
+| 描边与圆角 | 1px 发丝描边，平台令牌圆角（Windows 4–8 / macOS 6–12 / Android 12–16） | 表头 / 卡片 / 弹窗沿用平台令牌，不新增重色分割线 |
+| 强调色 | 单一主色（各平台 accent）+ 独立状态色 | 主按钮只给当前通道的采集动作；状态色（正常 / 拦截 / 修改 / 发送 / 迟到）不混用 |
+| 焦点与可访问 | 窗口内 `:focus-visible` 2px 主色描边；纯图标按钮 `aria-label` + `title`；当前页 `aria-current="page"` | 行 / 命令项用内描边避免覆盖选中条 |
+| 动效 | 弹窗 / 菜单 / 命令面板 0.12–0.16s 进入；`prefers-reduced-motion` 全部降级 | 反馈即时，不做持续装饰动画 |
+| 空态 | 图标（20px，40% 不透明度）+ 11.5px 说明文字 | `emptyCell(colspan, text)` 统一生成 |
+| 命令面板 | Ctrl/⌘+K 或顶栏搜索图标；`page:` / `panel:` / `dialog:` / `act:` 四类命令 | 38 项分「跳转页面 / 打开面板 / 常用动作」；↑↓ 选择、Enter 执行、Esc 关闭 |
+
+| 概念 | 实现（原型） | 说明 |
+|---|---|---|
+| 命令集合 | `cmdkCommands()` / `cmdkFiltered()` / `renderCmdk()`（`js/components/workspace-chrome.js`） | 页面 5 + 当前通道面板（按 `panelVisible`）+ 常用动作 10；关键字含中英文与快捷键（`f4` / `f5` / `f6`） |
+| 执行 | `runCmdk(id)`（`js/core/actions.js`） | `page:` → `setPage`；`panel:` → 展开功能坞并切面板；`dialog:` → 打开对话框（`procs` 同时刷新获取时间）；`act:` → 采集 / 主题 / 功能坞 |
+| 键盘 | `events.js` 文档级 keydown | Ctrl/⌘+K 开关；面板打开时拦截 ↑/↓/Enter/Esc；输入法组合中不执行 Enter |
+| 状态 | `state.cmdOpen` / `cmdQuery` / `cmdIndex` | 关闭时清空查询与下标；重渲染通过 `data-focus="cmdk-q"` 恢复焦点与选区 |
+
+验收（`v3.14`）：
+
+1. 外壳分段控件（平台 / 页面）为深色底、文字不截断（修复 `.win .seg` 覆盖）；画布无蓝紫渐变。
+2. 图标轨与主区同底，选中项浅底 + 左侧主色条，当前页带 `aria-current="page"`；纯图标按钮均带 `aria-label` 与 `title`。
+3. Ctrl/⌘+K 或顶栏搜索图标打开命令面板（默认 38 项 / 3 组）；输入「进程」剩 2 项，↓ 后 Enter 打开系统进程对话框（19 行）；输入「web」Enter 跳到 Web 页且通道切到 web；「主题」Enter 切换亮 / 暗。
+4. 表格筛选无命中时显示图标 + 说明空态；`prefers-reduced-motion` 下弹窗 / 菜单 / 命令面板无动画。
+5. `node tests/channels.check.js` / `toolbox.check.js` / `wechat.check.js` 全绿，`node --check` 全量通过，`node tools/doc-lint.js` 通过；无头 Chrome 实测控制台 0 报错。
+
 ## 30. UI 实现架构：MVVM 与界面服务（`v3.10` 新增）
 
 > 本节回答两个落地问题：**界面怎么写**（View / ViewModel / 命令 / 数据流）与**界面能调什么**（UI 服务清单及其边界）。
@@ -2393,6 +2424,6 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 
 ## 25. 文档结束标记（UI 设计与交互）
 
-> 本文档为 NetLens **UI 与交互规范**（v3.112），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
+> 本文档为 NetLens **UI 与交互规范**（v3.113），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
 > 内核 / 模块 / 服务 / 应用层契约、日志与异常、许可证与依赖选型见《架构设计-v2-内核模块服务应用UI.md》§0–§22、§30；微信/小程序格式与合规细节见《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》；若与其他文档冲突，以两侧文档各自的不变量（§21 / §29 / §30）为准。
-> UI 参考原型：`docs/ui-prototype/netlens-ui-platforms.html`（v3.13，入口薄壳 + `css/` 8 个 + `js/` 29 个 + `tests/channels.check.js` / `toolbox.check.js` / `wechat.check.js`，零构建）；§32 微信工作台原型同步已补齐（验收第 15 项，`?page=wechat` 视图与 `tests/wechat.check.js`）。
+> UI 参考原型：`docs/ui-prototype/netlens-ui-platforms.html`（v3.14，入口薄壳 + `css/` 8 个 + `js/` 29 个 + `tests/channels.check.js` / `toolbox.check.js` / `wechat.check.js`，零构建）；§32 微信工作台原型同步已补齐（验收第 15 项，`?page=wechat` 视图与 `tests/wechat.check.js`）。
