@@ -8,6 +8,8 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using NetLens.Application.Dto;
 using NetLens.Kernel.Errors;
@@ -104,6 +106,7 @@ public sealed class MainWindow : Window, IDisposable
         _ui = ui;
         DataContext = chrome;
         Title = ui.Localization["app.title"];
+        Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://NetLens.UI/Assets/netlens.png")));
         Width = 1300;
         Height = 730;
         MinWidth = 1120;

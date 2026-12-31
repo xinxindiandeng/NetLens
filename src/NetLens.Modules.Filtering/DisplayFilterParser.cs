@@ -3,7 +3,14 @@ namespace NetLens.Modules.Filtering;
 /// <summary>显示过滤器语法分析器（递归下降，优先级：括号 &gt; 非 &gt; 与 &gt; 或）。</summary>
 public sealed class DisplayFilterParser
 {
+    /// <summary>过滤表达式最大长度（防超长输入拖慢解析 / 占用内存）。</summary>
+    internal const int MaxExpressionLength = 16 * 1024;
+
+    /// <summary>过滤表达式最大嵌套层数（防递归下降解析器栈溢出）。</summary>
+    internal const int MaxDepth = 64;
+
     private readonly FilterFieldRegistry? _fields;
+    private int _depth;
     private DisplayFilterLexer _lexer;
     private FilterToken _current;
     private FilterToken? _peeked;
@@ -19,6 +26,11 @@ public sealed class DisplayFilterParser
     /// <summary>解析表达式；失败抛 <see cref="FilterParseException"/>。</summary>
     public FilterExpression Parse(string input)
     {
+        if (input is { Length: > MaxExpressionLength })
+        {
+            throw new FilterParseException(new FilterError(0, input.Length, $"过滤表达式过长（最多 {MaxExpressionLength} 个字符）。", Code: "filter.too_long"));
+        }
+
         Reset(input);
         var expression = ParseOr();
         if (_current.Kind != FilterTokenKind.End)
@@ -49,6 +61,7 @@ public sealed class DisplayFilterParser
     private void Reset(string input)
     {
         _ = _fields;
+        _depth = 0;
         _lexer = new DisplayFilterLexer(input ?? string.Empty);
         _peeked = null;
         _current = _lexer.Next();
@@ -56,14 +69,22 @@ public sealed class DisplayFilterParser
 
     private FilterExpression ParseOr()
     {
-        var left = ParseAnd();
-        while (_current.Kind == FilterTokenKind.Or)
+        EnterDepth();
+        try
         {
-            Advance();
-            left = new OrExpr(left, ParseAnd());
-        }
+            var left = ParseAnd();
+            while (_current.Kind == FilterTokenKind.Or)
+            {
+                Advance();
+                left = new OrExpr(left, ParseAnd());
+            }
 
-        return left;
+            return left;
+        }
+        finally
+        {
+            _depth--;
+        }
     }
 
     private FilterExpression ParseAnd()
@@ -82,11 +103,28 @@ public sealed class DisplayFilterParser
     {
         if (_current.Kind == FilterTokenKind.Not)
         {
-            Advance();
-            return new NotExpr(ParseNot());
+            EnterDepth();
+            try
+            {
+                Advance();
+                return new NotExpr(ParseNot());
+            }
+            finally
+            {
+                _depth--;
+            }
         }
 
         return ParsePrimary();
+    }
+
+    private void EnterDepth()
+    {
+        if (++_depth > MaxDepth)
+        {
+            _depth--;
+            throw new FilterParseException(new FilterError(_current.Position, Math.Max(_current.Length, 1), $"过滤表达式嵌套过深（最多 {MaxDepth} 层）。", Code: "filter.too_deep"));
+        }
     }
 
     private FilterExpression ParsePrimary()

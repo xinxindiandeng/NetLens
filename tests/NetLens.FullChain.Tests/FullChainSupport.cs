@@ -1,3 +1,5 @@
+[assembly: Xunit.v3.Parallelization(Mode = Xunit.Sdk.ParallelMode.None)]
+
 namespace NetLens.FullChain.Tests;
 
 using System.Buffers.Binary;

@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>NetLens.Cli</RootNamespace>
     <AssemblyName>netlens</AssemblyName>
+    <ApplicationIcon>../../assets/netlens.ico</ApplicationIcon>
     <Description>NetLens 命令行宿主：组合根装配与离线导入/查询/导出命令。</Description>
   </PropertyGroup>
   <ItemGroup>

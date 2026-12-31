@@ -11,9 +11,16 @@ permissions:
   contents: read
 
 jobs:
+  # 跨平台测试矩阵：Windows + Linux。macOS 测试因托管 runner 资源 / 耗时暂缓（先跳过）；
+  # macOS 的可执行产物仍由 release.yml 在 macOS runner 上编译发布。
   build-test:
-    runs-on: windows-latest
-    timeout-minutes: 30
+    name: build-test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -25,14 +32,41 @@ jobs:
       - name: 还原
         run: dotnet restore NetLens.sln
 
-      - name: 编译（Debug）
-        # Release 下 TreatWarningsAsErrors + GenerateDocumentationFile 会因约 171 处 CS1591（缺 XML 注释）直接失败，
-        # 补齐注释前 CI 门槛用 Debug。
-        run: dotnet build NetLens.sln -c Debug --no-restore
+      - name: 编译（Release）
+        # Release 开启 TreatWarningsAsErrors，零代码警告是合入门槛（仅保留 NU1507 环境警告）。
+        run: dotnet build NetLens.sln -c Release --no-restore
 
       - name: 测试
-        # global.json 指定 Microsoft.Testing.Platform，不支持 VSTest 的 --logger 参数
-        run: dotnet test NetLens.sln -c Debug --no-build
+        # global.json 指定 Microsoft.Testing.Platform，不支持 VSTest 的 --logger 参数；
+        # 全链路测试把性能 / GC / 延迟指标写入 NETLENS_PERF_LOG 指定的文件。
+        env:
+          NETLENS_PERF_LOG: ${{ github.workspace }}/perf-metrics-${{ matrix.os }}.log
+        run: dotnet test NetLens.sln -c Release --no-build
+
+      - name: 输出性能指标摘要
+        if: always()
+        shell: bash
+        run: |
+          f="perf-metrics-${{ matrix.os }}.log"
+          if [ -f "$f" ]; then
+            {
+              echo "## 全链路性能指标（${{ matrix.os }}）"
+              echo '```'
+              cat "$f"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            cat "$f"
+          else
+            echo "未找到性能指标文件：$f"
+          fi
+
+      - name: 上传性能指标
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-metrics-${{ matrix.os }}
+          path: perf-metrics-${{ matrix.os }}.log
+          if-no-files-found: warn
 
   # cli 分支测试通过后快进合并到 main；main 已有分叉时 --ff-only 失败，需人工处理。
   promote:

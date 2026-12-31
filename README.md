@@ -24,8 +24,8 @@ NetLens 是一个面向 Windows 的抓包与流量分析工具，提供**命令�
 
 ## 环境要求
 
-- **.NET SDK 10.0.404+**（见 `global.json`，`rollForward: latestPatch`）
-- **Windows**（桌面宿主与 Npcap/ETW 路径；内核与服务层为跨平台代码）
+- **.NET SDK 10.0.403+**（见 `global.json`，`rollForward: latestFeature`）
+- **Windows**（桌面宿主与 Npcap/ETW 路径）；CLI、内核与服务层为跨平台代码（CI 在 Windows / Linux 双平台验证）
 - 实时抓包需要 **Npcap**（用户自行安装，本项目不打包、不再分发）
 - 可选：本机 `tshark`（设置 `NETLENS_TSHARK` 或加入 PATH），用于未知协议兜底解析
 
@@ -38,6 +38,16 @@ dotnet test  NetLens.sln -c Release
 
 产物统一输出到 `artifacts/bin/<项目名>/release/`（`UseArtifactsOutput`）。
 Release 配置开启 `TreatWarningsAsErrors` + `latest-recommended` 分析器，编译零警告是硬要求。
+
+### 应用图标
+
+可执行文件图标由 `tools/gen-app-icon.py`（纯标准库，无第三方依赖）生成：`assets/netlens.ico`（16/24/32/48/64/128/256 多尺寸）与 `assets/netlens.png`（256×256，Avalonia 窗口图标）。
+`NetLens.UI` / `NetLens.Cli` / `NetLens.PluginHost` 通过 `<ApplicationIcon>` 嵌入 `.ico`，桌面主窗口从 `AvaloniaResource` 加载 PNG。
+
+### 持续集成与发布
+
+- **CI**（`.github/workflows/ci.yml`）：`cli` / `main` 推送与 PR 触发，在 `windows-latest` 与 `ubuntu-latest` 上执行 `dotnet restore` → `dotnet build -c Release` → `dotnet test -c Release --no-build`；全链路性能 / GC / 延迟指标写入 Job Summary 并作为 artifact 上传。macOS 测试因托管 runner 资源 / 耗时暂缓（先跳过）。
+- **Release**（`.github/workflows/release.yml`）：推送 `v*` 标签或手动触发（`workflow_dispatch`，默认版本 `v3.131`），为 `win-x64` / `linux-x64` / `osx-x64` / `osx-arm64` 发布自包含的桌面宿主 + CLI + 插件宿主，并创建 GitHub Release 附上压缩包。
 
 ## 使用
 
@@ -102,9 +112,12 @@ src/
   NetLens.Application/          用例与 DTO（唯一对外能力面）
   NetLens.Cli/                  命令行宿主
   NetLens.UI/                   桌面宿主（Avalonia 12.1.6 + TKCode.Arc 1.1.0）
-tests/                          14 个测试工程（单元 + 端到端 + 架构守护）
+tests/                          15 个测试工程（单元 + 端到端 + 全链路 + 架构守护）
+assets/                         netlens.ico / netlens.png（由 tools/gen-app-icon.py 生成）
 docs/                           架构、UI、依赖选型、事件码等设计文档
 docs/adr/                       架构决策记录
+reports/                        项目完整度报告与全链路测试 / 性能审计报告
+tools/                          doc-lint、应用图标生成、GeoIP 库构建等脚本
 ```
 
 依赖方向由 `NetLens.Architecture.Tests` 守护：`UI → Application → Services → Modules.* → Kernel`，反向引用会让构建失败。
@@ -117,10 +130,11 @@ docs/adr/                       架构决策记录
 | [docs/UI设计与交互规范-v3.8.md](docs/UI设计与交互规范-v3.8.md) | 桌面/移动界面规范、MVVM 与 Arc 接入 |
 | [docs/功能归属总表.md](docs/功能归属总表.md) | F01–F345 功能与层级归属 |
 | [docs/事件码总表.md](docs/事件码总表.md) | 事件码与失败策略 |
-| [docs/架构审计报告-v3.9.md](docs/架构审计报告-v3.9.md) | 架构审计与复核（当前内容 v6.39：完整度、文档一致性、遗留项） |
+| [docs/架构审计报告-v3.9.md](docs/架构审计报告-v3.9.md) | 架构审计与复核（当前内容 v6.45：完整度、文档一致性、遗留项） |
 | [docs/依赖选型预研与依据.md](docs/依赖选型预研与依据.md) | 依赖与许可证依据（A/B/C 证据等级） |
 | [docs/adr/](docs/adr) | 架构决策记录（桌面技术栈、Arc 接入） |
 | [docs/ui-prototype/](docs/ui-prototype) | HTML 交互原型（仅原型，不参与构建与发布） |
+| [reports/全链路测试与性能审计报告-2026-12-31.md](reports/全链路测试与性能审计报告-2026-12-31.md) | 全链路测试、性能 / 线程调度 / 安全 / 并发 / GC / 延迟审计与实测指标 |
 
 `docs/` 中描述的能力远多于当前代码实现；主文档 §2.1 模块表已增「落地状态」列，§5 服务表与 §6.1 用例表标明规划/已落地口径（当前：模块工程 23 个（已落地 17 / 部分 6 / 规划 0）、服务 38 + UI 8 = 46（核心 38/38 已落地 + UI 领域服务 8）、用例文档口径 53 + 11 = 64（`Application/UseCases` 实测 54 个 UseCase 类）、功能档位 133 已落地 / 208 部分 / 4 规划（折算 68.7%）），差异与复核见《架构审计报告》§9–§38；以代码与测试为准确认实际范围。
 

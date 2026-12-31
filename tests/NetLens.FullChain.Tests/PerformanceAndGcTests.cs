@@ -2,7 +2,9 @@ namespace NetLens.FullChain.Tests;
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http;
+using System.Text;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Models;
 using NetLens.Modules.Capture;
@@ -210,6 +212,88 @@ public sealed class PerformanceAndGcTests
         Assert.True(allocated < 128L * 1024 * 1024, $"local API allocated too much: {allocated} bytes");
     }
 
+    [Fact]
+    public async Task LocalApiAndMcp_SustainedConcurrentLoad_LatencyPercentilesAndGcBounded()
+    {
+        using var api = new LocalApiService();
+        using var mcp = new McpServerService();
+        var apiPort = api.Start(0);
+        var mcpPort = mcp.Start(0);
+        var token = api.GenerateToken();
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        var ct = TestContext.Current.CancellationToken;
+
+        for (var i = 0; i < 8; i++)
+        {
+            using var warmup = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{apiPort}/api/v1/health");
+            warmup.Headers.TryAddWithoutValidation("Authorization", $"Bearer {token}");
+            using var response = await http.SendAsync(warmup, ct).ConfigureAwait(true);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        const int clients = 16;
+        const int requestsPerClient = 24;
+        const int total = clients * requestsPerClient;
+        var latencies = new ConcurrentBag<double>();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        var gen0Before = GC.CollectionCount(0);
+        var gen2Before = GC.CollectionCount(2);
+        var allocBefore = GC.GetTotalAllocatedBytes(precise: true);
+        var watch = Stopwatch.StartNew();
+        var tasks = Enumerable.Range(0, clients).Select(async client =>
+        {
+            for (var i = 0; i < requestsPerClient; i++)
+            {
+                var started = Stopwatch.GetTimestamp();
+                if ((client + i) % 4 == 3)
+                {
+                    using var content = new StringContent(
+                        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"netlens_health\"}}",
+                        Encoding.UTF8,
+                        "application/json");
+                    using var response = await http.PostAsync($"http://127.0.0.1:{mcpPort}/mcp", content, ct).ConfigureAwait(true);
+                    var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                    Assert.Contains("netlens", body, StringComparison.Ordinal);
+                    Assert.Contains("status", body, StringComparison.Ordinal);
+                }
+                else
+                {
+                    using var request = new HttpRequestMessage(
+                        HttpMethod.Get,
+                        $"http://127.0.0.1:{apiPort}/api/v1/{(i % 2 == 0 ? "tools" : "version")}");
+                    request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {token}");
+                    using var response = await http.SendAsync(request, ct).ConfigureAwait(true);
+                    var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(true);
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                    Assert.Contains(i % 2 == 0 ? "\"count\":37" : "\"version\":", body, StringComparison.Ordinal);
+                }
+
+                latencies.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
+        });
+        await Task.WhenAll(tasks).ConfigureAwait(true);
+        watch.Stop();
+        var allocated = GC.GetTotalAllocatedBytes(precise: true) - allocBefore;
+        var gen0 = GC.CollectionCount(0) - gen0Before;
+        var gen2 = GC.CollectionCount(2) - gen2Before;
+        var ordered = latencies.OrderBy(static value => value).ToArray();
+        var p50 = ordered[ordered.Length / 2];
+        var p95 = ordered[(int)Math.Min(ordered.Length - 1, Math.Ceiling(ordered.Length * 0.95) - 1)];
+        var p99 = ordered[(int)Math.Min(ordered.Length - 1, Math.Ceiling(ordered.Length * 0.99) - 1)];
+        PerfMetrics.Record(
+            "local-api-mcp-sustained",
+            $"clients={clients} requests={total} totalMs={watch.Elapsed.TotalMilliseconds:F1} p50Ms={p50:F2} p95Ms={p95:F2} p99Ms={p99:F2} gen0={gen0} gen2={gen2} allocatedBytes={allocated} bytesPerRequest={allocated / (double)total:F0}");
+
+        Assert.Equal(total, ordered.Length);
+        Assert.True(p99 < 2000, $"sustained load p99 latency too high: {p99:F1}ms");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"sustained load too slow: {watch.Elapsed.TotalSeconds:F1}s");
+        Assert.True(gen2 <= 10, $"sustained load triggered too many gen2 GCs: {gen2}");
+        Assert.True(allocated / (double)total < 128 * 1024, $"sustained load allocates too much: {allocated / (double)total:F0} B/request");
+    }
+
     private static async Task<ImportQueryMetrics> MeasureImportAndQueryAsync(string dbPath, string pcapPath, CancellationToken ct)
     {
         var pool = new PacketBufferPool();
@@ -291,7 +375,13 @@ public sealed class PerformanceAndGcTests
 internal static class PerfMetrics
 {
     private static readonly object Gate = new();
-    private static readonly string LogPath = Path.Combine(Path.GetTempPath(), "netlens-fullchain-metrics.log");
+    private static readonly string LogPath = ResolveLogPath();
+
+    private static string ResolveLogPath()
+    {
+        var configured = Environment.GetEnvironmentVariable("NETLENS_PERF_LOG");
+        return string.IsNullOrWhiteSpace(configured) ? Path.Combine(Path.GetTempPath(), "netlens-fullchain-metrics.log") : configured;
+    }
 
     public static void Record(string name, string detail)
     {
@@ -301,6 +391,12 @@ internal static class PerfMetrics
         {
             try
             {
+                var directory = Path.GetDirectoryName(LogPath);
+                if (!string.IsNullOrEmpty(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
+
                 File.AppendAllText(LogPath, line + Environment.NewLine);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

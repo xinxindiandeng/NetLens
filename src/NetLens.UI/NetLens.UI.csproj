@@ -8,6 +8,9 @@
 
     <AssemblyName>NetLens.UI</AssemblyName>
 
+    <!-- 可执行文件图标（Windows 资源）；窗口图标从 AvaloniaResource 加载（见 MainWindow）。 -->
+    <ApplicationIcon>../../assets/netlens.ico</ApplicationIcon>
+
     <Description>NetLens Avalonia 桌面宿主：设置/引用/会话/包列表/详情/搜索/导出（MVVM 手写视图模型，见 ADR-0001）。</Description>
 
     <!-- GC：桌面交互进程用工作站并发 GC（后台线程并发标记/清扫，压低停顿），不启用 Server GC（常驻内存更高且桌面无吞吐收益）；热路径减分配见 TrafficAnalysis.Meta 与工作台页内投影。 -->
@@ -20,6 +23,14 @@
   <ItemGroup>
 
     <InternalsVisibleTo Include="NetLens.UI.Tests" />
+
+  </ItemGroup>
+
+  <ItemGroup>
+
+    <AvaloniaResource Include="../../assets/netlens.ico" Link="Assets/netlens.ico" />
+
+    <AvaloniaResource Include="../../assets/netlens.png" Link="Assets/netlens.png" />
 
   </ItemGroup>
 

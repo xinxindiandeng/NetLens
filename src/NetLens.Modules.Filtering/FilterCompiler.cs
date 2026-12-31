@@ -22,7 +22,6 @@ public sealed class FilterCompiler
     private static readonly TimeSpan RegexValidationTimeout = TimeSpan.FromMilliseconds(200);
 
     private readonly FilterFieldRegistry _fields;
-    private readonly DisplayFilterParser _parser;
     private readonly Dictionary<string, ICompiledFilter> _cache = new(StringComparer.Ordinal);
     private readonly object _gate = new();
 
@@ -32,7 +31,6 @@ public sealed class FilterCompiler
         ArgumentNullException.ThrowIfNull(fields);
         ArgumentOutOfRangeException.ThrowIfLessThan(cacheCapacity, 1);
         _fields = fields;
-        _parser = new DisplayFilterParser(fields);
         CacheCapacity = cacheCapacity;
     }
 
@@ -55,7 +53,8 @@ public sealed class FilterCompiler
             }
         }
 
-        if (!_parser.TryParse(expression, out var ast, out var parseError))
+        // 并发审计：解析器持有可变词法状态，不能跨线程复用；每次编译用独立实例（无锁、可并行）。
+        if (!new DisplayFilterParser(_fields).TryParse(expression, out var ast, out var parseError))
         {
             return FilterCompileResult.Failure(parseError!);
         }
