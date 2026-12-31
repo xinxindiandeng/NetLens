@@ -54,13 +54,13 @@ internal sealed class LibraryPage
         // 备注在任一页面增删都发 NoteChanged：本页详情窗口按「包 + 来源」增量刷新
         _vm.NotesChanged += (_, change) => _dock.RefreshNotes(change);
 
+        // 左侧功能栏：内容宽度自适应（输入框占满剩余宽度），高度按行网格伸缩（会话表 / 搜索结果吃剩余高度）
         var left = BuildLeftPanel();
-        var leftScroll = new ScrollViewer
+        var leftHost = new Border
         {
-            Content = left,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Width = 306,
+            Width = 300,
+            Child = left,
+            ClipToBounds = true,
         };
 
         _sessionTitle = Ui.Text("包列表", 12, palette.Text, FontWeight.SemiBold);
@@ -95,7 +95,7 @@ internal sealed class LibraryPage
             ColumnSpacing = 10,
             Margin = new Thickness(12, 10, 12, 10),
         };
-        root.Children.Add(leftScroll);
+        root.Children.Add(leftHost);
         Grid.SetColumn(middle, 1);
         root.Children.Add(middle);
         Root = root;
@@ -179,23 +179,37 @@ internal sealed class LibraryPage
         return Ui.ProtoTag(label, TrafficAnalysis.ProtoKeyOf(label));
     }
 
-    private StackPanel BuildLeftPanel()
+    private Grid BuildLeftPanel()
     {
         var palette = Ui.P;
-        var panel = Ui.VStack(8);
+        // 行网格：标题 / 操作行 Auto，会话表与搜索结果各占一个星号行（窗口变矮时同步收缩，不再被固定 190/130 像素裁掉）
+        var panel = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto,Auto,Auto,*"),
+            RowSpacing = 6,
+        };
 
-        panel.Children.Add(SectionTitle("导入"));
-        var importRow = Ui.HStack(6);
+        void Place(Control control, int row)
+        {
+            Grid.SetRow(control, row);
+            panel.Children.Add(control);
+        }
+
+        Place(SectionTitle("导入"), 0);
+        var importRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 6 };
         var importBox = Ui.Input(watermark: "pcap / pcapng / har 路径");
         importBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.ImportPath)) { Source = _vm, Mode = BindingMode.TwoWay });
-        importBox.Width = 160;
         importRow.Children.Add(importBox);
-        importRow.Children.Add(SmallButton("浏览", () => BrowseAsync("选择抓包文件", CaptureExtensions, save: false, path => _vm.ImportPath = path), primary: false));
-        importRow.Children.Add(SmallButton("导入", () => TrackedAsync("导入抓包文件", () => _vm.ImportAsync()), primary: true));
-        panel.Children.Add(importRow);
+        var importBrowse = SmallButton("浏览", () => BrowseAsync("选择抓包文件", CaptureExtensions, save: false, path => _vm.ImportPath = path), primary: false);
+        Grid.SetColumn(importBrowse, 1);
+        importRow.Children.Add(importBrowse);
+        var importGo = SmallButton("导入", () => TrackedAsync("导入抓包文件", () => _vm.ImportAsync()), primary: true);
+        Grid.SetColumn(importGo, 2);
+        importRow.Children.Add(importGo);
+        Place(importRow, 1);
 
-        panel.Children.Add(SectionTitle("导出"));
-        var formatRow = Ui.HStack(4);
+        Place(SectionTitle("导出"), 2);
+        var formatRow = new WrapPanel { Orientation = Orientation.Horizontal };
         foreach (var format in _vm.ExportFormats)
         {
             var label = Ui.Text(format, 10.5, palette.Muted, mono: true);
@@ -209,6 +223,7 @@ internal sealed class LibraryPage
                 Child = label,
                 Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
                 VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 4, 2),
             };
             var captured = format;
             chip.PointerPressed += (_, e) =>
@@ -223,27 +238,30 @@ internal sealed class LibraryPage
             formatRow.Children.Add(chip);
         }
 
-        panel.Children.Add(formatRow);
-        var exportRow = Ui.HStack(6);
+        Place(formatRow, 3);
+        var exportRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 6 };
         var exportBox = Ui.Input(watermark: "输出路径（留空导出到临时目录）");
         exportBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.ExportPath)) { Source = _vm, Mode = BindingMode.TwoWay });
-        exportBox.Width = 160;
         exportRow.Children.Add(exportBox);
-        exportRow.Children.Add(SmallButton("浏览", () => BrowseAsync("导出会话", [$".{_vm.Format}"], save: true, path => _vm.ExportPath = path), primary: false));
-        exportRow.Children.Add(SmallButton("导出", () => TrackedAsync("导出会话", () => _vm.ExportAsync()), primary: false));
-        panel.Children.Add(exportRow);
+        var exportBrowse = SmallButton("浏览", () => BrowseAsync("导出会话", [$".{_vm.Format}"], save: true, path => _vm.ExportPath = path), primary: false);
+        Grid.SetColumn(exportBrowse, 1);
+        exportRow.Children.Add(exportBrowse);
+        var exportGo = SmallButton("导出", () => TrackedAsync("导出会话", () => _vm.ExportAsync()), primary: false);
+        Grid.SetColumn(exportGo, 2);
+        exportRow.Children.Add(exportGo);
+        Place(exportRow, 4);
 
         var sessionHeader = Ui.HStack(6);
         sessionHeader.Children.Add(SectionTitle("会话"));
         var refresh = SmallButton("刷新", () => _vm.RefreshAsync(), primary: false);
         refresh.Margin = new Thickness(0, 0, 0, 0);
         sessionHeader.Children.Add(refresh);
-        panel.Children.Add(sessionHeader);
-        var sessionModeRow = Ui.HStack(4);
+        Place(sessionHeader, 5);
+        var sessionModeRow = new WrapPanel { Orientation = Orientation.Horizontal };
         AddModeChip(sessionModeRow, "all");
         AddModeChip(sessionModeRow, "capture");
         AddModeChip(sessionModeRow, "proxy");
-        panel.Children.Add(sessionModeRow);
+        Place(sessionModeRow, 6);
         var sessions = Ui.TableList(
             BuildSessionColumns(),
             _vm.SessionItems,
@@ -251,26 +269,29 @@ internal sealed class LibraryPage
             "还没有会话",
             "导入抓包文件后自动创建会话并选中。",
             28);
-        sessions.Height = 190;
-        panel.Children.Add(sessions);
+        sessions.MinHeight = 84;
+        sessions.VerticalAlignment = VerticalAlignment.Stretch;
+        Place(sessions, 7);
 
-        panel.Children.Add(SectionTitle("显示过滤器"));
-        var filterRow = Ui.HStack(6);
+        Place(SectionTitle("显示过滤器"), 8);
+        var filterRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6 };
         var filterBox = Ui.Input(watermark: "例如 tcp.port == 80", mono: true);
         filterBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.FilterExpression)) { Source = _vm, Mode = BindingMode.TwoWay });
-        filterBox.Width = 214;
         filterRow.Children.Add(filterBox);
-        filterRow.Children.Add(SmallButton("应用", () => _vm.ApplyFilterAsync(), primary: false));
-        panel.Children.Add(filterRow);
+        var applyFilter = SmallButton("应用", () => _vm.ApplyFilterAsync(), primary: false);
+        Grid.SetColumn(applyFilter, 1);
+        filterRow.Children.Add(applyFilter);
+        Place(filterRow, 9);
 
-        panel.Children.Add(SectionTitle("搜索（载荷关键字）"));
-        var searchRow = Ui.HStack(6);
+        Place(SectionTitle("搜索（载荷关键字）"), 10);
+        var searchRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6 };
         var searchBox = Ui.Input(watermark: "载荷关键字", mono: true);
         searchBox.Bind(TextBox.TextProperty, new Binding(nameof(MainViewModel.SearchText)) { Source = _vm, Mode = BindingMode.TwoWay });
-        searchBox.Width = 214;
         searchRow.Children.Add(searchBox);
-        searchRow.Children.Add(SmallButton("搜索", () => _vm.SearchAsync(), primary: false));
-        panel.Children.Add(searchRow);
+        var runSearch = SmallButton("搜索", () => _vm.SearchAsync(), primary: false);
+        Grid.SetColumn(runSearch, 1);
+        searchRow.Children.Add(runSearch);
+        Place(searchRow, 11);
 
         var hits = Ui.TableList(
             new List<UiColumn<RowItem>> { new("搜索结果", new GridLength(1, GridUnitType.Star), item => Ui.Text(item.Text, 10.5, palette.Text, ellipsis: true)) },
@@ -279,8 +300,9 @@ internal sealed class LibraryPage
             "无搜索结果",
             null,
             26);
-        hits.Height = 130;
-        panel.Children.Add(hits);
+        hits.MinHeight = 60;
+        hits.VerticalAlignment = VerticalAlignment.Stretch;
+        Place(hits, 12);
         return panel;
     }
 
@@ -312,8 +334,9 @@ internal sealed class LibraryPage
     /// 包行右键菜单（§24.2）：分组、文案、快捷键与禁用原因来自上下文菜单用例的模型，
     /// 本页提供详情 / 字节视图 / 追踪流 / 改包 / 导出 / 复制字节的落点。
     /// </summary>
-    private Task PacketMenu(PacketRowDto row, Control anchor)
+    private async Task PacketMenu(PacketRowDto row, Control anchor)
     {
+        var bookmarked = await PacketBookmarkUi.IsBookmarkedAsync(_ui.Bookmarks, row.Id).ConfigureAwait(true);
         var hooks = new PacketMenuHooks
         {
             LoadBytes = LoadPacketBytesAsync,
@@ -345,6 +368,12 @@ internal sealed class LibraryPage
                 Remember(open: true);
                 _dock.OpenPacketNote();
             },
+            ToggleBookmark = () => PacketBookmarkUi.ToggleAsync(_ui.Bookmarks, _ui.Notifications, row.Id),
+            FilterApp = app =>
+            {
+                _vm.FilterExpression = FilterExpressionBuilder.ByApp(app);
+                _ = _host.RunSafeAsync(() => _vm.ApplyFilterAsync());
+            },
             FilterProtocol = expression =>
             {
                 _vm.FilterExpression = expression;
@@ -352,13 +381,12 @@ internal sealed class LibraryPage
             },
             Export = async () => { _ = await _host.ExportPacketPayloadAsync(row.Id, PayloadExportFormat.Raw).ConfigureAwait(true); },
         };
-        var data = new PacketMenuData(row.Id, row.Sequence, row.Flow, row.ProcessName, ProtocolKeyword(row), PacketSummary(row), TrafficAnalysis.ProtoLabel(row));
-        return _packetMenu!.ShowAsync(anchor, data, hooks);
+        var data = new PacketMenuData(row.Id, row.Sequence, row.Flow, row.ProcessName, ProtocolKeyword(row), PacketSummary(row), TrafficAnalysis.ProtoLabel(row), bookmarked);
+        await _packetMenu!.ShowAsync(anchor, data, hooks).ConfigureAwait(true);
     }
 
-    /// <summary>按协议筛选用的表达式关键字（会话库没有查询行，故此项不呈现；保留取值便于后续接入）。</summary>
-    private static string? ProtocolKeyword(PacketRowDto row) =>
-        row.AppProtocol == ProtocolId.Unknown ? null : row.AppProtocol.ToString().ToLowerInvariant();
+    /// <summary>按协议筛选用的表达式关键字：映射到过滤 DSL 的布尔协议字段（如 <c>http</c> / <c>http2</c> / <c>tls</c> / <c>websocket</c>）。</summary>
+    private static string? ProtocolKeyword(PacketRowDto row) => FilterExpressionBuilder.ProtocolKeyword(row.AppProtocol);
 
     /// <summary>包摘要（复制到剪贴板的一行文本：序号 + 时间 + 五元组 + 信息列）。</summary>
     private static string PacketSummary(PacketRowDto row)
@@ -428,7 +456,7 @@ internal sealed class LibraryPage
     }
 
     /// <summary>加一个会话模式筛选 chip（全部 / 抓包 / 代理），点击即切换筛选。</summary>
-    private void AddModeChip(StackPanel row, string mode)
+    private void AddModeChip(Panel row, string mode)
     {
         var palette = Ui.P;
         var label = Ui.Text(ModeChipText(mode, 0), 10.5, palette.Muted, mono: true);

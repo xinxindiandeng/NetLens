@@ -72,6 +72,12 @@ public static class LogEvents
     /// <summary>BIN-1005：选区备注删除（Info；只记 noteId 与 packetId/source）。</summary>
     public const string PacketNoteRemoved = "BIN-1005";
 
+    /// <summary>BIN-1006：包书签切换（Info；只记 packetId 与切换后状态）。</summary>
+    public const string PacketBookmarkToggled = "BIN-1006";
+
+    /// <summary>BIN-1007：TLS 证书链解析 / PEM 导出（Info；只记包 ID、证书数与导出结果）。</summary>
+    public const string TlsCertificateChain = "BIN-1007";
+
     /// <summary>PDT-1001：保存包数据完成。</summary>
     public const string PacketDataSaved = "PDT-1001";
 

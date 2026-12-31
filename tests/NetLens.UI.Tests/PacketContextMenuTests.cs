@@ -57,4 +57,42 @@ public sealed class PacketContextMenuTests
         Assert.False(PacketContextMenu.IsSupported("packet.copy.curl", hooks));
         Assert.False(PacketContextMenu.IsSupported("packet.filter.app", hooks));
     }
+
+    [Fact]
+    public void IsSupported_书签与TLS命令在页面具备能力时可用()
+    {
+        var hooks = new PacketMenuHooks
+        {
+            LoadBytes = _ => Task.FromResult<byte[]?>(null),
+            ToggleBookmark = () => Task.FromResult<bool?>(true),
+            FilterApp = _ => { },
+        };
+
+        Assert.True(PacketContextMenu.IsSupported("packet.bookmark.toggle", hooks));
+        Assert.True(PacketContextMenu.IsSupported("packet.filter.app", hooks));
+        Assert.True(PacketContextMenu.IsSupported("acme.tls.chain", hooks));
+        Assert.True(PacketContextMenu.IsSupported("acme.tls.export-pem", hooks));
+
+        var withoutBytes = new PacketMenuHooks { ToggleBookmark = () => Task.FromResult<bool?>(true) };
+        Assert.False(PacketContextMenu.IsSupported("acme.tls.chain", withoutBytes));
+        Assert.False(PacketContextMenu.IsSupported("acme.tls.export-pem", withoutBytes));
+    }
+
+    [Fact]
+    public void FilterExpressionBuilder_AppAndProtocol_EscapesAndMapsKeywords()
+    {
+        Assert.Equal("app.name == \"chrome.exe\"", FilterExpressionBuilder.ByApp("chrome.exe"));
+        Assert.Equal("app.name == \"a\\\"b\\\\c\"", FilterExpressionBuilder.ByApp("a\"b\\c"));
+
+        Assert.Equal("http", FilterExpressionBuilder.ProtocolKeyword(NetLens.Kernel.Models.ProtocolId.Http1));
+        Assert.Equal("http2", FilterExpressionBuilder.ProtocolKeyword(NetLens.Kernel.Models.ProtocolId.Http2));
+        Assert.Equal("http3", FilterExpressionBuilder.ProtocolKeyword(NetLens.Kernel.Models.ProtocolId.Http3));
+        Assert.Equal("tls", FilterExpressionBuilder.ProtocolKeyword(NetLens.Kernel.Models.ProtocolId.Tls));
+        Assert.Equal("websocket", FilterExpressionBuilder.ProtocolKeyword(NetLens.Kernel.Models.ProtocolId.WebSocket));
+        Assert.Null(FilterExpressionBuilder.ProtocolKeyword(NetLens.Kernel.Models.ProtocolId.Unknown));
+
+        // Invalid app names are rejected instead of producing broken expressions
+        Assert.Throws<ArgumentException>(() => FilterExpressionBuilder.ByApp("   "));
+    }
+
 }

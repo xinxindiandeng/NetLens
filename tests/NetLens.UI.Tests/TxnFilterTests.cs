@@ -49,6 +49,25 @@ public sealed class TxnFilterTests
         Assert.Empty(Filter("method == DELETE", get, post, tls));
     }
 
+    [Fact]
+    public void Apply_MatchesAppDimensionFields_AndLeavesAppIdToDisplayFilter()
+    {
+        var row = Row(1, "GET", "example.com", "pass", 7312, 1200, ProtocolId.Http1, "http", "clear");
+
+        Assert.Contains(row, Filter("app.name == \"app.exe\"", row));
+        Assert.Contains(row, Filter("app == app.exe", row));
+        Assert.Contains(row, Filter("app.name contains \"app\"", row));
+        Assert.Contains(row, Filter("app.pid == 7312", row));
+        Assert.Empty(Filter("app.name == \"chrome.exe\"", row));
+        Assert.Empty(Filter("app.pid == 1", row));
+
+        // app.path 走事务语法（取包上的进程路径）；app.id 不属事务语法，交回显示过滤器（包级 app.* 字段）处理
+        var withPath = row with { Packet = row.Packet with { ProcessPath = @"C:////Apps////chrome.exe" } };
+        Assert.Contains(withPath, Filter("app.path contains \"Chrome\"", row, withPath));
+        Assert.Empty(Filter("app.path contains \"Chrome\"", row));
+        Assert.False(TxnFilter.TryCompile("app.id == \"win:path:abc\"", out _));
+    }
+
     private static IReadOnlyList<TxnRow> Filter(string expression, params TxnRow[] rows)
     {
         Assert.True(TxnFilter.TryCompile(expression, out var filter));

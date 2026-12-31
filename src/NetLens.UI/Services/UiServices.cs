@@ -551,7 +551,8 @@ public sealed class UiServices(
     IOverlayService overlays,
     IUiErrorPresenter errors,
     PacketModifyService? modify = null,
-    NetLens.Application.UseCases.ShowContextMenuUseCase? contextMenus = null)
+    NetLens.Application.UseCases.ShowContextMenuUseCase? contextMenus = null,
+    NetLens.Application.UseCases.ManagePacketBookmarksUseCase? bookmarks = null)
 {
     /// <summary>UI 线程调度。</summary>
     public IUiDispatcher Dispatcher { get; } = dispatcher;
@@ -597,6 +598,9 @@ public sealed class UiServices(
 
     /// <summary>上下文菜单用例（§24：包行 / 载荷选区的分组菜单模型；未接入时为 <c>null</c>）。</summary>
     public NetLens.Application.UseCases.ShowContextMenuUseCase? ContextMenus { get; } = contextMenus;
+
+    /// <summary>包书签用例（F59：切换 / 查询包书签；未接入时为 <c>null</c>）。</summary>
+    public NetLens.Application.UseCases.ManagePacketBookmarksUseCase? Bookmarks { get; } = bookmarks;
 }
 
 /// <summary>应用选择器对话框（§21.7.1，v3.117）：经主窗口弹出 <see cref="AppPickerDialog"/>（组合根单例视图模型）。</summary>

@@ -189,9 +189,8 @@ internal sealed class TxnWorkbenchPage : IDisposable
         cardBody.Children.Add(foot);
         cardBody.Children.Add(_inspectHost);
         cardBody.Children.Add(_listFilter);
-        // 详情坞高度跟随卡片高度自适应（与抓包工作台一致），避免大窗口下坞过矮、内容挤在顶部。
-        cardBody.SizeChanged += (_, e) =>
-            _inspectHost.Height = Math.Clamp(e.NewSize.Height * 0.45, 240, 520);
+        // 详情坞高度跟随卡片尺寸自适应：大窗口按 45%（上限 520）；矮窗口按 42%（下限 170）给表格留出空间。
+        cardBody.SizeChanged += (_, e) => UpdateInspectHeight(e.NewSize.Width, e.NewSize.Height);
 
         var mainCard = new Border
         {
@@ -288,9 +287,10 @@ internal sealed class TxnWorkbenchPage : IDisposable
     /// 请求行右键菜单（§24.2）：分组、文案、快捷键与禁用原因来自上下文菜单用例的模型，
     /// 本页提供详情 / 字节视图 / 追踪流 / 改包 / 协议筛选 / 导出 / 复制字节的落点。
     /// </summary>
-    private Task PacketMenu(TxnRow row, Control anchor)
+    private async Task PacketMenu(TxnRow row, Control anchor)
     {
         var packet = row.Packet;
+        var bookmarked = await PacketBookmarkUi.IsBookmarkedAsync(_host.Bookmarks, packet.Id).ConfigureAwait(true);
         var hooks = new PacketMenuHooks
         {
             LoadBytes = LoadPacketBytesAsync,
@@ -315,6 +315,12 @@ internal sealed class TxnWorkbenchPage : IDisposable
                 _dock.ShowHex();
                 _dock.OpenPacketNote();
             },
+            ToggleBookmark = () => PacketBookmarkUi.ToggleAsync(_host.Bookmarks, _host.Notifications, packet.Id),
+            FilterApp = app =>
+            {
+                _vm.FilterBar.Expression = FilterExpressionBuilder.ByApp(app);
+                _vm.FilterBar.ApplyCommand.Execute(null);
+            },
             FilterProtocol = expression =>
             {
                 _vm.FilterBar.Expression = expression;
@@ -322,13 +328,29 @@ internal sealed class TxnWorkbenchPage : IDisposable
             },
             Export = async () => { _ = await _host.ExportPacketPayloadAsync(packet.Id, PayloadExportFormat.Raw).ConfigureAwait(true); },
         };
-        var data = new PacketMenuData(packet.Id, packet.Sequence, packet.Flow, row.ProcessName, ProtocolKeyword(row), PacketSummary(row), TrafficAnalysis.ProtoLabel(packet));
-        return _packetMenu!.ShowAsync(anchor, data, hooks);
+        var data = new PacketMenuData(packet.Id, packet.Sequence, packet.Flow, row.ProcessName, ProtocolKeyword(row), PacketSummary(row), TrafficAnalysis.ProtoLabel(packet), bookmarked);
+        await _packetMenu!.ShowAsync(anchor, data, hooks).ConfigureAwait(true);
     }
 
-    /// <summary>按协议筛选用的表达式关键字（过滤 DSL 的协议记号，如 <c>http</c> / <c>tls</c>）。</summary>
-    private static string? ProtocolKeyword(TxnRow row) =>
-        row.Packet.AppProtocol == ProtocolId.Unknown ? null : row.Packet.AppProtocol.ToString().ToLowerInvariant();
+    /// <summary>底部详情坞高度自适应：随卡片高度伸缩并夹取上下限，宽度过窄时略降占比避免主表被挤扁。</summary>
+    /// <param name="width">卡片宽度（px）。</param>
+    /// <param name="height">卡片高度（px）。</param>
+    private void UpdateInspectHeight(double width, double height)
+    {
+        // 矮窗口进一步收紧紧凑坞高度，把空间让给上方请求表；常规窗口保持 45% / 窄卡片 38%
+        if (height < 600)
+        {
+            _inspectHost.Height = Math.Clamp(height * 0.36, 140, 220);
+            return;
+        }
+
+        var ratio = width < 560 ? 0.38 : 0.45;
+        var min = width < 560 ? 160 : 180;
+        _inspectHost.Height = Math.Clamp(height * ratio, min, 520);
+    }
+
+    /// <summary>按协议筛选用的表达式关键字：映射到过滤 DSL 的布尔协议字段（如 <c>http</c> / <c>http2</c> / <c>tls</c> / <c>websocket</c>）。</summary>
+    private static string? ProtocolKeyword(TxnRow row) => FilterExpressionBuilder.ProtocolKeyword(row.Packet.AppProtocol);
 
     /// <summary>包摘要（复制到剪贴板的一行文本：请求行 + 状态 + 时间）。</summary>
     private static string PacketSummary(TxnRow row)

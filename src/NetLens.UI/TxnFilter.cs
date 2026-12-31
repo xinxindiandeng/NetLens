@@ -6,7 +6,7 @@ using NetLens.Kernel.Models;
 /// <summary>
 /// 应用 / Web 工作台列表筛选表达式（纯函数）：按 <c>&amp;&amp;</c> 组合的条件逐项匹配 <see cref="TxnRow"/>。
 /// 支持 <c>method</c> / <c>host</c> / <c>path</c> / <c>status</c> / <c>pid</c> / <c>len</c> / <c>proto</c> /
-/// <c>process</c> / <c>owner</c> 比较（<c>==</c> / <c>!=</c> / <c>contains</c> / <c>&lt; &lt;= &gt; &gt;=</c>）
+/// <c>process</c> / <c>app</c> / <c>app.name</c> / <c>app.pid</c> / <c>app.path</c> / <c>owner</c> 比较（<c>==</c> / <c>!=</c> / <c>contains</c> / <c>&lt; &lt;= &gt; &gt;=</c>）
 /// 与协议 / 加密关键字（<c>http</c> / <c>https</c> / <c>http1</c> / <c>http2</c> / <c>ws</c> / <c>tunnel</c> /
 /// <c>tls</c> / <c>tcp</c> / <c>udp</c> / <c>dns</c> 等）；无法识别时 <see cref="TryCompile"/> 返回 <c>false</c>，
 /// 工作台退回显示过滤器语法（<c>tcp.port == 443</c> 等包级字段）。
@@ -180,9 +180,10 @@ internal sealed class TxnFilter
 
     private static bool IsKnownField(string field) => field is
         "method" or "host" or "path" or "status" or "pid" or "len" or "length" or
-        "process" or "proc" or "proto" or "protocol" or "owner" or "crypto" or "code";
+        "process" or "proc" or "app" or "app.name" or "app.pid" or "app.path" or
+        "proto" or "protocol" or "owner" or "crypto" or "code";
 
-    private static bool IsNumericField(string field) => field is "pid" or "len" or "length" or "code";
+    private static bool IsNumericField(string field) => field is "pid" or "app.pid" or "len" or "length" or "code";
 
     private static bool MatchKeyword(TxnRow row, string token) => token switch
     {
@@ -222,7 +223,8 @@ internal sealed class TxnFilter
         "host" => row.Host,
         "path" => row.Path,
         "status" => row.StatusKey,
-        "process" or "proc" => row.ProcessName,
+        "process" or "proc" or "app" or "app.name" => row.ProcessName,
+        "app.path" => row.Packet.ProcessPath,
         "proto" or "protocol" => row.ProtoLabel,
         "owner" => row.OwnerKey,
         "crypto" => row.CryptoKey,
@@ -232,7 +234,7 @@ internal sealed class TxnFilter
     private static long? FieldNumber(TxnRow row, string field) => field switch
     {
         "len" or "length" => row.Packet.CapturedLength,
-        "pid" => row.Packet.Pid,
+        "pid" or "app.pid" => row.Packet.Pid,
         "code" => row.Packet.HttpStatus,
         _ => null,
     };

@@ -50,6 +50,7 @@ using NetLens.Services.Knowledge;
 using NetLens.Services.Lineage;
 using NetLens.Services.LocalServices;
 using NetLens.Services.Modification;
+using NetLens.Services.Bookmarks;
 using NetLens.Services.Notes;
 using NetLens.Services.Plugins;
 using NetLens.Services.Proxy;
@@ -159,6 +160,7 @@ public static class AppComposition
         registry.AddSingleton<PacketBufferPool>(_ => new PacketBufferPool());
         registry.AddSingleton<ISessionStore>(ctx => new SqliteSessionStore(databasePath, ctx.Get<PacketBufferPool>(), ctx.Get<IClock>()));
         registry.AddSingleton<INoteStore>(ctx => new SqlitePacketNoteStore(databasePath, ctx.Get<IClock>()));
+        registry.AddSingleton<IBookmarkStore>(ctx => new SqlitePacketBookmarkStore(databasePath, ctx.Get<IClock>()));
         registry.AddSingleton<IExporter>(ctx => new PcapngWriter(ctx.Get<ISessionStore>()));
         registry.AddSingleton<ISearchIndex>(_ => new Fts5SearchIndex(databasePath));
     }
@@ -605,6 +607,11 @@ public static class AppComposition
             ctx.Get<IClock>(),
             ctx.Get<IAppEventBus>()));
         registry.AddSingleton<ManagePacketNotesUseCase>(ctx => new ManagePacketNotesUseCase(ctx.Get<PacketNoteService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<PacketBookmarkService>(ctx => new PacketBookmarkService(
+            ctx.Get<IBookmarkStore>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>()));
+        registry.AddSingleton<ManagePacketBookmarksUseCase>(ctx => new ManagePacketBookmarksUseCase(ctx.Get<PacketBookmarkService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ManageProvidersUseCase>(ctx => new ManageProvidersUseCase(ctx.Get<AiProviderSettingsService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ManageSenderSchemesUseCase>(ctx => new ManageSenderSchemesUseCase(ctx.Get<ComposerService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<SendPacketsUseCase>(ctx => new SendPacketsUseCase(ctx.Get<ComposerService>(), ctx.Get<UseCaseRunner>()));
@@ -839,7 +846,8 @@ public static class AppComposition
             ctx.Get<IOverlayService>(),
             ctx.Get<IUiErrorPresenter>(),
             ctx.Get<PacketModifyService>(),
-            ctx.Get<ShowContextMenuUseCase>()));
+            ctx.Get<ShowContextMenuUseCase>(),
+            ctx.Get<ManagePacketBookmarksUseCase>()));
         // 外壳 MVVM（UI 规范 §30.9）：命令服务 / 窗口级服务 / 视图模型，视图只负责绑定
         registry.AddSingleton<IAppPickerDialogService>(ctx => new AppPickerDialogService(ctx.Get<ShellViewModel>()));
         registry.AddSingleton<IShellWindowService>(ctx => new ShellWindowService(

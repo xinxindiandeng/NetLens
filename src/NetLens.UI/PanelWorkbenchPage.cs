@@ -207,7 +207,9 @@ internal sealed class PanelWorkbenchPage
             Padding = new Thickness(8),
             Child = pickerGrid,
         };
-        _packetWorkspace = new Grid { ColumnDefinitions = new ColumnDefinitions("280,*"), ColumnSpacing = 10 };
+        // 封包选择列与详情坞按权重分配宽度（原固定 280px 在窄窗口下把详情坞挤到裁切）
+        pickerCard.MinWidth = 160;
+        _packetWorkspace = new Grid { ColumnDefinitions = new ColumnDefinitions("1.1*,3.2*"), ColumnSpacing = 10 };
         _packetWorkspace.Children.Add(pickerCard);
         Grid.SetColumn(_dock.Root, 1);
         _packetWorkspace.Children.Add(_dock.Root);
@@ -354,9 +356,12 @@ internal sealed class PanelWorkbenchPage
         Grid.SetRow(_contentHost, 1);
         right.Children.Add(_contentHost);
 
+        // 左侧分组导航与右侧内容区按权重分配（原固定 228px 在窄窗口下挤占内容区）
+        left.MinWidth = 150;
+        left.MaxWidth = 240;
         var rootGrid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("228,*"),
+            ColumnDefinitions = new ColumnDefinitions("1*,4.2*"),
             Background = palette.Bg,
         };
         rootGrid.Children.Add(left);

@@ -6,6 +6,7 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -454,6 +455,8 @@ internal static class Ui
             Padding = default,
             ItemTemplate = new FuncDataTemplate<T>((item, _) => BuildRow(item, columns, rowHeight)),
         };
+        // 列宽已全部按权重自适应；当窗口/卡片窄到列内容的最小宽度仍放不下时，退化为可横向滚动，避免直接裁掉尾列
+        list.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
         list.Resources["ListBoxItemBackground"] = palette.Transparent;
         list.Resources["ListBoxItemBackgroundPointerOver"] = palette.Hover;
         list.Resources["ListBoxItemBackgroundSelected"] = palette.Selected;
@@ -708,12 +711,22 @@ internal static class Ui
     /// <param name="panels">面板服务（坞宽写回 Kernel 布局状态；缺省只调列宽不落盘）。</param>
     public static Control DockSplitter(IPanelService? panels = null) => new DockSplitterBar(panels);
 
+    /// <summary>星号列权重换算基准：1 个星号单位按 120px 设计宽度折成权重，使固定像素列与星号列按同一比例随表格宽度伸缩。</summary>
+    private const double StarUnitWeight = 120;
+
+    /// <summary>
+    /// 自适应列定义：把每列（像素或星号）统一折算成权重星号列，表格永远填满可用宽度且按设计比例收缩，
+    /// 窄窗口 / 窄面板下不再把右侧列裁掉（原实现固定像素列总和超出容器时直接溢出）。
+    /// </summary>
     private static ColumnDefinitions BuildColumns<T>(IReadOnlyList<UiColumn<T>> columns)
     {
         var defs = new ColumnDefinitions();
         foreach (var col in columns)
         {
-            defs.Add(new ColumnDefinition(col.Width));
+            var weight = col.Width.IsAbsolute
+                ? Math.Max(1, col.Width.Value)
+                : Math.Max(0.1, col.Width.Value * StarUnitWeight);
+            defs.Add(new ColumnDefinition(new GridLength(weight, GridUnitType.Star)));
         }
 
         return defs;

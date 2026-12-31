@@ -119,4 +119,33 @@ public sealed class EvaluationTests
         Assert.True(Matches("pkt.has_expert == false", http));
         Assert.True(Matches("pkt.verdict == pass", http));
     }
+
+    [Fact]
+    public void AppOwnershipFilters_RequireOwnershipAndMatchFields()
+    {
+        var http = BuildContext(FrameFixture.HttpGetFrame(), ProtocolId.Http1);
+        var owned = http with
+        {
+            Packet = http.Packet with
+            {
+                Ownership = new PacketOwnership(
+                    "win:path:0123456789abcdef",
+                    "chrome.exe",
+                    4242,
+                    @"C://Program Files//Google//Chrome//chrome.exe",
+                    AppAttributionSource.WindowsTcpTable,
+                    AttributionConfidence.High),
+            },
+        };
+
+        Assert.False(Matches("app.name == \"chrome.exe\"", http));
+        Assert.True(Matches("app.name == \"chrome.exe\"", owned));
+        Assert.True(Matches("app.id == \"win:path:0123456789abcdef\"", owned));
+        Assert.True(Matches("app.pid == 4242", owned));
+        Assert.True(Matches("app.path contains \"Google\"", owned));
+        Assert.False(Matches("app.name == \"edge.exe\"", owned));
+        Assert.True(Matches("app.name == \"chrome.exe\" && http && tcp", owned));
+        Assert.True(Matches("websocket", BuildContext(FrameFixture.HttpGetFrame(), ProtocolId.WebSocket)));
+    }
+
 }

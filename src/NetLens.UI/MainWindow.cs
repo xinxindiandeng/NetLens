@@ -232,6 +232,33 @@ public sealed class MainWindow : Window, IDisposable
     /// <summary>通知中心（页面经宿主提示而不是自己弹窗）。</summary>
     internal INotificationService Notifications => _ui.Notifications;
 
+    /// <summary>包书签用例（F59：右键菜单切换 / 读取书签状态；未接入时为 <c>null</c>）。</summary>
+    internal NetLens.Application.UseCases.ManagePacketBookmarksUseCase? Bookmarks => _ui.Bookmarks;
+
+    /// <summary>保存文本文件：弹保存框（扩展名过滤）→ UTF-8（无 BOM）写盘；取消或失败返回 <c>null</c>。</summary>
+    /// <param name="title">保存框标题。</param>
+    /// <param name="extensions">扩展名过滤（如 <c>".pem"</c>）。</param>
+    /// <param name="content">文本内容。</param>
+    internal async Task<string?> SaveTextFileAsync(string title, IReadOnlyList<string> extensions, string content)
+    {
+        try
+        {
+            var path = await _ui.Files.PickSaveAsync(new UiFilePickerOptions(title, extensions)).ConfigureAwait(true);
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return null;
+            }
+
+            await File.WriteAllTextAsync(path, content, new System.Text.UTF8Encoding(false)).ConfigureAwait(true);
+            return path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            _ui.Notifications.Show(UiNotificationLevel.Warning, LogEvents.UiClipboardOrPickerFailed, $"写入文件失败：{ex.Message}");
+            return null;
+        }
+    }
+
     /// <summary>复制文本到剪贴板（工具箱与详情坞用；失败提示而不静默，UI 规范 §30.7）。</summary>
     /// <param name="text">待复制文本。</param>
     internal async Task CopyAsync(string text)
@@ -411,10 +438,25 @@ public sealed class MainWindow : Window, IDisposable
     }
 
     /// <summary>刷新右侧坞宽：未拖拽过时随窗口放大（上限 420），拖拽后固定为用户宽度。</summary>
-    private void UpdateDockWidth() =>
-        _dockHost.Width = WorkspaceLayoutDefaults.ResponsiveDockWidth(
-            _ui.Panels.DockWidth,
-            Bounds.Width > 0 ? Bounds.Width : Width);
+    private void UpdateDockWidth()
+    {
+        var windowWidth = Bounds.Width > 0 ? Bounds.Width : Width;
+        var preferred = WorkspaceLayoutDefaults.ResponsiveDockWidth(_ui.Panels.DockWidth, windowWidth);
+        // 窗口越窄，右侧坞占比越高会把主区挤扁：按窗口宽度 36% 封顶（不低于坞最小宽 200）
+        var cap = Math.Max(WorkspaceLayoutDefaults.MinDockWidth, Math.Round(windowWidth * 0.36));
+        _dockHost.Width = Math.Min(preferred, cap);
+        UpdatePickerWidth();
+    }
+
+    /// <summary>左侧选择列表宽度：随窗口宽度收缩（下限 170、上限 228），窄窗口下把空间让给主区。</summary>
+    private void UpdatePickerWidth()
+    {
+        var picker = _chrome.Picker;
+        var windowWidth = Bounds.Width > 0 ? Bounds.Width : Width;
+        _pickerHost.Width = picker.Collapsed
+            ? ShellMetrics.PickerRailWidth
+            : Math.Clamp(Math.Round(windowWidth * 0.2), 170, ShellMetrics.PickerWidth);
+    }
 
     /// <summary>启动时恢复上次的包详情：有记忆且上次窗口是打开的，就切到会话管理页并重开该包的详情窗口。</summary>
     private async Task RestoreLastDetailAsync()
@@ -681,7 +723,7 @@ public sealed class MainWindow : Window, IDisposable
     private void ApplyPickerLayout()
     {
         var picker = _chrome.Picker;
-        _pickerHost.Width = picker.Collapsed ? ShellMetrics.PickerRailWidth : ShellMetrics.PickerWidth;
+        UpdatePickerWidth();
         _pickerHost.Child = picker.Collapsed ? _pickerRail : _pickerGrid;
         _pickerTitle.Text = picker.Title;
         _pickerCount.Text = picker.CountText;
@@ -1166,20 +1208,22 @@ public sealed class MainWindow : Window, IDisposable
     private Border BuildToolbar(ShellChromeViewModel.ToolbarState bar)
     {
         var palette = Ui.P;
-        var left = Ui.HStack(4);
-        left.Margin = new Thickness(8, 0, 8, 0);
-        left.VerticalAlignment = VerticalAlignment.Center;
+        // 窄窗口下工具按钮自动换行（工具栏高度随内容增长），不再把右侧工具裁掉
+        var left = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        left.Margin = new Thickness(8, 2, 8, 2);
 
         foreach (var tool in bar.Tools)
         {
             if (tool.SeparatorBefore)
             {
-                left.Children.Add(ShellUi.VSep(16, 4));
+                var separator = ShellUi.VSep(16, 4);
+                separator.Margin = new Thickness(0, 0, 4, 0);
+                left.Children.Add(separator);
             }
 
             var captured = tool;
             var button = new ShellToolButton(tool.Label, tool.Icon, () => captured.Command.Execute(null), primary: tool.IsPrimary, on: tool.IsOn);
-            button.Root.Margin = new Thickness(0);
+            button.Root.Margin = new Thickness(0, 0, 4, 0);
             ToolTip.SetTip(button.Root, tool.Tooltip);
             left.Children.Add(button.Root);
             _scope.Watch(tool, nameof(ShellChromeViewModel.ToolButtonState.IsEnabled), () => button.SetEnabled(tool.IsEnabled));
@@ -1213,7 +1257,7 @@ public sealed class MainWindow : Window, IDisposable
 
         return new Border
         {
-            Height = ShellMetrics.ToolbarHeight,
+            MinHeight = ShellMetrics.ToolbarHeight,
             Background = palette.Surface,
             BorderBrush = palette.Divider,
             BorderThickness = new Thickness(0, 0, 0, 1),

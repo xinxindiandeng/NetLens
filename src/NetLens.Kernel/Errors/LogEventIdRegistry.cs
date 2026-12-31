@@ -54,6 +54,8 @@ public static class LogEventIdRegistry
         new(LogEvents.UiInteractionDegraded, "UI", LogLevel.Warn, "界面交互降级：{Reason}", false, "UI.Services"),
         new(LogEvents.UiUnhandledException, "UI", LogLevel.Error, "未处理异常：{Reason}", false, "UI.Services"),
         new(LogEvents.UiClipboardOrPickerFailed, "UI", LogLevel.Warn, "剪贴板/文件选择失败：{Reason}", false, "UI.Services"),
+        new(LogEvents.PacketBookmarkToggled, "BIN", LogLevel.Info, "包书签切换：{PacketId} {Bookmarked}", false, "Services.Bookmarks"),
+        new(LogEvents.TlsCertificateChain, "BIN", LogLevel.Info, "TLS 证书链解析/导出：{PacketId} {Detail}", false, "Services.Tls"),
         new(LogEvents.ProxyListenStateChanged, "PRX", LogLevel.Info, "代理监听{Action}：{Endpoint}", false, "Modules.Proxy"),
         new(LogEvents.ProxyTlsHandshakeFailed, "PRX", LogLevel.Warn, "TLS 握手失败：{Host} {Reason}", false, "Modules.Proxy"),
         new(LogEvents.ProxyUpstreamConnectFailed, "PRX", LogLevel.Warn, "上游连接失败：{Target} {Reason}", true, "Modules.Proxy"),

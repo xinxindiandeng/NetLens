@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 public sealed class SqliteSchemaMigrator
 {
     /// <summary>当前 schema 版本（PRAGMA user_version）。</summary>
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     /// <summary>v3 新增的包归属列（应用定向抓包汇总/查询的持久化基础；旧库按列是否存在增量补齐）。</summary>
     private static readonly (string Name, string Definition)[] OwnershipColumns =
@@ -96,6 +96,14 @@ public sealed class SqliteSchemaMigrator
         );
         """,
         "CREATE INDEX IF NOT EXISTS ix_packet_notes_packet_source ON packet_notes(packet_id, source, byte_offset);",
+        // v4：包书签（F59）——按包主键唯一记录，随包级联删除
+        """
+        CREATE TABLE IF NOT EXISTS packet_bookmarks (
+          packet_id     INTEGER PRIMARY KEY,
+          created_at_ns INTEGER NOT NULL,
+          FOREIGN KEY(packet_id) REFERENCES packets(packet_id) ON DELETE CASCADE
+        );
+        """,
     ];
 
     /// <summary>执行迁移（幂等）；返回迁移后的 schema 版本。</summary>

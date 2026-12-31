@@ -152,7 +152,7 @@ public sealed class PrototypeParityTests
         {
             LoadBytes = _ => Task.FromResult<byte[]?>(null),
             LoadCurl = _ => Task.FromResult<string?>(null),
-            ToggleBookmark = () => { },
+            ToggleBookmark = () => Task.FromResult<bool?>(true),
             FilterApp = _ => { },
             OpenDetail = () => { },
             OpenBinary = () => { },

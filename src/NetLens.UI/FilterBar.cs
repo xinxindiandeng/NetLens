@@ -149,12 +149,26 @@ internal sealed class FilterBar : IDisposable
                 chips.Children.Add(chip);
             }
 
+            // 快捷表达式横向可滚（窄窗口下不再被直接裁掉）：滚轮纵向滚动映射为横向滚动，并显示细滚动条
             var chipsScroll = new ScrollViewer
             {
                 Content = chips,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 VerticalAlignment = VerticalAlignment.Center,
+                AllowAutoHide = false,
+            };
+            chipsScroll.PointerWheelChanged += (_, e) =>
+            {
+                if (Math.Abs(e.Delta.X) < 0.01 && Math.Abs(e.Delta.Y) < 0.01)
+                {
+                    return;
+                }
+
+                var max = Math.Max(0, chipsScroll.Extent.Width - chipsScroll.Viewport.Width);
+                var delta = Math.Abs(e.Delta.X) > 0.01 ? e.Delta.X : e.Delta.Y;
+                chipsScroll.Offset = new Vector(Math.Clamp(chipsScroll.Offset.X - (delta * 48), 0, max), 0);
+                e.Handled = true;
             };
             Grid.SetColumn(chipsScroll, 2);
             row.Children.Add(chipsScroll);

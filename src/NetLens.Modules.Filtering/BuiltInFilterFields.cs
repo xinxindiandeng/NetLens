@@ -48,13 +48,14 @@ public static class BuiltInFilterFields
         ("quic.long_packet_type", FieldType.UInt8),
     ];
 
-    private static readonly string[] ProtocolFields = ["eth", "ip", "ipv6", "tcp", "udp", "http", "http2", "http3", "tls", "quic", "dns", "arp", "icmp"];
+    private static readonly string[] ProtocolFields = ["eth", "ip", "ipv6", "tcp", "udp", "http", "http2", "http3", "tls", "quic", "dns", "arp", "icmp", "icmpv6", "websocket"];
 
     /// <summary>向注册表登记全部内置字段。</summary>
     public static void RegisterAll(FilterFieldRegistry registry)
     {
         ArgumentNullException.ThrowIfNull(registry);
         RegisterPacketFields(registry);
+        RegisterAppFields(registry);
         RegisterFlowFields(registry);
         RegisterDissectorFields(registry);
         RegisterProtocolFields(registry);
@@ -121,6 +122,63 @@ public static class BuiltInFilterFields
             static (FilterEvalContext ctx, out FieldValueList values) =>
             {
                 values = FieldValueList.Single(FieldValue.FromBoolean(ctx.Packet.Experts.Count > 0));
+                return true;
+            });
+    }
+
+    /// <summary>应用维度字段（F59 应用归属）：值来自包的应用归属（<see cref="PacketRecord.Ownership"/>），无归属时字段不产出值（条件不命中）。</summary>
+    private static void RegisterAppFields(FilterFieldRegistry registry)
+    {
+        registry.Register(
+            new FilterField("app.name", FieldType.String, IsGenerated: true),
+            static (FilterEvalContext ctx, out FieldValueList values) =>
+            {
+                if (ctx.Packet.Ownership is not { } owner || string.IsNullOrEmpty(owner.ProcessName))
+                {
+                    values = default;
+                    return false;
+                }
+
+                values = FieldValueList.Single(FieldValue.FromString(owner.ProcessName));
+                return true;
+            });
+        registry.Register(
+            new FilterField("app.id", FieldType.String, IsGenerated: true),
+            static (FilterEvalContext ctx, out FieldValueList values) =>
+            {
+                if (ctx.Packet.Ownership is not { } owner || string.IsNullOrEmpty(owner.AppId))
+                {
+                    values = default;
+                    return false;
+                }
+
+                values = FieldValueList.Single(FieldValue.FromString(owner.AppId));
+                return true;
+            });
+        registry.Register(
+            new FilterField("app.pid", FieldType.UInt32, IsGenerated: true),
+            static (FilterEvalContext ctx, out FieldValueList values) =>
+            {
+                if (ctx.Packet.Ownership is not { } owner || owner.Pid <= 0)
+                {
+                    values = default;
+                    return false;
+                }
+
+                values = FieldValueList.Single(FieldValue.FromNumber(owner.Pid));
+                return true;
+            });
+        registry.Register(
+            new FilterField("app.path", FieldType.String, IsGenerated: true),
+            static (FilterEvalContext ctx, out FieldValueList values) =>
+            {
+                if (ctx.Packet.Ownership is not { } owner || string.IsNullOrEmpty(owner.Path))
+                {
+                    values = default;
+                    return false;
+                }
+
+                values = FieldValueList.Single(FieldValue.FromString(owner.Path));
                 return true;
             });
     }

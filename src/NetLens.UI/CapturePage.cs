@@ -335,9 +335,10 @@ internal sealed class CapturePage : IDisposable
     /// 数据包行右键菜单（§24.2）：分组、文案、快捷键与禁用原因来自上下文菜单用例的模型，
     /// 本页只提供能力落点（详情 / 字节视图 / 追踪流 / 改包 / 协议筛选 / 导出 / 复制字节）。
     /// </summary>
-    private Task PacketMenu(NicPacketRow row, Control anchor)
+    private async Task PacketMenu(NicPacketRow row, Control anchor)
     {
         var packet = row.Packet;
+        var bookmarked = await PacketBookmarkUi.IsBookmarkedAsync(_host.Bookmarks, packet.Id).ConfigureAwait(true);
         var hooks = new PacketMenuHooks
         {
             LoadBytes = LoadPacketBytesAsync,
@@ -368,6 +369,12 @@ internal sealed class CapturePage : IDisposable
                 _dock.Open(hexMode: true);
                 _dock.OpenPacketNote();
             },
+            ToggleBookmark = () => PacketBookmarkUi.ToggleAsync(_host.Bookmarks, _host.Notifications, packet.Id),
+            FilterApp = app =>
+            {
+                _vm.FilterBar.Expression = FilterExpressionBuilder.ByApp(app);
+                _vm.FilterBar.ApplyCommand.Execute(null);
+            },
             FilterProtocol = expression =>
             {
                 _vm.FilterBar.Expression = expression;
@@ -375,16 +382,12 @@ internal sealed class CapturePage : IDisposable
             },
             Export = async () => { _ = await _host.ExportPacketPayloadAsync(packet.Id, PayloadExportFormat.Raw).ConfigureAwait(true); },
         };
-        var data = new PacketMenuData(packet.Id, packet.Sequence, packet.Flow, packet.ProcessName, ProtocolKeyword(row), PacketSummary(row), TrafficAnalysis.ProtoLabel(packet));
-        return _packetMenu!.ShowAsync(anchor, data, hooks);
+        var data = new PacketMenuData(packet.Id, packet.Sequence, packet.Flow, packet.ProcessName, ProtocolKeyword(row), PacketSummary(row), TrafficAnalysis.ProtoLabel(packet), bookmarked);
+        await _packetMenu!.ShowAsync(anchor, data, hooks).ConfigureAwait(true);
     }
 
-    /// <summary>按协议筛选用的表达式关键字：取应用层协议名的小写形式（过滤 DSL 的协议记号，如 <c>http</c> / <c>tls</c>）。</summary>
-    private static string? ProtocolKeyword(NicPacketRow row)
-    {
-        var protocol = row.Packet.AppProtocol;
-        return protocol == ProtocolId.Unknown ? null : protocol.ToString().ToLowerInvariant();
-    }
+    /// <summary>按协议筛选用的表达式关键字：映射到过滤 DSL 的布尔协议字段（如 <c>http</c> / <c>http2</c> / <c>tls</c> / <c>websocket</c>）。</summary>
+    private static string? ProtocolKeyword(NicPacketRow row) => FilterExpressionBuilder.ProtocolKeyword(row.Packet.AppProtocol);
 
     /// <summary>包摘要（复制到剪贴板的一行文本：序号 + 时间 + 五元组 + 信息列）。</summary>
     private static string PacketSummary(NicPacketRow row)

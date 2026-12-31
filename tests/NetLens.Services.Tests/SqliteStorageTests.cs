@@ -498,4 +498,56 @@ public sealed class SqliteStorageTests : IDisposable
             FlowKey = new FlowKey(ProtocolId.Tcp, System.Net.IPAddress.Parse("10.0.0.1"), 12345, System.Net.IPAddress.Parse("10.0.0.2"), 80),
         };
     }
+
+    [Fact]
+    public async Task PacketBookmarks_TogglePersists_RejectsMissingPacket_AndCascadesWithPacket()
+    {
+        var dbPath = Path.Combine(_workspace, "bookmarks.db");
+        long packetId = 0;
+        long sessionId;
+        using (var sessions = new SqliteSessionStore(dbPath))
+        {
+            sessionId = await sessions.CreateSessionAsync("bookmarks", CaptureMode.FileImport, CaptureSourceKind.File, null, CancellationToken.None);
+            await sessions.AppendPacketsAsync(sessionId, [BuildRecord(1, [1, 2, 3])], CancellationToken.None);
+            await foreach (var packet in sessions.QueryPacketsAsync(new PacketQuery(sessionId), CancellationToken.None))
+            {
+                packetId = packet.Id;
+                break;
+            }
+        }
+
+        using (var bookmarks = new SqlitePacketBookmarkStore(dbPath))
+        {
+            Assert.False(await bookmarks.IsBookmarkedAsync(packetId, CancellationToken.None));
+            Assert.True(await bookmarks.ToggleAsync(packetId, CancellationToken.None));
+            Assert.True(await bookmarks.IsBookmarkedAsync(packetId, CancellationToken.None));
+            await Assert.ThrowsAsync<KeyNotFoundException>(async () => await bookmarks.ToggleAsync(999_999, CancellationToken.None));
+        }
+
+        using (var reopened = new SqlitePacketBookmarkStore(dbPath))
+        {
+            Assert.True(await reopened.IsBookmarkedAsync(packetId, CancellationToken.None));
+            Assert.False(await reopened.ToggleAsync(packetId, CancellationToken.None));
+            Assert.False(await reopened.IsBookmarkedAsync(packetId, CancellationToken.None));
+            Assert.True(await reopened.ToggleAsync(packetId, CancellationToken.None));
+        }
+
+        // schema 版本提升到 v4，书签表存在；删除会话包后书签随外键级联删除
+        using (var check = new SqliteConnection($"Data Source={dbPath}"))
+        {
+            check.Open();
+            Assert.Equal(4, SqliteSchemaMigrator.ReadUserVersion(check));
+            Assert.Equal(SqliteSchemaMigrator.CurrentVersion, SqliteSchemaMigrator.ReadUserVersion(check));
+            using var cleanup = check.CreateCommand();
+            cleanup.CommandText = "PRAGMA foreign_keys=ON; DELETE FROM sessions WHERE session_id = $session;";
+            cleanup.Parameters.AddWithValue("$session", sessionId);
+            cleanup.ExecuteNonQuery();
+        }
+
+        using (var afterCascade = new SqlitePacketBookmarkStore(dbPath))
+        {
+            Assert.False(await afterCascade.IsBookmarkedAsync(packetId, CancellationToken.None));
+        }
+    }
+
 }

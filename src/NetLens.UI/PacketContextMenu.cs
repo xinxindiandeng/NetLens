@@ -6,6 +6,7 @@ using NetLens.Application.UseCases;
 using NetLens.Kernel.Binary;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Menus;
+using NetLens.Services.Tls;
 using NetLens.UI.Services;
 
 /// <summary>包行右键菜单的纯数据（行上的事实，不含控件引用）。</summary>
@@ -16,6 +17,7 @@ using NetLens.UI.Services;
 /// <param name="Protocol">协议关键字（过滤 DSL 记号，可空；如 <c>http1</c> / <c>tls</c>）。</param>
 /// <param name="Summary">复制的包摘要文本。</param>
 /// <param name="ProtocolLabel">协议显示名（可空；用于菜单文案「按协议筛选（HTTP/1.1）」，缺省回落到关键字）。</param>
+/// <param name="IsBookmarked">该包当前是否已加书签（菜单据此显示「添加书签 / 移除书签」与勾选态）。</param>
 internal sealed record PacketMenuData(
     long PacketId,
     long Sequence,
@@ -23,7 +25,8 @@ internal sealed record PacketMenuData(
     string? App,
     string? Protocol,
     string Summary,
-    string? ProtocolLabel = null);
+    string? ProtocolLabel = null,
+    bool IsBookmarked = false);
 
 /// <summary>
 /// 包行右键菜单的页面能力挂载点：为 <c>null</c> 的成员表示该能力在本页不可用，
@@ -40,8 +43,8 @@ internal sealed class PacketMenuHooks
     /// <summary>查看二进制与文本（打开二进制查看器）。</summary>
     public Action? OpenBinary { get; init; }
 
-    /// <summary>切换书签（可空：当前版本未接入书签存储时置灰）。</summary>
-    public Action? ToggleBookmark { get; init; }
+    /// <summary>切换书签（可空：当前页面未接入书签时置灰）；返回切换后的状态（<c>true</c>=已收藏），失败返回 <c>null</c>。</summary>
+    public Func<Task<bool?>>? ToggleBookmark { get; init; }
 
     /// <summary>读取并生成 curl 命令（非 HTTP 或解码失败返回 <c>null</c>）。</summary>
     public Func<long, Task<string?>>? LoadCurl { get; init; }
@@ -76,9 +79,6 @@ internal sealed class PacketContextMenu(
 {
     private const string UnsupportedCode = LogEvents.UiInteractionDegraded;
 
-    /// <summary>插件 Id（ACME TLS 工具）。</summary>
-    private const string TlsPluginId = "acme.tls-tools";
-
     /// <summary>弹出菜单并在选择后执行（关闭未选时不动作）。</summary>
     /// <param name="anchor">锚点控件（菜单在鼠标位置展开）。</param>
     /// <param name="data">包行数据。</param>
@@ -100,7 +100,7 @@ internal sealed class PacketContextMenu(
             ["hasFlow"] = string.IsNullOrWhiteSpace(data.Flow) ? "false" : "true",
             ["hasCurl"] = hooks.LoadCurl is not null && isHttp ? "true" : "false",
             ["isTls"] = isTls ? "true" : "false",
-            ["bookmarked"] = "false",
+            ["bookmarked"] = data.IsBookmarked ? "true" : "false",
             ["protocol"] = data.Protocol ?? string.Empty,
         };
         if (!string.IsNullOrWhiteSpace(data.ProtocolLabel))
@@ -164,6 +164,7 @@ internal sealed class PacketContextMenu(
         "packet.open.detail" => "当前页面没有详情视图",
         "packet.binary.open" => "当前页面没有字节视图",
         "packet.bookmark.toggle" => "书签功能尚未接入",
+        "acme.tls.chain" or "acme.tls.export-pem" => "当前页面不能读取原始字节",
         "packet.copy.hex" or "packet.copy.text" or "packet.copy.carray" or "packet.copy.base64" => "当前页面不能读取原始字节",
         "packet.copy.curl" => "当前页面不能读取原始字节",
         "packet.note.add" => "当前页面不能写入备注",
@@ -198,7 +199,7 @@ internal sealed class PacketContextMenu(
         "packet.filter.proto" => hooks.FilterProtocol is not null,
         "session.follow" => hooks.Follow is not null,
         "packet.export.selected" => hooks.Export is not null,
-        "acme.tls.chain" or "acme.tls.export-pem" => true,
+        "acme.tls.chain" or "acme.tls.export-pem" => hooks.LoadBytes is not null,
         _ => false,
     };
 
@@ -213,7 +214,11 @@ internal sealed class PacketContextMenu(
                 hooks.OpenBinary?.Invoke();
                 break;
             case "packet.bookmark.toggle":
-                hooks.ToggleBookmark?.Invoke();
+                if (hooks.ToggleBookmark is { } toggle && await toggle().ConfigureAwait(true) is { } bookmarked)
+                {
+                    notifications.Show(UiNotificationLevel.Success, LogEvents.PacketBookmarkToggled, bookmarked ? "已添加书签" : "已移除书签");
+                }
+
                 break;
             case "packet.copy.summary":
                 await host.CopyAsync(data.Summary).ConfigureAwait(true);
@@ -276,13 +281,62 @@ internal sealed class PacketContextMenu(
 
                 break;
             case "acme.tls.chain":
+                if (await LoadTlsChainAsync(data, hooks).ConfigureAwait(true) is { } chain)
+                {
+                    TlsCertificateChainWindow.Show(host, chain);
+                }
+
+                break;
             case "acme.tls.export-pem":
-                notifications.Show(
-                    UiNotificationLevel.Info,
-                    UnsupportedCode,
-                    $"插件 {TlsPluginId} 未安装：请先在插件中心安装 ACME TLS 工具后使用「{(commandId == "acme.tls.chain" ? "查看 TLS 证书链" : "导出证书 PEM")}」。");
+                if (await LoadTlsChainAsync(data, hooks).ConfigureAwait(true) is { } exportChain)
+                {
+                    await ExportTlsPemAsync(exportChain).ConfigureAwait(true);
+                }
+
                 break;
         }
+    }
+
+    /// <summary>读取包原始字节并解析 TLS Certificate 握手得到证书链；不可读或无证书时提示并返回 <c>null</c>。</summary>
+    private async Task<List<TlsCertificateInfo>?> LoadTlsChainAsync(PacketMenuData data, PacketMenuHooks hooks)
+    {
+        if (hooks.LoadBytes is null)
+        {
+            notifications.Show(UiNotificationLevel.Warning, UnsupportedCode, "当前页面不能读取原始字节，无法解析 TLS 证书链。");
+            return null;
+        }
+
+        var bytes = await hooks.LoadBytes(data.PacketId).ConfigureAwait(true);
+        if (bytes is not { Length: > 0 })
+        {
+            notifications.Show(UiNotificationLevel.Warning, UnsupportedCode, "该包原始字节不可读（仅元数据）。");
+            return null;
+        }
+
+        var chain = TlsCertificateChain.Parse(bytes);
+        if (chain.Count == 0)
+        {
+            notifications.Show(
+                UiNotificationLevel.Info,
+                LogEvents.TlsCertificateChain,
+                "该包不包含可解析的 TLS Certificate 握手（TLS 1.3 证书位于加密握手，或该包不是证书包）。");
+            return null;
+        }
+
+        return chain;
+    }
+
+    /// <summary>把证书链导出为 PEM 文件（弹保存框；取消不写盘）。</summary>
+    private async Task ExportTlsPemAsync(List<TlsCertificateInfo> chain)
+    {
+        var pem = TlsCertificateChain.ToPem(chain);
+        var path = await host.SaveTextFileAsync("导出证书 PEM（.pem）", [".pem"], pem).ConfigureAwait(true);
+        if (path is null)
+        {
+            return;
+        }
+
+        notifications.Show(UiNotificationLevel.Success, LogEvents.TlsCertificateChain, $"已导出 {chain.Count} 张证书的 PEM：{path}");
     }
 
     private async Task CopyBytesAsync(
