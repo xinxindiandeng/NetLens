@@ -445,6 +445,7 @@ public static class AppComposition
                 new PayloadSelectionContextMenuProvider(),
                 new AppContextMenuProvider(),
                 new ExchangeContextMenuProvider(),
+                new TlsToolsContextMenuProvider(),
             ],
             loadedModulesAccessor: () => ctx.Get<IModuleRegistry>().Loaded,
             log: ctx.Get<ILogSink>(),

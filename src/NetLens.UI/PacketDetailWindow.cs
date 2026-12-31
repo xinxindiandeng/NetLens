@@ -10,7 +10,8 @@ using NetLens.Kernel.Primitives;
 
 /// <summary>
 /// 包详情独立窗口（协议树 + 字节视图）：主界面不再内嵌详情坞，统一由工具栏按钮与包行右键菜单打开。
-/// 关闭按钮只隐藏窗口（保留选中包 / 滚动位置），主窗口关闭时才真正销毁，避免隐藏窗口阻止应用退出。
+/// 尺寸按原型二进制查看器模态（780×566）铺设；关闭按钮只隐藏窗口（保留选中包 / 滚动位置），
+/// 主窗口关闭时才真正销毁，避免隐藏窗口阻止应用退出。
 /// </summary>
 internal sealed class PacketDetailWindow : Window
 {
@@ -40,9 +41,9 @@ internal sealed class PacketDetailWindow : Window
         _owner = owner;
         _onHidden = onHidden;
         Title = "包详情";
-        Width = 1180;
-        Height = 800;
-        MinWidth = 640;
+        Width = 780;
+        Height = 566;
+        MinWidth = 560;
         MinHeight = 420;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Ui.P.Bg;
@@ -99,6 +100,9 @@ internal sealed class PacketDetailWindow : Window
             _dock.ShowTree();
         }
     }
+
+    /// <summary>切到字节视图并为整包打开选区备注编辑器（包行菜单「添加备注…」）。</summary>
+    public void OpenPacketNote() => _dock.OpenPacketNote();
 
     /// <inheritdoc />
     protected override void OnClosing(WindowClosingEventArgs e)

@@ -101,30 +101,30 @@ public sealed class PacketContextMenuProvider : IContextMenuProvider
         IReadOnlyList<ContextMenuItem> items =
         [
             CoreMenuItems.Build("packet.open.detail", 0, icon: "search"),
-            CoreMenuItems.Build("packet.binary.open", 1, hasPayload, "仅元数据可用（原始字节不可读）。", icon: "binary"),
+            CoreMenuItems.Build("packet.binary.open", 1, hasPayload, "仅元数据可用（原始字节不可读）。", icon: "cube"),
             CoreMenuItems.Build(
                 "packet.bookmark.toggle",
                 2,
                 writable,
                 "当前会话只读，无法修改书签。",
                 label: bookmarked ? "移除书签" : "添加书签",
-                icon: "bookmark",
+                icon: "check",
                 state: bookmarked ? ContextMenuItemState.Checked : null),
             CoreMenuItems.Build("packet.knowledge.query", 0, knowledge, "知识模块未加载，请先启用知识助手。", icon: "cube"),
-            CoreMenuItems.Build("packet.trait.explain", 1, knowledge, "知识模块未加载，请先启用知识助手。", icon: "cube"),
-            CoreMenuItems.Build("packet.analyze.ai", 2, ai, "需启用 AI 模块或开启离线分析。", icon: "spark"),
-            CoreMenuItems.Build("packet.note.add", 0, writable, "当前会话只读，无法写入备注。", icon: "note"),
-            CoreMenuItems.Build("packet.modify.draft", 1, rules, "改包通道不可用（规则模块未加载）。", icon: "edit"),
-            CoreMenuItems.Build("packet.filter.app", 0, hasApp, "该包没有应用归属。", icon: "filter"),
-            CoreMenuItems.Build("packet.filter.proto", 1, hasProtocol, "协议尚未识别。", icon: "filter"),
-            CoreMenuItems.Build("session.follow", 2, hasFlow, "该包不属于可定位的流。", icon: "flow"),
-            CoreMenuItems.Build("packet.copy.summary", 0, icon: "copy"),
-            CoreMenuItems.Build("packet.copy.hex", 1, hasPayload, "原始字节不可读。", icon: "copy"),
-            CoreMenuItems.Build("packet.copy.text", 2, hasPayload, "原始字节不可读。", icon: "copy"),
-            CoreMenuItems.Build("packet.copy.carray", 3, hasPayload, "原始字节不可读。", icon: "copy"),
-            CoreMenuItems.Build("packet.copy.base64", 4, hasPayload, "原始字节不可读。", icon: "copy"),
-            CoreMenuItems.Build("packet.copy.curl", 5, hasCurl, "非 HTTP 请求或未解码。", icon: "copy"),
-            CoreMenuItems.Build("packet.export.selected", 0, persisted, "会话尚未持久化，无法导出。", icon: "download"),
+            CoreMenuItems.Build("packet.trait.explain", 1, knowledge, "知识模块未加载，请先启用知识助手。", icon: "diag"),
+            CoreMenuItems.Build("packet.analyze.ai", 2, ai, "需启用 AI 模块或开启离线分析。", icon: "pulse"),
+            CoreMenuItems.Build("packet.note.add", 0, writable, "当前会话只读，无法写入备注。", icon: "plus"),
+            CoreMenuItems.Build("packet.modify.draft", 1, rules, "改包通道不可用（规则模块未加载）。", icon: "sliders"),
+            CoreMenuItems.Build("packet.filter.app", 0, hasApp, "该包没有应用归属。", label: hasApp && !string.IsNullOrWhiteSpace(CoreMenuItems.Attr(ctx, "appName")) ? $"按应用筛选（{CoreMenuItems.Attr(ctx, "appName")}）" : null, icon: "apps"),
+            CoreMenuItems.Build("packet.filter.proto", 1, hasProtocol, "协议尚未识别。", label: hasProtocol ? $"按协议筛选（{CoreMenuItems.Attr(ctx, "protocolLabel") ?? CoreMenuItems.Attr(ctx, "protocol")}）" : null, icon: "sliders"),
+            CoreMenuItems.Build("session.follow", 2, hasFlow, "该包不属于可定位的流。", icon: "pulse"),
+            CoreMenuItems.Build("packet.copy.summary", 0, icon: "share"),
+            CoreMenuItems.Build("packet.copy.hex", 1, hasPayload, "原始字节不可读。", icon: "cube"),
+            CoreMenuItems.Build("packet.copy.text", 2, hasPayload, "原始字节不可读。", icon: "menu"),
+            CoreMenuItems.Build("packet.copy.carray", 3, hasPayload, "原始字节不可读。", icon: "cube"),
+            CoreMenuItems.Build("packet.copy.base64", 4, hasPayload, "原始字节不可读。", icon: "cube"),
+            CoreMenuItems.Build("packet.copy.curl", 5, hasCurl, "仅解码成功的 HTTP 请求可用", icon: "share"),
+            CoreMenuItems.Build("packet.export.selected", 0, persisted, "会话尚未持久化，无法导出。", icon: "share"),
         ];
         return ValueTask.FromResult(items);
     }
@@ -158,17 +158,17 @@ public sealed class PayloadSelectionContextMenuProvider : IContextMenuProvider
 
         IReadOnlyList<ContextMenuItem> items =
         [
-            CoreMenuItems.Build("payload.binary.open", 0, icon: "binary"),
-            CoreMenuItems.Build("payload.field.explain", 0, knowledge, "知识模块未加载，请先启用知识助手。", icon: "cube"),
+            CoreMenuItems.Build("payload.binary.open", 0, icon: "cube"),
+            CoreMenuItems.Build("payload.field.explain", 0, knowledge, "知识模块未加载，请先启用知识助手。", icon: "search"),
             CoreMenuItems.Build("payload.find.next", 1, findable, "选区长度需在 1–64 字节之间才能查找。", icon: "search"),
             CoreMenuItems.Build("viewer.find.open", 2, viewerOpen, "字节查看器尚未打开。", icon: "search"),
-            CoreMenuItems.Build("payload.note.add", 0, writable, "当前会话只读，无法写入备注。", icon: "note"),
-            CoreMenuItems.Build("payload.modify.draft", 1, rules, "改包通道不可用（规则模块未加载）。", icon: "edit"),
-            CoreMenuItems.Build("payload.copy.hex", 0, icon: "copy"),
-            CoreMenuItems.Build("payload.copy.hex.offsets", 1, icon: "copy"),
-            CoreMenuItems.Build("payload.copy.text", 2, icon: "copy"),
-            CoreMenuItems.Build("payload.copy.carray", 3, icon: "copy"),
-            CoreMenuItems.Build("payload.copy.base64", 4, icon: "copy"),
+            CoreMenuItems.Build("payload.note.add", 0, writable, "当前会话只读，无法写入备注。", icon: "plus"),
+            CoreMenuItems.Build("payload.modify.draft", 1, rules, "改包通道不可用（规则模块未加载）。", icon: "sliders"),
+            CoreMenuItems.Build("payload.copy.hex", 0, icon: "cube"),
+            CoreMenuItems.Build("payload.copy.hex.offsets", 1, icon: "cube"),
+            CoreMenuItems.Build("payload.copy.text", 2, icon: "menu"),
+            CoreMenuItems.Build("payload.copy.carray", 3, icon: "cube"),
+            CoreMenuItems.Build("payload.copy.base64", 4, icon: "cube"),
         ];
         return ValueTask.FromResult(items);
     }
@@ -198,8 +198,8 @@ public sealed class AppContextMenuProvider : IContextMenuProvider
 
         IReadOnlyList<ContextMenuItem> items =
         [
-            CoreMenuItems.Build("packet.filter.app", 0, hasApp, "该应用缺少标识，无法筛选。", label: hasApp && !string.IsNullOrWhiteSpace(ctx.AppName) ? $"按应用筛选：{ctx.AppName}" : null, icon: "filter"),
-            CoreMenuItems.Build("packet.analyze.ai", 1, ai, "需启用 AI 模块或开启离线分析。", icon: "spark"),
+            CoreMenuItems.Build("packet.filter.app", 0, hasApp, "该应用缺少标识，无法筛选。", label: hasApp && !string.IsNullOrWhiteSpace(ctx.AppName) ? $"按应用筛选：{ctx.AppName}" : null, icon: "apps"),
+            CoreMenuItems.Build("packet.analyze.ai", 1, ai, "需启用 AI 模块或开启离线分析。", icon: "pulse"),
         ];
         return ValueTask.FromResult(items);
     }
@@ -229,8 +229,8 @@ public sealed class ExchangeContextMenuProvider : IContextMenuProvider
 
         IReadOnlyList<ContextMenuItem> items =
         [
-            CoreMenuItems.Build("session.follow", 0, hasFlow, "该事务不属于可定位的流。", icon: "flow"),
-            CoreMenuItems.Build("packet.export.selected", 0, persisted, "会话尚未持久化，无法导出。", icon: "download"),
+            CoreMenuItems.Build("session.follow", 0, hasFlow, "该事务不属于可定位的流。", icon: "pulse"),
+            CoreMenuItems.Build("packet.export.selected", 0, persisted, "会话尚未持久化，无法导出。", icon: "share"),
         ];
         return ValueTask.FromResult(items);
     }

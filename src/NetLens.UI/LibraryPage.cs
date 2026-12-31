@@ -317,6 +317,11 @@ internal sealed class LibraryPage
         var hooks = new PacketMenuHooks
         {
             LoadBytes = LoadPacketBytesAsync,
+            LoadCurl = async id =>
+            {
+                var bytes = await LoadPacketBytesAsync(id).ConfigureAwait(true);
+                return bytes is null ? null : HttpCurlBuilder.TryBuild(bytes);
+            },
             OpenDetail = () =>
             {
                 SelectPacket(row);
@@ -333,9 +338,21 @@ internal sealed class LibraryPage
             Modify = _vm.CurrentSessionId is { } modifySession
                 ? () => _host.OpenModify(row.Id, row.Sequence, modifySession, row.Flow)
                 : null,
+            AddNote = () =>
+            {
+                SelectPacket(row);
+                _dock.Open(hexMode: true);
+                Remember(open: true);
+                _dock.OpenPacketNote();
+            },
+            FilterProtocol = expression =>
+            {
+                _vm.FilterExpression = expression;
+                _ = _host.RunSafeAsync(() => _vm.ApplyFilterAsync());
+            },
             Export = async () => { _ = await _host.ExportPacketPayloadAsync(row.Id, PayloadExportFormat.Raw).ConfigureAwait(true); },
         };
-        var data = new PacketMenuData(row.Id, row.Sequence, row.Flow, row.ProcessName, ProtocolKeyword(row), PacketSummary(row));
+        var data = new PacketMenuData(row.Id, row.Sequence, row.Flow, row.ProcessName, ProtocolKeyword(row), PacketSummary(row), TrafficAnalysis.ProtoLabel(row));
         return _packetMenu!.ShowAsync(anchor, data, hooks);
     }
 

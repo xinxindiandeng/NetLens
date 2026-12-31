@@ -107,7 +107,7 @@ public sealed class ContextMenuServiceTests
         AssertState(disabled, "packet.copy.text", ContextMenuItemState.Disabled, "原始字节不可读。");
         AssertState(disabled, "packet.copy.carray", ContextMenuItemState.Disabled, "原始字节不可读。");
         AssertState(disabled, "packet.copy.base64", ContextMenuItemState.Disabled, "原始字节不可读。");
-        AssertState(disabled, "packet.copy.curl", ContextMenuItemState.Disabled, "非 HTTP 请求或未解码。");
+        AssertState(disabled, "packet.copy.curl", ContextMenuItemState.Disabled, "仅解码成功的 HTTP 请求可用");
         AssertState(disabled, "packet.export.selected", ContextMenuItemState.Disabled, "会话尚未持久化，无法导出。");
 
         var offline = new ContextMenuTarget(
@@ -591,6 +591,52 @@ public sealed class ContextMenuServiceTests
         {
             Assert.Equal(reason, item.DisabledReason);
         }
+    }
+
+    [Fact]
+    public async Task TlsToolsProvider_AddsPluginGroup_AndDisablesForNonTls()
+    {
+        var provider = new TlsToolsContextMenuProvider();
+        Assert.Equal("acme.tls-tools", provider.Id);
+        Assert.Equal(100, provider.Priority);
+
+        var nonTls = new ContextMenuTarget(
+            ContextMenuTargetKind.PacketRow,
+            PacketId: 7,
+            Attributes: Attrs(("hasPayload", "true"), ("writable", "true"), ("persisted", "true"), ("isTls", "false")));
+        var direct = await provider.ContributeAsync(Ctx(nonTls), Ct);
+        Assert.Equal(2, direct.Count);
+        Assert.All(direct, item =>
+        {
+            Assert.Equal(ContextMenuSection.Plugin, item.Section);
+            Assert.Equal(ContextMenuItemState.Disabled, item.State);
+            Assert.Equal("非 TLS 会话", item.DisabledReason);
+        });
+        Assert.Equal("查看 TLS 证书链（ACME 插件）", direct[0].Label);
+        Assert.Equal("cube", direct[0].IconKey);
+        Assert.Equal("导出证书 PEM（ACME 插件）", direct[1].Label);
+        Assert.Equal("share", direct[1].IconKey);
+
+        var wrongKind = await provider.ContributeAsync(Ctx(new ContextMenuTarget(ContextMenuTargetKind.ExchangeRow, ExchangeId: 1)), Ct);
+        Assert.Empty(wrongKind);
+
+        var service = new ContextMenuService([new PacketContextMenuProvider(), provider]);
+        var model = await service.BuildAsync(nonTls, ContextMenuTrigger.SecondaryClick, Ct);
+        Assert.Equal(20, model.Items.Count);
+        var chain = model.Items.Single(item => item.CommandId == TlsToolsContextMenuProvider.ChainCommandId);
+        Assert.Equal("acme.tls-tools", chain.Owner);
+        Assert.Equal(ContextMenuItemState.Disabled, chain.State);
+        Assert.Equal("非 TLS 会话", chain.DisabledReason);
+        Assert.False(model.Degraded);
+
+        var tls = new ContextMenuTarget(
+            ContextMenuTargetKind.PacketRow,
+            PacketId: 7,
+            Attributes: Attrs(("hasPayload", "true"), ("writable", "true"), ("persisted", "true"), ("isTls", "true")));
+        var tlsModel = await service.BuildAsync(tls, ContextMenuTrigger.SecondaryClick, Ct);
+        Assert.All(
+            tlsModel.Items.Where(item => item.Owner == TlsToolsContextMenuProvider.PluginId),
+            item => Assert.Equal(ContextMenuItemState.Enabled, item.State));
     }
 
     private static ContextMenuContext Ctx(

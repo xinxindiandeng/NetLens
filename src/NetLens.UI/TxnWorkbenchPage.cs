@@ -294,6 +294,11 @@ internal sealed class TxnWorkbenchPage : IDisposable
         var hooks = new PacketMenuHooks
         {
             LoadBytes = LoadPacketBytesAsync,
+            LoadCurl = async id =>
+            {
+                var bytes = await LoadPacketBytesAsync(id).ConfigureAwait(true);
+                return bytes is null ? null : HttpCurlBuilder.TryBuild(bytes);
+            },
             OpenDetail = () => _vm.SelectPacket(packet),
             OpenBinary = () =>
             {
@@ -304,6 +309,12 @@ internal sealed class TxnWorkbenchPage : IDisposable
             Modify = _vm.ActiveSessionId is { } modifySession
                 ? () => _host.OpenModify(packet.Id, packet.Sequence, modifySession, packet.Flow)
                 : null,
+            AddNote = () =>
+            {
+                _vm.SelectPacket(packet);
+                _dock.ShowHex();
+                _dock.OpenPacketNote();
+            },
             FilterProtocol = expression =>
             {
                 _vm.FilterBar.Expression = expression;
@@ -311,7 +322,7 @@ internal sealed class TxnWorkbenchPage : IDisposable
             },
             Export = async () => { _ = await _host.ExportPacketPayloadAsync(packet.Id, PayloadExportFormat.Raw).ConfigureAwait(true); },
         };
-        var data = new PacketMenuData(packet.Id, packet.Sequence, packet.Flow, row.ProcessName, ProtocolKeyword(row), PacketSummary(row));
+        var data = new PacketMenuData(packet.Id, packet.Sequence, packet.Flow, row.ProcessName, ProtocolKeyword(row), PacketSummary(row), TrafficAnalysis.ProtoLabel(packet));
         return _packetMenu!.ShowAsync(anchor, data, hooks);
     }
 
