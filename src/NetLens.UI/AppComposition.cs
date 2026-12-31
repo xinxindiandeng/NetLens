@@ -50,6 +50,7 @@ using NetLens.Services.Knowledge;
 using NetLens.Services.Lineage;
 using NetLens.Services.LocalServices;
 using NetLens.Services.Modification;
+using NetLens.Services.Bookmarks;
 using NetLens.Services.Notes;
 using NetLens.Services.Plugins;
 using NetLens.Services.Proxy;
@@ -151,19 +152,52 @@ public static class AppComposition
     {
         registry.AddSingleton<IClock>(SystemClock.Instance);
         // 内存环形日志供「日志」面板读取（Debug 起收，WKS-1001 面板切换可见）；外部注入的 sink 仍经扇出接收全部日志。
+        // F90：统一经 LogPipeline（脱敏 → 采样 → 异常聚合 → 扇出）并落盘到库目录 logs/（轮转）。
         registry.AddSingleton<RingBufferLogSink>(_ => new RingBufferLogSink(4096, LogLevel.Debug));
-        registry.AddSingleton<ILogSink>(ctx => log is null
-            ? ctx.Get<RingBufferLogSink>()
-            : new CompositeLogSink([ctx.Get<RingBufferLogSink>(), log]));
+        registry.AddSingleton<ILogSink>(ctx => CreateLogSink(ctx.Get<RingBufferLogSink>(), log, databasePath));
         registry.AddSingleton<IEventBus>(ctx => new TypedEventBus(log: ctx.Get<ILogSink>()));
         registry.AddSingleton<IAppEventBus>(ctx => new TypedAppEventBus(log: ctx.Get<ILogSink>()));
         registry.AddSingleton<PacketBufferPool>(_ => new PacketBufferPool());
         registry.AddSingleton<ISessionStore>(ctx => new SqliteSessionStore(databasePath, ctx.Get<PacketBufferPool>(), ctx.Get<IClock>()));
         registry.AddSingleton<INoteStore>(ctx => new SqlitePacketNoteStore(databasePath, ctx.Get<IClock>()));
+        registry.AddSingleton<IBookmarkStore>(ctx => new SqlitePacketBookmarkStore(databasePath, ctx.Get<IClock>()));
         registry.AddSingleton<IExporter>(ctx => new PcapngWriter(ctx.Get<ISessionStore>()));
         registry.AddSingleton<ISearchIndex>(_ => new Fts5SearchIndex(databasePath));
     }
 
+
+    private static LogPipeline CreateLogSink(RingBufferLogSink ring, ILogSink? external, string databasePath)
+    {
+        var sinks = new List<ILogSink> { ring };
+        if (external is not null)
+        {
+            sinks.Add(external);
+        }
+
+        var fileSink = TryCreateFileSink(databasePath);
+        if (fileSink is not null)
+        {
+            sinks.Add(fileSink);
+        }
+
+        // 组合根用同步扇出（Async=false）保证日志落点确定性；异步队列由 LogPipeline 默认选项提供。
+        return new LogPipeline(
+            new LogPipelineOptions(MinLevel: LogLevel.Debug, Async: false, Redact: true),
+            [new CompositeLogSink(sinks)]);
+    }
+
+    private static FileLogSink? TryCreateFileSink(string databasePath)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(databasePath));
+            return string.IsNullOrEmpty(directory) ? null : new FileLogSink(Path.Combine(directory, "logs"));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
     private static void RegisterPipeline(ComponentRegistry registry, IFallbackDissector? tSharkFallback)
     {
         registry.AddSingleton<DissectorPipeline>(ctx =>
@@ -193,14 +227,22 @@ public static class AppComposition
             ctx.Get<ProxySessionRecorder>(),
             ctx.Get<ExchangeBatchPump>(),
             ctx.Get<IRewriteEngine>(),
-            ctx.Get<IRequestBlocker>()));
+            ctx.Get<IRequestBlocker>(),
+            ctx.Get<IWebHookDispatcher>(),
+            ctx.Get<IAutomationGate>(),
+            ctx.Get<IProxyRuleGate>(),
+            ctx.Get<IBreakpointController>()));
         registry.AddSingleton<ProxySessionRecorder>(ctx => new ProxySessionRecorder(
             ctx.Get<ISessionStore>(),
             ctx.Get<PacketBufferPool>(),
             ctx.Get<DissectorPipeline>(),
             ctx.Get<FlowTable>(),
             ctx.Get<ILogSink>()));
-        registry.AddSingleton<ExchangeBatchPump>(ctx => new ExchangeBatchPump(ctx.Get<ProxySessionRecorder>()));
+        // F74：交换提交成功后按批外发 netlens.webhook.exchange 事件回调（HTTPS 解密内 HTTP/2 事务同链路）。
+        // F268：外发前经 WebHookRuleEngine 按面板规则表过滤（只回调命中启用规则的事务，规则为空时保持全量）。
+        registry.AddSingleton<WebHookRuleEngine>(ctx => new WebHookRuleEngine(ctx.Get<IAutomationRuleStore>(), ctx.Get<ILogSink>()));
+        registry.AddSingleton<ExchangeBatchPump>(ctx => new ExchangeBatchPump(
+            new WebHookExchangeNotifier(ctx.Get<ProxySessionRecorder>(), ctx.Get<IWebHookDispatcher>(), rules: ctx.Get<WebHookRuleEngine>())));
         registry.AddSingleton<ICertificateAuthority>(_ => new CertificateAuthority());
         registry.AddSingleton<ISystemProxy>(_ => OperatingSystem.IsWindows()
             ? new WindowsSystemProxy()
@@ -209,6 +251,8 @@ public static class AppComposition
         registry.AddSingleton<IRewriteEngine>(ctx => new RewriteEngine(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
         registry.AddSingleton<IRequestBlocker>(ctx => new RuleRequestBlocker(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
         registry.AddSingleton<IBreakpointController>(ctx => new BreakpointManager(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
+        // F251 / F252：转发侧规则闸——规则面板的「拦截器」（breakpoint）与「重定向」（redirect）动作在代理转发前生效。
+        registry.AddSingleton<IProxyRuleGate>(ctx => new ProxyRuleGate(ctx.Get<IRuleStore>()));
         registry.AddSingleton<IPacketSender>(ctx => new PacketSender(ctx.Get<IClock>()));
         // 本地服务面板（UI 规范 §26.4.15 / §26.4.18）：回环 HTTP API 与 MCP JSON-RPC 服务（仅本地、不联网）
         registry.AddSingleton<LocalApiService>(ctx => new LocalApiService(ctx.Get<IClock>()));
@@ -403,6 +447,7 @@ public static class AppComposition
                 new PayloadSelectionContextMenuProvider(),
                 new AppContextMenuProvider(),
                 new ExchangeContextMenuProvider(),
+                new TlsToolsContextMenuProvider(),
             ],
             loadedModulesAccessor: () => ctx.Get<IModuleRegistry>().Loaded,
             log: ctx.Get<ILogSink>(),
@@ -541,6 +586,7 @@ public static class AppComposition
         registry.AddSingleton<GetAppCaptureSummaryUseCase>(ctx => new GetAppCaptureSummaryUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<GetAttributionDiagnosticsUseCase>(ctx => new GetAttributionDiagnosticsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<UpdateCaptureTargetsUseCase>(ctx => new UpdateCaptureTargetsUseCase(ctx.Get<AppCaptureService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<UpdateCaptureInterfacesUseCase>(ctx => new UpdateCaptureInterfacesUseCase(ctx.Get<CaptureService>(), ctx.Get<NetworkInterfaceService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<StartCaptureUseCase>(ctx => new StartCaptureUseCase(
             ctx.Get<CaptureService>(),
             ctx.Get<SessionService>(),
@@ -561,6 +607,11 @@ public static class AppComposition
             ctx.Get<IClock>(),
             ctx.Get<IAppEventBus>()));
         registry.AddSingleton<ManagePacketNotesUseCase>(ctx => new ManagePacketNotesUseCase(ctx.Get<PacketNoteService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<PacketBookmarkService>(ctx => new PacketBookmarkService(
+            ctx.Get<IBookmarkStore>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>()));
+        registry.AddSingleton<ManagePacketBookmarksUseCase>(ctx => new ManagePacketBookmarksUseCase(ctx.Get<PacketBookmarkService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ManageProvidersUseCase>(ctx => new ManageProvidersUseCase(ctx.Get<AiProviderSettingsService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<ManageSenderSchemesUseCase>(ctx => new ManageSenderSchemesUseCase(ctx.Get<ComposerService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<SendPacketsUseCase>(ctx => new SendPacketsUseCase(ctx.Get<ComposerService>(), ctx.Get<UseCaseRunner>()));
@@ -636,7 +687,8 @@ public static class AppComposition
             ctx.Get<PacketPresentationService>(),
             ctx.Get<EnsureCertificateUseCase>(),
             ctx.Get<GetAppCaptureSummaryUseCase>(),
-            ctx.Get<UpdateCaptureTargetsUseCase>()));
+            ctx.Get<UpdateCaptureTargetsUseCase>(),
+            ctx.Get<UpdateCaptureInterfacesUseCase>()));
         registry.AddSingleton<ToolboxViewModel>(ctx => new ToolboxViewModel(
             ctx.Get<ToolboxService>(),
             ctx.Get<GetPacketHexUseCase>()));
@@ -770,6 +822,15 @@ public static class AppComposition
         registry.AddSingleton<ILocalizationService>(_ => new LocalizationService());
         registry.AddSingleton<IOverlayService>(_ => new OverlayService());
         registry.AddSingleton<IUiErrorPresenter>(ctx => new UiErrorPresenter(ctx.Get<INotificationService>()));
+        // 改包 / 封包 / 回抓验证界面服务（F129）：收敛改包服务、原帧读取、发送器、查询与回抓关联
+        registry.AddSingleton<PacketModifyService>(ctx => new PacketModifyService(
+            ctx.Get<ModificationService>(),
+            ctx.Get<GetPacketHexUseCase>(),
+            ctx.Get<ComposerService>(),
+            ctx.Get<TrafficQueryService>(),
+            ctx.Get<RecaptureCorrelationService>(),
+            ctx.Get<ILineageStore>(),
+            ctx.Get<ISessionStore>()));
         registry.AddSingleton<UiServices>(ctx => new UiServices(
             ctx.Get<IUiDispatcher>(),
             ctx.Get<INavigationService>(),
@@ -783,6 +844,46 @@ public static class AppComposition
             ctx.Get<IShortcutService>(),
             ctx.Get<ILocalizationService>(),
             ctx.Get<IOverlayService>(),
-            ctx.Get<IUiErrorPresenter>()));
+            ctx.Get<IUiErrorPresenter>(),
+            ctx.Get<PacketModifyService>(),
+            ctx.Get<ShowContextMenuUseCase>(),
+            ctx.Get<ManagePacketBookmarksUseCase>()));
+        // 外壳 MVVM（UI 规范 §30.9）：命令服务 / 窗口级服务 / 视图模型，视图只负责绑定
+        registry.AddSingleton<IAppPickerDialogService>(ctx => new AppPickerDialogService(ctx.Get<ShellViewModel>()));
+        registry.AddSingleton<IShellWindowService>(ctx => new ShellWindowService(
+            ctx.Get<ShellViewModel>(),
+            ctx.Get<IClipboardService>(),
+            ctx.Get<INotificationService>(),
+            ctx.Get<PacketModifyService>()));
+        registry.AddSingleton<ICommandRecentStore>(_ => new JsonCommandRecentStore());
+        registry.AddSingleton<ShellCommandService>(ctx => new ShellCommandService(
+            ctx.Get<ShellViewModel>(),
+            ctx.Get<UiServices>(),
+            ctx.Get<IAppPickerDialogService>(),
+            ctx.Get<IShellWindowService>()));
+        registry.AddSingleton<CaptureWorkbenchViewModel>(ctx => new CaptureWorkbenchViewModel(
+            ctx.Get<CaptureViewModel>(),
+            ctx.Get<IUiDispatcher>()));
+        registry.AddSingleton<WorkbenchViewModels>(ctx => new WorkbenchViewModels(
+            new TxnWorkbenchViewModel(
+                "app",
+                ctx.Get<CaptureViewModel>(),
+                ctx.Get<MainViewModel>(),
+                ctx.Get<IUiDispatcher>(),
+                ctx.Get<IPanelService>()),
+            new TxnWorkbenchViewModel(
+                "web",
+                ctx.Get<CaptureViewModel>(),
+                ctx.Get<MainViewModel>(),
+                ctx.Get<IUiDispatcher>(),
+                ctx.Get<IPanelService>())));
+        registry.AddSingleton<ShellChromeViewModel>(ctx => new ShellChromeViewModel(
+            ctx.Get<ShellViewModel>(),
+            ctx.Get<UiServices>(),
+            ctx.Get<ShellCommandService>(),
+            ctx.Get<CaptureWorkbenchViewModel>(),
+            ctx.Get<WorkbenchViewModels>().App,
+            ctx.Get<WorkbenchViewModels>().Web,
+            ctx.Get<ICommandRecentStore>()));
     }
 }

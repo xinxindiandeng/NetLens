@@ -110,6 +110,10 @@ internal sealed class CaptureCommand
         }
 
         var appSelectors = invocation.GetAll("--app").Where(value => value is not null).Select(value => value!).ToList();
+        // 多网卡（F199 启动入口）：--iface 可重复，多于一个时逐网卡取源并归并到同一会话。
+        var interfaceSelectors = invocation.GetAll("--iface").Where(value => value is not null).Select(value => value!).ToList();
+        // 逐网卡 BPF（F199 逐卡参数）：--bpf 可重复并与 --iface 顺序配对；只给一个时仍作全局过滤，数量不符由用例返回校验错误。
+        var bpfValues = invocation.GetAll("--bpf").Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value!.Trim()).ToList();
         var excludeSelectors = invocation.GetAll("--exclude-app").Where(value => value is not null).Select(value => value!).ToList();
         var appIds = NormalizeIds(invocation.GetAll("--app-id"));
         var excludeAppIds = NormalizeIds(invocation.GetAll("--exclude-app-id"));
@@ -206,9 +210,9 @@ internal sealed class CaptureCommand
         }
 
         var request = new StartCaptureRequestDto(
-            Interface: invocation.GetOption("--iface"),
+            Interface: interfaceSelectors.Count == 0 ? null : interfaceSelectors[0],
             SessionName: invocation.GetOption("--name"),
-            BpfFilter: invocation.GetOption("--bpf"),
+            BpfFilter: bpfValues.Count == 1 ? bpfValues[0] : null,
             SnapLen: snapLen,
             Promiscuous: !invocation.Flag("--no-promisc"),
             Duration: seconds is { } value ? TimeSpan.FromSeconds(value) : null,
@@ -220,7 +224,9 @@ internal sealed class CaptureCommand
             Proxy: proxy,
             EnableSystemProxy: systemProxy,
             AppIds: appIds.Count == 0 ? null : appIds,
-            ExcludeAppIds: excludeAppIds.Count == 0 ? null : excludeAppIds);
+            ExcludeAppIds: excludeAppIds.Count == 0 ? null : excludeAppIds,
+            Interfaces: interfaceSelectors.Count > 1 ? interfaceSelectors : null,
+            BpfFilters: bpfValues.Count > 1 ? bpfValues : null);
 
         var quiet = invocation.Flag("--quiet");
         if (proxy is not null && !quiet)
@@ -233,7 +239,7 @@ internal sealed class CaptureCommand
         }
         var headerPrinted = false;
         var hasApps = hasTargets;
-        var interfaceLabel = invocation.GetOption("--iface") ?? "auto";
+        var interfaceLabel = interfaceSelectors.Count == 0 ? "auto" : string.Join(", ", interfaceSelectors);
         var filterLabel = invocation.GetOption("--bpf") ?? "*";
         var appsLabel = hasApps
             ? string.Join(", ", appSelectors) +

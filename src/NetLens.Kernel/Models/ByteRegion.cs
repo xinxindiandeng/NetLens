@@ -17,6 +17,9 @@ public enum ByteRegionKind
 
     /// <summary>填充 / 不解析尾部（网络层声明的报文长度之后的字节，如以太网最小帧补齐）。</summary>
     Padding,
+
+    /// <summary>重组流来源中本包载荷贡献的字节区间（<c>ReassembledStream</c> 专用，标出该包在流内的位置）。</summary>
+    PacketContribution,
 }
 
 /// <summary>字节视图内的协议分区：<see cref="Offset"/> 相对当前来源窗口起点（如传输载荷来源的 0 = 传输头之后）。</summary>

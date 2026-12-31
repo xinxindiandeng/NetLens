@@ -22,7 +22,7 @@ public sealed class PluginManager : IPluginHost
     private readonly Version _hostVersion;
     private readonly int _maxPlugins;
     private readonly int _crashDisableThreshold;
-    private readonly ILogSink? _log;
+    private readonly ModuleLogContext? _log;
     private readonly IClock _clock;
     private readonly string _grantsPath;
     private readonly ConcurrentDictionary<string, Lazy<Task<PluginInfo>>> _loading = new(StringComparer.Ordinal);
@@ -50,7 +50,7 @@ public sealed class PluginManager : IPluginHost
         PluginsDirectory = pluginsDirectory;
         _hostVersion = hostVersion ?? new Version(3, 68, 0);
         _maxPlugins = maxPlugins;
-        _log = log;
+        _log = log is null ? null : new ModuleLogContext(log, "M15", Category);
         _clock = clock ?? SystemClock.Instance;
         _grantsPath = grantsPath ?? Path.Combine(pluginsDirectory, "plugin-grants.json");
         _crashDisableThreshold = crashDisableThreshold;
@@ -668,8 +668,7 @@ public sealed class PluginManager : IPluginHost
         }
     }
 
-    private void Log(LogLevel level, string eventId, string message) =>
-        _log?.Write(new LogEntry(_clock.UtcNow, level, Category, eventId, message));
+    private void Log(LogLevel level, string eventId, string message) => _log?.Log(level, eventId, message);
 
     private sealed class Entry
     {

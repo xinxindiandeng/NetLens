@@ -154,6 +154,81 @@ function nicStats(dim, list){
   return rows;
 }
 
+/* v3.12：easytshark 左侧分组导航（分类逻辑）——数据包 / 通信会话 / 进程分析 / 统计分析。
+ * 数据包组只放帧类别；协议会话放通信会话组；统计维度放统计分析组；进程分析单独一组。 */
+const NIC_NAV = [
+  { key:'packet', title:'数据包', items:[
+    { view:'packet', tab:'all', label:'全部数据包' },
+    { view:'packet', tab:'arp', label:'ARP 数据包' },
+    { view:'packet', tab:'icmp', label:'ICMP 数据包' },
+    { view:'packet', tab:'icmpv6', label:'ICMPv6 数据包' }
+  ]},
+  { key:'flow', title:'通信会话', items:[
+    { view:'flow', tab:'tcp', label:'TCP 会话' },
+    { view:'flow', tab:'udp', label:'UDP 会话' },
+    { view:'flow', tab:'dns', label:'DNS 会话' },
+    { view:'flow', tab:'http', label:'HTTP 会话' },
+    { view:'flow', tab:'tls', label:'SSL/TLS 会话' },
+    { view:'flow', tab:'ssh', label:'SSH 会话' }
+  ]},
+  { key:'process', title:'进程分析', items:[
+    { view:'process', tab:'all', label:'进程分析' }
+  ]},
+  { key:'stats', title:'统计分析', items:[
+    { view:'stats', tab:'ip', label:'IP 统计' },
+    { view:'stats', tab:'protocol', label:'协议统计' },
+    { view:'stats', tab:'country', label:'国家统计' }
+  ]}
+];
+
+/* v3.12：过滤表达式（easytshark 风格，简化为纯函数）——
+ * 支持协议 / 类别关键字（tcp、udp、dns、tls/ssl、http、arp、icmp、icmpv6、ssh、quic）、
+ * 字段比较（tcp.port == 443 / udp.port == 53 / port == 443 / ip.addr == 10.0.2.15 / ip.src == … / ip.dst == … /
+ * host contains api.weixin.qq.com）与自由文本（协议 / 地址 / 域名 / 进程名 / 归属地），多条件用 && / and 连接。
+ * 空表达式或无法识别时按自由文本匹配（不抛错、不丢包）。 */
+function nicExprTerm(p, term){
+  const t = String(term || '').trim().toLowerCase();
+  if (!t) return true;
+  const a = parseEndpoint(p.src), b = parseEndpoint(p.dst);
+  const proto = (p.proto + ' ' + (p.stack || '')).toLowerCase();
+  let m;
+  if ((m = /^(tcp|udp)\.port\s*==?\s*(\d+)$/.exec(t))){
+    return (m[1] === 'tcp' ? /tcp/.test(proto) : /udp/.test(proto)) && (a.port === m[2] || b.port === m[2]);
+  }
+  if ((m = /^port\s*==?\s*(\d+)$/.exec(t))) return a.port === m[1] || b.port === m[1];
+  if ((m = /^ip\.(src|dst)?\s*==?\s*([0-9.]+)$/.exec(t))){
+    return m[1] === 'src' ? a.ip === m[2] : m[1] === 'dst' ? b.ip === m[2] : (a.ip === m[2] || b.ip === m[2]);
+  }
+  if ((m = /^host\s+contains\s+(.+)$/.exec(t))){
+    const kw = m[1].replace(/^["']|["']$/g, '');
+    return (urlHost(p.url) + ' ' + p.url).toLowerCase().indexOf(kw) >= 0;
+  }
+  const cat = t === 'ssl' ? 'tls' : t;
+  if (NIC_CATS.some(c => c[0] === cat)) return nicCatsOf(p).indexOf(cat) >= 0 || nicMainProto(p).toLowerCase() === cat;
+  if (t === 'quic') return /quic/.test(proto);
+  const geoA = NIC_GEO[a.ip], geoB = NIC_GEO[b.ip];
+  const app = p.app && APP_BY_ID[p.app] ? APP_BY_ID[p.app].name : '未知';
+  const hay = (p.proto + ' ' + p.stack + ' ' + p.src + ' ' + p.dst + ' ' + p.url + ' ' + app + ' '
+    + (geoA ? geoA.region + ' ' + geoA.country : '') + ' ' + (geoB ? geoB.region + ' ' + geoB.country : '')).toLowerCase();
+  return hay.indexOf(t) >= 0;
+}
+function nicExprMatch(p, q){
+  const expr = String(q || '').trim().toLowerCase();
+  if (!expr) return true;
+  return expr.split(/\s+(?:&&|and)\s+/).filter(Boolean).every(part => nicExprTerm(p, part));
+}
+function nicQueryFilter(list, q){
+  if (!String(q || '').trim()) return list;
+  return list.filter(p => nicExprMatch(p, q));
+}
+/* v3.12：分页切片（只影响显示，不改数据与序号） */
+function nicPageSlice(list, page, size){
+  const per = size > 0 ? size : 100;
+  const pages = Math.max(1, Math.ceil(list.length / per));
+  const p = Math.min(Math.max(1, page || 1), pages);
+  return { rows:list.slice((p - 1) * per, p * per), page:p, pages:pages, total:list.length, per:per };
+}
+
 /* 进程分析：进程名 + 可执行文件路径 + 会话数（路径来自 §21 归属证据，原型为常量表） */
 const NIC_PROC_PATH = {
   chrome:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',

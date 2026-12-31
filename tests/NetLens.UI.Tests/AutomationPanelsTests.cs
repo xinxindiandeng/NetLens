@@ -58,6 +58,11 @@ public sealed class AutomationPanelsTests
         Assert.Contains("成功", vm.TestOutput, StringComparison.Ordinal);
         Assert.Contains("测试回调成功", vm.StatusText, StringComparison.Ordinal);
 
+        // F74 决策测试：桩返回 {"ok":true} 无法识别 decision → 回落内置规则并展示原因。
+        await vm.TestDecisionAsync();
+        Assert.Contains("回落内置规则", vm.TestOutput, StringComparison.Ordinal);
+        Assert.Contains("决策测试回落内置规则", vm.StatusText, StringComparison.Ordinal);
+
         vm.RuleName = "自定义规则";
         vm.RuleMatch = "http.request.method == GET";
         await vm.AddRuleAsync();
@@ -266,6 +271,32 @@ public sealed class AutomationPanelsTests
     }
 
     [Fact]
+    public async Task WebHookViewModel_TestDecision_ShowsDenyAndAllow()
+    {
+        using var dir = new TempDirectory();
+        var log = new RingBufferLogSink(128, LogLevel.Debug);
+        var gate = new AutomationGate();
+        var stub = new StubHttpHandler { Body = "{\"decision\":\"deny\",\"reason\":\"面板拒绝\"}" };
+        using var http = new HttpClient(stub);
+        using var webHook = new WebHookDispatcher(SystemClock.Instance, log, gate, new AutomationBudget(clock: SystemClock.Instance), http);
+        var forwarder = new ForwarderDispatcher(SystemClock.Instance, log, gate, http);
+        var service = new AutomationService(gate, webHook, forwarder, new InMemoryAutomationRuleStore(), log, Path.Combine(dir.Path, "config", "automation.json"));
+        var vm = new WebHookViewModel(service);
+        vm.TargetUrl = "https://example.com/hook";
+        await vm.StartAsync();
+
+        await vm.TestDecisionAsync();
+        Assert.Contains("拒绝", vm.TestOutput, StringComparison.Ordinal);
+        Assert.Contains("面板拒绝", vm.TestOutput, StringComparison.Ordinal);
+        Assert.Contains("决策测试命中：拒绝", vm.StatusText, StringComparison.Ordinal);
+
+        stub.Body = "{\"decision\":\"allow\"}";
+        await vm.TestDecisionAsync();
+        Assert.Contains("放行", vm.TestOutput, StringComparison.Ordinal);
+        Assert.Contains("决策测试命中：放行", vm.StatusText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task WebHookViewModel_FailedCallback_ShowsHok2001AndCountsFailure()
     {
         using var dir = new TempDirectory();
@@ -303,12 +334,15 @@ public sealed class AutomationPanelsTests
     {
         public bool Fail { get; set; }
 
+        /// <summary>响应体（默认 <c>{"ok":true}</c>；决策测试用例可改为 allow / deny）。</summary>
+        public string Body { get; set; } = "{\"ok\":true}";
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var response = new HttpResponseMessage(Fail ? HttpStatusCode.InternalServerError : HttpStatusCode.OK)
             {
-                Content = new StringContent("{\"ok\":true}", Encoding.UTF8, "application/json"),
+                Content = new StringContent(Body, Encoding.UTF8, "application/json"),
             };
             return Task.FromResult(response);
         }

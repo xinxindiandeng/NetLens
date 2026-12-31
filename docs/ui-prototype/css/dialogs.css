@@ -1,11 +1,15 @@
 /* 对话框：捕获 / 代理 / 二级代理 / 关于 / 应用选择器 / 归属诊断
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
 /* 对话框（捕获配置 / 代理 / 二级代理 / 关于） */
-.dlg{position:absolute;z-index:22;top:50%;left:50%;transform:translate(-50%,-50%);width:430px;max-width:calc(100% - 60px);max-height:calc(100% - 76px);display:flex;flex-direction:column;overflow:hidden;background:var(--tk-surface);color:var(--tk-text);border:1px solid var(--tk-border);border-radius:var(--dlg-radius);box-shadow:0 26px 70px rgba(0,0,0,.42)}
+.dlg{position:absolute;z-index:22;top:50%;left:50%;transform:translate(-50%,-50%);width:430px;max-width:calc(100% - 60px);max-height:calc(100% - 76px);display:flex;flex-direction:column;overflow:hidden;background:var(--tk-surface);color:var(--tk-text);border:1px solid var(--tk-border);border-radius:var(--dlg-radius);box-shadow:0 26px 70px rgba(0,0,0,.42);animation:dlgIn .16s cubic-bezier(.2,.8,.2,1)}
 .dlg-head{display:flex;align-items:center;gap:8px;padding:12px 14px 7px;font-size:13px;font-weight:600;flex:0 0 auto}
 .dlg-head .icon-btn{margin-left:auto}
 .dlg-body{flex:1;min-height:0;overflow:auto;padding:2px 14px 8px;display:flex;flex-direction:column;gap:8px;font-size:11.5px}
 .dlg-body .dp-row>label{min-width:76px}
+/* v3.11：弹窗内表格不再挤压省略——按内容宽度展开，超宽时由 .dlg-body 横向滑动 */
+.dlg-body .tiny-table,.dlg-body .mini-table{width:max-content;min-width:100%;table-layout:auto}
+.dlg-body .tiny-table td,.dlg-body .tiny-table th,.dlg-body .mini-table td,.dlg-body .mini-table th{overflow:visible;text-overflow:clip}
+.dlg-body .mini-table .mono{overflow:visible;text-overflow:clip}
 .dlg-foot{flex:0 0 auto;display:flex;gap:8px;justify-content:flex-end;padding:10px 14px 12px;border-top:1px solid var(--tk-divider)}
 .dlg-note{font-size:10.5px;color:var(--tk-muted);line-height:1.5}
 .chk{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--tk-text)}
@@ -18,7 +22,7 @@
   width:566px;max-width:calc(100% - 56px);max-height:calc(100% - 64px);
   display:flex;flex-direction:column;overflow:hidden;
   background:var(--tk-surface);color:var(--tk-text);border:1px solid var(--tk-border);border-radius:var(--dlg-radius);
-  box-shadow:0 26px 70px rgba(0,0,0,.4);
+  box-shadow:0 26px 70px rgba(0,0,0,.4);animation:dlgIn .16s cubic-bezier(.2,.8,.2,1);
 }
 .win-macos .picker-dialog{background:var(--tk-bg)}
 .pk-head{display:flex;align-items:center;gap:8px;padding:14px 16px 8px;flex:0 0 auto}
@@ -80,3 +84,55 @@
 .mini-table td{padding:6px;border-bottom:1px solid var(--tk-divider);vertical-align:middle;line-height:1.4}
 .mini-table tr:last-child td{border-bottom:0}
 .mini-table .mono{font-family:var(--font-mono);font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ============ v3.13：系统进程对话框（获取系统进程） ============ */
+.dlg.procs{width:760px}
+.proc-sum{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--tk-muted);padding:0 2px}
+.proc-sum b{color:var(--tk-text);font-weight:600}
+.proc-sum .sbtn{margin-left:auto;display:inline-flex;align-items:center;gap:4px}
+.proc-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:2px 0 4px}
+.proc-search{flex:1 1 190px;min-width:150px;height:28px}
+.proc-search input{font-size:11px}
+.proc-chips{display:inline-flex;align-items:center;gap:3px;flex-wrap:wrap}
+.pchip{display:inline-flex;align-items:center;gap:4px;height:23px;padding:0 8px;border:1px solid transparent;border-radius:999px;background:transparent;color:var(--tk-muted);font:inherit;font-size:10.5px;white-space:nowrap;cursor:pointer}
+.pchip:hover{background:rgba(127,127,127,.13);color:var(--tk-text)}
+.pchip.on{background:var(--tk-accent-soft);color:var(--tk-accent-text);font-weight:600}
+.pchip .n{font-family:var(--font-mono);font-size:9px;opacity:.7}
+.proc-acts{display:inline-flex;gap:4px;margin-left:auto;flex:0 0 auto}
+.proc-acts .btn{height:24px;padding:0 8px;font-size:10.5px}
+.proc-head{display:grid;grid-template-columns:18px 30px minmax(0,1fr) 76px 92px 56px;gap:8px;align-items:center;padding:4px 8px;font-size:9.5px;color:var(--tk-muted);border-bottom:1px solid var(--tk-border);background:var(--tk-surface-alt);border-radius:6px 6px 0 0}
+.proc-list{flex:1;min-height:190px;max-height:300px;overflow:auto;border:1px solid var(--tk-border);border-top:0;border-radius:0 0 6px 6px;background:var(--tk-bg);padding:2px 4px 6px;overscroll-behavior:contain}
+.proc-group-cap{padding:6px 6px 3px;font-size:10px;font-weight:600;color:var(--tk-muted);letter-spacing:.2px}
+.proc-row{display:grid;grid-template-columns:18px 30px minmax(0,1fr) 76px 92px 56px;gap:8px;align-items:center;width:100%;padding:5px 6px;border:0;border-radius:6px;background:transparent;color:var(--tk-text);text-align:left;font:inherit;cursor:pointer}
+.proc-row:hover{background:rgba(127,127,127,.1)}
+.proc-row.sel{background:var(--tk-selected);box-shadow:inset 2px 0 0 var(--tk-accent)}
+.proc-row .app-ico{width:26px;height:26px;border-radius:7px;font-size:11px}
+.proc-row .app-check{width:16px;height:16px}
+.proc-meta{min-width:0;display:flex;flex-direction:column;gap:1px}
+.proc-name{display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.proc-tag{font-size:8.5px;font-weight:600;padding:1px 5px;border-radius:999px;background:rgba(45,164,78,.14);color:#2DA44E;white-space:nowrap}
+.proc-path{font-family:var(--font-mono);font-size:9px;color:var(--tk-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.proc-pid,.proc-user,.proc-mem{font-family:var(--font-mono);font-size:9.5px;color:var(--tk-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.proc-mem{text-align:right}
+.proc-foot-note{font-size:10px;color:var(--tk-muted);line-height:1.5;padding:2px 2px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* ============ v3.14：命令面板（Ctrl/⌘+K）——参考 Linear / Raycast 的键盘优先入口 ============ */
+.cmdk-mask{position:absolute;inset:0;z-index:70;background:rgba(0,0,0,.34);backdrop-filter:blur(2px);animation:fadeIn .12s ease-out}
+.cmdk{position:absolute;z-index:71;left:50%;top:68px;transform:translateX(-50%);width:560px;max-width:calc(100% - 64px);max-height:calc(100% - 150px);display:flex;flex-direction:column;overflow:hidden;background:var(--tk-surface);color:var(--tk-text);border:1px solid var(--tk-border);border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.42);animation:cmdkIn .16s cubic-bezier(.2,.8,.2,1)}
+.cmdk-head{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:11px 13px;border-bottom:1px solid var(--tk-divider);color:var(--tk-muted)}
+.cmdk-head input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:var(--tk-text);font:inherit;font-size:12.5px}
+.cmdk-head input::placeholder{color:var(--tk-muted);opacity:.85}
+.cmdk-head kbd{font-family:var(--font-mono);font-size:9px;border:1px solid var(--tk-border);border-radius:4px;padding:1px 5px;color:var(--tk-muted)}
+.cmdk-list{flex:1;min-height:0;overflow:auto;padding:6px 6px 8px;overscroll-behavior:contain}
+.cmdk-cap{padding:7px 8px 3px;font-size:9.5px;font-weight:600;letter-spacing:.3px;color:var(--tk-muted)}
+.cmdk-item{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:var(--tk-text);font:inherit;font-size:11.5px;text-align:left;cursor:pointer}
+.cmdk-item svg{opacity:.7;flex:0 0 auto}
+.cmdk-item .cmdk-label{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cmdk-item .cmdk-hint{margin-left:auto;font-size:10px;color:var(--tk-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:230px;padding-left:10px}
+.cmdk-item:hover{background:rgba(127,127,127,.1)}
+.cmdk-item.on{background:var(--tk-selected)}
+.cmdk-item.on svg{opacity:1}
+.cmdk-empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:34px 12px;color:var(--tk-muted);font-size:11.5px}
+.cmdk-empty svg{opacity:.45}
+.cmdk-foot{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:6px 12px;border-top:1px solid var(--tk-divider);font-size:9.5px;color:var(--tk-muted);white-space:nowrap;overflow:hidden}
+.cmdk-foot kbd{font-family:var(--font-mono);font-size:9px;border:1px solid var(--tk-border);border-radius:4px;padding:0 4px;margin-right:3px}
+.cmdk-foot .cmdk-count{margin-left:auto}

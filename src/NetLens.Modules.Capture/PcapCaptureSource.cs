@@ -51,6 +51,14 @@ public sealed class PcapCaptureSource : ICaptureSource
         ArgumentNullException.ThrowIfNull(options);
         ct.ThrowIfCancellationRequested();
 
+        // pcap_create / pcap_activate 是阻塞式原生调用（部分虚拟网卡会卡住数秒），交线程池执行，
+        // 否则 UI 线程 await 时会把界面一起冻住（抓包中热加入网卡同样走这里）。
+        // ponytail: 打开本身不可取消，取消令牌只在开跑前拦一次；真正的上限是驱动卡多久。
+        return new ValueTask(Task.Run(() => OpenCore(options), ct));
+    }
+
+    private void OpenCore(CaptureOpenOptions options)
+    {
         if (!PcapNative.IsAvailable(out var unavailableReason))
         {
             throw new NetLensException(new ErrorInfo(ErrorKind.Unsupported, "capture.source.unavailable", $"抓包源不可用：{unavailableReason ?? "Npcap"}"));
@@ -113,7 +121,6 @@ public sealed class PcapCaptureSource : ICaptureSource
             _dropped = 0;
             _interfaceDropped = 0;
             _elapsed.Restart();
-            return ValueTask.CompletedTask;
         }
         catch
         {

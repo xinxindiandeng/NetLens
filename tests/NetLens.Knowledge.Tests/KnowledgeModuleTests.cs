@@ -4,6 +4,7 @@ using System.Reflection;
 using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Models;
 using NetLens.Modules.Knowledge;
+using NetLens.Modules.Knowledge.Geo;
 using Xunit;
 
 /// <summary>包知识助手（M18）：离线知识库、特性匹配、引用校验、离线回答与知识缺口。</summary>
@@ -270,8 +271,82 @@ public sealed class KnowledgeModuleTests
         var module = new KnowledgeModule();
         Assert.Equal("knowledge", module.Descriptor.Id);
         Assert.False(module.Descriptor.Required);
-        Assert.Equal(160, module.Descriptor.SizeBudgetKB);
+        Assert.Equal(10240, module.Descriptor.SizeBudgetKB);
         Assert.Equal("NetLens.Modules.Knowledge", module.Descriptor.AssemblyName);
+    }
+
+    [Fact]
+    public void GeoIpDatabase_ResolvesCountries_AndChineseNames()
+    {
+        var db = GeoIpDatabase.Shared;
+        Assert.True(db.RangeCount > 200_000);
+        Assert.Equal(240, db.CountryCount);
+
+        Assert.True(db.TryResolve("8.8.8.8", out var us));
+        Assert.Equal("US", us);
+        Assert.Equal("美国", GeoIpDatabase.CountryNameZh(us));
+
+        Assert.True(db.TryResolve("180.101.49.44", out var cn));
+        Assert.Equal("CN", cn);
+        Assert.Equal("中国", GeoIpDatabase.CountryNameZh(cn));
+
+        Assert.True(db.TryResolve(0x01000401u, out var au));
+        Assert.Equal("AU", au);
+        Assert.Equal("澳大利亚", GeoIpDatabase.CountryNameZh(au));
+
+        Assert.True(db.TryResolve("1.32.192.1", out var hk, out var hkLocation));
+        Assert.Equal("CN", hk);
+        Assert.Contains("香港", hkLocation, StringComparison.Ordinal);
+        Assert.True(db.TryResolve("1.34.0.1", out _, out var twLocation));
+        Assert.Contains("台湾", twLocation, StringComparison.Ordinal);
+        Assert.Equal("中国澳门", GeoIpDatabase.CountryNameZh("MO"));
+
+        // 城市与运营商粒度（NLG2 新增）
+        Assert.True(db.TryResolve("223.5.5.5", out var ali, out var aliLocation));
+        Assert.Equal("CN", ali);
+        Assert.Contains("杭州", aliLocation, StringComparison.Ordinal);
+        Assert.Contains("阿里", aliLocation, StringComparison.Ordinal);
+
+        Assert.False(db.TryResolve("240.0.0.1", out _));
+        Assert.False(db.TryResolve("192.0.2.1", out _));
+        Assert.False(db.TryResolve("198.19.28.38", out _));
+        Assert.False(db.TryResolve("::1", out _));
+        Assert.False(db.TryResolve("not-an-ip", out _));
+
+        Assert.All(db.CountryCodes, code =>
+        {
+            var name = GeoIpDatabase.CountryNameZh(code);
+            Assert.False(string.IsNullOrWhiteSpace(name));
+            if (code != "??")
+            {
+                Assert.NotEqual(code, name);
+            }
+        });
+    }
+
+    [Fact]
+    public void GeoIpDatabase_ResourceFitsModuleBudget()
+    {
+        var assembly = typeof(GeoIpDatabase).Assembly;
+        using var stream = assembly.GetManifestResourceStream("NetLens.Modules.Knowledge.geo.iptoasn-country-ipv4.geo");
+        Assert.NotNull(stream);
+        Assert.InRange(stream!.Length, 1024 * 1024, 4 * 1024 * 1024);
+    }
+
+    [Fact]
+    public void GeoIpDatabase_TryParseIpv4_IsStrict()
+    {
+        Assert.True(GeoIpDatabase.TryParseIpv4("0.0.0.0", out var zero));
+        Assert.Equal(0u, zero);
+        Assert.True(GeoIpDatabase.TryParseIpv4("255.255.255.255", out var max));
+        Assert.Equal(uint.MaxValue, max);
+        Assert.True(GeoIpDatabase.TryParseIpv4("8.8.8.8", out var dns));
+        Assert.Equal(0x08080808u, dns);
+
+        foreach (var bad in new string?[] { null, string.Empty, "1.2.3", "1.2.3.4.5", "256.0.0.1", " 1.2.3.4", "1.2.3.4 ", "1.2.3.", "a.b.c.d", "::1" })
+        {
+            Assert.False(GeoIpDatabase.TryParseIpv4(bad, out _), $"应拒绝：{bad}");
+        }
     }
 
     private static PacketRecord Packet(

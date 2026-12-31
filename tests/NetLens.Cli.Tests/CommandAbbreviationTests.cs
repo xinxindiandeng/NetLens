@@ -19,7 +19,8 @@ public sealed class CommandAbbreviationTests
     [InlineData("ls", "list")]
     [InlineData("l", "list")]
     [InlineData("LS", "list")]
-    [InlineData("se", "search")]
+    [InlineData("sea", "search")]
+    [InlineData("sen", "send")]
     [InlineData("sh", "show")]
     [InlineData("p", "packet")]
     [InlineData("i", "import")]
@@ -48,7 +49,7 @@ public sealed class CommandAbbreviationTests
     [InlineData("ex", "exchange, exchanges, export")]
     [InlineData("e", "exchange, exchanges, export")]
     [InlineData("exch", "exchange, exchanges")]
-    [InlineData("s", "search, show")]
+    [InlineData("s", "search, send, show")]
     [InlineData("f", "flows, follow")]
     [InlineData("c", "capture, cert")]
     public void ResolveCommand_AmbiguousPrefix_ReturnsCandidatesInCatalogOrder(string token, string expectedCandidates)

@@ -235,6 +235,15 @@ public sealed class AutomationService
         return _webHook.TestAsync(uri.AbsoluteUri, ct);
     }
 
+    /// <summary>
+    /// 外部决策透传（F74）：把 JSON 决策载荷发给当前 WebHook 目标并读回 <c>{"decision":"allow|deny"}</c>；
+    /// 未启动 / 载荷非法 / 超时 / 无法识别一律返回 <see cref="AutomationDecisionKind.Fallback"/>，不抛异常。
+    /// </summary>
+    /// <param name="payloadJson">决策请求 JSON 载荷。</param>
+    /// <param name="ct">取消令牌。</param>
+    public Task<AutomationDecision> DecideWebHookAsync(string payloadJson, CancellationToken ct = default) =>
+        _webHook.DecideAsync(payloadJson, ct);
+
     /// <summary>启动转发器（校验地址与预算、申请接管域，成功后记住目标与预算）。</summary>
     /// <param name="targetUrl">转发目标地址（http / https 绝对 URL）。</param>
     /// <param name="concurrency">并发数（1–16）。</param>

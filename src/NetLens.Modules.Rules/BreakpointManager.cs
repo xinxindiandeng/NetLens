@@ -14,7 +14,7 @@ public sealed class BreakpointManager : IBreakpointController
     private const string Category = "NetLens.Modules.Rules.BreakpointManager";
 
     private readonly BreakpointSettings _settings;
-    private readonly ILogSink _log;
+    private readonly ModuleLogContext _log;
     private readonly IClock _clock;
     private readonly object _gate = new();
     private readonly Dictionary<Guid, Pending> _pending = [];
@@ -36,7 +36,7 @@ public sealed class BreakpointManager : IBreakpointController
             throw new ArgumentOutOfRangeException(nameof(settings), "最大等待断点数必须在 1–4096 之间。");
         }
 
-        _log = log ?? NullLogSink.Instance;
+        _log = new ModuleLogContext(log ?? NullLogSink.Instance, "M05", Category);
         _clock = clock ?? SystemClock.Instance;
     }
 
@@ -112,12 +112,7 @@ public sealed class BreakpointManager : IBreakpointController
                 if (completion.TrySetResult(timeout))
                 {
                     decision = timeout;
-                    _log.Write(new LogEntry(
-                        _clock.UtcNow,
-                        LogLevel.Warn,
-                        Category,
-                        LogEvents.RuleBreakpointTimeout,
-                        $"断点等待超时自动放行：{pauseId}"));
+                    _log.Warn(LogEvents.RuleBreakpointTimeout, $"断点等待超时自动放行：{pauseId}");
                 }
                 else
                 {

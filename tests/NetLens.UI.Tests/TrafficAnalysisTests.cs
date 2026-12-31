@@ -229,6 +229,72 @@ public sealed class TrafficAnalysisTests
     }
 
     [Fact]
+    public void TxnRows_UsesPacketHttpFields_AndFillsFlowHostForResponses()
+    {
+        var source = new List<PacketRowDto>
+        {
+            Packet(1, flow: "tcp 192.0.2.10:50000 -> 198.19.28.38:80", app: ProtocolId.Http1, len: 177, direction: PacketDirection.Outbound)
+                with { HttpMethod = "GET", HttpHost = "example.com", HttpPath = "/?a=1" },
+            Packet(2, flow: "tcp 198.19.28.38:80 -> 192.0.2.10:50000", app: ProtocolId.Http1, len: 982, direction: PacketDirection.Inbound)
+                with { HttpStatus = 200 },
+            Packet(3, flow: "tcp 198.19.28.38:80 -> 192.0.2.10:50000", app: ProtocolId.Http1, len: 59, direction: PacketDirection.Inbound),
+        };
+        var rows = TrafficAnalysis.TxnRows(source, processName: null, ownerKey: "unknown");
+
+        Assert.Equal("GET", rows[0].Method);
+        Assert.Equal("example.com", rows[0].Host);
+        Assert.Equal("/?a=1", rows[0].Path);
+        Assert.Null(rows[0].HttpStatus);
+
+        // 响应包本身不带 Host 头：按同流请求包的 Host 回填；方法/路径仍为「—」。
+        Assert.Equal("—", rows[1].Method);
+        Assert.Equal("example.com", rows[1].Host);
+        Assert.Equal("—", rows[1].Path);
+        Assert.Equal(200, rows[1].HttpStatus);
+        Assert.Null(rows[2].HttpStatus);
+        Assert.Equal("example.com", rows[2].Host);
+
+        var group = Assert.Single(TrafficAnalysis.TxnGroups("web", rows, null, "unknown"));
+        Assert.Equal("example.com", group.Title);
+        Assert.Equal(3, group.Reqs);
+
+        var byMethod = TrafficAnalysis.TxnStats("method", rows);
+        Assert.Equal("无方法", byMethod[0].Label);
+        Assert.Equal(2, byMethod[0].Count);
+        Assert.Equal("GET", byMethod[1].Label);
+        Assert.Equal(1, byMethod[1].Count);
+    }
+
+    [Fact]
+    public void TxnRows_PrefersPerPacketOwnership_AndGroupsByOwnedProcess()
+    {
+        var source = new List<PacketRowDto>
+        {
+            Packet(1, app: ProtocolId.Http1, process: "curl.exe", ownerKey: "high"),
+            Packet(2, app: ProtocolId.Http1, process: "curl.exe", ownerKey: "inferred"),
+            Packet(3, flow: "tcp 10.0.2.15:50000 -> 1.1.1.1:443", app: ProtocolId.Tls),
+        };
+        var rows = TrafficAnalysis.TxnRows(source, processName: null, ownerKey: "unknown");
+
+        Assert.Equal("curl.exe", rows[0].ProcessName);
+        Assert.Equal("高", rows[0].OwnerLabel);
+        Assert.Equal("high", rows[0].OwnerKey);
+        Assert.Equal("推断", rows[1].OwnerLabel);
+        Assert.Equal("未知", rows[2].ProcessName);
+        Assert.Equal("未知", rows[2].OwnerLabel);
+
+        var app = TrafficAnalysis.TxnGroups("app", rows, null, "unknown");
+        Assert.Equal(2, app.Count);
+        var curl = Assert.Single(app, group => group.Title == "curl.exe");
+        Assert.True(curl.Running);
+        Assert.Equal("高", curl.OwnerLabel);
+        Assert.Equal(2, curl.Reqs);
+        var unknown = Assert.Single(app, group => group.Title == "未知");
+        Assert.False(unknown.Running);
+        Assert.Equal("未知", unknown.OwnerLabel);
+    }
+
+    [Fact]
     public void TxnGroups_SplitsByProcessOrHost_AndSummarizesStatuses()
     {
         var source = new List<PacketRowDto>
@@ -359,13 +425,15 @@ public sealed class TrafficAnalysisTests
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("127.0.0.1").Code);
         Assert.Equal("lan", TrafficAnalysis.GeoOf("10.0.2.15").Tone);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("172.16.0.1").Code);
-        Assert.Equal("??", TrafficAnalysis.GeoOf("172.32.0.1").Code);
+        Assert.Equal("US", TrafficAnalysis.GeoOf("172.32.0.1").Code);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("192.168.1.1").Code);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("169.254.1.1").Code);
         Assert.Equal("MC", TrafficAnalysis.GeoOf("224.0.0.251").Code);
         Assert.Equal("mc", TrafficAnalysis.GeoOf("239.255.255.250").Tone);
-        Assert.Equal("??", TrafficAnalysis.GeoOf("8.8.8.8").Code);
+        Assert.Equal("US", TrafficAnalysis.GeoOf("8.8.8.8").Code);
+        Assert.Contains("Mountain View", TrafficAnalysis.GeoOf("8.8.8.8").Region, StringComparison.Ordinal);
         Assert.Equal("geo", TrafficAnalysis.GeoOf("8.8.8.8").Tone);
+        Assert.Equal("??", TrafficAnalysis.GeoOf("240.0.0.1").Code);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("::1").Code);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("fe80::1").Code);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("fd00::1").Code);
@@ -422,6 +490,179 @@ public sealed class TrafficAnalysisTests
         Assert.Equal(12, row.Time.Length);
     }
 
+    [Fact]
+    public void InfoTextAndPacketRows_PreferParsedSummary_AndUsePacketEndpointsWhenNoFlow()
+    {
+        var http = Packet(1, app: ProtocolId.Http1) with { InfoText = "GET /index.html HTTP/1.1" };
+        Assert.Equal("GET /index.html HTTP/1.1", TrafficAnalysis.InfoText(http));
+        Assert.Equal("GET /index.html HTTP/1.1", Assert.Single(TrafficAnalysis.PacketRows([http])).Info);
+
+        var arp = Packet(2, flow: null, top: ProtocolId.Arp, app: ProtocolId.Unknown) with
+        {
+            SrcIp = "192.168.0.10",
+            DstIp = "192.168.0.1",
+            InfoText = "Who has 192.168.0.1? Tell 192.168.0.10",
+        };
+        var row = Assert.Single(TrafficAnalysis.PacketRows([arp]));
+        Assert.Equal("192.168.0.10", row.Endpoints.SrcIp);
+        Assert.Equal("192.168.0.1", row.Endpoints.DstIp);
+        Assert.Equal("—", row.Endpoints.SrcPort);
+        Assert.Equal("—", row.Endpoints.DstPort);
+        Assert.False(row.Endpoints.HasFlow);
+        Assert.Equal("Who has 192.168.0.1? Tell 192.168.0.10", row.Info);
+        Assert.Equal("LAN", row.SrcGeo.Code);
+        Assert.Equal("LAN", row.DstGeo.Code);
+
+        var byIp = Assert.Single(TrafficAnalysis.Stats("ip", [arp]));
+        Assert.Equal("192.168.0.10", byIp.Label);
+    }
+
+    [Fact]
+    public void Flows_UsePacketOwnershipAndCollectDomains()
+    {
+        var packets = new List<PacketRowDto>
+        {
+            Packet(1, 1, "tcp 10.0.2.15:50000 -> 1.1.1.1:443", app: ProtocolId.Tls, time: BaseTime, process: "chrome.exe", ownerKey: "inferred") with { DnsQuery = "cdn.example.com" },
+            Packet(2, 2, "tcp 1.1.1.1:443 -> 10.0.2.15:50000", app: ProtocolId.Tls, direction: PacketDirection.Inbound, time: BaseTime.AddMilliseconds(20), process: "chrome.exe", ownerKey: "high") with { ServerName = "cdn.example.com" },
+            Packet(3, 3, "tcp 10.0.2.15:50001 -> 93.184.216.34:80", app: ProtocolId.Http1, time: BaseTime.AddSeconds(1), process: "curl.exe", ownerKey: "high") with { HttpHost = "example.org" },
+        };
+
+        var flows = TrafficAnalysis.Flows(packets);
+
+        Assert.Equal(2, flows.Count);
+        Assert.Equal("chrome.exe", flows[0].ProcessName);
+        Assert.Equal("cdn.example.com", flows[0].Domains);
+        Assert.Equal("curl.exe", flows[1].ProcessName);
+        Assert.Equal("example.org", flows[1].Domains);
+    }
+
+    [Fact]
+    public void Processes_GroupsByPacketProcess_AndCountsFlowsPerProcess()
+    {
+        var packets = new List<PacketRowDto>
+        {
+            Packet(1, 1, "tcp 10.0.2.15:50000 -> 1.1.1.1:443", app: ProtocolId.Tls, process: "chrome.exe", ownerKey: "high") with { ProcessPath = @"C:\Program Files\Chrome\chrome.exe" },
+            Packet(2, 2, "tcp 10.0.2.15:50001 -> 1.1.1.1:443", app: ProtocolId.Tls, process: "chrome.exe", ownerKey: "high"),
+            Packet(3, 3, "tcp 10.0.2.15:50002 -> 93.184.216.34:80", app: ProtocolId.Http1, process: "curl.exe", ownerKey: "high"),
+            Packet(4, 4, null, top: ProtocolId.Arp, app: ProtocolId.Unknown),
+        };
+
+        var rows = TrafficAnalysis.Processes(packets);
+
+        Assert.Equal(3, rows.Count);
+        Assert.Equal("chrome.exe", rows[0].Name);
+        Assert.Equal(@"C:\Program Files\Chrome\chrome.exe", rows[0].Path);
+        Assert.Equal(2, rows[0].Packets);
+        Assert.Equal(2, rows[0].Flows);
+        Assert.Equal("TLS", rows[0].Protos);
+        Assert.Equal("curl.exe", rows[1].Name);
+        Assert.Equal("—", rows[1].Path);
+        Assert.Equal(1, rows[1].Packets);
+        Assert.Equal(1, rows[1].Flows);
+        Assert.Equal("未知", rows[2].Name);
+        Assert.Equal(1, rows[2].Packets);
+        Assert.Equal(0, rows[2].Flows);
+    }
+
+    [Fact]
+    public void TxnRows_UsesSniAndDnsQueryAsHost_AndBackfillsFlowSni()
+    {
+        var source = new List<PacketRowDto>
+        {
+            Packet(1, flow: "tcp 10.0.2.15:50000 -> 1.1.1.1:443", app: ProtocolId.Tls) with { ServerName = "api.example.com" },
+            Packet(2, flow: "tcp 1.1.1.1:443 -> 10.0.2.15:50000", app: ProtocolId.Tls, direction: PacketDirection.Inbound),
+            Packet(3, flow: "udp 10.0.2.15:5353 -> 10.0.2.2:53", app: ProtocolId.Dns) with { DnsQuery = "example.org" },
+        };
+
+        var rows = TrafficAnalysis.TxnRows(source, null, "unknown");
+
+        Assert.Equal("api.example.com", rows[0].Host);
+        Assert.Equal("api.example.com", rows[1].Host);
+        Assert.Equal("example.org", rows[2].Host);
+
+        var web = TrafficAnalysis.TxnGroups("web", rows, null, "unknown");
+        Assert.Equal(2, web.Count);
+        Assert.Contains(web, group => group.Title == "api.example.com" && group.Reqs == 2);
+        Assert.Contains(web, group => group.Title == "example.org" && group.Reqs == 1);
+    }
+
+    [Fact]
+    public void GeoOf_ResolvesPublicIpv4Countries_AndKeepsLocalClassification()
+    {
+        var us = TrafficAnalysis.GeoOf("8.8.8.8");
+        Assert.Equal("US", us.Code);
+        Assert.Equal("美国", us.Country);
+        Assert.Contains("Mountain View", us.Region, StringComparison.Ordinal);
+        Assert.Equal("geo", us.Tone);
+        Assert.Same(us, TrafficAnalysis.GeoOf("8.8.8.8"));
+
+        var cn = TrafficAnalysis.GeoOf("180.101.49.44");
+        Assert.Equal("CN", cn.Code);
+        Assert.Equal("中国", cn.Country);
+        Assert.Contains("南京市", cn.Region, StringComparison.Ordinal);
+        Assert.Contains("电信", cn.Region, StringComparison.Ordinal);
+
+        Assert.Contains("香港", TrafficAnalysis.GeoOf("1.32.192.1").Region, StringComparison.Ordinal);
+        Assert.Contains("台湾", TrafficAnalysis.GeoOf("1.34.0.1").Region, StringComparison.Ordinal);
+        Assert.Contains("Amsterdam", TrafficAnalysis.GeoOf("5.206.224.1").Region, StringComparison.Ordinal);
+
+        Assert.Equal("LAN", TrafficAnalysis.GeoOf("192.168.1.20").Code);
+        Assert.Equal("LAN", TrafficAnalysis.GeoOf("172.16.0.1").Code);
+        Assert.Equal("MC", TrafficAnalysis.GeoOf("224.0.0.251").Code);
+        Assert.Equal("??", TrafficAnalysis.GeoOf("240.0.0.1").Code);
+        Assert.Equal("??", TrafficAnalysis.GeoOf("999.1.1.1").Code);
+        Assert.Equal("??", TrafficAnalysis.GeoOf("2001:db8::1").Code);
+    }
+
+    [Fact]
+    public void Stats_Country_UsesOfflineGeoForPublicPeers()
+    {
+        var packets = new[]
+        {
+            Packet(1, flow: "tcp 10.0.2.15:50000 -> 8.8.8.8:443"),
+            Packet(2, flow: "tcp 10.0.2.15:50001 -> 180.101.49.44:80"),
+            Packet(3, flow: "tcp 10.0.2.15:50002 -> 192.168.1.20:8080"),
+        };
+
+        var rows = TrafficAnalysis.Stats("country", packets);
+        Assert.Contains(rows, row => row.Label == "美国（US）" && row.Count == 1);
+        Assert.Contains(rows, row => row.Label == "中国（CN）" && row.Count == 1);
+        Assert.Contains(rows, row => row.Label == "局域网（LAN）" && row.Count == 1);
+    }
+
+    [Fact]
+    public void PacketMetadata_IsCachedPerInstance_AndCategoryMaskMatchesSet()
+    {
+        var packet = Packet(1, flow: "tcp 10.0.2.15:50000 -> 180.101.49.44:80");
+
+        // 首次访问构建每包元数据（弱键缓存）
+        var flowKey = TrafficAnalysis.FlowKeyOf(packet);
+        Assert.Equal(flowKey, TrafficAnalysis.FlowKeyOf(packet));
+        Assert.Equal("TCP|10.0.2.15:50000|180.101.49.44:80", flowKey);
+        Assert.True(TrafficAnalysis.MatchesNicCat(packet, "tcp"));
+        Assert.True(TrafficAnalysis.MatchesNicCat(packet, "http"));
+        Assert.False(TrafficAnalysis.MatchesNicCat(packet, "dns"));
+        Assert.False(TrafficAnalysis.MatchesNicCat(packet, "ssh"));
+        Assert.True(TrafficAnalysis.MatchesNicCat(packet, "all"));
+        Assert.Contains("tcp", TrafficAnalysis.NicCatsOf(packet));
+        Assert.Contains("http", TrafficAnalysis.NicCatsOf(packet));
+
+        // 重复投影同一批包不应再分配字符串/集合（GC 治理回归）
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var consistent = true;
+        for (var i = 0; i < 1000; i++)
+        {
+            consistent &= ReferenceEquals(flowKey, TrafficAnalysis.FlowKeyOf(packet))
+                && ReferenceEquals(TrafficAnalysis.ProtoLabel(packet), TrafficAnalysis.ProtoLabel(packet))
+                && TrafficAnalysis.MatchesNicCat(packet, "http")
+                && TrafficAnalysis.NicCatMaskOf(packet) == (TrafficAnalysis.CatTcp | TrafficAnalysis.CatHttp);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(consistent);
+        Assert.True(allocated < 1024, $"重复读取包元数据不应再分配（实际 {allocated} B）");
+    }
+
     private static string IdsText(IReadOnlyList<PacketRowDto> packets) => string.Join(",", packets.Select(packet => packet.Id));
 
     private static PacketRowDto Packet(
@@ -433,7 +674,9 @@ public sealed class TrafficAnalysisTests
         int len = 100,
         PacketDirection direction = PacketDirection.Outbound,
         PacketVerdict verdict = PacketVerdict.Pass,
-        DateTimeOffset? time = null) =>
+        DateTimeOffset? time = null,
+        string? process = null,
+        string? ownerKey = null) =>
         new(
             id,
             sequence == 0 ? id : sequence,
@@ -445,5 +688,8 @@ public sealed class TrafficAnalysisTests
             len,
             direction,
             verdict,
-            ExpertCount: 0);
+            ExpertCount: 0,
+            ProcessName: process,
+            Pid: null,
+            OwnerKey: ownerKey);
 }

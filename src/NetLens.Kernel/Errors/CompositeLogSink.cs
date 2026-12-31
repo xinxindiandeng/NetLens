@@ -2,8 +2,12 @@ namespace NetLens.Kernel.Errors;
 
 using NetLens.Kernel.Contracts;
 
-/// <summary>扇出多个日志落点：单个 sink 异常不影响其他 sink。</summary>
-public sealed class CompositeLogSink : ILogSink
+/// <summary>
+/// 扇出多个日志落点：单个 sink 异常不影响其他 sink。
+/// <para>实现 <see cref="IDisposable"/> 是必需的：<see cref="LogPipeline.Dispose"/> 只释放「本身是 IDisposable」的落点，
+/// 若这里不透传，包裹在内的文件落点（<see cref="FileLogSink"/>）不会被关闭，进程内日志文件句柄会一直占用到 GC。</para>
+/// </summary>
+public sealed class CompositeLogSink : ILogSink, IDisposable
 {
     private readonly IReadOnlyList<ILogSink> _sinks;
 
@@ -65,6 +69,27 @@ public sealed class CompositeLogSink : ILogSink
             try
             {
                 sink.Flush();
+            }
+            catch (Exception)
+            {
+                FaultedSinkCount++;
+            }
+        }
+    }
+
+    /// <summary>释放可释放的落点（单个落点异常被隔离，不影响其他落点释放）。</summary>
+    public void Dispose()
+    {
+        foreach (var sink in _sinks)
+        {
+            if (sink is not IDisposable disposable)
+            {
+                continue;
+            }
+
+            try
+            {
+                disposable.Dispose();
             }
             catch (Exception)
             {

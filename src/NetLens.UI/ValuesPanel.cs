@@ -275,11 +275,12 @@ internal sealed class ValuesPanel
             "值清单为空",
             "选来源后填参数点「从当前包取值 / 求值」；封包来源需先在「详情」或「封包」面板选中一个封包。",
             28,
-            contextMenu: entry =>
-            [
-                ("复制结果", () => _ = _host.RunSafeAsync(() => CopyAsync(entry))),
-                ("删除", () => _entries.Remove(entry)),
-            ]);
+            contextMenu: (entry, anchor) => ContextMenuView.ShowActionsAsync(
+                anchor,
+                [
+                    ("复制结果", () => { _ = _host.RunSafeAsync(() => CopyAsync(entry)); }),
+                    ("删除", () => _entries.Remove(entry)),
+                ]));
 
         _status = Ui.Text("取值器就绪：选来源后填参数；封包来源需先选中一个封包。", 10.5, palette.Muted, ellipsis: true);
 

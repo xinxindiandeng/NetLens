@@ -193,6 +193,47 @@ public sealed class SqliteStorageTests : IDisposable
     }
 
     [Fact]
+    public async Task Export_MultiLinkTypeSession_WritesOneInterfaceBlockPerLinkType()
+    {
+        // 多网卡混合会话：以太网 + 回环帧的链路类型不同，必须各写一个 IDB，且 EPB 的 interface_id 指到对应接口。
+        var dbPath = Path.Combine(_workspace, "multi-linktype.db");
+        using var store = new SqliteSessionStore(dbPath);
+        var sessionId = await store.CreateSessionAsync("multi", CaptureMode.Interface, CaptureSourceKind.Pcap, null, CancellationToken.None);
+        await store.AppendPacketsAsync(
+            sessionId,
+            [BuildRecord(1, [1, 2, 3], linkType: 1), BuildRecord(2, [4, 5, 6], linkType: 0)],
+            CancellationToken.None);
+
+        using var stream = new MemoryStream();
+        await new PcapngWriter(store).ExportAsync(new ExportRequest(sessionId, ExportFormat.PcapNg), stream, CancellationToken.None);
+
+        var bytes = stream.ToArray();
+        var linkTypes = new List<int>();
+        var packetInterfaces = new List<ushort>();
+        var offset = 0;
+        while (offset + 8 <= bytes.Length)
+        {
+            var type = BitConverter.ToUInt32(bytes, offset);
+            var length = (int)BitConverter.ToUInt32(bytes, offset + 4);
+            Assert.True(length >= 12 && offset + length <= bytes.Length, $"区块长度非法：offset={offset} length={length}");
+            if (type == 1)
+            {
+                linkTypes.Add(BitConverter.ToUInt16(bytes, offset + 8));
+            }
+            else if (type == 6)
+            {
+                packetInterfaces.Add(BitConverter.ToUInt16(bytes, offset + 8));
+            }
+
+            offset += length;
+        }
+
+        Assert.Equal(bytes.Length, offset);
+        Assert.Equal([1, 0], linkTypes);
+        Assert.Equal<ushort[]>([0, 1], [.. packetInterfaces]);
+    }
+
+    [Fact]
     public async Task PacketNotes_AreScopedBySource_AndPersistAcrossReopen()
     {
         // §24.2（11）：备注只按「包 + 来源」归属，换个来源不串；重开连接后仍在（持久化）。
@@ -457,4 +498,56 @@ public sealed class SqliteStorageTests : IDisposable
             FlowKey = new FlowKey(ProtocolId.Tcp, System.Net.IPAddress.Parse("10.0.0.1"), 12345, System.Net.IPAddress.Parse("10.0.0.2"), 80),
         };
     }
+
+    [Fact]
+    public async Task PacketBookmarks_TogglePersists_RejectsMissingPacket_AndCascadesWithPacket()
+    {
+        var dbPath = Path.Combine(_workspace, "bookmarks.db");
+        long packetId = 0;
+        long sessionId;
+        using (var sessions = new SqliteSessionStore(dbPath))
+        {
+            sessionId = await sessions.CreateSessionAsync("bookmarks", CaptureMode.FileImport, CaptureSourceKind.File, null, CancellationToken.None);
+            await sessions.AppendPacketsAsync(sessionId, [BuildRecord(1, [1, 2, 3])], CancellationToken.None);
+            await foreach (var packet in sessions.QueryPacketsAsync(new PacketQuery(sessionId), CancellationToken.None))
+            {
+                packetId = packet.Id;
+                break;
+            }
+        }
+
+        using (var bookmarks = new SqlitePacketBookmarkStore(dbPath))
+        {
+            Assert.False(await bookmarks.IsBookmarkedAsync(packetId, CancellationToken.None));
+            Assert.True(await bookmarks.ToggleAsync(packetId, CancellationToken.None));
+            Assert.True(await bookmarks.IsBookmarkedAsync(packetId, CancellationToken.None));
+            await Assert.ThrowsAsync<KeyNotFoundException>(async () => await bookmarks.ToggleAsync(999_999, CancellationToken.None));
+        }
+
+        using (var reopened = new SqlitePacketBookmarkStore(dbPath))
+        {
+            Assert.True(await reopened.IsBookmarkedAsync(packetId, CancellationToken.None));
+            Assert.False(await reopened.ToggleAsync(packetId, CancellationToken.None));
+            Assert.False(await reopened.IsBookmarkedAsync(packetId, CancellationToken.None));
+            Assert.True(await reopened.ToggleAsync(packetId, CancellationToken.None));
+        }
+
+        // schema 版本提升到 v4，书签表存在；删除会话包后书签随外键级联删除
+        using (var check = new SqliteConnection($"Data Source={dbPath}"))
+        {
+            check.Open();
+            Assert.Equal(4, SqliteSchemaMigrator.ReadUserVersion(check));
+            Assert.Equal(SqliteSchemaMigrator.CurrentVersion, SqliteSchemaMigrator.ReadUserVersion(check));
+            using var cleanup = check.CreateCommand();
+            cleanup.CommandText = "PRAGMA foreign_keys=ON; DELETE FROM sessions WHERE session_id = $session;";
+            cleanup.Parameters.AddWithValue("$session", sessionId);
+            cleanup.ExecuteNonQuery();
+        }
+
+        using (var afterCascade = new SqlitePacketBookmarkStore(dbPath))
+        {
+            Assert.False(await afterCascade.IsBookmarkedAsync(packetId, CancellationToken.None));
+        }
+    }
+
 }

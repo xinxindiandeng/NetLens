@@ -214,7 +214,7 @@ public sealed class AdbDeviceManager
     private readonly object _sync = new();
     private readonly Dictionary<string, AdbProxySetup> _active = new(StringComparer.Ordinal);
     private readonly AdbClient _client;
-    private readonly ILogSink? _log;
+    private readonly ModuleLogContext? _log;
 
     /// <summary>构造 ADB 设备管理器。</summary>
     /// <param name="client">ADB 客户端。</param>
@@ -223,7 +223,7 @@ public sealed class AdbDeviceManager
     {
         ArgumentNullException.ThrowIfNull(client);
         _client = client;
-        _log = log;
+        _log = log is null ? null : new ModuleLogContext(log, "M11", "NetLens.Modules.DeviceBridge.AdbDeviceManager");
     }
 
     /// <summary>ADB 客户端（供上层查询设备列表）。</summary>
@@ -395,6 +395,6 @@ public sealed class AdbDeviceManager
     private void LogFailure(string serial, string action, AdbCommandResult result)
     {
         var detail = string.IsNullOrWhiteSpace(result.StandardError) ? $"exit={result.ExitCode}" : $"exit={result.ExitCode} stderr={result.StandardError.Trim()}";
-        _log?.Write(new LogEntry(DateTimeOffset.UtcNow, LogLevel.Warn, "NetLens.Modules.DeviceBridge.AdbDeviceManager", LogEvents.AdbCommandFailed, $"ADB 命令失败：{serial} {action}（{detail}）"));
+        _log?.Warn(LogEvents.AdbCommandFailed, $"ADB 命令失败：{serial} {action}（{detail}）");
     }
 }

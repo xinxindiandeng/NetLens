@@ -44,6 +44,30 @@ public sealed class TrafficQueryService
     public ValueTask<int> CountPacketsAsync(long sessionId, CancellationToken ct) =>
         _store.CountPacketsAsync(sessionId, ct);
 
+    /// <summary>
+    /// 读取单包 HTTP 摘要（仅 HTTP/1.x 文本报文与 HTTP/2 可解头部可得；非 HTTP 包或未配置解析管线返回 <c>null</c>）。
+    /// 等价于 <see cref="ReadRowSummary"/> 的 <c>Http</c> 部分。
+    /// </summary>
+    /// <param name="record">包记录（需带原始帧缓冲）。</param>
+    public HttpPacketSummary? ReadHttpSummary(PacketRecord record) => ReadRowSummary(record).Http;
+
+    /// <summary>
+    /// 读取单包列表摘要（重放解析管线提取）：HTTP 摘要（HTTP/1.x 与 HTTP/2 可解头部）、TLS SNI、DNS 查询名、
+    /// 端点地址 / 端口（含 ARP 等非 IP 帧）与信息列文本（解析树最具体节点摘要）。
+    /// 无解析管线或无原始帧缓冲时返回 <see cref="PacketRowSummary.Empty"/>。
+    /// </summary>
+    /// <param name="record">包记录（需带原始帧缓冲）。</param>
+    public PacketRowSummary ReadRowSummary(PacketRecord record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (_pipeline is null || record.Buffer is null)
+        {
+            return PacketRowSummary.Empty;
+        }
+
+        return PacketRowSummaryReader.Read(_pipeline.Run(record.Buffer, record.Id));
+    }
+
     /// <summary>便捷方法：取会话内全部包（供导出/统计内部使用，仍按页读取）。</summary>
     public async IAsyncEnumerable<PacketRecord> EnumerateSessionAsync(long sessionId, [EnumeratorCancellation] CancellationToken ct)
     {

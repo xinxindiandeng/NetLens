@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using NetLens.Kernel.Models;
 using NetLens.Services.Rules;
 
@@ -22,13 +23,16 @@ internal sealed record RuleAddSpec(string Label, string Preset = "");
 
 /// <summary>
 /// 规则面板定义（UI 规范 §26.4.3 拦截器 / §26.4.4 修改器 / §26.4.7 回复器 / §26.4.9 重定向）：
+/// <para>
 /// 规则经 <see cref="RuleService"/> 落到 <c>IRuleStore</c>（保存 / 启停 / 排序 / 删除 / 热加载），
-/// 并可在当前会话上试跑累计命中；转发侧改写管线尚未接线，试跑不改真实流量。
+/// 并可在当前会话上试跑累计命中；转发侧「请求头改写 / 响应头改写 / 直接回包 / 断点拦截 / 连接目标改写」已接入代理链路（见各面板横幅），
+/// 拦截器面板另有断点等待队列（放行 / 中止），范围与限制按面板如实说明。
+/// </para>
 /// </summary>
 /// <param name="Adds">添加入口。</param>
 /// <param name="TargetLabel">条件列的列名。</param>
 /// <param name="Fields">编辑字段（名称另占一个输入框）。</param>
-/// <param name="Pending">未接线部分的说明（中文）。</param>
+/// <param name="Pending">转发侧接线现状说明（中文：已生效范围 + 仍不生效的部分）。</param>
 internal sealed record RuleShellSpec(
     IReadOnlyList<RuleAddSpec> Adds,
     string TargetLabel,
@@ -43,7 +47,7 @@ internal sealed record RuleShellSpec(
             [new RuleAddSpec("添加规则")],
             "匹配条件",
             [new RuleFieldSpec("匹配条件", "请求路径正则，如 ^/api/")],
-            "转发侧断点尚未接入：规则已保存，但代理不会在转发前暂停（不会真的拦包）。"),
+            "断点已接入代理：命中规则的明文 HTTP 请求与解密 HTTPS 的每个请求（按 Content-Length / chunked 分帧，keep-alive 逐请求生效）都会在转发前暂停，等下方「断点等待队列」放行或中止（5 分钟自动放行）；HTTP/2 解密分支与协议升级后不暂停，改正文不支持。"),
         "modifier" => new RuleShellSpec(
             [new RuleAddSpec("添加规则")],
             "修改内容",
@@ -52,7 +56,7 @@ internal sealed record RuleShellSpec(
                 new RuleFieldSpec("操作", "替换 / 删除"),
                 new RuleFieldSpec("值", "替换后的内容"),
             ],
-            "转发侧改写尚未接入：规则已保存并可试跑，但不会改真实流量。"),
+            "转发侧改写已接入代理（HTTP/1.1 与解密后的 HTTPS 请求头 / 响应头，同主机且不改正文）；跨主机或改正文的规则会跳过并原样转发。"),
         "responder" => new RuleShellSpec(
             [new RuleAddSpec("添加规则")],
             "回发内容",
@@ -60,7 +64,7 @@ internal sealed record RuleShellSpec(
                 new RuleFieldSpec("匹配条件", "请求路径正则，如 ^/api/mock"),
                 new RuleFieldSpec("回发内容", "回发的响应体"),
             ],
-            "自动应答尚未接入：规则已保存，但代理不会在转发前注入响应（不会真的回发）。"),
+            "自动应答已接入代理：命中本规则时直接回发响应，不建立上游连接。"),
         "redirect" => new RuleShellSpec(
             [new RuleAddSpec("添加 TCP 重定向", "TCP"), new RuleAddSpec("添加 HTTP 重定向", "HTTP")],
             "重定向至",
@@ -69,7 +73,7 @@ internal sealed record RuleShellSpec(
                 new RuleFieldSpec("原地址", "如 *.example.com:80"),
                 new RuleFieldSpec("重定向至", "host:port 或 URL"),
             ],
-            "连接目标改写尚未接入：规则已保存，但代理不会改目标地址。"),
+            "连接目标改写已接入代理：命中规则的请求改连到「重定向至」（HTTP 转发与 CONNECT 隧道均生效，原 Host 头与 SNI 不变）；只改 TCP 目标，不改请求字节，也不做 https→http 协议降级。"),
         _ => null,
     };
 }
@@ -218,7 +222,7 @@ internal sealed class RuleRow : ObservableObject
 /// <summary>
 /// 规则面板（§26.4.3 / §26.4.4 / §26.4.7 / §26.4.9）：规则经 <see cref="RuleService"/> 落到真实规则存储——
 /// 新增 / 编辑 / 勾选 / 启停 / 上下移 / 删除 / 热加载，另可在当前会话上试跑刷新命中列；
-/// 顶部横幅如实说明转发侧尚未接线，不伪造已生效。
+/// 顶部横幅按面板如实说明转发侧哪些已生效、哪些仍不生效，不伪造已生效。
 /// </summary>
 internal sealed class RuleShellPanel
 {
@@ -228,6 +232,7 @@ internal sealed class RuleShellPanel
     private readonly Func<long?> _sessionId;
     private readonly Func<long, CancellationToken, Task<IReadOnlyList<Exchange>>> _loadExchanges;
     private readonly ObservableCollection<RuleRow> _rows = [];
+    private readonly StackPanel _queueRows = new() { Spacing = 4 };
     private readonly TextBox _name;
     private readonly List<TextBox> _fields = [];
     private readonly TextBlock _reason;
@@ -335,9 +340,35 @@ internal sealed class RuleShellPanel
 
         _status = Ui.Text("规则已接入规则存储；试跑只评估，不改真实流量。", 10.5, palette.Muted, ellipsis: true);
 
+        // F251 断点：只有拦截器面板需要等待队列；命中断点后请求会挂在代理里，没有这里就只能等 5 分钟超时。
+        var queueBox = new Border
+        {
+            Background = palette.Surface,
+            BorderBrush = palette.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 6, 10, 6),
+            Child = _queueRows,
+            IsVisible = false,
+        };
+        var hasQueue = _panelId == "intercept";
+        if (hasQueue)
+        {
+            // ponytail: 1.5s 轮询断点快照（内存列表），面板不可见时直接跳过；将来接入断点事件推送可替换。
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+            timer.Tick += (_, _) =>
+            {
+                if (Root is { IsEffectivelyVisible: true })
+                {
+                    RefreshQueue(queueBox);
+                }
+            };
+            timer.Start();
+        }
+
         var root = new Grid
         {
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto"),
+            RowDefinitions = new RowDefinitions(hasQueue ? "Auto,Auto,Auto,Auto,*,Auto" : "Auto,Auto,Auto,*,Auto"),
             RowSpacing = 8,
             Margin = new Thickness(12, 10, 12, 10),
         };
@@ -346,13 +377,23 @@ internal sealed class RuleShellPanel
         root.Children.Add(form);
         Grid.SetRow(actions, 2);
         root.Children.Add(actions);
-        Grid.SetRow(table, 3);
+        if (hasQueue)
+        {
+            Grid.SetRow(queueBox, 3);
+            root.Children.Add(queueBox);
+        }
+
+        Grid.SetRow(table, hasQueue ? 4 : 3);
         root.Children.Add(table);
-        Grid.SetRow(_status, 4);
+        Grid.SetRow(_status, hasQueue ? 5 : 4);
         root.Children.Add(_status);
         Root = root;
 
         Load();
+        if (hasQueue)
+        {
+            RefreshQueue(queueBox);
+        }
     }
 
     /// <summary>面板根控件。</summary>
@@ -387,9 +428,47 @@ internal sealed class RuleShellPanel
         }
     }
 
-    private void Load()
+    /// <summary>刷新断点等待队列：每项给「放行」（无修改）/「中止」两个动作，队列为空时整条隐藏。</summary>
+    private void RefreshQueue(Border queueBox)
     {
-        _rows.Clear();
+        var active = _rules.ActiveBreakpoints;
+        queueBox.IsVisible = active.Count > 0;
+        _queueRows.Children.Clear();
+        foreach (var session in active)
+        {
+            var waited = DateTimeOffset.UtcNow - session.PausedAt;
+            var line = Ui.HStack(8);
+            var label = Ui.Text(
+                $"{session.Summary}（已等 {waited.TotalSeconds:F0}s，{session.AutoResumeAfter.TotalSeconds:F0}s 后自动放行）",
+                10.5,
+                Ui.P.Accent,
+                mono: true,
+                ellipsis: true);
+            label.Width = 520;
+            line.Children.Add(label);
+            var pauseId = session.PauseId;
+            line.Children.Add(Button("放行", () => DecisionAsync(pauseId, abort: false)));
+            line.Children.Add(Button("中止", () => DecisionAsync(pauseId, abort: true)));
+            _queueRows.Children.Add(line);
+        }
+    }
+
+    private async Task DecisionAsync(Guid pauseId, bool abort)
+    {
+        if (abort)
+        {
+            await _rules.AbortAsync(pauseId, CancellationToken.None).ConfigureAwait(true);
+            Status("已中止该断点请求：代理回 403，不再转发。");
+        }
+        else
+        {
+            await _rules.ResumeAsync(pauseId, null, CancellationToken.None).ConfigureAwait(true);
+            Status("已放行该断点请求：代理按原请求转发。");
+        }
+    }
+
+    private void Load()
+    {        _rows.Clear();
         foreach (var rule in _rules.List().Where(rule => rule.Tags.Contains(_panelId, StringComparer.OrdinalIgnoreCase)))
         {
             var row = new RuleRow(rule.Id, rule.Name, RulePanelMapping.Describe(_panelId, rule), rule.Enabled ? "启用" : "停用", rule.Priority)
@@ -489,7 +568,7 @@ internal sealed class RuleShellPanel
             _editing = saved;
         }
 
-        Status($"已保存「{rule!.Name}」到规则存储：启停与排序立即生效，转发侧改写尚未接线。");
+        Status($"已保存「{rule!.Name}」到规则存储：启停与排序立即生效。");
     }
 
     private void ResetForm()

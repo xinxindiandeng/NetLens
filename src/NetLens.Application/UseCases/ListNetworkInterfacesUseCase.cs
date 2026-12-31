@@ -29,9 +29,10 @@ public sealed class ListNetworkInterfacesUseCase
             {
                 token.ThrowIfCancellationRequested();
                 var listing = _interfaces.List();
+                var primaryId = _interfaces.Resolve("auto") is { IsSuccess: true, Value: { } primary } ? primary.Id : null;
                 var items = listing.Interfaces.Count == 0
                     ? (IReadOnlyList<NetworkInterfaceDto>)Array.Empty<NetworkInterfaceDto>()
-                    : [.. listing.Interfaces.Select(DtoMapper.ToDto)];
+                    : [.. listing.Interfaces.Select(item => DtoMapper.ToDto(item, string.Equals(item.Id, primaryId, StringComparison.OrdinalIgnoreCase)))];
                 return Task.FromResult(Result<NetworkInterfaceListDto>.Success(new NetworkInterfaceListDto(items, listing.Available, listing.UnavailableReason)));
             },
             ct);

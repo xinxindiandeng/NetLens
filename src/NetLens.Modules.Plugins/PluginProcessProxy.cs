@@ -25,7 +25,7 @@ public sealed class PluginProcessProxy : IAsyncDisposable
     private readonly string _hostCommand;
     private readonly IReadOnlyList<string> _hostArguments;
     private readonly TimeSpan _timeout;
-    private readonly ILogSink? _log;
+    private readonly ModuleLogContext? _log;
     private readonly IClock _clock;
     private Process? _process;
     private StreamWriter? _stdin;
@@ -59,7 +59,7 @@ public sealed class PluginProcessProxy : IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(callTimeout), "调用超时必须大于 0。");
         }
 
-        _log = log;
+        _log = log is null ? null : new ModuleLogContext(log, "M15", "NetLens.Modules.Plugins.PluginProcessProxy");
         _clock = clock ?? SystemClock.Instance;
     }
 
@@ -300,5 +300,5 @@ public sealed class PluginProcessProxy : IAsyncDisposable
     }
 
     private void LogCrash(string reason) =>
-        _log?.Write(new LogEntry(_clock.UtcNow, LogLevel.Error, "NetLens.Modules.Plugins.PluginProcessProxy", LogEvents.PluginHostCrashed, $"进程外插件宿主崩溃：{_pluginId} {reason}"));
+        _log?.Error(LogEvents.PluginHostCrashed, $"进程外插件宿主崩溃：{_pluginId} {reason}");
 }

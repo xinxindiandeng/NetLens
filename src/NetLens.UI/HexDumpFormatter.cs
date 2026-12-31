@@ -34,12 +34,14 @@ internal static class HexDumpFormatter
     /// <param name="encoding">文本列编码（Auto 先严格 UTF-8，失败回退 Latin-1）。</param>
     /// <param name="upperCase">Hex 是否大写（缺省小写）。</param>
     /// <param name="offsetBase">偏移列基数（16 / 10，非法值回落到 16）。</param>
+    /// <param name="spaced">是否按「每字节 2 位 + 1 空格、8 字节分组」格式化；<c>false</c> 为紧凑排列。</param>
     public static HexDump Build(
         string? hex,
         int bytesPerRow = DefaultBytesPerRow,
         ByteTextEncoding encoding = ByteTextEncoding.Auto,
         bool upperCase = false,
-        int offsetBase = 16) => Build(Parse(hex), bytesPerRow, encoding, upperCase, offsetBase);
+        int offsetBase = 16,
+        bool spaced = true) => Build(Parse(hex), bytesPerRow, encoding, upperCase, offsetBase, spaced);
 
     /// <summary>把字节序列构建为转储（空序列返回空文本）。</summary>
     /// <param name="bytes">原始字节。</param>
@@ -47,29 +49,31 @@ internal static class HexDumpFormatter
     /// <param name="encoding">文本列编码（Auto 先严格 UTF-8，失败回退 Latin-1）。</param>
     /// <param name="upperCase">Hex 是否大写（缺省小写）。</param>
     /// <param name="offsetBase">偏移列基数（16 / 10，非法值回落到 16）。</param>
+    /// <param name="spaced">是否按「每字节 2 位 + 1 空格、8 字节分组」格式化；<c>false</c> 为紧凑排列。</param>
     public static HexDump Build(
         ReadOnlySpan<byte> bytes,
         int bytesPerRow = DefaultBytesPerRow,
         ByteTextEncoding encoding = ByteTextEncoding.Auto,
         bool upperCase = false,
-        int offsetBase = 16)
+        int offsetBase = 16,
+        bool spaced = true)
     {
         var data = bytes.ToArray();
         var perRow = Normalize(bytesPerRow);
         var radix = offsetBase == 10 ? 10 : 16;
         var prefix = PrefixWidth;
-        var hexWidth = HexWidth(perRow);
+        var hexWidth = HexWidth(perRow, spaced);
         var textStart = prefix + hexWidth + 2;
         var rowLength = textStart + perRow + 1;
         if (data.Length == 0)
         {
-            return new HexDump(string.Empty, data, 0, perRow, prefix, textStart, rowLength);
+            return new HexDump(string.Empty, data, 0, perRow, prefix, textStart, rowLength, spaced);
         }
 
         // 编码回退按整窗判一次（与 §24.2 B6 一致），避免逐行给出不同编码
         var effective = ResolveEncoding(data, encoding, out var fallback);
-        var header = HeaderLine(hexWidth, encoding, fallback);
-        var ruler = RulerLine(perRow, prefix, rowLength);
+        var header = HeaderLine(hexWidth, perRow, encoding, fallback, upperCase, spaced);
+        var ruler = RulerLine(perRow, prefix, rowLength, spaced);
         var rows = (data.Length + perRow - 1) / perRow;
         var builder = new StringBuilder(((rowLength + 1) * (rows + 2)) + 16);
         builder.Append(header).Append('\n').Append(ruler).Append('\n');
@@ -84,14 +88,36 @@ internal static class HexDumpFormatter
             var slice = data.AsSpan(start, Math.Min(perRow, data.Length - start));
             builder.Append((row + 1).ToString(CultureInfo.InvariantCulture).PadLeft(LineNoWidth)).Append(' ');
             builder.Append(HexFormat.FormatOffset(start, radix)).Append("  ");
-            builder.Append(HexFormat.ToHex(slice, upperCase).PadRight(hexWidth));
+            builder.Append(FormatHexRow(slice, upperCase, spaced).PadRight(hexWidth));
             builder.Append(" |");
             builder.Append(HexFormat.ToText(slice, effective, out _, out _).PadRight(perRow));
             builder.Append('|');
         }
 
         var bodyStart = header.Length + 1 + ruler.Length + 1;
-        return new HexDump(builder.ToString(), data, bodyStart, perRow, prefix, textStart, rowLength);
+        return new HexDump(builder.ToString(), data, bodyStart, perRow, prefix, textStart, rowLength, spaced);
+    }
+
+    /// <summary>单行 Hex 列文本：宽松模式每字节 2 位 + 1 空格（8 字节加 1 空格分组），紧凑模式字节相邻仅在 8 字节分组处留 1 空格。</summary>
+    private static string FormatHexRow(ReadOnlySpan<byte> slice, bool upperCase, bool spaced)
+    {
+        if (spaced)
+        {
+            return HexFormat.ToHex(slice, upperCase);
+        }
+
+        var format = upperCase ? "X2" : "x2";
+        var builder = new StringBuilder((slice.Length * 2) + 4);
+        for (var i = 0; i < slice.Length; i++)
+        {
+            builder.Append(slice[i].ToString(format));
+            if ((i + 1) % GroupSize == 0 && i < slice.Length - 1)
+            {
+                builder.Append(' ');
+            }
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>把转储文本格式化为字符串（含表头两行）。</summary>
@@ -100,12 +126,14 @@ internal static class HexDumpFormatter
     /// <param name="encoding">文本列编码。</param>
     /// <param name="upperCase">Hex 是否大写。</param>
     /// <param name="offsetBase">偏移列基数。</param>
+    /// <param name="spaced">是否宽松排列（每字节 2 位 + 空格）；<c>false</c> 为紧凑排列。</param>
     public static string Format(
         string? hex,
         int bytesPerRow = DefaultBytesPerRow,
         ByteTextEncoding encoding = ByteTextEncoding.Auto,
         bool upperCase = false,
-        int offsetBase = 16) => Build(hex, bytesPerRow, encoding, upperCase, offsetBase).Text;
+        int offsetBase = 16,
+        bool spaced = true) => Build(hex, bytesPerRow, encoding, upperCase, offsetBase, spaced).Text;
 
     /// <summary>把字节序列格式化为转储文本（含表头两行）。</summary>
     /// <param name="bytes">原始字节。</param>
@@ -113,12 +141,14 @@ internal static class HexDumpFormatter
     /// <param name="encoding">文本列编码。</param>
     /// <param name="upperCase">Hex 是否大写。</param>
     /// <param name="offsetBase">偏移列基数。</param>
+    /// <param name="spaced">是否宽松排列（每字节 2 位 + 空格）；<c>false</c> 为紧凑排列。</param>
     public static string Format(
         ReadOnlySpan<byte> bytes,
         int bytesPerRow = DefaultBytesPerRow,
         ByteTextEncoding encoding = ByteTextEncoding.Auto,
         bool upperCase = false,
-        int offsetBase = 16) => Build(bytes, bytesPerRow, encoding, upperCase, offsetBase).Text;
+        int offsetBase = 16,
+        bool spaced = true) => Build(bytes, bytesPerRow, encoding, upperCase, offsetBase, spaced).Text;
 
     /// <summary>把文本选区（字符索引，末端不含）映射为字节偏移与长度；没有可用字节返回 <c>false</c>。</summary>
     /// <param name="dump">转储。</param>
@@ -176,9 +206,53 @@ internal static class HexDumpFormatter
     /// </summary>
     /// <param name="dump">转储。</param>
     /// <param name="query">查询文本。</param>
-    public static HexFindResult Find(HexDump? dump, string? query)
+    public static HexFindResult Find(HexDump? dump, string? query) => Find(dump, query, HexFindMode.Auto, out _);
+
+    /// <summary>
+    /// 按指定模式在当前转储里查找：自动（缺省，Hex/文本自适应）/ Hex（可带 0x、空格、逗号，必须为偶数位十六进制）/ 文本（UTF-8）。
+    /// 命中不重叠、上限 <see cref="MaxHits"/>；Hex 模式给出非法输入原因。
+    /// </summary>
+    /// <param name="dump">转储。</param>
+    /// <param name="query">查询文本。</param>
+    /// <param name="mode">查找模式。</param>
+    /// <param name="error">输入非法时的原因（合法或空查询为 <c>null</c>）。</param>
+    public static HexFindResult Find(HexDump? dump, string? query, HexFindMode mode, out string? error)
     {
-        var needle = ParseQuery(query);
+        error = null;
+        var trimmed = query?.Trim() ?? string.Empty;
+        if (trimmed.Length == 0)
+        {
+            return new HexFindResult([], 0, false);
+        }
+
+        byte[] needle;
+        if (mode == HexFindMode.Text)
+        {
+            needle = Encoding.UTF8.GetBytes(trimmed);
+        }
+        else if (mode == HexFindMode.Hex)
+        {
+            var compact = trimmed.Replace("0x", string.Empty, StringComparison.OrdinalIgnoreCase)
+                .Replace(",", string.Empty, StringComparison.Ordinal)
+                .Replace(" ", string.Empty, StringComparison.Ordinal)
+                .Replace("\t", string.Empty, StringComparison.Ordinal);
+            if (compact.Length == 0 || compact.Length % 2 != 0 || !compact.All(Uri.IsHexDigit))
+            {
+                error = "Hex 查询需为偶数位十六进制（如 45 00 7f）";
+                return new HexFindResult([], 0, false);
+            }
+
+            needle = new byte[compact.Length / 2];
+            for (var i = 0; i < needle.Length; i++)
+            {
+                needle[i] = byte.Parse(compact.AsSpan(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            }
+        }
+        else
+        {
+            needle = ParseQuery(trimmed);
+        }
+
         if (dump is null || needle.Length == 0 || dump.Bytes.Length < needle.Length)
         {
             return new HexFindResult([], needle.Length, false);
@@ -312,7 +386,7 @@ internal static class HexDumpFormatter
                     continue;
                 }
 
-                var charStart = rowStart + (textColumn ? dump.TextStart + column : dump.PrefixWidth + SlotPosition(column));
+                var charStart = rowStart + (textColumn ? dump.TextStart + column : dump.PrefixWidth + SlotPosition(column, dump.Spaced));
                 var charWidth = textColumn ? 1 : 2;
                 if (current is { } active && EqualityComparer<T>.Default.Equals(active, value.Value))
                 {
@@ -377,7 +451,7 @@ internal static class HexDumpFormatter
         }
         else if (column >= dump.PrefixWidth && column < dump.TextStart - 2)
         {
-            slot = SlotIndex(column - dump.PrefixWidth);
+            slot = SlotIndex(column - dump.PrefixWidth, dump.Spaced, dump.BytesPerRow);
         }
         else
         {
@@ -393,14 +467,18 @@ internal static class HexDumpFormatter
         return true;
     }
 
-    /// <summary>表头第一行：行号 / 偏移 / Hex / 文本（按显示宽度补齐，保证与数据列对齐；文本列头标明有效编码）。</summary>
-    private static string HeaderLine(int hexWidth, ByteTextEncoding requested, bool fallback)
+    /// <summary>
+    /// 表头第一行：行号 / 偏移 / Hex / 文本（按显示宽度补齐，保证与数据列对齐；文本列头标明有效编码）。
+    /// Hex 列头按原型动态拼接：宽松 / 紧凑、8B 分组、大写标记。
+    /// </summary>
+    private static string HeaderLine(int hexWidth, int bytesPerRow, ByteTextEncoding requested, bool fallback, bool upperCase, bool spaced)
     {
         var textLabel = fallback
             ? HexFormat.ColumnHeaders(ByteTextEncoding.Auto, "Latin-1", true).Text
             : HexFormat.ColumnHeaders(requested).Text;
+        var hexLabel = "Hex（每字节 2 位" + (spaced ? " + 空格" : "·紧凑") + (bytesPerRow >= 16 ? " · 8B 分组" : string.Empty) + "）" + (upperCase ? " 大写" : string.Empty);
         return PadDisplay("行号", LineNoWidth) + ' ' + PadDisplay("偏移", OffsetWidth) + "  " +
-            PadDisplay("Hex（每字节 2 位 + 空格）", hexWidth) + "  " + textLabel;
+            PadDisplay(hexLabel, hexWidth) + "  " + textLabel;
     }
 
     /// <summary>整窗解析实际生效的文本编码（Auto：严格 UTF-8 不通过则回退 Latin-1）。</summary>
@@ -412,19 +490,26 @@ internal static class HexDumpFormatter
             : requested;
     }
 
-    /// <summary>表头第二行：Hex 列下方的字节序号标尺（与 Hex 字节逐列对齐）。</summary>
-    private static string RulerLine(int bytesPerRow, int prefix, int rowLength)
+    /// <summary>表头第二行：Hex 列下方的字节序号标尺（与 Hex 字节逐列对齐；紧凑模式仅保留 8B 分组间隙）。</summary>
+    private static string RulerLine(int bytesPerRow, int prefix, int rowLength, bool spaced)
     {
         var builder = new StringBuilder(rowLength).Append(' ', prefix);
         for (var i = 0; i < bytesPerRow; i++)
         {
-            if (i > 0)
+            if (spaced)
             {
-                builder.Append(' ');
-                if (i % GroupSize == 0)
+                if (i > 0)
                 {
                     builder.Append(' ');
+                    if (i % GroupSize == 0)
+                    {
+                        builder.Append(' ');
+                    }
                 }
+            }
+            else if (i > 0 && i % GroupSize == 0)
+            {
+                builder.Append(' ');
             }
 
             builder.Append(i.ToString("X2", CultureInfo.InvariantCulture));
@@ -441,24 +526,46 @@ internal static class HexDumpFormatter
         var index = column >= dump.TextStart
             ? Math.Min(column - dump.TextStart, dump.BytesPerRow - 1)
             : column >= dump.PrefixWidth
-                ? Math.Min(SlotIndex(column - dump.PrefixWidth), dump.BytesPerRow - 1)
+                ? Math.Min(SlotIndex(column - dump.PrefixWidth, dump.Spaced, dump.BytesPerRow), dump.BytesPerRow - 1)
                 : 0;
         return Math.Clamp((row * dump.BytesPerRow) + Math.Max(0, index), 0, dump.Bytes.Length - 1);
     }
 
     /// <summary>字节 <paramref name="index"/> 在数据行内的 Hex 列字符位（该字节第 1 位十六进制）。</summary>
     private static int BodyChar(HexDump dump, int index) =>
-        dump.BodyStart + ((index / dump.BytesPerRow) * (dump.RowLength + 1)) + dump.PrefixWidth + SlotPosition(index % dump.BytesPerRow);
+        dump.BodyStart + ((index / dump.BytesPerRow) * (dump.RowLength + 1)) + dump.PrefixWidth + SlotPosition(index % dump.BytesPerRow, dump.Spaced);
 
-    /// <summary>Hex 列内第 i 个字节槽的字符位（8 B 分组后多 1 个空格）。</summary>
-    private static int SlotPosition(int index) => (index * 3) + (index >= GroupSize ? 1 : 0);
+    /// <summary>Hex 列内第 i 个字节槽的字符位（宽松：2 位 + 空格，第 8 字节后多 1 个分组空格；紧凑：字节相邻，分组处 1 空格）。</summary>
+    private static int SlotPosition(int index, bool spaced)
+    {
+        if (spaced)
+        {
+            return (index * 3) + (index >= GroupSize ? 1 : 0);
+        }
+
+        return (index * 2) + (index / GroupSize);
+    }
 
     /// <summary>Hex 列内字符位 → 字节槽序号（分组间隙归到前一字节）。</summary>
-    private static int SlotIndex(int column) =>
-        column <= (GroupSize * 3) - 1 ? column / 3 : (column - 1) / 3;
+    private static int SlotIndex(int column, bool spaced, int bytesPerRow)
+    {
+        var slot = 0;
+        for (var i = 1; i < bytesPerRow; i++)
+        {
+            if (SlotPosition(i, spaced) > column)
+            {
+                break;
+            }
 
-    private static int HexWidth(int bytesPerRow) =>
-        (bytesPerRow * 3) - 1 + ((bytesPerRow - 1) / GroupSize);
+            slot = i;
+        }
+
+        return slot;
+    }
+
+    private static int HexWidth(int bytesPerRow, bool spaced) => spaced
+        ? (bytesPerRow * 3) - 1 + ((bytesPerRow - 1) / GroupSize)
+        : (bytesPerRow * 2) + ((bytesPerRow - 1) / GroupSize);
 
     private static int PrefixWidth => LineNoWidth + 1 + OffsetWidth + 2;
 
@@ -554,6 +661,19 @@ internal static class HexDumpFormatter
     }
 }
 
+/// <summary>字节查看器查找模式（原型 binv-find 模式按钮：自动 / Hex / 文本）。</summary>
+internal enum HexFindMode
+{
+    /// <summary>自动：含空格 / 0x / 4 位以上偶数位十六进制按 Hex，否则按文本。</summary>
+    Auto,
+
+    /// <summary>强制按十六进制字节序列查找。</summary>
+    Hex,
+
+    /// <summary>强制按 UTF-8 文本查找。</summary>
+    Text,
+}
+
 /// <summary>构建好的转储文本与选区 / 命中映射所需的位置信息。</summary>
 /// <param name="Text">完整文本（两行表头 + 数据行）。</param>
 /// <param name="Bytes">原始字节。</param>
@@ -562,7 +682,8 @@ internal static class HexDumpFormatter
 /// <param name="PrefixWidth">数据行前缀宽度（行号 + 偏移）。</param>
 /// <param name="TextStart">文本列在行内的起始字符位。</param>
 /// <param name="RowLength">单行字符数（含行尾 <c>|</c>）。</param>
-internal sealed record HexDump(string Text, byte[] Bytes, int BodyStart, int BytesPerRow, int PrefixWidth, int TextStart, int RowLength);
+/// <param name="Spaced">Hex 列是否宽松排列（每字节 2 位 + 1 空格、8 字节分组）；<c>false</c> 为紧凑排列。</param>
+internal sealed record HexDump(string Text, byte[] Bytes, int BodyStart, int BytesPerRow, int PrefixWidth, int TextStart, int RowLength, bool Spaced = true);
 
 /// <summary>查找结果：命中偏移、查询字节长度与是否因上限截断。</summary>
 /// <param name="Offsets">命中字节偏移（升序）。</param>

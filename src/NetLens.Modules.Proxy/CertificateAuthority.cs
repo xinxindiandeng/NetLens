@@ -100,7 +100,7 @@ public sealed class CertificateAuthority : ICertificateAuthority, IDisposable
         RandomNumberGenerator.Fill(serial);
         serial[0] = (byte)((serial[0] & 0x7F) | 0x40);
 
-        using var issued = request.Create(root, notBefore.UtcDateTime, notAfter.UtcDateTime, serial);
+        using var issued = request.Create(root, StartNotBefore(notBefore, root), notAfter.UtcDateTime, serial);
         using var withKey = issued.CopyWithPrivateKey(rsa);
         var pfx = withKey.Export(X509ContentType.Pfx);
         // Windows SChannel 不支持临时密钥做服务端 TLS（报「平台不支持临时密钥」），故主机证书落盘到用户密钥容器；
@@ -109,6 +109,16 @@ public sealed class CertificateAuthority : ICertificateAuthority, IDisposable
             ? X509KeyStorageFlags.Exportable
             : X509KeyStorageFlags.EphemeralKeySet | X509KeyStorageFlags.Exportable;
         return X509CertificateLoader.LoadPkcs12(pfx, password: null, flags);
+    }
+
+    /// <summary>
+    /// 签发起点不能早于根证书的 NotBefore（API 会拒绝）：时钟回拨、跨机导入旧根证书或测试固定时钟时，
+    /// 请求时间可能更早，取较晚者。
+    /// </summary>
+    private static DateTime StartNotBefore(DateTimeOffset notBefore, X509Certificate2 root)
+    {
+        var rootStart = root.NotBefore.ToUniversalTime();
+        return notBefore.UtcDateTime > rootStart ? notBefore.UtcDateTime : rootStart;
     }
 
     /// <inheritdoc />

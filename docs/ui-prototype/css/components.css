@@ -1,35 +1,59 @@
 /* 组件：主工具栏、筛选栏、功能坞、会话条、配置中心
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
 /* ============ v3.0 工作台：主工具栏 / 筛选栏 / 列表页签 / 右侧功能坞 ============ */
-.toolbar{flex:0 0 auto;display:flex;align-items:center;gap:3px;height:38px;padding:0 9px;background:var(--tk-bg);border-bottom:1px solid var(--tk-divider);overflow:hidden}
-.tool{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 8px;border:1px solid transparent;border-radius:var(--ctrl-radius);background:transparent;color:var(--tk-text);font:inherit;font-size:11.5px;white-space:nowrap;flex:0 0 auto}
+.toolbar{flex:0 0 auto;display:flex;align-items:center;gap:3px;height:38px;padding:0 9px;background:var(--tk-bg);border-bottom:1px solid var(--tk-border);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.toolbar::-webkit-scrollbar{height:0}
+.toolbar>*{flex:0 0 auto}
+.tool{display:inline-flex;align-items:center;gap:4px;height:27px;padding:0 7px;border:1px solid transparent;border-radius:var(--ctrl-radius);background:transparent;color:var(--tk-text);font:inherit;font-size:11.5px;white-space:nowrap;flex:0 0 auto;transition:background .12s,border-color .12s}
 .tool:hover{background:rgba(127,127,127,.13);border-color:var(--tk-border)}
-.tool svg{opacity:.8}
+.tool svg{opacity:.82}
 .tool.primary{background:var(--tk-accent);color:var(--tk-accent-fg);font-weight:600}
 .tool.primary:hover{background:var(--tk-accent);filter:brightness(1.06)}
+.tool.primary:disabled{background:var(--tk-surface-alt);color:var(--tk-muted);opacity:.55;border-color:transparent}
 .tool.on{background:var(--tk-accent-soft);color:var(--tk-accent-text);font-weight:600;border-color:transparent}
 .tool:disabled{opacity:.4;cursor:default;background:transparent;border-color:transparent}
 .tool-sep{width:1px;height:18px;background:var(--tk-divider);margin:0 4px;flex:0 0 auto}
 .tool-sel{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 6px;border:1px solid var(--tk-border);border-radius:var(--ctrl-radius);background:var(--tk-surface);color:var(--tk-text);font:inherit;font-size:11px;flex:0 0 auto}
-.tool-right{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:10.5px;color:var(--tk-muted);flex:0 0 auto}
-.filterbar{flex:0 0 auto;display:flex;align-items:center;gap:4px;min-height:31px;padding:0 9px;background:var(--tk-surface-alt);border-bottom:1px solid var(--tk-border);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.tool-right{margin-left:auto;display:flex;align-items:center;gap:2px;font-size:10.5px;color:var(--tk-muted);flex:0 0 auto}
+.tool-right .tool{height:25px;padding:0 6px;font-size:11px}
+.filterbar{flex:0 0 auto;display:flex;align-items:center;gap:3px;min-height:31px;padding:0 9px;background:var(--tk-surface-alt);border-bottom:1px solid var(--tk-border);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .filterbar::-webkit-scrollbar{height:0}
 .fcap{font-size:10px;color:var(--tk-muted);margin:0 2px 0 4px;flex:0 0 auto}
 .fcap:first-child{margin-left:0}
 .fsep{width:1px;height:14px;background:var(--tk-border);margin:0 3px;flex:0 0 auto}
-.fchip{flex:0 0 auto;height:21px;padding:0 8px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--tk-muted);font:inherit;font-size:10.5px;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
+.fchip{flex:0 0 auto;height:22px;padding:0 9px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--tk-muted);font:inherit;font-size:10.5px;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
 .fchip:hover{background:rgba(127,127,127,.15);color:var(--tk-text)}
 .fchip.on{background:var(--tk-accent-soft);color:var(--tk-accent-text);font-weight:600}
 .fchip .n{font-variant-numeric:tabular-nums;opacity:.72}
+.fchip.off{opacity:.55;border-style:dashed;border-color:var(--tk-border)}
+.fb-quick .fb-all{border-color:var(--tk-border);background:var(--tk-surface);color:var(--tk-text);font-weight:600}
+.fb-quick .fb-all.on{background:var(--tk-accent-soft);border-color:transparent;color:var(--tk-accent-text)}
 .ws-left{min-width:0;min-height:0;display:flex;flex-direction:column;border:1px solid var(--tk-border);border-radius:var(--card-radius);background:var(--tk-surface);overflow:hidden}
 .ws-left .pkt-list{border:0;border-radius:0;flex:1;min-height:0}
 .dock{min-height:0;display:flex;flex-direction:column;border:1px solid var(--tk-border);border-radius:var(--card-radius);background:var(--tk-surface);overflow:hidden}
-/* v3.1：功能坞改为「标题 + 内容 + 页脚」，面板切换统一走左侧分组导航（面板多时一行 9 个图标挤不下） */
+/* v3.1：功能坞改为「标题 + 内容 + 页脚」，面板切换统一走左侧分组导航（面板多时一行 9 个图标挤不下）
+ * v3.12：顶部加一排带图标的页签（对齐 Fatbeans 右侧页签行），窄时横向滑动 */
+.dock-tabs{flex:0 0 auto;display:flex;align-items:center;gap:1px;padding:4px 6px;border-bottom:1px solid var(--tk-border);background:var(--tk-surface-alt);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.dock-tabs::-webkit-scrollbar{height:0}
+.dock-tabs>*{flex:0 0 auto}
+.dt{width:26px;height:24px;border:0;border-radius:5px;background:transparent;color:var(--tk-muted);display:grid;place-items:center;padding:0}
+.dt:hover{background:rgba(127,127,127,.14);color:var(--tk-text)}
+.dt.on{background:var(--tk-accent-soft);color:var(--tk-accent-text)}
 .dock-head{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:7px 9px;border-bottom:1px solid var(--tk-border);font-size:11.5px}
 .dock-head b{font-size:12px;font-weight:600}
 .dock-head .tag{margin-left:auto;height:18px;font-size:9.5px;padding:0 6px}
-.dock-body{flex:1;min-height:0;overflow:auto;padding:9px 9px 18px;display:flex;flex-direction:column;gap:7px}
-.dock-foot{flex:0 0 auto;display:flex;align-items:center;gap:5px;padding:4px 8px;border-top:1px solid var(--tk-divider);font-size:9.5px;color:var(--tk-muted);white-space:nowrap;overflow:hidden}
+.dock-head .icon-btn{margin-left:auto;width:22px;height:22px}
+.dock-head .tag + .icon-btn{margin-left:4px}
+.dock-body{flex:1;min-height:0;overflow:auto;padding:9px 9px 18px;display:flex;flex-direction:column;gap:7px;overscroll-behavior:contain}
+/* v3.11：功能坞内表格不再挤压省略——按内容宽度展开，超出时由 .dock-body 横向滑动查看 */
+.dock-body .tiny-table,.dock-body .mini-table{width:max-content;min-width:100%;table-layout:auto}
+.dock-body .tiny-table td,.dock-body .tiny-table th{overflow:visible;text-overflow:clip}
+/* 非表格子项允许收缩到容器宽度，避免 textarea / input 撑出几像素的假横向滚动 */
+.dock-body>*{min-width:0}
+.dock-body textarea.inp,.dock-body input.inp{max-width:100%}
+.dock-foot{flex:0 0 auto;display:flex;align-items:center;gap:5px;padding:4px 8px;border-top:1px solid var(--tk-divider);font-size:9.5px;color:var(--tk-muted);white-space:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.dock-foot::-webkit-scrollbar{height:0}
+.dock-foot>*{flex:0 0 auto}
 
 /* v3.1：左侧栏分组面板导航（替代 9 列功能坞页签，全部可点且带分组） */
 .side-scroll{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:1px;margin:0 -4px;padding:0 4px}
@@ -44,7 +68,9 @@
 .side-badge{margin-left:auto;font-size:9px;padding:0 4px;border-radius:999px;background:var(--tk-accent-soft);color:var(--tk-accent-text);font-weight:600}
 
 /* v3.1：会话条（身份 + 动作）；会话管理对话框复用 tiny-table */
-.sessbar{flex:0 0 auto;display:flex;align-items:center;gap:7px;height:31px;padding:0 10px;background:var(--tk-surface);border-bottom:1px solid var(--tk-divider);font-size:11px;color:var(--tk-muted);overflow:hidden;white-space:nowrap}
+.sessbar{flex:0 0 auto;display:flex;align-items:center;gap:7px;height:31px;padding:0 10px;background:var(--tk-surface);border-bottom:1px solid var(--tk-divider);font-size:11px;color:var(--tk-muted);overflow-x:auto;overflow-y:hidden;white-space:nowrap;scrollbar-width:none}
+.sessbar::-webkit-scrollbar{height:0}
+.sessbar>*{flex:0 0 auto}
 .sessbar .ss-dot{width:6px;height:6px;border-radius:50%;background:#9CA3AF;flex:0 0 auto}
 .sessbar .ss-dot.on{background:#2DA44E;box-shadow:0 0 0 3px rgba(45,164,78,.16)}
 .sessbar .ss-name{font-size:11.5px;color:var(--tk-text);font-weight:600;max-width:200px;overflow:hidden;text-overflow:ellipsis}
@@ -86,9 +112,11 @@
 .inp:focus{outline:1px solid var(--tk-accent);outline-offset:-1px}
 textarea.inp{height:54px;padding:4px 6px;resize:none;font-family:var(--font-mono);font-size:10px;line-height:1.45}
 select.inp{padding:0 2px}
-.seg{display:flex;gap:2px;padding:2px;border-radius:var(--ctrl-radius);background:var(--tk-surface-alt)}
-.seg button{flex:1;min-width:0;height:21px;border:0;border-radius:calc(var(--ctrl-radius) - 1px);background:transparent;color:var(--tk-muted);font:inherit;font-size:10px;padding:0 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.seg button.on{background:var(--tk-surface);color:var(--tk-text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+/* v3.14：分段控件仅作用于窗口内（.win .seg）——外壳栏的平台 / 页面切换沿用 base.css 的深色 .seg，
+ * 避免被这里覆盖成浅色表面并继承 flex:1 + ellipsis 导致「Win… / mac…」截断 */
+.win .seg{display:flex;gap:2px;padding:2px;border-radius:var(--ctrl-radius);background:var(--tk-surface-alt)}
+.win .seg button{flex:1;min-width:0;height:21px;border:0;border-radius:calc(var(--ctrl-radius) - 1px);background:transparent;color:var(--tk-muted);font:inherit;font-size:10px;padding:0 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.win .seg button.on{background:var(--tk-surface);color:var(--tk-text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.12)}
 .rule{display:flex;align-items:center;gap:4px;padding:4px 5px;border:1px solid var(--tk-border);border-radius:var(--ctrl-radius);background:var(--tk-bg);font-size:10px;min-width:0}
 .rule.off{opacity:.55}
 .rule .rn{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

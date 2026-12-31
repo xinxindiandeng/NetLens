@@ -57,7 +57,8 @@ public sealed class GetPacketHexUseCase
                     Unavailable: value.Unavailable,
                     SourceNote: value.SourceNote,
                     Regions: value.Regions,
-                    Offset: value.Offset));
+                    Offset: value.Offset,
+                    FocusOffset: value.FocusOffset));
             },
             ct);
 }

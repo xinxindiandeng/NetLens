@@ -17,7 +17,7 @@ public sealed class WebHookDispatcher : IWebHookDispatcher, IDisposable
 
     private readonly object _sync = new();
     private readonly IClock _clock;
-    private readonly ILogSink _log;
+    private readonly ModuleLogContext _log;
     private readonly IAutomationGate _gate;
     private readonly AutomationBudget _budget;
     private readonly HttpClient? _httpClient;
@@ -49,7 +49,7 @@ public sealed class WebHookDispatcher : IWebHookDispatcher, IDisposable
         ArgumentNullException.ThrowIfNull(gate);
         ArgumentNullException.ThrowIfNull(budget);
         _clock = clock;
-        _log = log;
+        _log = new ModuleLogContext(log, "M21", Category);
         _gate = gate;
         _budget = budget;
         _httpClient = httpClient;
@@ -413,6 +413,5 @@ public sealed class WebHookDispatcher : IWebHookDispatcher, IDisposable
         }
     }
 
-    private void Log(LogLevel level, string eventId, string message) =>
-        _log.Write(new LogEntry(_clock.UtcNow, level, Category, eventId, message));
+    private void Log(LogLevel level, string eventId, string message) => _log.Log(level, eventId, message);
 }

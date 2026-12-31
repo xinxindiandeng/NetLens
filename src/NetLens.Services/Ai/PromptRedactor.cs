@@ -1,5 +1,6 @@
 namespace NetLens.Services.Ai;
 
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using NetLens.Kernel.Contracts;
 
@@ -82,7 +83,7 @@ public sealed class RedactingAiEngine : IStreamingAiEngine
     }
 
     /// <inheritdoc />
-    public async IAsyncEnumerable<AiAnswerChunk> AskStreamingAsync(AiQuestion question, CancellationToken ct)
+    public async IAsyncEnumerable<AiAnswerChunk> AskStreamingAsync(AiQuestion question, [EnumeratorCancellation] CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(question);
         var redacted = RedactQuestion(question);

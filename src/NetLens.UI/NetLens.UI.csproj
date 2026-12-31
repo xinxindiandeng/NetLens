@@ -10,6 +10,11 @@
 
     <Description>NetLens Avalonia 桌面宿主：设置/引用/会话/包列表/详情/搜索/导出（MVVM 手写视图模型，见 ADR-0001）。</Description>
 
+    <!-- GC：桌面交互进程用工作站并发 GC（后台线程并发标记/清扫，压低停顿），不启用 Server GC（常驻内存更高且桌面无吞吐收益）；热路径减分配见 TrafficAnalysis.Meta 与工作台页内投影。 -->
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+
   </PropertyGroup>
 
   <ItemGroup>

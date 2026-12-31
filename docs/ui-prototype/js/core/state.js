@@ -13,10 +13,28 @@ const CTX = {
 /* =========================================================================
  * 4. 状态
  * ========================================================================= */
+/* v3.16：命令面板「最近使用」跨刷新保留（localStorage；file:// 或自检环境不可用时静默降级为会话内） */
+const CMD_RECENT_KEY = 'netlens.cmdRecent.v1';
+function loadCmdRecent(){
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(CMD_RECENT_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter(x => typeof x === 'string').slice(0, 5) : [];
+  } catch (e) { return []; }
+}
+function saveCmdRecent(){
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(CMD_RECENT_KEY, JSON.stringify((state.cmdRecent || []).slice(0, 5)));
+  } catch (e) { /* 存储不可用或超限：保持会话内最近使用 */ }
+}
 const state = {
   platform:'windows',
   page:'workspace',
-  theme:'light',
+  theme:'light',            // 解析后的主题（light | dark；themePref = system 时跟随系统）
+  themePref:'light',         // v3.15：主题偏好 light | dark | system
+  accent:'',                 // v3.15：强调色预设 id（'' = 平台默认；见 ACCENT_PRESETS）
   selectedApps:['chrome','wechat'],
   detailId:1042,
   detailOpen:true,      // 桌面：详情面板是否打开；移动：包详情底部抽屉是否打开
@@ -50,6 +68,28 @@ const state = {
   menuGroup:null,            // 当前展开的工具菜单分组（inspect/analyze/modify/...）
   appPicker:false,           // 应用页是否叠开应用选择器（选择器并入应用抓包页）
   nicId:'wlan',
+  /* v3.10：网卡 / 应用改为左侧列表选择（目标条只留摘要与入口）；pickerCollapsed 控制列表折叠 */
+  nicIds:['wlan'],           // 网卡多选（至少保留一张；主选 = 最后选中）
+  pickerCollapsed:false,     // 左侧选择列表是否收起（目标条「隐藏列表 / 显示列表」）
+  pickerQuery:'',            // 左侧应用列表搜索词
+  /* v3.10：抓包列表表头可拖拽调列宽（按表键存像素宽，重渲染保持）；超宽时列表横向滚动 */
+  colWidths:{},
+  /* v3.12：网卡工作台对齐 easytshark（左侧分组导航 / 过滤表达式 / 分页 / 底部协议解析与字节面板）；
+   * 应用与 Web 工作台对齐 FatbeansCreater（主工具栏 / 列表页签 / 快捷筛选行 / 底部列表筛选条） */
+  nicQuery:'',               // 网卡过滤表达式（如 tcp.port == 443 / ip.addr == 10.0.2.15 / dns / arp）
+  nicPage:1,                 // 网卡数据包表当前页（1 起；分页只影响显示，不改序号）
+  nicPageSize:100,           // 每页条数（50 / 100 / 200）
+  nicInspect:true,           // 网卡底部协议解析树 + Hex/ASCII 字节面板是否展开
+  dockOpen:false,            // 网卡页右侧功能坞抽屉是否展开（默认收起，菜单选面板时展开）
+  /* v3.13：应用 / Web 工作台对齐网卡布局（左侧分类导航 / 过滤表达式 / 分页 / 底部请求详情）；
+   * 系统进程选择对话框（获取系统进程：搜索 / 分组 / 多选 / 全选） */
+  txnQuery:'',               // 应用 / Web 过滤表达式（如 method == POST / host contains api.weixin.qq.com / status == blocked）
+  txnPage:1,                 // 应用 / Web 请求表当前页（1 起）
+  txnPageSize:100,           // 每页条数（50 / 100 / 200）
+  txnInspect:true,           // 应用 / Web 底部请求详情面板是否展开
+  procQuery:'',              // 系统进程对话框搜索词
+  procGroup:'all',           // 系统进程分组：all | app | background | system | selected
+  procFetched:'',            // 最近一次获取系统进程的时间（HH:MM:SS，原型示意）
   /* v3.7：网卡工作台四视图（对齐 easytshark）——数据包 / 通信会话 / 统计分析 / 进程分析 */
   nicView:'packet',
   nicTab:'all',              // 当前视图的子标签（包类别 / 会话协议 / 统计维度）
@@ -86,7 +126,12 @@ const state = {
   wxProfileOpen:false,
   wxProfileErrors:[],
   wxProfileOk:false,
-  wxAppidErr:false
+  wxAppidErr:false,
+  /* v3.14：命令面板（Ctrl/⌘+K 快速跳页 / 打开面板 / 执行常用动作） */
+  cmdOpen:false,
+  cmdQuery:'',
+  cmdIndex:0,
+  cmdRecent:loadCmdRecent()  // v3.15：最近执行的命令（最多 5 条，命令面板「最近使用」分组）；v3.16：localStorage 跨刷新保留
 };
 /* 选区备注存储（原型内存：键 = pktId:source；正式实现经 ManagePacketNotesUseCase → INoteStore） */
 const BIN_NOTES = new Map();

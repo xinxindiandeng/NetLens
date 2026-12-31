@@ -21,7 +21,7 @@ public sealed class MitmTlsAuthenticator : IDisposable
     private const int HostCertValidDays = 365;
 
     private readonly ICertificateAuthority _certificates;
-    private readonly ILogSink _log;
+    private readonly ModuleLogContext _log;
     private readonly IClock _clock;
     private readonly ConcurrentDictionary<string, X509Certificate2> _hostCertificates = new(StringComparer.OrdinalIgnoreCase);
 
@@ -33,7 +33,7 @@ public sealed class MitmTlsAuthenticator : IDisposable
     {
         ArgumentNullException.ThrowIfNull(certificates);
         _certificates = certificates;
-        _log = log ?? NullLogSink.Instance;
+        _log = new ModuleLogContext(log ?? NullLogSink.Instance, "M04", Category);
         _clock = clock ?? SystemClock.Instance;
     }
 
@@ -99,7 +99,7 @@ public sealed class MitmTlsAuthenticator : IDisposable
         }
         catch (Exception ex) when (ex is ArgumentException or CryptographicException or NetLensException)
         {
-            WriteLog(LogLevel.Warn, LogEvents.ProxyProtocolError, $"签发主机证书失败（{host}）：{ex.GetType().Name}");
+            WriteLog(LogLevel.Warn, LogEvents.ProxyProtocolError, $"签发主机证书失败（{host}）：{ex.GetType().Name}：{ex.Message}");
             return null;
         }
 
@@ -117,7 +117,7 @@ public sealed class MitmTlsAuthenticator : IDisposable
         catch (Exception ex) when (ex is AuthenticationException or IOException)
         {
             ssl.Dispose();
-            WriteLog(LogLevel.Warn, LogEvents.ProxyConnectionAborted, $"客户端 TLS 握手失败（{host}）：{ex.GetType().Name}");
+            WriteLog(LogLevel.Warn, LogEvents.ProxyConnectionAborted, $"客户端 TLS 握手失败（{host}）：{ex.GetType().Name}：{ex.Message}");
             return null;
         }
     }
@@ -207,6 +207,5 @@ public sealed class MitmTlsAuthenticator : IDisposable
         return certificate;
     }
 
-    private void WriteLog(LogLevel level, string eventId, string message) =>
-        _log.Write(new LogEntry(_clock.UtcNow, level, Category, eventId, message));
+    private void WriteLog(LogLevel level, string eventId, string message) => _log.Log(level, eventId, message);
 }

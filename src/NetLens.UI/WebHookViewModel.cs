@@ -11,6 +11,10 @@ using NetLens.Services.Automation;
 /// </summary>
 public sealed class WebHookViewModel : ObservableObject
 {
+    /// <summary>决策测试用的固定样例载荷（与代理转发侧外发摘要同形，便于对照）。</summary>
+    private const string DecisionSamplePayload =
+        "{\"event\":\"netlens.webhook.decision\",\"method\":\"GET\",\"url\":\"http://example.com/\",\"host\":\"example.com\",\"path\":\"/\",\"query\":\"\"}";
+
     private readonly AutomationService? _service;
 
     private string _targetUrl = string.Empty;
@@ -44,6 +48,7 @@ public sealed class WebHookViewModel : ObservableObject
         + "· 回调默认 2 秒超时、每目标并发上限 4、每秒配额 20；失败 / 超时按 fail-open 处理并记 HOK-2001。\n"
         + "· 载荷不是合法 JSON 记 HOK-2003；超出配额或并发上限记 HOK-2002，均计入丢弃计数。\n"
         + "· 测试回调发送固定样例 {\"event\":\"netlens.webhook.test\",\"source\":\"NetLens\"}，不改变运行态与计数。\n"
+        + "· 决策测试（F74）发送固定样例请求摘要并读回 {\"decision\":\"allow|deny\"}；无法识别 / 超时回落内置规则（RUL-2006）。\n"
         + "· 一键恢复内置规则会停止运行中的分发器、解除接管并把两域规则恢复为默认规则。";
 
     /// <summary>接口地址（http / https 绝对 URL）。</summary>
@@ -268,6 +273,46 @@ public sealed class WebHookViewModel : ObservableObject
             StatusText = result.Ok
                 ? $"测试回调成功：HTTP {result.StatusCode}（{result.ElapsedMs} ms）。"
                 : $"测试回调失败：{result.Message}";
+            if (_service is not null)
+            {
+                Apply(_service.Snapshot());
+            }
+        }
+        catch (NetLensException ex)
+        {
+            StatusText = $"失败：{ex.Error.Message}";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ReportUnexpected(ex);
+        }
+    }
+
+    /// <summary>
+    /// 决策测试（F74）：把固定样例请求摘要发给当前 WebHook 目标，展示外部决策结果
+    /// （放行 / 拒绝 / 回落内置规则）；失败原因写状态行，不改变运行态。
+    /// </summary>
+    public async Task TestDecisionAsync()
+    {
+        if (_service is null)
+        {
+            StatusText = "失败：自动化服务未装配。";
+            return;
+        }
+
+        try
+        {
+            StatusText = "正在请求外部决策…";
+            var decision = await _service.DecideWebHookAsync(DecisionSamplePayload).ConfigureAwait(true);
+            TestOutput = decision.Kind switch
+            {
+                AutomationDecisionKind.Allow => $"外部决策：放行（HTTP {decision.StatusCode}）",
+                AutomationDecisionKind.Deny => $"外部决策：拒绝（HTTP {decision.StatusCode}）：{decision.Reason}",
+                _ => $"外部决策：回落内置规则（HTTP {decision.StatusCode}）：{decision.Reason}",
+            };
+            StatusText = decision.Kind == AutomationDecisionKind.Fallback
+                ? $"决策测试回落内置规则：{decision.Reason}"
+                : $"决策测试命中：{(decision.Kind == AutomationDecisionKind.Allow ? "放行" : "拒绝")}（HTTP {decision.StatusCode}）。";
             if (_service is not null)
             {
                 Apply(_service.Snapshot());

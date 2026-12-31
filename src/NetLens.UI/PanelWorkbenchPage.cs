@@ -207,7 +207,9 @@ internal sealed class PanelWorkbenchPage
             Padding = new Thickness(8),
             Child = pickerGrid,
         };
-        _packetWorkspace = new Grid { ColumnDefinitions = new ColumnDefinitions("280,*"), ColumnSpacing = 10 };
+        // 封包选择列与详情坞按权重分配宽度（原固定 280px 在窄窗口下把详情坞挤到裁切）
+        pickerCard.MinWidth = 160;
+        _packetWorkspace = new Grid { ColumnDefinitions = new ColumnDefinitions("1.1*,3.2*"), ColumnSpacing = 10 };
         _packetWorkspace.Children.Add(pickerCard);
         Grid.SetColumn(_dock.Root, 1);
         _packetWorkspace.Children.Add(_dock.Root);
@@ -354,9 +356,12 @@ internal sealed class PanelWorkbenchPage
         Grid.SetRow(_contentHost, 1);
         right.Children.Add(_contentHost);
 
+        // 左侧分组导航与右侧内容区按权重分配（原固定 228px 在窄窗口下挤占内容区）
+        left.MinWidth = 150;
+        left.MaxWidth = 240;
         var rootGrid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("228,*"),
+            ColumnDefinitions = new ColumnDefinitions("1*,4.2*"),
             Background = palette.Bg,
         };
         rootGrid.Children.Add(left);
@@ -384,6 +389,20 @@ internal sealed class PanelWorkbenchPage
 
     /// <summary>页面根控件。</summary>
     public Control Root { get; }
+
+    /// <summary>请求打开指定面板（功能坞「在面板工作台中打开」/ 命令面板共用）：记录激活面板并切到面板工作台页。</summary>
+    /// <param name="id">面板 id。</param>
+    public void RequestOpen(string id)
+    {
+        if (_vm.Find(id) is null)
+        {
+            return;
+        }
+
+        _activeId = id;
+        _vm.ActivePanelId = id;
+        _shell.Navigate(ShellPage.Panels);
+    }
 
     /// <summary>页面切到前台时调用（由主窗口页面切换触发）：首次加载会话库后展示当前面板。</summary>
     public void OnShown()
@@ -896,6 +915,7 @@ internal sealed class PanelWorkbenchPage
             {
                 _dockPacketId = packet.Id;
                 _dock.ShowPacket(packet);
+                LoadDockDetail(packet);
             }
 
             ApplyDockMode();
@@ -905,6 +925,23 @@ internal sealed class PanelWorkbenchPage
         _dockPacketId = -1;
         _dock.ShowEmpty();
         ApplyDockMode();
+    }
+
+    /// <summary>读取当前包的协议树并写入详情坞（按包 ID 读，切包 / 换面板后到达的旧结果丢弃）。</summary>
+    private void LoadDockDetail(PacketRowDto packet)
+    {
+        _ = _host.RunSafeAsync(async () =>
+        {
+            await _shell.Library.InspectPacketAsync(packet.Id).ConfigureAwait(true);
+            if (!ReferenceEquals(_dock.Current, packet))
+            {
+                return;
+            }
+
+            _dock.SetDetail(_shell.Library.StatusText.StartsWith("失败", StringComparison.Ordinal)
+                ? _shell.Library.StatusText
+                : _shell.Library.DetailText);
+        });
     }
 
     private void ApplyDockMode()

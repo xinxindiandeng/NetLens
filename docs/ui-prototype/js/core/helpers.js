@@ -7,6 +7,9 @@ function workPkts(){
     if (f.proto === 'TCP' && !/TCP|TLS|SSH/.test(p.stack)) return false;
     if (f.proto === 'UDP' && !/UDP/.test(p.stack)) return false;
     if (f.proto === 'HTTP' && p.method === '—') return false;
+    /* v3.12：Fatbeans 快捷筛选新增 HTTPS（TLS/SSL 或 https/wss 地址）与 WS/WSS（WebSocket 事务） */
+    if (f.proto === 'HTTPS' && !/HTTPS|TLS|SSL/i.test(p.proto + ' ' + p.stack + ' ' + p.url)) return false;
+    if (f.proto === 'WS' && !/WebSocket|WSS|\bWS\b/i.test(p.proto + ' ' + p.stack + ' ' + p.url)) return false;
     if (f.method !== 'all' && p.method !== f.method) return false;
     if (f.status !== 'all' && p.status !== f.status) return false;
     return true;

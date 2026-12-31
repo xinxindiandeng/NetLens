@@ -23,4 +23,5 @@ public sealed record PacketHexDto(
     bool Unavailable = false,
     string? SourceNote = null,
     IReadOnlyList<ByteRegion>? Regions = null,
-    int Offset = 0);
+    int Offset = 0,
+    int? FocusOffset = null);

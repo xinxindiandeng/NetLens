@@ -14,7 +14,6 @@ public sealed class PcapngWriter : IExporter
     private const uint InterfaceDescriptionType = 1;
     private const uint EnhancedPacketType = 6;
     private const int SnapLength = 262144;
-    private const int LinkTypeEthernet = 1;
 
     private readonly ISessionStore _store;
 
@@ -40,7 +39,7 @@ public sealed class PcapngWriter : IExporter
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(output);
         await WriteSectionHeaderAsync(output, ct).ConfigureAwait(false);
-        await WriteInterfaceDescriptionAsync(output, await ResolveLinkTypeAsync(request, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        var interfaces = new Dictionary<int, ushort>();
 
         if (request.PacketIds is { Count: > 0 } ids)
         {
@@ -50,7 +49,8 @@ public sealed class PcapngWriter : IExporter
                 var packet = await _store.GetPacketAsync(id, ct).ConfigureAwait(false);
                 if (packet is not null)
                 {
-                    await WriteEnhancedPacketAsync(output, packet, ct).ConfigureAwait(false);
+                    var interfaceId = await EnsureInterfaceAsync(output, interfaces, packet.LinkType, ct).ConfigureAwait(false);
+                    await WriteEnhancedPacketAsync(output, packet, interfaceId, ct).ConfigureAwait(false);
                 }
             }
 
@@ -59,7 +59,8 @@ public sealed class PcapngWriter : IExporter
 
         await foreach (var packet in EnumerateSessionAsync(request.SessionId, ct).ConfigureAwait(false))
         {
-            await WriteEnhancedPacketAsync(output, packet, ct).ConfigureAwait(false);
+            var interfaceId = await EnsureInterfaceAsync(output, interfaces, packet.LinkType, ct).ConfigureAwait(false);
+            await WriteEnhancedPacketAsync(output, packet, interfaceId, ct).ConfigureAwait(false);
         }
     }
 
@@ -98,24 +99,24 @@ public sealed class PcapngWriter : IExporter
     }
 
     /// <summary>
-    /// 用首包推断接口链路类型：回环接口的帧带 4 字节 AF 头（DLT_NULL），若 IDB 一律写 Ethernet，
-    /// 导出的 pcapng 在 Wireshark/tshark 里会被解析成 data 而不是 IP。
+    /// 按链路类型分配接口 ID：同一链路类型共用一个 IDB，新链路类型（多网卡混合会话、回环 + 以太网）
+    /// 首次出现时就地补写一个 IDB。pcapng 允许 IDB 出现在区块流任意位置，只要被引用前已定义。
     /// </summary>
-    /// <remarks>ponytail: 只取首包推断——单接口抓包下链路类型恒定；多接口混合导出需要每接口一个 IDB，等真有需要再扩展。</remarks>
-    private async ValueTask<int> ResolveLinkTypeAsync(ExportRequest request, CancellationToken ct)
+    private static async ValueTask<ushort> EnsureInterfaceAsync(
+        Stream output,
+        Dictionary<int, ushort> interfaces,
+        int linkType,
+        CancellationToken ct)
     {
-        if (request.PacketIds is { Count: > 0 } ids)
+        if (interfaces.TryGetValue(linkType, out var existing))
         {
-            var single = await _store.GetPacketAsync(ids[0], ct).ConfigureAwait(false);
-            return single?.LinkType ?? LinkTypeEthernet;
+            return existing;
         }
 
-        await foreach (var packet in _store.QueryPacketsAsync(new PacketQuery(request.SessionId, null, 1), ct).ConfigureAwait(false))
-        {
-            return packet.LinkType;
-        }
-
-        return LinkTypeEthernet;
+        var id = (ushort)interfaces.Count;
+        interfaces[linkType] = id;
+        await WriteInterfaceDescriptionAsync(output, linkType, ct).ConfigureAwait(false);
+        return id;
     }
 
     private static async ValueTask WriteInterfaceDescriptionAsync(Stream output, int linkType, CancellationToken ct)
@@ -131,7 +132,7 @@ public sealed class PcapngWriter : IExporter
         await output.WriteAsync(buffer, ct).ConfigureAwait(false);
     }
 
-    private static async ValueTask WriteEnhancedPacketAsync(Stream output, PacketRecord packet, CancellationToken ct)
+    private static async ValueTask WriteEnhancedPacketAsync(Stream output, PacketRecord packet, ushort interfaceId, CancellationToken ct)
     {
         var data = packet.Buffer?.Memory ?? ReadOnlyMemory<byte>.Empty;
         var capturedLength = data.Length;
@@ -143,7 +144,7 @@ public sealed class PcapngWriter : IExporter
 
         BinaryPrimitives.WriteUInt32LittleEndian(span[0..4], EnhancedPacketType);
         BinaryPrimitives.WriteUInt32LittleEndian(span[4..8], (uint)totalLength);
-        BinaryPrimitives.WriteUInt32LittleEndian(span[8..12], 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[8..12], interfaceId);
         var timestampMicros = Math.Max(0L, (packet.Timestamp.ToUniversalTime() - DateTimeOffset.UnixEpoch).TotalMicroseconds is var value && value > 0 ? (long)value : 0L);
         BinaryPrimitives.WriteUInt32LittleEndian(span[12..16], (uint)(timestampMicros >> 32));
         BinaryPrimitives.WriteUInt32LittleEndian(span[16..20], (uint)(timestampMicros & 0xFFFFFFFF));

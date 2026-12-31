@@ -50,6 +50,27 @@ public sealed class HttpSessionAssemblerTests
     }
 
     [Fact]
+    public void Assemble_OriginFormOnPort443_DefaultsSchemeToHttps()
+    {
+        var tlsKey = new FlowKey(
+            ProtocolId.Tcp,
+            IPAddress.Parse("10.0.0.1"),
+            50001,
+            IPAddress.Parse("10.0.0.2"),
+            443);
+        var assembler = new HttpSessionAssembler();
+        assembler.BeginFlow(5, tlsKey);
+        assembler.OnStreamData(5, FlowDirection.Forward, Ascii("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"), Epoch);
+        assembler.OnStreamData(5, FlowDirection.Reverse, Ascii("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"), Epoch.AddMilliseconds(5));
+
+        var exchange = Assert.Single(assembler.FlushIncomplete(5));
+
+        // MITM 解密的明文请求行是源站形式（GET / HTTP/1.1），按 443 端口推断为 https。
+        Assert.Equal("https", exchange.Request.Scheme);
+        Assert.Equal("https://example.com/", exchange.Request.Url.ToString());
+    }
+
+    [Fact]
     public void Assemble_PipelinedRequests_PairsResponsesInOrder()
     {
         var assembler = new HttpSessionAssembler();

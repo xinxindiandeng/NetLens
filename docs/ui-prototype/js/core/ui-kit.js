@@ -6,6 +6,7 @@ function esc(s){
 function cap(s){ return s.charAt(0).toUpperCase() + s.slice(1); }
 function fmtLen(n){ return n.toLocaleString('en-US') + ' B'; }
 function fmtSize(n){ return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB'; }
+function clockNow(){ const d = new Date(); const p = n => String(n).padStart(2, '0'); return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()); }
 function curSession(){ return SESSIONS.find(s => s.id === state.sessionId) || SESSIONS[0]; }
 const SESS_STATUS = { active:{ label:'进行中', cls:'stt-pass' }, closed:{ label:'已结束', cls:'stt-sent' }, dirty:{ label:'未保存', cls:'stt-mod' } };
 function appOf(pkt){ return pkt.app ? (APP_BY_ID[pkt.app] || UNKNOWN_APP) : UNKNOWN_APP; }
@@ -29,7 +30,12 @@ const ICONS = {
   chevron:'<path d="M6 3.6L10.4 8 6 12.4"/>',
   menu:'<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>',
   share:'<path d="M8 10.5V2.2M5 5.2l3-3 3 3M3 9.2v3.6h10V9.2"/>',
-  send:'<path d="M2 8l11-5-3.2 11L7 10.2 2 8z"/><path d="M7 10.2L13 3"/>'
+  send:'<path d="M2 8l11-5-3.2 11L7 10.2 2 8z"/><path d="M7 10.2L13 3"/>',
+  /* v3.13：左侧列表显示/隐藏、刷新系统进程 */
+  panel:'<rect x="1.8" y="2.6" width="12.4" height="10.8" rx="2"/><path d="M6 2.6v10.8"/>',
+  refresh:'<path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"/><path d="M13.4 2.2v3.1h-3.1"/>',
+  /* v3.14：命令面板「切换主题」 */
+  sun:'<circle cx="8" cy="8" r="2.9"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/>'
 };
 function ic(name, size){
   const s = size || 16;
@@ -48,9 +54,30 @@ function ownerBadge(owner){
   return '<span class="owner own-' + owner + '">' + OWNER_LABEL[owner] + '</span>';
 }
 
-/* 将当前平台/主题令牌写入 :root CSS 变量（原型唯一注入点） */
+/* v3.15：主题偏好 → 实际主题（light | dark；system 跟随 prefers-color-scheme） */
+const THEME_PREFS = [['light', '亮色'], ['dark', '暗色'], ['system', '跟随系统']];
+function resolveTheme(){
+  if (state.themePref === 'system'){
+    const dark = (typeof window !== 'undefined' && window.matchMedia) ? window.matchMedia('(prefers-color-scheme: dark)').matches : false;
+    state.theme = dark ? 'dark' : 'light';
+  } else {
+    state.theme = state.themePref === 'dark' ? 'dark' : 'light';
+  }
+  return state.theme;
+}
+function themePrefLabel(pref){ const f = THEME_PREFS.find(x => x[0] === (pref || state.themePref)); return f ? f[1] : '亮色'; }
+/* 外壳「主题」按钮：亮色 → 暗色 → 跟随系统 三态循环 */
+function cycleTheme(){
+  const i = THEME_PREFS.findIndex(x => x[0] === state.themePref);
+  state.themePref = THEME_PREFS[(i + 1) % THEME_PREFS.length][0];
+  render();
+  toast(state.themePref === 'system'
+    ? '主题：跟随系统（当前' + (state.theme === 'dark' ? '暗色' : '亮色') + '）'
+    : '主题：' + themePrefLabel(state.themePref));
+}
+/* 将当前平台/主题令牌写入 :root CSS 变量（原型唯一注入点）；v3.15：叠加强调色预设 */
 function applyTokens(){
-  const p = state.platform, t = state.theme, tk = TOKENS[p][t], m = META[p];
+  const p = state.platform, t = resolveTheme(), tk = tokensOf(p, t, state.accent), m = META[p];
   const root = document.documentElement;
   for (const k in TOKEN_VAR) root.style.setProperty(TOKEN_VAR[k], tk[k]);
   const st = STATUS[t];

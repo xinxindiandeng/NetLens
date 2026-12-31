@@ -87,6 +87,48 @@ function cfgPane(tab){
     + '<p class="cfg-note">参考软件：Reqable / easytshark / Fatbeans Creater / Wireshark（仅借鉴交互与信息架构）。</p>'
     + '<p class="cfg-note">本页为 UI 评审用零依赖原型，不进入发布产物。</p>';
 }
+/* v3.13：系统进程对话框内容（获取系统进程）——
+ * 顶部搜索 + 分组 chips（全部 / 桌面应用 / 后台进程 / 系统服务 / 已选）+ 全选当前 / 全选全部 / 清空；
+ * 列表按进程类别分组，行内展示图标 / 名称 / 可执行文件路径 / PID / 用户 / 内存；点击行即多选切换。 */
+function procDialogBody(){
+  const q = state.procQuery || '', grp = state.procGroup || 'all';
+  const selected = state.selectedApps;
+  const list = procFilterList(grp, q, selected);
+  const row = a => {
+    const sel = selected.indexOf(a.id) >= 0;
+    return '<button class="proc-row ' + (sel ? 'sel' : '') + '" data-act="toggle-app" data-app="' + esc(a.id) + '" role="checkbox" aria-checked="' + sel + '">'
+      + '<span class="app-check ' + (sel ? 'on' : '') + '">' + ic('check', 12) + '</span>'
+      + appIco(a)
+      + '<span class="proc-meta"><span class="proc-name">' + esc(a.name) + (a.running ? '<span class="proc-tag">运行中</span>' : '') + '</span>'
+      + '<span class="proc-path" title="' + esc(a.path || a.detail) + '">' + esc(a.path || a.detail) + '</span></span>'
+      + '<span class="proc-pid">' + (a.pid ? 'PID ' + a.pid : '—') + '</span>'
+      + '<span class="proc-user">' + esc(a.user || '—') + '</span>'
+      + '<span class="proc-mem">' + esc(a.mem || '—') + '</span>'
+      + '</button>';
+  };
+  const groups = PROC_KINDS.map(([k, label]) => [label, list.filter(a => procKindOf(a) === k)])
+    .filter(g => g[1].length)
+    .map(([label, arr]) => '<div class="proc-group"><div class="proc-group-cap">' + label + ' · ' + arr.length + '</div>' + arr.map(row).join('') + '</div>').join('');
+  const chips = [['all', '全部', APPS.length]]
+    .concat(PROC_KINDS.map(([k, l]) => [k, l, APPS.filter(a => procKindOf(a) === k).length]))
+    .concat([['selected', '已选', selected.length]]);
+  const selNames = selected.map(id => APP_BY_ID[id] ? APP_BY_ID[id].name : id);
+  return '<div class="proc-bar">'
+    + '<label class="search-field proc-search">' + ic('search', 13)
+    + '<input data-role="proc-query" data-focus="proc-query" type="text" placeholder="搜索进程名 / PID / 路径 / 用户" value="' + esc(q) + '" autocomplete="off" aria-label="搜索系统进程"></label>'
+    + '<span class="proc-chips">' + chips.map(([k, label, n]) =>
+        '<button class="pchip ' + (grp === k ? 'on' : '') + '" data-act="proc-group" data-value="' + k + '">' + esc(label) + '<span class="n">' + n + '</span></button>').join('') + '</span>'
+    + '<span class="proc-acts">'
+    + '<button class="btn" data-act="proc-select-all" title="选中当前筛选结果里的全部进程">全选当前（' + list.length + '）</button>'
+    + '<button class="btn" data-act="proc-select-all" data-value="all" title="选中系统里的全部进程">全选全部（' + APPS.length + '）</button>'
+    + '<button class="btn" data-act="proc-clear" ' + (selected.length ? '' : 'disabled') + '>清空</button>'
+    + '</span></div>'
+    + '<div class="proc-head"><span></span><span></span><span>进程 / 可执行文件</span><span>PID</span><span>用户</span><span>内存</span></div>'
+    + '<div class="proc-list" data-scroll="procs">' + (groups || '<div class="pk-empty">没有匹配「' + esc(q.trim()) + '」的系统进程</div>') + '</div>'
+    + '<div class="proc-foot-note">已选 <b>' + selected.length + '</b> 个：'
+    + (selNames.length ? esc(selNames.join('、')) : '未选择（应用通道采集需要至少 1 个目标）') + '</div>';
+}
+
 function renderDialogs(){
   if (!state.dialog) return '';
   const mask = '<div class="modal-mask" data-act="dialog-close" style="z-index:21"></div>';
@@ -143,6 +185,16 @@ function renderDialogs(){
         '<button class="pctx ' + (NIC_CFG.bpfPreset === k ? 'on' : '') + '" data-act="bpf-preset" data-value="' + k + '" title="' + esc(expr || '空过滤器') + '">' + esc(label) + '</button>').join('') + '</div>'
       + '<p class="dlg-note">' + esc(BPF_FIELDS) + '。过滤器在驱动层生效；语法错误拒绝启动（NIC-2001），不影响其他配置保存。</p>';
     foot = '<button class="btn" data-act="dialog-close">取消</button><button class="btn primary" data-act="nic-apply">应用</button>';
+  } else if (state.dialog === 'procs'){
+    /* v3.13：获取系统进程——搜索 / 分组 / 单选或多选 / 全选全部，应用后进入应用通道抓包 */
+    title = '系统进程';
+    const total = APPS.length, running = APPS.filter(a => a.running).length;
+    body = '<div class="proc-sum">'
+      + '<span>获取系统进程：共 <b>' + total + '</b> 个 · 运行中 <b>' + running + '</b> 个 · 更新于 <b>' + esc(state.procFetched || '—') + '</b></span>'
+      + '<button class="sbtn" data-act="proc-refresh" title="重新枚举系统进程（原型示意）">' + ic('refresh', 12) + '重新获取</button>'
+      + '</div>' + procDialogBody();
+    foot = '<button class="btn" data-act="dialog-close">取消</button>'
+      + '<button class="btn primary" data-act="apply-apps" ' + (state.selectedApps.length ? '' : 'disabled') + '>开始定向抓包（' + state.selectedApps.length + '）</button>';
   } else if (state.dialog === 'sessions'){
     /* v3.3 会话管理：会话绑定通道（网卡/应用/Web），切换会话 = 切通道 + 换数据；历史会话只读 */
     title = '会话管理';
@@ -190,8 +242,8 @@ function renderDialogs(){
       + '<p class="dlg-note">本页为 UI 评审用零依赖原型，不进入发布产物。</p>';
     foot = '<button class="btn primary" data-act="dialog-close">关闭</button>';
   }
-  const wide = state.dialog === 'config' || state.dialog === 'sessions' || state.dialog === 'nic';
-  return mask + '<section class="dlg' + (wide ? ' wide' : '') + '" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">'
+  const wide = state.dialog === 'config' || state.dialog === 'sessions' || state.dialog === 'nic' || state.dialog === 'procs';
+  return mask + '<section class="dlg' + (wide ? ' wide' : '') + (state.dialog === 'procs' ? ' procs' : '') + '" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">'
     + '<div class="dlg-head">' + esc(title) + '<button class="icon-btn" data-act="dialog-close" aria-label="关闭">' + ic('x', 13) + '</button></div>'
     + '<div class="dlg-body">' + body + '</div><div class="dlg-foot">' + foot + '</div></section>';
 }

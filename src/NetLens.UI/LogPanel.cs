@@ -31,7 +31,8 @@ internal sealed class LogPanel
     private readonly PanelWorkbenchViewModel _vm;
     private readonly MainWindow _host;
     private readonly UiServices _ui;
-    private readonly ObservableCollection<LogRow> _rows = [];
+    // F299：日志实时流入按 30 Hz 合并刷新，避免每条日志都触发一次列表通知。
+    private readonly BatchObservableCollection<LogRow> _rows = [];
     private readonly List<(LogLevel Level, Border Root, TextBlock Label)> _levelChips = [];
     private readonly List<(string Source, Border Root, TextBlock Label)> _sourceChips = [];
     private readonly TextBlock _summary;
@@ -60,9 +61,11 @@ internal sealed class LogPanel
         var palette = Ui.P;
 
         _summary = Ui.Text(string.Empty, 10, palette.Muted, mono: true);
+        // 换行容器里不限宽，长摘要会撑破面板；给上限后由 ellipsis 截断
+        _summary.MaxWidth = 220;
         _pauseLabel = Ui.Text("暂停刷新", 10.5, palette.Muted);
 
-        var header = Ui.HStack(6);
+        var header = Ui.WrapStack(6);
         header.Children.Add(Ui.Icon("clock", 13, palette.Text));
         header.Children.Add(Ui.Text("运行日志", 12, palette.Text, FontWeight.SemiBold));
         header.Children.Add(_summary);
@@ -74,7 +77,7 @@ internal sealed class LogPanel
         header.Children.Add(Button("复制", () => _ = _host.RunSafeAsync(CopyAsync)));
         header.Children.Add(Button("导出 .log", () => _ = _host.RunSafeAsync(ExportAsync)));
 
-        var levelRow = Ui.HStack(4);
+        var levelRow = Ui.WrapStack(4);
         levelRow.Children.Add(Ui.Text("等级", 10, palette.Muted));
         foreach (var (label, level) in Levels)
         {
@@ -90,7 +93,7 @@ internal sealed class LogPanel
             levelRow.Children.Add(chip);
         }
 
-        var sourceRow = Ui.HStack(4);
+        var sourceRow = Ui.WrapStack(4);
         sourceRow.Children.Add(Ui.Text("来源", 10, palette.Muted));
         foreach (var (label, source) in Sources)
         {
@@ -182,6 +185,7 @@ internal sealed class LogPanel
             if (_cleared)
             {
                 _rows.Clear();
+                _rows.Flush();
                 UpdateSummary();
                 return;
             }
@@ -194,6 +198,8 @@ internal sealed class LogPanel
                 _rows.Add(new LogRow(id++, entry));
             }
 
+            // F299：整批写入后显式冲刷（批量集合不自动冲刷尾批）。
+            _rows.Flush();
             UpdateSummary();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -219,6 +225,7 @@ internal sealed class LogPanel
     {
         _cleared = true;
         _rows.Clear();
+        _rows.Flush();
         UpdateSummary();
     }
 

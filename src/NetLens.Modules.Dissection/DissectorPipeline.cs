@@ -15,7 +15,7 @@ public sealed class DissectorPipeline
     private const int LinkTypeIpv6 = 229;
 
     private readonly DissectorRegistry _registry;
-    private readonly ILogSink _log;
+    private readonly ModuleLogContext _log;
     private readonly DissectionOptions _options;
 
     /// <summary>构造解析管线。</summary>
@@ -23,7 +23,7 @@ public sealed class DissectorPipeline
     {
         ArgumentNullException.ThrowIfNull(registry);
         _registry = registry;
-        _log = log ?? NullLogSink.Instance;
+        _log = new ModuleLogContext(log ?? NullLogSink.Instance, "M02", "NetLens.Modules.Dissection.DissectorPipeline");
         _options = options ?? new DissectionOptions();
     }
 
@@ -116,13 +116,15 @@ public sealed class DissectorPipeline
             if (nodes.Count >= options.MaxNodesPerPacket || parentIndexes.Count >= options.MaxDepth)
             {
                 outcome = DissectionOutcome.Partial;
-                _log.Write(new LogEntry(
-                    DateTimeOffset.UtcNow,
-                    LogLevel.Warn,
-                    "NetLens.Modules.Dissection.DissectorPipeline",
-                    LogEvents.DissectionLimitExceeded,
-                    $"解析达到上限（节点 {nodes.Count}，深度 {parentIndexes.Count}），后续层已截断。",
-                    PacketId: packetId));
+                using (_log.Scope(packetId: packetId))
+                {
+                    _log.Warn(
+                        LogEvents.DissectionLimitExceeded,
+                        "解析达到上限（节点 {0}，深度 {1}），后续层已截断。",
+                        nodes.Count,
+                        parentIndexes.Count);
+                }
+
                 break;
             }
 
@@ -151,14 +153,15 @@ public sealed class DissectorPipeline
                 outcome = DissectionOutcome.Malformed;
                 nodes.Add(CreateMalformedNode(protocol, offset, length, dissector.Metadata.FilterName, ex.Message, packetId));
                 parentIndexes.Add(parentIndex);
-                _log.Write(new LogEntry(
-                    DateTimeOffset.UtcNow,
-                    LogLevel.Warn,
-                    "NetLens.Modules.Dissection.DissectorPipeline",
-                    LogEvents.DissectorException,
-                    $"解析器 {dissector.Metadata.FilterName} 异常：{ex.Message}",
-                    ex,
-                    PacketId: packetId));
+                using (_log.Scope(packetId: packetId))
+                {
+                    _log.Log(
+                        LogLevel.Warn,
+                        LogEvents.DissectorException,
+                        $"解析器 {dissector.Metadata.FilterName} 异常：{ex.Message}",
+                        ex);
+                }
+
                 break;
             }
 
@@ -232,14 +235,15 @@ public sealed class DissectorPipeline
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _log.Write(new LogEntry(
-                DateTimeOffset.UtcNow,
-                LogLevel.Warn,
-                "NetLens.Modules.Dissection.DissectorPipeline",
-                LogEvents.DissectorException,
-                $"兜底解析器 {fallback.Metadata.FilterName} 异常：{ex.Message}",
-                ex,
-                PacketId: packetId));
+            using (_log.Scope(packetId: packetId))
+            {
+                _log.Log(
+                    LogLevel.Warn,
+                    LogEvents.DissectorException,
+                    $"兜底解析器 {fallback.Metadata.FilterName} 异常：{ex.Message}",
+                    ex);
+            }
+
             return false;
         }
     }

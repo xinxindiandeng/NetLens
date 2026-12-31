@@ -109,7 +109,8 @@ document.addEventListener('click', e => {
   switch (act){
     case 'platform': setPlatform(el.dataset.value); break;
     case 'page': setPage(el.dataset.value); break;
-    case 'theme': state.theme = state.theme === 'light' ? 'dark' : 'light'; render(); break;
+    case 'theme': cycleTheme(); break;
+    case 'accent': state.accent = el.dataset.value || ''; render(); toast('强调色：' + accentPreset(state.accent).name); break;
     case 'select-packet':
       state.detailId = Number(el.dataset.id);
       state.detailOpen = true;
@@ -210,7 +211,14 @@ document.addEventListener('change', e => {
     return;
   }
   const el = e.target.closest ? e.target.closest('[data-field]') : null;
-  if (!el) return;
+  if (!el){
+    /* v3.12：网卡过滤表达式面板的「每页条数」下拉；v3.13：应用 / Web 同步 */
+    const ps = e.target.closest ? e.target.closest('[data-role="nic-pagesize"]') : null;
+    if (ps){ state.nicPageSize = Number(ps.value) || 100; state.nicPage = 1; render(); return; }
+    const ts = e.target.closest ? e.target.closest('[data-role="txn-pagesize"]') : null;
+    if (ts){ state.txnPageSize = Number(ts.value) || 100; state.txnPage = 1; render(); }
+    return;
+  }
   setField(el.dataset.field, el.type === 'checkbox' ? el.checked : el.value);
   if (state.dialog === 'config') state.cfgDirty = true;   /* 配置中心脏标记（保存后清零） */
   render();
@@ -305,10 +313,133 @@ document.addEventListener('pointerup', () => {
 }, true);
 document.addEventListener('pointercancel', () => { cancelLongPress(); }, true);
 
+/* =========================================================================
+ * v3.10：抓包列表表头拖拽调列宽（双击恢复默认；表格超宽由 .pkt-list 横向滚动）
+ *  - 列宽按表键存 state.colWidths[key][idx]，重渲染保持；
+ *  - 拖拽开始时把当前实际渲染宽度固化为显式像素宽（表格可能被 min-width:100% 拉伸），
+ *    之后只改目标列与表格总宽，保证拖动跟手、不跳列。
+ * ========================================================================= */
+let colDrag = null;
+function materializeTableCols(key, table){
+  const ths = Array.from(table.querySelectorAll('thead th'));
+  if (!ths.length) return [];
+  const widths = ths.map(th => Math.max(36, Math.round(th.getBoundingClientRect().width)));
+  state.colWidths[key] = widths;
+  ths.forEach((th, i) => {
+    const col = table.querySelector('col[data-col="' + key + ':' + i + '"]');
+    if (col) col.style.width = widths[i] + 'px';
+  });
+  table.style.width = widths.reduce((a, b) => a + b, 0) + 'px';
+  return widths;
+}
+function applyTableColWidth(key, table, idx, width){
+  const widths = (state.colWidths[key] || tableColWidths(key)).slice();
+  widths[idx] = Math.max(36, Math.round(width));
+  state.colWidths[key] = widths;
+  const col = table.querySelector('col[data-col="' + key + ':' + idx + '"]');
+  if (col) col.style.width = widths[idx] + 'px';
+  table.style.width = widths.reduce((a, b) => a + b, 0) + 'px';
+}
+document.addEventListener('pointerdown', e => {
+  const handle = e.target && e.target.closest ? e.target.closest('.col-resize') : null;
+  if (!handle) return;
+  const spec = String(handle.dataset.resize || '').split(':');
+  if (spec.length !== 2) return;
+  const key = spec[0], idx = Number(spec[1]);
+  const th = handle.closest('th');
+  const table = handle.closest('table');
+  if (!th || !table || !TABLE_COLS[key] || !(idx >= 0)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const widths = materializeTableCols(key, table);
+  colDrag = { key, idx, table, th, startX: e.clientX, startWidth: widths[idx] };
+  th.classList.add('resizing');
+  document.documentElement.classList.add('col-resizing');
+}, true);
+document.addEventListener('pointermove', e => {
+  if (!colDrag) return;
+  e.preventDefault();
+  applyTableColWidth(colDrag.key, colDrag.table, colDrag.idx, colDrag.startWidth + (e.clientX - colDrag.startX));
+});
+function endColDrag(){
+  if (!colDrag) return;
+  if (colDrag.th) colDrag.th.classList.remove('resizing');
+  document.documentElement.classList.remove('col-resizing');
+  colDrag = null;
+}
+document.addEventListener('pointerup', endColDrag, true);
+document.addEventListener('pointercancel', endColDrag, true);
+/* 双击列分隔条：该列恢复默认宽度 */
+document.addEventListener('dblclick', e => {
+  const handle = e.target && e.target.closest ? e.target.closest('.col-resize') : null;
+  if (!handle) return;
+  const spec = String(handle.dataset.resize || '').split(':');
+  if (spec.length !== 2) return;
+  const key = spec[0], idx = Number(spec[1]);
+  const table = handle.closest('table');
+  if (!table || !TABLE_COLS[key]) return;
+  const widths = tableColWidths(key).slice();
+  widths[idx] = TABLE_COLS[key][idx];
+  state.colWidths[key] = widths;
+  applyTableColWidth(key, table, idx, widths[idx]);
+  toast('已恢复该列默认宽度');
+});
+
+/* =========================================================================
+ * v3.11：横向溢出面板拖动平移 + 滚轮转横向（.hx 由 render.js 按实际溢出标记）
+ *  - 鼠标 / 笔按住可横向拖动：表头、空白、行都可拖；位移超过 4px 才进入平移并吞掉紧随的 click；
+ *  - 列宽手柄、输入框、按钮、链接不参与；触摸交给浏览器原生滚动。
+ * ========================================================================= */
+let panDrag = null;
+const PAN_SKIP = '.col-resize,input,select,textarea,button,a,.ctx-item,.ctx-m-item';
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch' || e.button !== 0) return;
+  if (e.target && e.target.closest && e.target.closest(PAN_SKIP)) return;
+  const el = e.target && e.target.closest ? e.target.closest('.hx') : null;
+  if (!el || el.scrollWidth <= el.clientWidth + 1) return;
+  panDrag = { el, x: e.clientX, left: el.scrollLeft, moved: false };
+}, true);
+document.addEventListener('pointermove', e => {
+  if (!panDrag) return;
+  const dx = e.clientX - panDrag.x;
+  if (!panDrag.moved){
+    if (Math.abs(dx) < 4) return;
+    panDrag.moved = true;
+    panDrag.el.classList.add('panning');
+    document.documentElement.classList.add('h-panning');
+  }
+  e.preventDefault();
+  panDrag.el.scrollLeft = panDrag.left - dx;
+}, true);
+function endPanDrag(){
+  if (!panDrag) return;
+  if (panDrag.moved){
+    panDrag.el.classList.remove('panning');
+    document.documentElement.classList.remove('h-panning');
+    /* 拖动结束松手会补发一次 click：吞掉它，避免误选包 / 误触发按钮 */
+    suppressNextClick = true;
+    setTimeout(() => { suppressNextClick = false; }, 60);
+  }
+  panDrag = null;
+}
+document.addEventListener('pointerup', endPanDrag, true);
+document.addEventListener('pointercancel', endPanDrag, true);
+/* 只有横向溢出、没有纵向滚动时，普通滚轮转为横向滚动（工具条 / 状态栏 / 单行表格） */
+document.addEventListener('wheel', e => {
+  if (e.ctrlKey) return;
+  const el = e.target && e.target.closest ? e.target.closest('.hx') : null;
+  if (!el) return;
+  if (el.scrollWidth <= el.clientWidth + 1) return;
+  if (el.scrollHeight > el.clientHeight + 1) return;
+  if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+  el.scrollLeft += e.deltaY;
+  e.preventDefault();
+}, { passive: false });
+
 /* 搜索框 / 查看器查找框：输入时过滤或查找；输入法组合中不重渲染（避免打断中文 IME 组合） */
 let composing = false;
 document.addEventListener('compositionstart', e => {
-  if (e.target && e.target.closest && e.target.closest('[data-role="app-search"], [data-role="bin-find"], [data-role="bin-note-input"]')) composing = true;
+  if (e.target && e.target.closest && e.target.closest('[data-role="app-search"], [data-role="picker-search"], [data-role="nic-query"], [data-role="txn-query"], [data-role="proc-query"], [data-role="bin-find"], [data-role="bin-note-input"]')) composing = true;
 });
 document.addEventListener('compositionend', e => {
   const t = e.target;
@@ -316,6 +447,22 @@ document.addEventListener('compositionend', e => {
   if (t.closest('[data-role="app-search"]')){
     composing = false;
     state.appQuery = t.value;
+    render();
+  } else if (t.closest('[data-role="picker-search"]')){
+    composing = false;
+    state.pickerQuery = t.value;
+    render();
+  } else if (t.closest('[data-role="nic-query"]')){
+    composing = false;
+    state.nicQuery = t.value; state.nicPage = 1;
+    render();
+  } else if (t.closest('[data-role="txn-query"]')){
+    composing = false;
+    state.txnQuery = t.value; state.txnPage = 1;
+    render();
+  } else if (t.closest('[data-role="proc-query"]')){
+    composing = false;
+    state.procQuery = t.value;
     render();
   } else if (t.closest('[data-role="bin-find"]')){
     composing = false;
@@ -332,6 +479,41 @@ document.addEventListener('input', e => {
   if (srch){
     if (composing) return;
     state.appQuery = srch.value;
+    render();
+    return;
+  }
+  const pks = t.closest('[data-role="picker-search"]');
+  if (pks){
+    if (composing) return;
+    state.pickerQuery = pks.value;
+    render();
+    return;
+  }
+  const nq = t.closest('[data-role="nic-query"]');
+  if (nq){
+    if (composing) return;
+    state.nicQuery = nq.value; state.nicPage = 1;
+    render();
+    return;
+  }
+  const tq = t.closest('[data-role="txn-query"]');
+  if (tq){
+    if (composing) return;
+    state.txnQuery = tq.value; state.txnPage = 1;
+    render();
+    return;
+  }
+  const pq = t.closest('[data-role="proc-query"]');
+  if (pq){
+    if (composing) return;
+    state.procQuery = pq.value;
+    render();
+    return;
+  }
+  const ck = t.closest('[data-role="cmdk-q"]');
+  if (ck){
+    if (composing) return;
+    state.cmdQuery = ck.value; state.cmdIndex = 0;
     render();
     return;
   }
@@ -370,6 +552,50 @@ document.addEventListener('keydown', e => {
     if (t.closest('[data-role="bin-note-input"]')){
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); e.stopPropagation(); saveNote(); return; }
       if (e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); cancelNote(); return; }
+      return;
+    }
+    /* v3.12：过滤表达式回车 = 查找（输入法组合中不拦截）；v3.13：应用 / Web 同步 */
+    if (t.closest('[data-role="nic-query"]')){
+      if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); e.stopPropagation(); doPanelAction('nic-find', t); return; }
+      return;
+    }
+    if (t.closest('[data-role="txn-query"]')){
+      if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); e.stopPropagation(); doPanelAction('txn-find', t); return; }
+      return;
+    }
+    if (t.closest('[data-role="proc-query"]')){
+      if (e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); return; }
+      return;
+    }
+  }
+
+  /* v3.14：命令面板 Ctrl/⌘+K 开关；打开时 ↑/↓ 选择、Enter 执行、Esc 关闭（IME 组合中不执行） */
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'k' || e.key === 'K')){
+    if (!META[state.platform].desktop) return;
+    e.preventDefault();
+    state.cmdOpen = !state.cmdOpen; state.cmdQuery = ''; state.cmdIndex = 0;
+    render();
+    return;
+  }
+  if (state.cmdOpen){
+    if (e.key === 'Escape'){ e.preventDefault(); state.cmdOpen = false; state.cmdQuery = ''; render(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+      e.preventDefault();
+      const list = cmdkFiltered();
+      if (list.length){
+        const cur = Math.min(Math.max(0, state.cmdIndex), list.length - 1);
+        state.cmdIndex = (cur + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+        render();
+        const on = document.querySelector('#stage .cmdk-item.on');
+        if (on && on.scrollIntoView) on.scrollIntoView({ block:'nearest' });
+      }
+      return;
+    }
+    if (e.key === 'Enter' && !e.isComposing){
+      e.preventDefault();
+      const list = cmdkFiltered();
+      const c = list[Math.min(Math.max(0, state.cmdIndex), list.length - 1)];
+      if (c) runCmdk(c.id);
       return;
     }
   }
@@ -481,7 +707,9 @@ document.addEventListener('keydown', e => {
     const q = new URLSearchParams(window.location.search);
     const p = q.get('platform');  if (p && TOKENS[p]) state.platform = p;
     const pg = q.get('page');     if (pg && ['workspace','apps','web','diag','wechat','tools'].includes(pg)) state.page = pg;
-    const th = q.get('theme');    if (th === 'dark' || th === 'light') state.theme = th;
+    const th = q.get('theme');
+    if (th === 'dark' || th === 'light' || th === 'system'){ state.themePref = th; if (th !== 'system') state.theme = th; }
+    const ac = q.get('accent');   if (ac && ACCENT_PRESETS.some(a => a.id === ac)) state.accent = ac;
     /* v3.0 直达：&panel=composer 切右侧功能坞；&dialog=capture 打开配置；移动端 &panel 打开全屏面板
      * v3.1 增量：&dialog=sessions 会话管理 / &dialog=config&cfg=storage 配置中心指定页签 */
     const pn = q.get('panel');    if (pn && PANEL_BY_ID[pn]) state.dockPanel = pn;
@@ -496,7 +724,7 @@ document.addEventListener('keydown', e => {
     else if (PAGE_CHANNEL[state.page]) loadChannel(PAGE_CHANNEL[state.page]);
     /* v3.9：微信与小程序页深链 —— ?page=wechat&wx=flow|packages|source|links&pkg=<id>&file=<path> */
     if (state.page === 'wechat' && typeof wxApplyQuery === 'function') wxApplyQuery(q);
-    const nc = q.get('nic');      if (nc && NICS.some(n => n.id === nc)) { state.nicId = nc; NIC_CFG.adapter = nc; }
+    const nc = q.get('nic');      if (nc && NICS.some(n => n.id === nc)) { state.nicId = nc; state.nicIds = [nc]; NIC_CFG.adapter = nc; }
     const pr = q.get('proto');    if (pr && FAMILY_BY_ID[pr]) { state.protoFocus = pr; state.toolGroup = pr; }
     const tl = q.get('tool');     if (tl && PROTO_TOOLSETS[state.toolGroup] && PROTO_TOOLSETS[state.toolGroup].some(t => t.id === tl)) state.protoTool = tl;
     const desk = META[state.platform].desktop;

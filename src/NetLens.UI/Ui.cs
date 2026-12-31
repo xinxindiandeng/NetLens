@@ -6,8 +6,10 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
@@ -20,7 +22,8 @@ using IcoPath = Avalonia.Controls.Shapes.Path;
 /// <param name="Width">列宽。</param>
 /// <param name="Cell">单元格内容工厂。</param>
 /// <param name="Right">是否右对齐（数值列）。</param>
-internal sealed record UiColumn<T>(string Header, GridLength Width, Func<T, Control> Cell, bool Right = false);
+/// <param name="SortKey">排序键（null = 该列不支持点击排序；见 F201「UI 列头排序仅视图」）。</param>
+internal sealed record UiColumn<T>(string Header, GridLength Width, Func<T, Control> Cell, bool Right = false, string? SortKey = null);
 
 /// <summary>
 /// 桌面端视图基元（纯视图层，无业务逻辑）：颜色全部取自 <see cref="UiTheme.Palette"/>，
@@ -46,6 +49,14 @@ internal static class Ui
     private static readonly (string Path, bool Filled)[] MenuIcon = [("M2.5 4 H13.5 M2.5 8 H13.5 M2.5 12 H13.5", false)];
     private static readonly (string Path, bool Filled)[] ShareIcon = [("M8 10.5 V2.2 M5 5.2 L8 2.2 L11 5.2 M3 9.2 V12.8 H13 V9.2", false)];
     private static readonly (string Path, bool Filled)[] SendIcon = [("M2 8 L13 3 L9.8 14 L7 10.2 Z M7 10.2 L13 3", false)];
+    private static readonly (string Path, bool Filled)[] PanelIcon = [("M2.4 2.8 H13.6 V13.2 H2.4 Z M9.6 2.8 V13.2", false)];
+    private static readonly (string Path, bool Filled)[] RefreshIcon = [("M12.8 8 A4.8 4.8 0 1 1 11.4 4.5 M11.6 2.1 V4.9 H8.8", false)];
+    private static readonly (string Path, bool Filled)[] SunIcon = [("M8 5.4 A2.6 2.6 0 1 0 8 10.6 A2.6 2.6 0 1 0 8 5.4 Z M8 1.8 V3.1 M8 12.9 V14.2 M1.8 8 H3.1 M12.9 8 H14.2 M3.6 3.6 L4.5 4.5 M11.5 11.5 L12.4 12.4 M12.4 3.6 L11.5 4.5 M4.5 11.5 L3.6 12.4", false)];
+    private static readonly (string Path, bool Filled)[] MoonIcon = [("M12.9 9.6 A5.2 5.2 0 0 1 6.4 3.1 A5.4 5.4 0 1 0 12.9 9.6 Z", false)];
+    private static readonly (string Path, bool Filled)[] MonitorIcon = [("M2.2 3 H13.8 V10.6 H2.2 Z M5.4 13.2 H10.6 M8 10.6 V13.2", false)];
+    private static readonly (string Path, bool Filled)[] CopyIcon = [("M5.6 5.6 H12.8 V13 H5.6 Z M3.2 10.4 V3 H10.4 V5.6", false)];
+    private static readonly (string Path, bool Filled)[] ExpandAllIcon = [("M3.4 3.6 L8 7.6 L12.6 3.6 M3.4 8.4 L8 12.4 L12.6 8.4", false)];
+    private static readonly (string Path, bool Filled)[] CollapseAllIcon = [("M3.4 12.4 L8 8.4 L12.6 12.4 M3.4 7.6 L8 3.6 L12.6 7.6", false)];
 
     private static readonly Dictionary<string, (string Path, bool Filled)[]> Icons = new(StringComparer.Ordinal)
     {
@@ -67,6 +78,14 @@ internal static class Ui
         ["menu"] = MenuIcon,
         ["share"] = ShareIcon,
         ["send"] = SendIcon,
+        ["panel"] = PanelIcon,
+        ["refresh"] = RefreshIcon,
+        ["sun"] = SunIcon,
+        ["moon"] = MoonIcon,
+        ["monitor"] = MonitorIcon,
+        ["copy"] = CopyIcon,
+        ["expand"] = ExpandAllIcon,
+        ["collapse"] = CollapseAllIcon,
     };
 
     /// <summary>当前调色板。</summary>
@@ -323,7 +342,11 @@ internal static class Ui
     /// <param name="emptyHint">空态说明（可空）。</param>
     /// <param name="rowHeight">行高（缺省 30）。</param>
     /// <param name="hint">表格底部说明（可空）。</param>
-    /// <param name="contextMenu">行右键菜单项工厂（可空；定位与点外关闭交给平台原生 <see cref="ContextMenu"/>）。</param>
+    /// <param name="contextMenu">行右键菜单请求（可空；右键行时先选中该行再回调，参数为行与锚点控件）。</param>
+    /// <param name="onSort">列头排序回调（可空；非空时带 <see cref="UiColumn{T}.SortKey"/> 的列头可点击，回调参数为当前排序键与是否降序，空键表示取消排序）。</param>
+    /// <param name="sortKey">初始排序列键（缺省无排序）。</param>
+    /// <param name="sortDesc">初始是否降序。</param>
+    /// <param name="onListReady">表格构建完成后的定位回调（传入「选中并滚动到指定行」委托；可空，供页内跳转高亮用）。</param>
     public static Control TableList<T>(
         IReadOnlyList<UiColumn<T>> columns,
         ObservableCollection<T> items,
@@ -332,7 +355,11 @@ internal static class Ui
         string? emptyHint = null,
         double rowHeight = 30,
         string? hint = null,
-        Func<T, IReadOnlyList<(string Text, Action Invoke)>>? contextMenu = null)
+        Func<T, Control, Task>? contextMenu = null,
+        Action<string, bool>? onSort = null,
+        string? sortKey = null,
+        bool sortDesc = false,
+        Action<Action<T>>? onListReady = null)
         where T : class
     {
         ArgumentNullException.ThrowIfNull(columns);
@@ -340,26 +367,91 @@ internal static class Ui
         var palette = P;
         var defs = BuildColumns(columns);
 
+        // F201「UI 列头排序仅视图」：点击表头只改变视图排序（升序 → 降序 → 取消），不改数据与序号。
+        var activeSortKey = sortKey ?? string.Empty;
+        var activeSortDesc = sortDesc;
+        var headerCells = new List<(Border Cell, TextBlock Text, UiColumn<T> Column)>(columns.Count);
         var header = new Grid { ColumnDefinitions = defs, Height = 28, Background = palette.SurfaceAlt };
         for (var i = 0; i < columns.Count; i++)
         {
             var col = columns[i];
+            var text = new TextBlock
+            {
+                Text = col.Header,
+                FontSize = 10.5,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = palette.Muted,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = col.Right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            };
             var headerCell = new Border
             {
                 Padding = new Thickness(6, 0, 6, 0),
-                Child = new TextBlock
-                {
-                    Text = col.Header,
-                    FontSize = 10.5,
-                    FontWeight = FontWeight.SemiBold,
-                    Foreground = palette.Muted,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    HorizontalAlignment = col.Right ? HorizontalAlignment.Right : HorizontalAlignment.Left,
-                },
+                Child = text,
+                Background = palette.Transparent,
             };
+            if (onSort is not null && col.SortKey is not null)
+            {
+                var sortable = col;
+                headerCell.Cursor = new Cursor(StandardCursorType.Hand);
+                headerCell.PointerEntered += (_, _) => headerCell.Background = palette.Hover;
+                headerCell.PointerExited += (_, _) => headerCell.Background = palette.Transparent;
+                headerCell.PointerPressed += (_, e) =>
+                {
+                    if (!e.GetCurrentPoint(headerCell).Properties.IsLeftButtonPressed)
+                    {
+                        return;
+                    }
+
+                    ApplySortClick(sortable.SortKey!);
+                    e.Handled = true;
+                };
+
+                ToolTip.SetTip(headerCell, $"按「{col.Header}」排序（点击切换升序 / 降序 / 取消）");
+            }
+
             Grid.SetColumn(headerCell, i);
             header.Children.Add(headerCell);
+            headerCells.Add((headerCell, text, col));
         }
+
+        void RenderHeader()
+        {
+            foreach (var (_, text, col) in headerCells)
+            {
+                var isSortable = onSort is not null && col.SortKey is not null;
+                var active = isSortable && activeSortKey.Length > 0 && string.Equals(activeSortKey, col.SortKey, StringComparison.Ordinal);
+                text.Text = active ? col.Header + (activeSortDesc ? " ▼" : " ▲") : col.Header;
+                text.Foreground = active ? palette.Text : palette.Muted;
+            }
+        }
+
+        void ApplySortClick(string key)
+        {
+            if (string.Equals(activeSortKey, key, StringComparison.Ordinal))
+            {
+                if (activeSortDesc)
+                {
+                    // 第三次点击同一列：取消排序，回到默认序号序。
+                    activeSortKey = string.Empty;
+                    activeSortDesc = false;
+                }
+                else
+                {
+                    activeSortDesc = true;
+                }
+            }
+            else
+            {
+                activeSortKey = key;
+                activeSortDesc = false;
+            }
+
+            RenderHeader();
+            onSort?.Invoke(activeSortKey, activeSortDesc);
+        }
+
+        RenderHeader();
 
         var list = new ListBox
         {
@@ -369,6 +461,8 @@ internal static class Ui
             Padding = default,
             ItemTemplate = new FuncDataTemplate<T>((item, _) => BuildRow(item, columns, rowHeight)),
         };
+        // 列宽已全部按权重自适应；当窗口/卡片窄到列内容的最小宽度仍放不下时，退化为可横向滚动，避免直接裁掉尾列
+        list.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
         list.Resources["ListBoxItemBackground"] = palette.Transparent;
         list.Resources["ListBoxItemBackgroundPointerOver"] = palette.Hover;
         list.Resources["ListBoxItemBackgroundSelected"] = palette.Selected;
@@ -428,51 +522,53 @@ internal static class Ui
             root.Children.Add(hintBlock);
         }
 
+        if (onListReady is not null)
+        {
+            onListReady(row =>
+            {
+                if (!items.Contains(row))
+                {
+                    return;
+                }
+
+                list.SelectedItem = row;
+                list.ScrollIntoView(row);
+            });
+        }
+
         return root;
     }
 
     /// <summary>行右键菜单：右键命中的行即选中行，菜单项在打开时按当前行生成（原生菜单负责定位与点外关闭）。</summary>
-    private static void AttachContextMenu<T>(ListBox list, Func<T, IReadOnlyList<(string Text, Action Invoke)>> provider)
+    private static void AttachContextMenu<T>(ListBox list, Func<T, Control, Task> provider)
         where T : class
     {
-        var menu = new ContextMenu();
-        var target = default(T);
-        list.PointerPressed += (_, e) =>
-        {
-            if (e.GetCurrentPoint(list).Properties.PointerUpdateKind != PointerUpdateKind.RightButtonPressed)
+        // 用 AddHandler + handledEventsToo 订阅：ListBoxItem 选中行时会把 PointerPressed 标为已处理，
+        // 普通 += 订阅收不到右键事件，表现为“右键无菜单”。
+        list.AddHandler(
+            InputElement.PointerPressedEvent,
+            (_, e) =>
             {
-                return;
-            }
+                if (e.GetCurrentPoint(list).Properties.PointerUpdateKind != PointerUpdateKind.RightButtonPressed)
+                {
+                    return;
+                }
 
-            var control = e.Source as Control;
-            while (control is not null and not ListBoxItem)
-            {
-                control = control.Parent as Control;
-            }
+                var control = e.Source as Control;
+                while (control is not null and not ListBoxItem)
+                {
+                    control = control.Parent as Control;
+                }
 
-            if (control is ListBoxItem { DataContext: T row })
-            {
-                target = row;
-                list.SelectedItem = row;
-            }
-        };
-        menu.Opening += (_, e) =>
-        {
-            menu.Items.Clear();
-            if (target is null)
-            {
-                e.Cancel = true;
-                return;
-            }
-
-            foreach (var (text, invoke) in provider(target))
-            {
-                var item = new MenuItem { Header = text };
-                item.Click += (_, _) => invoke();
-                menu.Items.Add(item);
-            }
-        };
-        list.ContextMenu = menu;
+                if (control is ListBoxItem { DataContext: T row })
+                {
+                    list.SelectedItem = row;
+                    // 菜单模型由用例异步构建，先选中行再弹；异常交给页面自己提示（不吞）。
+                    _ = provider(row, list);
+                }
+            },
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
     }
 
     /// <summary>构建空态提示（居中标题 + 说明）。</summary>
@@ -522,6 +618,27 @@ internal static class Ui
     /// <param name="spacing">子项间距（缺省 0）。</param>
     public static StackPanel VStack(double spacing = 0) =>
         new() { Orientation = Orientation.Vertical, Spacing = spacing };
+
+    /// <summary>
+    /// 构建可自动换行的横向栈：窄容器下折行而不是横向溢出（溢出会被父级裁掉，看起来像组件重叠）。
+    /// WrapPanel 没有 Spacing，用子项右 / 下外边距充当间距，子项集合变化后统一补一次。
+    /// </summary>
+    /// <param name="spacing">子项间距（缺省 2）。</param>
+    public static WrapPanel WrapStack(double spacing = 2)
+    {
+        var panel = new WrapPanel { Orientation = Orientation.Horizontal };
+        panel.Children.CollectionChanged += (_, _) =>
+        {
+            foreach (var child in panel.Children)
+            {
+                if (child is Control control && control.Margin == default)
+                {
+                    control.Margin = new Thickness(0, 0, spacing, 2);
+                }
+            }
+        };
+        return panel;
+    }
 
     /// <summary>构建协议 Tag（原型 <c>.ntag</c> 配色：HTTP/TLS 蓝、SSH/解密 绿、QUIC/UDP 琥珀、DNS 紫、TCP 灰蓝、ARP/ICMP 红）。</summary>
     /// <param name="text">协议名。</param>
@@ -600,12 +717,22 @@ internal static class Ui
     /// <param name="panels">面板服务（坞宽写回 Kernel 布局状态；缺省只调列宽不落盘）。</param>
     public static Control DockSplitter(IPanelService? panels = null) => new DockSplitterBar(panels);
 
+    /// <summary>星号列权重换算基准：1 个星号单位按 120px 设计宽度折成权重，使固定像素列与星号列按同一比例随表格宽度伸缩。</summary>
+    private const double StarUnitWeight = 120;
+
+    /// <summary>
+    /// 自适应列定义：把每列（像素或星号）统一折算成权重星号列，表格永远填满可用宽度且按设计比例收缩，
+    /// 窄窗口 / 窄面板下不再把右侧列裁掉（原实现固定像素列总和超出容器时直接溢出）。
+    /// </summary>
     private static ColumnDefinitions BuildColumns<T>(IReadOnlyList<UiColumn<T>> columns)
     {
         var defs = new ColumnDefinitions();
         foreach (var col in columns)
         {
-            defs.Add(new ColumnDefinition(col.Width));
+            var weight = col.Width.IsAbsolute
+                ? Math.Max(1, col.Width.Value)
+                : Math.Max(0.1, col.Width.Value * StarUnitWeight);
+            defs.Add(new ColumnDefinition(new GridLength(weight, GridUnitType.Star)));
         }
 
         return defs;

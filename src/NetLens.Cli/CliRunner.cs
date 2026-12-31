@@ -7,6 +7,7 @@ using NetLens.Cli.Composition;
 using NetLens.Cli.Localization;
 using NetLens.Cli.Parsing;
 using NetLens.Kernel.Composition;
+using NetLens.Services.Replay;
 
 /// <summary>
 /// CLI 运行器（与 <see cref="Console"/> 解耦）：参数解析 → 全局选项（语言/编码/数据库）→ 构建组合根 → 分派命令。
@@ -150,6 +151,7 @@ public static class CliRunner
                 graph.Get<UpdateCaptureTargetsUseCase>(),
                 graph.Get<ListSessionsUseCase>()).RunAsync(invocation, ctx, ct),
             "knowledge" => new KnowledgeCommand(graph.Get<QueryPacketKnowledgeUseCase>()).RunAsync(invocation, ctx, ct),
+            "send" => new SendCommand(graph.Get<SendPacketsUseCase>(), graph.Get<ReplayService>()).RunAsync(invocation, ctx, ct),
             "wx" => new WeChatCommand(
                 graph.Get<ManageWeChatConsentUseCase>(),
                 graph.Get<ListMiniProgramPackagesUseCase>(),

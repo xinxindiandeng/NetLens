@@ -141,6 +141,36 @@ public sealed class AutomationTests
     }
 
     [Fact]
+    public async Task AutomationService_DecideWebHook_PassesThroughAndFallsBack()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 28, 9, 0, 0, TimeSpan.Zero));
+        var log = new CollectingLogSink();
+        var gate = new AutomationGate();
+        var body = "{\"decision\":\"deny\",\"reason\":\"服务层拒绝\"}";
+        using var http = new HttpClient(new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json"),
+        }));
+        using var webHook = new WebHookDispatcher(clock, log, gate, new AutomationBudget(clock: clock), http, TimeSpan.FromSeconds(1));
+        var forwarder = new ForwarderDispatcher(clock, log, gate, http);
+        var service = new AutomationService(gate, webHook, forwarder, new InMemoryAutomationRuleStore(), log);
+
+        // 未启动：服务层透传也回落内置规则。
+        var notRunning = await service.DecideWebHookAsync("{\"event\":\"netlens.webhook.decision\"}", Ct);
+        Assert.Equal(AutomationDecisionKind.Fallback, notRunning.Kind);
+
+        await service.StartWebHookAsync("https://example.com/hook", Ct);
+        var denied = await service.DecideWebHookAsync("{\"event\":\"netlens.webhook.decision\"}", Ct);
+        Assert.Equal(AutomationDecisionKind.Deny, denied.Kind);
+        Assert.Contains("服务层拒绝", denied.Reason, StringComparison.Ordinal);
+
+        body = "{\"decision\":\"allow\"}";
+        var allowed = await service.DecideWebHookAsync("{\"event\":\"netlens.webhook.decision\"}", Ct);
+        Assert.Equal(AutomationDecisionKind.Allow, allowed.Kind);
+        await service.StopWebHookAsync(Ct);
+    }
+
+    [Fact]
     public async Task WebHook_StartConflict_WithForwarder_IsRejected()
     {
         var clock = new FakeClock(new DateTimeOffset(2026, 12, 26, 9, 0, 0, TimeSpan.Zero));

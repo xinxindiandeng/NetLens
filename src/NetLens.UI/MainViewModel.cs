@@ -113,7 +113,8 @@ public sealed class MainViewModel : ObservableObject
     public ObservableCollection<RowItem> Packets { get; } = [];
 
     /// <summary>当前会话包列表（结构化 DTO，供 Web / 归属诊断工作台做纯函数分析）。</summary>
-    public ObservableCollection<PacketRowDto> PacketRows { get; } = [];
+    /// <remarks>F299：切 <see cref="BatchObservableCollection{T}"/>，分页查询的一整页一次性灌入只发一条通知。</remarks>
+    public BatchObservableCollection<PacketRowDto> PacketRows { get; } = [];
 
     /// <summary>搜索结果列表（文本行，Id 为包 ID）。</summary>
     public ObservableCollection<RowItem> SearchHits { get; } = [];
@@ -209,6 +210,12 @@ public sealed class MainViewModel : ObservableObject
         private set => SetProperty(ref _currentPacketId, value);
     }
 
+    /// <summary>
+    /// 最近一次 <see cref="InspectPacketAsync"/> 读到的包详情（读取失败时保持上一次成功值）。
+    /// 会话管理页搜索结果不在当前 200 行页内时，用它在详情坞填充标题/标签/长度等头部字段。
+    /// </summary>
+    public PacketDetailDto? LastInspectedDetail { get; private set; }
+
     /// <summary>刷新会话列表（不清空当前会话选择；若会话已消失则重置当前会话）。</summary>
     public async Task RefreshAsync(CancellationToken ct = default)
     {
@@ -232,6 +239,7 @@ public sealed class MainViewModel : ObservableObject
                 CurrentSessionId = null;
                 Packets.Clear();
                 PacketRows.Clear();
+                PacketRows.Flush();
                 SearchHits.Clear();
                 DetailText = "选择左侧会话并点击包列表中的一行查看协议树。";
             }
@@ -382,6 +390,7 @@ public sealed class MainViewModel : ObservableObject
             }
 
             CurrentPacketId = packetId;
+            LastInspectedDetail = result.Value;
             DetailText = _presentation.FormatDetail(result.Value);
             StatusText = $"包 #{result.Value.Sequence}：{result.Value.TopProtocol}/{result.Value.AppProtocol}，{result.Value.CapturedLength} 字节";
         }
@@ -598,11 +607,11 @@ public sealed class MainViewModel : ObservableObject
 
             var page = result.Value;
             Packets.Clear();
-            PacketRows.Clear();
+            PacketRows.ReplaceAll(page.Items);
+            PacketRows.Flush();
             foreach (var row in page.Items)
             {
                 Packets.Add(new RowItem(row.Id, FormatPacket(row)));
-                PacketRows.Add(row);
             }
 
             DetailText = "选择包列表中的一行查看协议树。";

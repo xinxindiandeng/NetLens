@@ -115,11 +115,8 @@ public static class CliComposition
     private static void RegisterInfrastructure(ComponentRegistry registry, string databasePath)
     {
         registry.AddSingleton<IClock>(SystemClock.Instance);
-        registry.AddSingleton<ILogSink>(_ => new CompositeLogSink(
-        [
-            new ConsoleLogSink(LogLevel.Warn),
-            new RingBufferLogSink(4096, LogLevel.Info),
-        ]));
+        // F90：统一经 LogPipeline（脱敏 → 采样 → 异常聚合 → 扇出），并落盘到库目录 logs/（轮转）。
+        registry.AddSingleton<ILogSink>(_ => CreateLogSink(databasePath));
         registry.AddSingleton<IEventBus>(ctx => new TypedEventBus(log: ctx.Get<ILogSink>()));
         registry.AddSingleton<IAppEventBus>(ctx => new TypedAppEventBus(log: ctx.Get<ILogSink>()));
         registry.AddSingleton<PacketBufferPool>(_ => new PacketBufferPool());
@@ -128,6 +125,43 @@ public static class CliComposition
         registry.AddSingleton<ISearchIndex>(_ => new Fts5SearchIndex(databasePath));
     }
 
+
+    private static LogPipeline CreateLogSink(string databasePath)
+    {
+        var sinks = new List<ILogSink>
+        {
+            new ConsoleLogSink(LogLevel.Warn),
+            new RingBufferLogSink(4096, LogLevel.Info),
+        };
+        var fileSink = TryCreateFileSink(databasePath);
+        if (fileSink is not null)
+        {
+            sinks.Add(fileSink);
+        }
+
+        // 调试器附加时额外写 IDE 输出窗口（无文件 IO，便于断点期观察）。
+        if (System.Diagnostics.Debugger.IsAttached)
+        {
+            sinks.Add(new DebugLogSink());
+        }
+
+        return new LogPipeline(
+            new LogPipelineOptions(MinLevel: LogLevel.Info, Async: false, Redact: true),
+            [new CompositeLogSink(sinks)]);
+    }
+
+    private static FileLogSink? TryCreateFileSink(string databasePath)
+    {
+        try
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(databasePath));
+            return string.IsNullOrEmpty(directory) ? null : new FileLogSink(Path.Combine(directory, "logs"));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
     private static void RegisterPipeline(
         ComponentRegistry registry,
         INetworkInterfaceProvider? networkInterfaces,
@@ -164,7 +198,9 @@ public static class CliComposition
             ctx.Get<ProxySessionRecorder>(),
             ctx.Get<ExchangeBatchPump>(),
             ctx.Get<IRewriteEngine>(),
-            ctx.Get<IRequestBlocker>()));
+            ctx.Get<IRequestBlocker>(),
+            ruleGate: ctx.Get<IProxyRuleGate>(),
+            breakpoints: ctx.Get<IBreakpointController>()));
         registry.AddSingleton<ProxySessionRecorder>(ctx => new ProxySessionRecorder(
             ctx.Get<ISessionStore>(),
             ctx.Get<PacketBufferPool>(),
@@ -180,6 +216,8 @@ public static class CliComposition
         registry.AddSingleton<IRewriteEngine>(ctx => new RewriteEngine(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
         registry.AddSingleton<IRequestBlocker>(ctx => new RuleRequestBlocker(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
         registry.AddSingleton<IBreakpointController>(ctx => new BreakpointManager(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
+        // F251 / F252：转发侧规则闸（断点暂停 + 连接目标改写），与 UI 组合根同口径。
+        registry.AddSingleton<IProxyRuleGate>(ctx => new ProxyRuleGate(ctx.Get<IRuleStore>()));
         registry.AddSingleton<IPacketSender>(ctx => new PacketSender(ctx.Get<IClock>()));
         registry.AddSingleton<SequenceAdjustmentTable>(_ => new SequenceAdjustmentTable());
         registry.AddSingleton<TcpSequenceCompensator>(ctx => new TcpSequenceCompensator(ctx.Get<SequenceAdjustmentTable>(), ctx.Get<IClock>()));
@@ -424,6 +462,8 @@ public static class CliComposition
             ctx.Get<ProxyService>(),
             ctx.Get<AppCaptureService>()));
         registry.AddSingleton<EnsureCertificateUseCase>(ctx => new EnsureCertificateUseCase(ctx.Get<ProxyService>(), ctx.Get<UseCaseRunner>()));
+        registry.AddSingleton<ComposerService>(ctx => new ComposerService(ctx.Get<IPacketSender>(), ctx.Get<IClock>()));
+        registry.AddSingleton<SendPacketsUseCase>(ctx => new SendPacketsUseCase(ctx.Get<ComposerService>(), ctx.Get<UseCaseRunner>()));
         registry.AddSingleton<IPackKnowledgeBase>(_ => new BuiltInKnowledgeBase());
         registry.AddSingleton<IPackTraitCatalog>(ctx => new PacketTraitCatalog(ctx.Get<ISessionStore>()));
         registry.AddSingleton<PackKnowledgeService>(ctx => new PackKnowledgeService(

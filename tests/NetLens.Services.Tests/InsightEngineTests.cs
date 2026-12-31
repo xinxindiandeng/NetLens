@@ -215,7 +215,7 @@ public sealed class InsightEngineTests
         Assert.Equal(120, report.Stats.PromptTokens);
         Assert.Equal(30, report.Stats.CompletionTokens);
 
-        var llm = Assert.Single(report.Insights.Where(insight => insight.Engine == AnalysisRunKind.Llm));
+        var llm = Assert.Single(report.Insights, insight => insight.Engine == AnalysisRunKind.Llm);
         Assert.Equal(AnalysisKind.RootCause, llm.Kind);
         Assert.Equal(InsightSeverity.High, llm.Severity);
         Assert.Equal("fake-model", llm.ModelId);
@@ -227,7 +227,7 @@ public sealed class InsightEngineTests
             new AnalysisRequest(AnalysisKind.RootCause, new AnalysisScope(AnalysisScopeKind.Session, SessionId: sessionId)),
             null,
             Ct);
-        var llmAgain = Assert.Single(again.Insights.Where(insight => insight.Engine == AnalysisRunKind.Llm));
+        var llmAgain = Assert.Single(again.Insights, insight => insight.Engine == AnalysisRunKind.Llm);
         Assert.Equal(llm.Id, llmAgain.Id);
         Assert.StartsWith("an-", llmAgain.Id, StringComparison.Ordinal);
     }

@@ -185,13 +185,13 @@ public static class CliCatalog
             [],
             [
                 new("--list", IsFlag: true, HelpKey: "Opt.Capture.List"),
-                new("--iface", ValueName: "<selector>", HelpKey: "Opt.Capture.Iface"),
+                new("--iface", ValueName: "<selector>", Repeatable: true, HelpKey: "Opt.Capture.Iface"),
                 new("--app", ValueName: "<selector>", Repeatable: true, HelpKey: "Opt.Capture.App"),
                 new("--exclude-app", ValueName: "<selector>", Repeatable: true, HelpKey: "Opt.Capture.ExcludeApp"),
                 new("--app-id", ValueName: "<AppId>", Repeatable: true, HelpKey: "Opt.Capture.AppId"),
                 new("--exclude-app-id", ValueName: "<AppId>", Repeatable: true, HelpKey: "Opt.Capture.ExcludeAppId"),
                 new("--children", IsFlag: true, HelpKey: "Opt.Capture.Children"),
-                new("--bpf", ValueName: "<expr>", HelpKey: "Opt.Capture.Bpf"),
+                new("--bpf", ValueName: "<expr>", Repeatable: true, HelpKey: "Opt.Capture.Bpf"),
                 new("--snaplen", ValueName: "<N>", HelpKey: "Opt.Capture.Snaplen"),
                 new("--promisc", IsFlag: true, HelpKey: "Opt.Capture.Promisc"),
                 new("--no-promisc", IsFlag: true, HelpKey: "Opt.Capture.NoPromisc"),
@@ -209,6 +209,7 @@ public static class CliCatalog
             [
                 "netlens capture --list",
                 "netlens capture --iface 1 --duration 10 --bpf \"tcp port 443\" --output live.pcapng",
+                "netlens capture --iface 1 --iface \"Loopback\" --duration 10 --output multi.pcapng",
                 "netlens capture --iface \"Wi-Fi\" --max 100",
                 "netlens capture --app chrome --children --duration 30",
                 "netlens capture --app chrome --exclude-app worker --duration 30",
@@ -217,6 +218,24 @@ public static class CliCatalog
                 "netlens capture --iface 1 --proxy 8888 --system-proxy --duration 60",
             ],
             Aliases: ["cap"]),
+        new CliCommandSpec(
+            "send",
+            "Cmd.Send.Summary",
+            [],
+            [
+                new("--transport", ValueName: "<tcp|udp>", HelpKey: "Opt.Send.Transport"),
+                new("--host", ValueName: "<host>", HelpKey: "Opt.Send.Host"),
+                new("--port", ValueName: "<N>", HelpKey: "Opt.Send.Port"),
+                new("--data-hex", ValueName: "<hex>", HelpKey: "Opt.Send.DataHex"),
+                new("--data", ValueName: "<text>", HelpKey: "Opt.Send.Data"),
+                new("--repeat", ValueName: "<N>", HelpKey: "Opt.Send.Repeat"),
+                new("--interval", ValueName: "<ms>", HelpKey: "Opt.Send.Interval"),
+                new("--read-response", IsFlag: true, HelpKey: "Opt.Send.ReadResponse"),
+            ],
+            [
+                "netlens send --host 127.0.0.1 --port 9000 --data \"PING\"",
+                "netlens send --transport udp --host 127.0.0.1 --port 9001 --data-hex \"50 49 4E 47\" --repeat 3 --interval 200",
+            ]),
         new CliCommandSpec(
             "cert",
             "Cmd.Cert.Summary",

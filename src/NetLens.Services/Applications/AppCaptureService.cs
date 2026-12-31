@@ -419,11 +419,11 @@ public sealed class AppCaptureService
         var sessionFound = false;
         var unknownRate = 0d;
         var isCapturing = false;
-        AppScopeFilter? filter = null;
+        IReadOnlyList<AppScopeFilter> filters = Array.Empty<AppScopeFilter>();
 
         if (sessionId is { } id)
         {
-            filter = _activeFilters?.CurrentFilter(id);
+            filters = _activeFilters?.CurrentFilters(id) ?? Array.Empty<AppScopeFilter>();
             isCapturing = _activeFilters?.IsCapturing(id) ?? false;
             try
             {
@@ -449,17 +449,25 @@ public sealed class AppCaptureService
         long kept = 0, droppedByScope = 0, droppedUnresolved = 0, etwFallback = 0;
         var flowTableSize = 0;
         IReadOnlyList<FlowOwnerSnapshot> topFlowRows = Array.Empty<FlowOwnerSnapshot>();
-        if (filter is not null)
+        var hasFilter = filters.Count > 0;
+        if (hasFilter)
         {
-            kept = filter.KeptCount;
-            droppedByScope = filter.DroppedScopeCount;
-            droppedUnresolved = filter.UnresolvedCount;
-            etwFallback = filter.EtwFallbackCount;
-            flowTableSize = filter.FlowOwnerCount;
-            topFlowRows = filter.SnapshotFlowOwners(limit, _clock.UtcNow);
+            // 多源会话逐源各挂一个过滤器（如网卡 + 环回），计数与流表按源求合并口径。
+            var rows = new List<FlowOwnerSnapshot>();
+            foreach (var filter in filters)
+            {
+                kept += filter.KeptCount;
+                droppedByScope += filter.DroppedScopeCount;
+                droppedUnresolved += filter.UnresolvedCount;
+                etwFallback += filter.EtwFallbackCount;
+                flowTableSize += filter.FlowOwnerCount;
+                rows.AddRange(filter.SnapshotFlowOwners(limit, _clock.UtcNow));
+            }
+
+            topFlowRows = [.. rows.OrderByDescending(row => row.UpdatedAt).Take(limit)];
         }
 
-        if (!sessionFound && filter is not null)
+        if (!sessionFound && hasFilter)
         {
             // 未落库/找不到会话时用实时过滤计数估算：未解析 / 全部已判定（保留 + 范围外丢弃 + 未解析）。
             var evaluated = kept + droppedByScope + droppedUnresolved;
@@ -467,7 +475,7 @@ public sealed class AppCaptureService
         }
 
         string flowFilterMode;
-        if (filter is not null)
+        if (hasFilter)
         {
             flowFilterMode = etw
                 ? "用户态后置过滤（系统连接表 High + ETW 时间窗 Inferred 兜底）"
@@ -492,7 +500,7 @@ public sealed class AppCaptureService
             hints,
             sessionId,
             isCapturing,
-            filter is not null,
+            hasFilter,
             droppedByScope,
             droppedUnresolved,
             etwFallback,

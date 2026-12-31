@@ -22,6 +22,12 @@ public sealed class PacketInspectionService
         _pipeline = pipeline;
     }
 
+    /// <summary>会话存储（同程序集的字节视图服务重放流包时复用同一读入口，不新增依赖）。</summary>
+    internal ISessionStore Store => _store;
+
+    /// <summary>解析管线（重放流包 TCP 层时复用，保证与检视口径一致）。</summary>
+    internal DissectorPipeline Pipeline => _pipeline;
+
     /// <summary>按包 ID 检视；包不存在返回 <c>null</c>。</summary>
     public async ValueTask<PacketInspection?> InspectAsync(long packetId, CancellationToken ct)
     {

@@ -212,13 +212,13 @@ public sealed class LocalApiService : IDisposable
 
         if (request.Headers.TryGetValue("Authorization", out var authorization)
             && authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(authorization["Bearer ".Length..].Trim(), expected, StringComparison.Ordinal))
+            && TokenEquals(authorization["Bearer ".Length..].Trim(), expected))
         {
             return true;
         }
 
         if (request.Headers.TryGetValue("X-Api-Token", out var headerToken)
-            && string.Equals(headerToken.Trim(), expected, StringComparison.Ordinal))
+            && TokenEquals(headerToken.Trim(), expected))
         {
             return true;
         }
@@ -227,7 +227,15 @@ public sealed class LocalApiService : IDisposable
             .Select(static pair => pair.Split('=', 2))
             .Any(parts => parts.Length == 2
                 && string.Equals(parts[0], "token", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(parts[1], expected, StringComparison.Ordinal));
+                && TokenEquals(parts[1], expected));
+    }
+
+    /// <summary>审计 AUD-06：Token 比较使用常量时间实现，避免按字符提前返回造成可测量的时序差异。</summary>
+    private static bool TokenEquals(string candidate, string expected)
+    {
+        var left = Encoding.UTF8.GetBytes(candidate);
+        var right = Encoding.UTF8.GetBytes(expected);
+        return left.Length == right.Length && CryptographicOperations.FixedTimeEquals(left, right);
     }
 
     private void OnCompleted(LoopbackHttpRequest request, LoopbackHttpResponse response, double elapsedMs)

@@ -12,6 +12,26 @@ internal static class ProxyPlaintextTap
 {
     private const int RelayBufferBytes = 16 * 1024;
 
+    /// <summary>单向明文中继（与双向中继同口径：空闲超时即结束本方向；<paramref name="sink"/> 为空时只转发不上报）。</summary>
+    /// <param name="source">读取方向来源流。</param>
+    /// <param name="destination">写入方向目标流。</param>
+    /// <param name="direction">观测方向。</param>
+    /// <param name="sink">明文观测接收器（可空）。</param>
+    /// <param name="connectionId">连接编号。</param>
+    /// <param name="idleTimeout">空闲超时。</param>
+    /// <param name="onSinkError">观测回调失败通知（可空）。</param>
+    /// <param name="ct">取消令牌。</param>
+    public static Task CopyDirectionAsync(
+        Stream source,
+        Stream destination,
+        PacketDirection direction,
+        IProxyPlaintextSink? sink,
+        long connectionId,
+        TimeSpan idleTimeout,
+        Action<Exception>? onSinkError,
+        CancellationToken ct) =>
+        CopyAsync(source, destination, direction, sink, connectionId, idleTimeout, onSinkError, ct);
+
     /// <summary>TLS 明文双向中继（不做半关闭）：任一方向结束即取消另一方向。</summary>
     /// <param name="client">客户端侧明文流（解密后的 TLS 流）。</param>
     /// <param name="upstream">上游侧明文流（上游 TLS 流）。</param>
@@ -148,7 +168,7 @@ internal static class ProxyPlaintextTap
         Stream source,
         Stream destination,
         PacketDirection direction,
-        IProxyPlaintextSink sink,
+        IProxyPlaintextSink? sink,
         long connectionId,
         TimeSpan idleTimeout,
         Action<Exception>? onSinkError,
@@ -176,7 +196,11 @@ internal static class ProxyPlaintextTap
                 return;
             }
 
-            await ReportAsync(sink, connectionId, direction, buffer.AsMemory(0, read), onSinkError, ct).ConfigureAwait(false);
+            if (sink is not null)
+            {
+                await ReportAsync(sink, connectionId, direction, buffer.AsMemory(0, read), onSinkError, ct).ConfigureAwait(false);
+            }
+
             await destination.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
             await destination.FlushAsync(ct).ConfigureAwait(false);
         }

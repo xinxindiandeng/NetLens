@@ -11,15 +11,22 @@ function renderPanelBody(id){
   if (PANEL_SPECS[id]) return specPanel(def);       /* v3.6：声明式面板 */
   return '<p class="dp-hint">面板未实现（WKS-2002）。</p>';
 }
-function renderDock(){
+function renderDock(drawer){
   const active = PANEL_BY_ID[state.dockPanel] && panelVisible(PANEL_BY_ID[state.dockPanel]) ? state.dockPanel : 'detail';
   const def = PANEL_BY_ID[active];
   const list = channelPanels();                   /* v3.6：脚标只数当前通道的面板 */
   const total = list.length;
   const idx = list.findIndex(p => p.id === active) + 1;
-  return '<aside class="dock">'
+  /* v3.12：功能坞顶部加一排带图标的页签（对齐 Fatbeans 右侧页签行），窄时横向滑动；网卡页作为可收起抽屉出现 */
+  const tabs = '<div class="dock-tabs" data-scroll="docktabs" role="tablist" aria-label="工具面板">'
+    + list.map(d => '<button class="dt ' + (d.id === active ? 'on' : '') + '" role="tab" aria-selected="' + (d.id === active) + '" data-act="panel" data-value="' + d.id + '" title="' + esc(d.title) + ' · ' + esc(GROUP_NAME[d.group] || d.group) + '">' + ic(d.icon, 13) + '</button>').join('')
+    + '</div>';
+  return '<aside class="dock' + (drawer ? ' dock-drawer' : '') + '">'
+    + tabs
     + '<div class="dock-head">' + ic(def.icon, 13) + '<b>' + esc(def.title) + '</b>'
-    + '<span class="tag">' + esc(GROUP_NAME[def.group] || def.group) + '</span></div>'
+    + '<span class="tag">' + esc(GROUP_NAME[def.group] || def.group) + '</span>'
+    + (drawer ? '<button class="icon-btn" data-act="dock-close" aria-label="收起功能坞" title="收起功能坞">' + ic('x', 13) + '</button>' : '')
+    + '</div>'
     + '<div class="dock-body" data-scroll="dock">' + renderPanelBody(active) + '</div>'
     + '<div class="dock-foot">' + ic('cube', 11)
     + '<span>' + idx + ' / ' + total + ' · ' + MODE_LABEL[state.captureMode] + '通道 · ' + esc((FAMILY_BY_ID[curProtoFamily()] || {}).name || '') + '</span>'
@@ -47,102 +54,122 @@ function renderToolMenus(){
   }).join('') + '</span>';
 }
 
-/* 主工具栏（v3.5）：只留采集控制 + 工具菜单 + 配置/断点 + 计数；
- * 通道切换交给左侧导航（一页一条通道），目标（接口/应用/代理）在目标条。 */
+/* 主工具栏（v3.13 简洁化）：只保留当前通道最常用的采集动作 + 右侧面板菜单。
+ *  - 网卡（easytshark）：开始抓包 / 停止抓包（采集中蓝底主按钮）/ 分析文件 / 保存 / 捕获过滤… / HTTP 断点；
+ *  - 应用（FatbeansCreater）：获取进程 / 启动 / 停止 / 挂机 / 重开 / 清空 / 断点；
+ *  - Web（Reqable + Fatbeans）：代理设置 / 启动 / 停止 / 挂机 / 重开 / 清空 / 断点；
+ *  - 面板菜单（六分组二级菜单）固定在右侧，点选面板即展开右侧功能坞；会话/配置入口在顶栏图标。 */
 function renderToolbar(){
   const on = state.capturing;
   const ro = readonlySession();          /* v3.3：历史会话只读，启停/清空/重启一律禁用 */
   const bp = state.breakpoint || 'off';
-  const bpLabel = bp === 'off' ? 'HTTP断点：关' : bp === 'all' ? '断点：全部' : '断点：HTTP';
   const roTip = ro ? '（历史会话只读：请新建会话）' : '';
+  const mode = state.captureMode;
+  const startBtn = '<button class="tool ' + (on ? '' : 'primary') + '" data-act="capture-start" title="启动本通道采集 F5' + roTip + '" ' + (on || ro ? 'disabled' : '') + '>' + ic('play', 12) + (mode === 'nic' ? '开始抓包' : '启动') + '</button>';
+  const stopBtn = '<button class="tool ' + (on && !ro ? 'primary' : '') + '" data-act="capture-stop" title="停止本通道采集 F6' + roTip + '" ' + (on && !ro ? '' : 'disabled') + '>' + ic('stop', 12) + (mode === 'nic' ? '停止抓包' : '停止') + '</button>';
+  const bpBtn = '<button class="tool ' + (bp === 'off' ? '' : 'on') + '" data-act="breakpoint" title="HTTP 断点（' + bp + '）：关闭 / 仅 HTTP / 全部协议">' + ic('sliders', 12) + (bp === 'off' ? '断点' : bp === 'all' ? '断点·全部' : '断点·HTTP') + '</button>';
+  const menus = '<span class="tool-right">' + renderToolMenus() + '</span>';
+  if (mode === 'nic'){
+    return '<div class="toolbar">'
+      + startBtn + stopBtn
+      + '<span class="tool-sep"></span>'
+      + '<button class="tool" data-act="toast" data-msg="原型示意：分析文件（打开 pcap / pcapng 会话，离线解析）">' + ic('menu', 12) + '分析文件</button>'
+      + '<button class="tool" data-act="sess-save" title="保存当前会话">' + ic('check', 12) + '保存</button>'
+      + '<span class="tool-sep"></span>'
+      + '<button class="tool" data-act="open-dialog" data-dialog="nic" title="网卡与捕获过滤器（BPF）">' + ic('sliders', 12) + '捕获过滤…</button>'
+      + bpBtn
+      + menus + '</div>';
+  }
+  const targetBtn = mode === 'app'
+    ? '<button class="tool" data-act="open-dialog" data-dialog="procs" title="获取系统进程：选择一个或多个程序，也可以全选">' + ic('apps', 12) + '获取进程</button>'
+    : '<button class="tool" data-act="open-dialog" data-dialog="proxy" title="代理监听与上游设置">' + ic('share', 12) + '代理 ' + esc(WEB_CFG.listen) + '</button>';
   return '<div class="toolbar">'
-    + '<button class="tool primary" data-act="capture-start" title="启动本通道采集 F5' + roTip + '" ' + (on || ro ? 'disabled' : '') + '>' + ic('play', 12) + '启动</button>'
-    + '<button class="tool" data-act="capture-stop" title="停止本通道采集 F6' + roTip + '" ' + (on && !ro ? '' : 'disabled') + '>' + ic('stop', 12) + '停止</button>'
-    + '<button class="tool" data-act="capture-restart" title="重新开始：仅清空本通道当前会话' + roTip + '" ' + (ro ? 'disabled' : '') + '>' + ic('pulse', 12) + '重新开始</button>'
-    + '<button class="tool" data-act="capture-clear" title="清空本通道当前会话的包' + roTip + '" ' + (ro ? 'disabled' : '') + '>' + ic('x', 12) + '清空</button>'
+    + targetBtn
     + '<span class="tool-sep"></span>'
-    + '<button class="tool" data-act="open-dialog" data-dialog="config">' + ic('gear', 12) + '配置 F4</button>'
-    + '<button class="tool ' + (bp === 'off' ? '' : 'on') + '" data-act="breakpoint">' + ic('sliders', 12) + bpLabel + '</button>'
-    + '<span class="tool-right">已捕获 <b class="num">' + PACKETS.length + '</b> · 已显示 <b class="num">' + workPkts().length + '</b></span>'
-    + '</div>';
-}
-/* v3.5：菜单栏——原左栏面板改为一排二级菜单（只列当前通道可用的面板），右侧放捕获数量上限 */
-/* 六分组命名与工具集参考（v3.6）：网卡 = Wireshark / easytshark；应用 = FatbeansCreater；Web = Reqable + Fatbeans */
-const PANEL_REF = { nic:'Wireshark / easytshark', app:'FatbeansCreater', web:'Reqable + Fatbeans' };
-function renderMenuBar(){
-  return '<div class="menubar">'
-    + '<span class="pmenu-cap">' + MODE_LABEL[state.captureMode] + '工具 · 参考 ' + PANEL_REF[state.captureMode] + '</span>'
-    + renderToolMenus()
-    + '<label class="tool-sel" title="捕获数量上限：仅 UI 显示上限，不改采集语义">捕获数量：'
-    + '<select class="inp" style="height:22px;width:88px;border:0;background:transparent" data-field="captureLimit" aria-label="捕获数量">'
-    + [0,500,1000,10000].map(n => '<option value="' + n + '" ' + ((state.captureLimit || 0) === n ? 'selected' : '') + '>' + (n ? n + ' 条' : '无限制') + '</option>').join('')
-    + '</select></label>'
-    + '</div>';
-}
-/* v3.1：会话条（当前会话身份 + 切换/新建/保存/导出）；v3.3 会话绑定通道，只读态显式标注 */
-function renderSessBar(){
-  const s = curSession();
-  const st = SESS_STATUS[s.status] || SESS_STATUS.closed;
-  const ro = s.status !== 'active';
-  return '<div class="sessbar">'
-    + '<span class="ss-dot ' + (state.capturing ? 'on' : '') + '"></span>'
-    + '<b class="ss-name" title="' + esc(s.name) + '">' + esc(s.name) + '</b>'
-    + '<span class="tag" style="height:18px;font-size:9.5px">' + MODE_LABEL[s.mode] + '通道</span>'
-    + '<span class="tag" style="height:18px;font-size:9.5px">' + st.label + '</span>'
-    + (ro ? '<span class="tag" style="height:18px;font-size:9.5px">只读</span>' : '')
-    + '<span>开始 ' + esc(s.started) + ' · ' + s.packs.length.toLocaleString('en-US') + ' 包 · ' + fmtSize(s.size) + ' · ' + (state.capturing ? '采集中' : '已停止') + ' · ' + esc(captureTargetText()) + '</span>'
-    + '<span class="ss-actions">'
-    + '<button class="sbtn" data-act="open-dialog" data-dialog="sessions">' + ic('clock', 12) + '切换</button>'
-    + '<button class="sbtn" data-act="sess-new">' + ic('plus', 12) + '新建</button>'
-    + '<button class="sbtn" data-act="sess-save">' + ic('check', 12) + '保存</button>'
-    + '<button class="sbtn" data-act="sess-export">' + ic('share', 12) + '导出</button>'
-    + '</span></div>';
-}
-function renderFilterbar(){
-  const f = state.filter;
-  const count = (fn) => PACKETS.filter(fn).length;
-  const chip = (key, value, label, n) => '<button class="fchip ' + (f[key] === value ? 'on' : '') + '" data-act="filter" data-key="' + key + '" data-value="' + value + '">' + label + (n != null ? '<span class="n">' + n + '</span>' : '') + '</button>';
-  /* v3.7：网卡通道是帧与流，没有「方法」概念——筛选栏只留方向 / 协议 / 状态（分类交给视图子标签） */
-  const nicMode = state.captureMode === 'nic';
-  return '<div class="filterbar">'
-    + '<span class="fcap">方向</span>'
-    + chip('dir','all','全部', PACKETS.length) + chip('dir','out','发送', count(p => p.dir === 'out')) + chip('dir','in','接收', count(p => p.dir === 'in'))
-    + '<span class="fsep"></span><span class="fcap">协议</span>'
-    + chip('proto','all','全部') + chip('proto','TCP','TCP', count(p => /TCP|TLS|SSH/.test(p.stack))) + chip('proto','UDP','UDP', count(p => /UDP/.test(p.stack))) + chip('proto','HTTP','HTTP', count(p => p.method !== '—'))
-    + (nicMode ? '' : '<span class="fsep"></span><span class="fcap">方法</span>'
-      + chip('method','all','全部') + chip('method','GET','GET', count(p => p.method === 'GET')) + chip('method','POST','POST', count(p => p.method === 'POST')))
-    + '<span class="fsep"></span><span class="fcap">状态</span>'
-    + chip('status','all','全部') + chip('status','pass','放行', count(p => p.status === 'pass')) + chip('status','blocked','已拦截', count(p => p.status === 'blocked'))
-    + chip('status','modified','已修改', count(p => p.status === 'modified')) + chip('status','sent','已发送', count(p => p.status === 'sent'))
-    + '<span class="fsep"></span><button class="fchip" data-act="filter-clear">清空筛选</button>'
-    + '</div>';
+    + startBtn + stopBtn
+    + '<button class="tool" data-act="capture-pause" title="挂机：暂停采集，会话与已捕获包保持" ' + (on && !ro ? '' : 'disabled') + '>' + ic('pulse', 12) + '挂机</button>'
+    + '<button class="tool" data-act="capture-restart" title="重新开始：仅清空本通道当前会话（F7）" ' + (ro ? 'disabled' : '') + '>' + ic('pulse', 12) + '重开</button>'
+    + '<button class="tool" data-act="capture-clear" title="清空本通道当前会话的包' + roTip + '" ' + (ro ? 'disabled' : '') + '>' + ic('x', 12) + '清空</button>'
+    + bpBtn
+    + menus + '</div>';
 }
 
-/* —— 工具栏命令与各面板动作（对应 §26.4；原型内仅改 state 并重渲染） —— */
-function nextSeq(){ return PACKETS.reduce((m, p) => Math.max(m, p.seq), 1040) + 1; }
-function newPacket(o){
-  const seq = nextSeq();
-  return {
-    seq, time:'21:05:' + String(seq % 60).padStart(2, '0') + '.100', app:o.app || 'chrome',
-    proto:o.proto || 'TLS 1.3', stack:'TCP → ' + (o.proto || 'TLS 1.3'),
-    src:'10.0.2.15:52' + String(seq % 900 + 100).padStart(3, '0'), dst:o.dst || '142.250.72.14:443',
-    len:320 + (seq % 500), owner:'exact', late:false,
-    method:o.method || 'GET', url:o.url || 'www.google.com/gen_204', dir:'out', status:o.status || 'sent'
-  };
+/* ============ v3.14：命令面板（Ctrl/⌘+K）——参考 Linear / Raycast 的键盘优先入口 ============
+ * 一个浮层统一入口：跳转页面 / 打开右侧面板 / 执行当前通道常用动作；↑↓ 选择、Enter 执行、Esc 关闭。 */
+function cmdkCommands(){
+  const pages = [
+    ['workspace', '抓包工作台', '网卡通道 · easytshark 布局', 'pulse'],
+    ['apps', '应用抓包', '应用通道 · 进程定向抓包', 'apps'],
+    ['web', 'Web 抓包', 'Web 通道 · 本地代理 + HTTPS 解密', 'share'],
+    ['diag', '归属诊断', '归属质量分布与组件状态', 'diag'],
+    ['wechat', '微信与小程序', '§32 专项工作台', 'cube']
+  ].map(([p, label, hint, icon]) => ({ group:'跳转页面', id:'page:' + p, label, hint, icon, kw:'page ' + p }));
+  const panels = PANEL_DEFS.filter(d => panelVisible(d)).map(d => ({
+    group:'打开面板', id:'panel:' + d.id, label:d.title, hint:(GROUP_NAME[d.group] || d.group) + ' · 右侧功能坞', icon:d.icon, kw:'panel ' + d.id + ' ' + d.group
+  }));
+  const acts = [
+    { id:'act:capture-start', label:'开始 / 继续抓包', hint:'启动当前通道采集 F5', icon:'play', kw:'start capture f5' },
+    { id:'act:capture-stop', label:'停止抓包', hint:'停止当前通道采集 F6', icon:'stop', kw:'stop capture f6' },
+    { id:'act:capture-pause', label:'挂机（暂停采集）', hint:'会话与已捕获包保持', icon:'pulse', kw:'pause' },
+    { id:'act:capture-restart', label:'重新开始', hint:'清空本通道当前会话并重新采集 F7', icon:'refresh', kw:'restart f7' },
+    { id:'act:capture-clear', label:'清空当前会话', hint:'清空本通道当前会话的包', icon:'x', kw:'clear' },
+    { id:'dialog:nic', label:'捕获过滤…', hint:'网卡与 BPF 捕获过滤器', icon:'sliders', kw:'nic bpf filter' },
+    { id:'dialog:procs', label:'获取系统进程', hint:'选择应用抓包目标进程', icon:'apps', kw:'process app' },
+    { id:'dialog:proxy', label:'代理设置', hint:'Web 通道代理监听与上游', icon:'gear', kw:'proxy web' },
+    { id:'dialog:sessions', label:'会话管理', hint:'切换 / 新建 / 导出会话', icon:'clock', kw:'session' },
+    { id:'dialog:config', label:'配置中心', hint:'捕获 / 代理 / 外观 / 快捷键 F4', icon:'gear', kw:'config f4' },
+    { id:'act:sess-new', label:'新建会话', hint:'在当前通道新建会话并开始采集', icon:'plus', kw:'new session' },
+    { id:'act:sess-save', label:'保存当前会话', hint:'落盘（append-only + Checkpoint）', icon:'check', kw:'save session' },
+    { id:'act:sess-export', label:'导出当前会话', hint:'按存储配置导出当前通道会话', icon:'share', kw:'export session' },
+    { id:'act:toggle-picker', label:'显示 / 隐藏左侧列表', hint:'把宽度让给抓包区（网卡 / 应用页）', icon:'panel', kw:'picker list' },
+    { id:'act:txn-batch', label:'切换批量解码', hint:'应用 / Web 通道：封包列表 ↔ 批量解码', icon:'cube', kw:'batch decode' },
+    { id:'act:bin', label:'打开字节查看器', hint:'当前包的 Hex / 文本双栏视图 Ctrl+Shift+B', icon:'search', kw:'hex bin viewer' },
+    { id:'act:theme', label:'切换主题（亮色 / 暗色 / 跟随系统）', hint:'三态循环切换', icon:'sun', kw:'theme dark light system' },
+    { id:'act:dock-open', label:'展开右侧功能坞', hint:'显示当前面板', icon:'panel', kw:'dock open' },
+    { id:'act:dock-close', label:'收起右侧功能坞', hint:'隐藏当前面板', icon:'x', kw:'dock close' }
+  ].map(c => Object.assign({ group:'常用动作' }, c));
+  return pages.concat(panels, acts);
 }
-/* v3.3：重新开始只作用于「当前通道的当前会话」，其余通道不重排、不清空 */
-function restartCapture(){
-  if (readonlySession()){ toast('历史会话只读：请先新建会话再重新开始'); return; }
-  const src = state.captureMode === 'web' ? WEB_SEED : state.captureMode === 'app' ? APP_SEED : SEED_PACKETS;
-  const seeds = clonePacks(src.slice(0, 3));
-  seeds.forEach(p => { p.status = 'pass'; p.late = false; });
-  PACKETS.length = 0;
-  PACKETS.push.apply(PACKETS, seeds);
-  state.batchSel = [];
-  state.detailId = seeds[0] ? seeds[0].seq : null;
-  state.detailOpen = !!seeds[0];
-  state.capturing = true;
-  CHANNELS[state.captureMode].capturing = true;
-  render();
-  toast('已重新开始' + MODE_LABEL[state.captureMode] + '通道：只清空本通道当前会话，其他通道数据保留');
+function cmdkFiltered(){
+  const q = state.cmdQuery.trim().toLowerCase();
+  const all = cmdkCommands();
+  if (q){
+    /* v3.15：相关度排序——标题前缀命中 > 标题包含 > 关键字命中，同分保持原顺序 */
+    const score = c => {
+      const l = c.label.toLowerCase();
+      if (l.indexOf(q) === 0) return 0;
+      if (l.indexOf(q) > 0) return 1;
+      if ((c.kw || '').toLowerCase().indexOf(q) >= 0) return 2;
+      return 3;
+    };
+    return all.filter(c => (c.label + ' ' + c.hint + ' ' + c.kw).toLowerCase().indexOf(q) >= 0)
+      .map((c, i) => ({ c, i, s: score(c) }))
+      .sort((a, b) => a.s - b.s || a.i - b.i)
+      .map(x => x.c);
+  }
+  /* v3.15：空查询时把最近使用的命令置顶为「最近使用」分组（最多 5 条，其余保持原分组顺序） */
+  const recent = (state.cmdRecent || []).map(id => all.find(c => c.id === id)).filter(Boolean)
+    .map(c => Object.assign({}, c, { group:'最近使用' }));
+  const seen = recent.map(c => c.id);
+  return recent.concat(all.filter(c => seen.indexOf(c.id) < 0));
+}
+function renderCmdk(){
+  if (!state.cmdOpen) return '';
+  const list = cmdkFiltered();
+  const idx = list.length ? Math.min(Math.max(0, state.cmdIndex), list.length - 1) : 0;
+  let html = '', lastGroup = '';
+  list.forEach((c, i) => {
+    if (c.group !== lastGroup){ lastGroup = c.group; html += '<div class="cmdk-cap">' + esc(c.group) + '</div>'; }
+    html += '<button class="cmdk-item ' + (i === idx ? 'on' : '') + '" data-act="cmdk-run" data-value="' + esc(c.id) + '" data-idx="' + i + '" role="option" aria-selected="' + (i === idx) + '">'
+      + ic(c.icon, 14) + '<span class="cmdk-label">' + esc(c.label) + '</span><span class="cmdk-hint">' + esc(c.hint) + '</span></button>';
+  });
+  if (!list.length) html = '<div class="cmdk-empty">' + ic('search', 22) + '<span>没有匹配「' + esc(state.cmdQuery.trim()) + '」的命令</span></div>';
+  return '<div class="cmdk-mask" data-act="cmdk-close"></div>'
+    + '<div class="cmdk" role="dialog" aria-modal="true" aria-label="命令面板">'
+    + '<div class="cmdk-head">' + ic('search', 15)
+    + '<input data-role="cmdk-q" data-focus="cmdk-q" type="text" placeholder="搜索页面、面板或动作…（例如：进程 / 过滤 / 主题）" value="' + esc(state.cmdQuery) + '" autocomplete="off" spellcheck="false" aria-label="搜索命令">'
+    + '<kbd>Esc</kbd></div>'
+    + '<div class="cmdk-list" data-scroll="cmdk" role="listbox">' + html + '</div>'
+    + '<div class="cmdk-foot"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 执行</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> 开关</span><span class="cmdk-count">' + list.length + ' 项</span></div>'
+    + '</div>';
 }

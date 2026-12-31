@@ -65,8 +65,17 @@ function captureTargetCore(){
   if (state.captureMode === 'web'){
     return 'Web · 代理 ' + WEB_CFG.listen + ' · HTTPS ' + (WEB_CFG.httpsDecrypt ? '解密' : '不解密');
   }
-  const n = curNic();
+  const picked = selectedNics();
+  if (picked.length > 1){
+    return '网卡 · ' + picked.map(n => n.name).join(' + ') + '（' + picked.length + ' 张）';
+  }
+  const n = picked[0] || curNic();
   return '网卡 · ' + n.name + '（' + n.ipv4 + '）';
+}
+/* v3.10：当前选中的网卡（多选按 nicIds 顺序；空则回退主选 / 默认网卡） */
+function selectedNics(){
+  const ids = (state.nicIds && state.nicIds.length) ? state.nicIds : [state.nicId || NIC_CFG.adapter];
+  return ids.map(nicById).filter((n, i, arr) => arr.indexOf(n) === i);
 }
 /* 三通道采集状态摘要：当前通道取实时态，其余取各自通道态（证明互不影响） */
 function channelStatusText(){

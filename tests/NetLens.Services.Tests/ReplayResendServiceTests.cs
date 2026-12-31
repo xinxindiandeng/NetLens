@@ -178,6 +178,29 @@ public sealed class ReplayResendServiceTests
         Assert.Contains("重放发送失败", result.Summary.Warning, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ResendRequestAsync_DecodesChunkedBodyInPreview()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new TestHost();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        const string chunked = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n";
+        var received = Task.Run(async () => await ServeOnceAsync(listener, chunked, ct), ct);
+
+        var request = new HttpRequestData("GET", "http", $"127.0.0.1:{port}", "/chunked", string.Empty, "HTTP/1.1", new HttpHeaders(), BodyPayload.Empty, Start);
+        var service = new ReplayService(new PacketSender(), host.Store, host.Inspection, host.Query);
+
+        var result = await service.ResendRequestAsync(new ReplayResendRequest(request), ct);
+
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(11, result.Response!.BodyBytes);
+        Assert.Equal("hello world", result.Response.BodyPreview);
+        Assert.False(result.Response.Truncated);
+        Assert.Contains("GET /chunked HTTP/1.1", await received, StringComparison.Ordinal);
+    }
+
     /// <summary>读一次请求（头 + 按 Content-Length 补齐正文），随后回写响应并关闭。</summary>
     private static async Task<string> ServeOnceAsync(TcpListener listener, string responseText, CancellationToken ct)
     {

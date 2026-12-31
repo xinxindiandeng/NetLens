@@ -11,7 +11,7 @@ public enum ByteViewSource
     /// <summary>去掉链路/IP/传输头之后的 TCP/UDP 载荷；0 = 传输头之后。</summary>
     TransportPayload,
 
-    /// <summary>TCP 重组流中该包贡献的字节区间；0 = 流起点（当前未接入）。</summary>
+    /// <summary>TCP 重组流中该包贡献的字节区间；0 = 该包所在方向的流起点（仅 TCP，流内偏移见 <c>SourceNote</c>）。</summary>
     ReassembledStream,
 
     /// <summary>已授权解密后的应用层明文（默认关闭，需显式开启；当前未接入）。</summary>

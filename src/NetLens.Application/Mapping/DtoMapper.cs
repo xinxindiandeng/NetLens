@@ -4,6 +4,7 @@ using NetLens.Application.Dto;
 using NetLens.Kernel.Models;
 using NetLens.Services.Classification;
 using NetLens.Services.Follow;
+using NetLens.Services.Query;
 
 /// <summary>内核模型 → 应用层 DTO 的纯函数映射（无状态、无副作用）。</summary>
 public static class DtoMapper
@@ -25,14 +26,14 @@ public static class DtoMapper
             info.SourceFile);
     }
 
-    /// <summary>映射网络接口。</summary>
-    public static NetworkInterfaceDto ToDto(NetworkInterfaceInfo info)
+    /// <summary>映射网络接口；<paramref name="isPrimary"/> 标记默认选卡（界面据此预选，避免选到虚拟网卡）。</summary>
+    public static NetworkInterfaceDto ToDto(NetworkInterfaceInfo info, bool isPrimary = false)
     {
         ArgumentNullException.ThrowIfNull(info);
         var addresses = info.SafeAddresses.Count == 0
             ? (IReadOnlyList<string>)Array.Empty<string>()
             : [.. info.SafeAddresses];
-        return new NetworkInterfaceDto(info.Id, info.Name, info.Description, info.IsLoopback, info.IsUp, addresses);
+        return new NetworkInterfaceDto(info.Id, info.Name, info.Description, info.IsLoopback, info.IsUp, addresses, isPrimary);
     }
 
     /// <summary>映射运行中进程。</summary>
@@ -42,10 +43,12 @@ public static class DtoMapper
         return new RunningAppDto(process.Pid, process.DisplayName, process.Path);
     }
 
-    /// <summary>映射包列表行。</summary>
-    public static PacketRowDto ToRow(PacketRecord record)
+    /// <summary>映射包列表行（<paramref name="summary"/> 为可选的单包列表摘要，缺省时 HTTP / 端点 / 信息字段为 <c>null</c>）。</summary>
+    public static PacketRowDto ToRow(PacketRecord record, PacketRowSummary? summary = null)
     {
         ArgumentNullException.ThrowIfNull(record);
+        var owner = record.Ownership;
+        var http = summary?.Http;
         return new PacketRowDto(
             record.Id,
             record.Sequence,
@@ -57,8 +60,33 @@ public static class DtoMapper
             record.OriginalLength,
             record.Direction,
             record.Verdict,
-            record.Experts.Count);
+            record.Experts.Count,
+            owner?.ProcessName,
+            owner?.Pid,
+            owner is null ? null : OwnerKeyOf(owner.Confidence),
+            http?.Method,
+            http?.Host,
+            http?.Path,
+            http?.Status,
+            summary?.ServerName,
+            summary?.DnsQuery,
+            summary?.Info,
+            summary?.SrcIp,
+            summary?.DstIp,
+            summary?.SrcPort,
+            summary?.DstPort,
+            owner?.Path);
     }
+
+    /// <summary>归属置信度 → 界面归属质量键（<c>exact</c> / <c>high</c> / <c>inferred</c> / <c>unknown</c>）。</summary>
+    /// <param name="confidence">归属置信度。</param>
+    public static string OwnerKeyOf(AttributionConfidence confidence) => confidence switch
+    {
+        AttributionConfidence.Exact => "exact",
+        AttributionConfidence.High => "high",
+        AttributionConfidence.Inferred => "inferred",
+        _ => "unknown",
+    };
 
     /// <summary>映射搜索命中。</summary>
     public static SearchHitDto ToDto(SearchHit hit)

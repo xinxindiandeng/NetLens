@@ -1,8 +1,11 @@
 namespace NetLens.UI;
 
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Text;
 using NetLens.Application.Dto;
 using NetLens.Kernel.Models;
+using NetLens.Modules.Knowledge.Geo;
 
 /// <summary>流端点（由 <see cref="PacketRowDto.Flow"/> 的 <c>"tcp 10.0.2.15:12345 -&gt; 10.0.2.2:80"</c> 解析）。</summary>
 /// <param name="Transport">传输层（TCP/UDP/SCTP/OTHER）。</param>
@@ -114,6 +117,7 @@ internal sealed record NicProcessRow(string Name, string Path, long Packets, lon
 /// <param name="OwnerKey">归属质量键。</param>
 /// <param name="CryptoLabel">加密状态文本。</param>
 /// <param name="CryptoKey">加密状态语义色键。</param>
+/// <param name="HttpStatus">HTTP 响应状态码（仅 HTTP/1.x 响应包可得；否则为 <c>null</c>）。</param>
 internal sealed record TxnRow(
     PacketRowDto Packet,
     string Time,
@@ -128,7 +132,8 @@ internal sealed record TxnRow(
     string OwnerLabel,
     string OwnerKey,
     string CryptoLabel,
-    string CryptoKey);
+    string CryptoKey,
+    int? HttpStatus = null);
 
 /// <summary>应用 / Web 会话聚合行（应用按进程、Web 按域名）。</summary>
 /// <param name="Key">分组键（进程名或主机）。</param>
@@ -168,12 +173,16 @@ internal sealed record TxnGroupRow(
 /// 包分类 / 通信会话聚合 / 统计分析 / 进程聚合 / 事务分组。不读全局状态、不改入参；
 /// 数据全部来自 <see cref="PacketRowDto"/>，解析不到的字段按 CH25 显示「—」，不伪造。
 /// </summary>
-internal static class TrafficAnalysis
+internal static partial class TrafficAnalysis
 {
     private static readonly IpGeo UnknownGeo = new("??", "未知", "未收录", "geo");
     private static readonly IpGeo LoopbackGeo = new("LAN", "局域网", "本机 · 回环地址", "lan");
     private static readonly IpGeo PrivateGeo = new("LAN", "局域网", "私有地址", "lan");
     private static readonly IpGeo MulticastGeo = new("MC", "组播", "组播段", "mc");
+
+    /// <summary>公网 IP → 归属地缓存上限（包表反复投影同一批对端，命中后不再解析与查库）。</summary>
+    private const int GeoCacheLimit = 4096;
+    private static readonly ConcurrentDictionary<uint, IpGeo> GeoCache = new();
 
     private static readonly string[] ProtocolRank = ["HTTP/1.1", "HTTP/2", "HTTP/3", "WebSocket", "gRPC", "QUIC", "DNS", "TLS", "SSH"];
     private static readonly (string Key, string Label)[] StatusLabels = [("blocked", "已拦截"), ("modified", "已修改"), ("dropped", "已丢弃")];
@@ -248,25 +257,7 @@ internal static class TrafficAnalysis
 
     /// <summary>包的最具体协议显示名（应用协议 &gt; 传输层 &gt; 链路层）。</summary>
     /// <param name="packet">包 DTO。</param>
-    public static string ProtoLabel(PacketRowDto packet)
-    {
-        if (packet.AppProtocol != ProtocolId.Unknown)
-        {
-            return ProtocolLabel(packet.AppProtocol);
-        }
-
-        var transport = ParseFlow(packet.Flow).Transport;
-        if (transport != "OTHER")
-        {
-            return transport;
-        }
-
-        return packet.TopProtocol switch
-        {
-            ProtocolId.Ethernet or ProtocolId.Vlan or ProtocolId.LinuxSll or ProtocolId.NullLoopback or ProtocolId.Ipv4 or ProtocolId.Ipv6 or ProtocolId.Unknown => "其他",
-            _ => ProtocolLabel(packet.TopProtocol),
-        };
-    }
+    public static string ProtoLabel(PacketRowDto packet) => MetaOf(packet).ProtoLabel;
 
     /// <summary>协议显示名 → 语义色键（原型 <c>nt-*</c>）。</summary>
     /// <param name="label">协议显示名。</param>
@@ -283,75 +274,9 @@ internal static class TrafficAnalysis
         _ => "unknown",
     };
 
-    /// <summary>包所属的网卡分类（一个包可属多类；只影响显示，不丢包、不改序号）。</summary>
-    /// <param name="packet">包 DTO。</param>
-    public static IReadOnlyList<string> NicCatsOf(PacketRowDto packet)
-    {
-        var cats = new List<string>(4);
-        var label = ProtoLabel(packet);
-        if (label == "ARP")
-        {
-            cats.Add("arp");
-        }
-
-        if (label == "ICMPv6")
-        {
-            cats.Add("icmpv6");
-        }
-        else if (label == "ICMP")
-        {
-            cats.Add("icmp");
-        }
-
-        var transport = ParseFlow(packet.Flow).Transport;
-        if (transport == "TCP")
-        {
-            cats.Add("tcp");
-        }
-        else if (transport == "UDP")
-        {
-            cats.Add("udp");
-        }
-
-        if (label == "DNS")
-        {
-            cats.Add("dns");
-        }
-
-        if (ProtoKeyOf(label) == "http")
-        {
-            cats.Add("http");
-        }
-
-        if (label is "TLS" or "DTLS")
-        {
-            cats.Add("tls");
-        }
-
-        if (label == "SSH")
-        {
-            cats.Add("ssh");
-        }
-
-        return cats;
-    }
-
-    /// <summary>判断包是否命中网卡分类。</summary>
-    /// <param name="packet">包 DTO。</param>
-    /// <param name="cat">分类键（all 表示全部）。</param>
-    public static bool MatchesNicCat(PacketRowDto packet, string cat)
-    {
-        if (string.IsNullOrEmpty(cat) || cat == "all")
-        {
-            return true;
-        }
-
-        return NicCatsOf(packet).Contains(cat, StringComparer.Ordinal);
-    }
-
     /// <summary>是否 HTTP 事务类包（HTTP/1.1、HTTP/2、WebSocket 等）。</summary>
     /// <param name="packet">包 DTO。</param>
-    public static bool IsHttp(PacketRowDto packet) => ProtoKeyOf(ProtoLabel(packet)) == "http";
+    public static bool IsHttp(PacketRowDto packet) => (MetaOf(packet).CatMask & CatHttp) != 0;
 
     /// <summary>处理结论显示文本。</summary>
     /// <param name="verdict">结论枚举。</param>
@@ -382,7 +307,11 @@ internal static class TrafficAnalysis
         _ => "dec",
     };
 
-    /// <summary>IP → 归属地（离线兜底：私有/回环/组播本地判定，其余未知）。</summary>
+    /// <summary>
+    /// IP → 归属地：回环 / 私有 / 组播 / 链路本地本地判定；IPv4 公网地址查离线国家库
+    /// （<see cref="GeoIpDatabase"/>，两位国家码 + 中文国名，结果按地址缓存）；IPv6 公网与库未收录地址
+    /// 按 NIC-3001 显示「未知 / ??」。
+    /// </summary>
     /// <param name="ip">IP 文本。</param>
     public static IpGeo GeoOf(string ip)
     {
@@ -411,14 +340,13 @@ internal static class TrafficAnalysis
             return ip.StartsWith("ff", StringComparison.OrdinalIgnoreCase) ? MulticastGeo : UnknownGeo;
         }
 
-        var parts = ip.Split('.');
-        if (parts.Length != 4
-            || !byte.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var a)
-            || !byte.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var b))
+        if (!GeoIpDatabase.TryParseIpv4(ip, out var address))
         {
             return UnknownGeo;
         }
 
+        var a = (byte)(address >> 24);
+        var b = (byte)(address >> 16);
         if (a == 127)
         {
             return LoopbackGeo;
@@ -429,56 +357,98 @@ internal static class TrafficAnalysis
             return PrivateGeo;
         }
 
-        return a is >= 224 and <= 239 ? MulticastGeo : UnknownGeo;
+        if (a is >= 224 and <= 239)
+        {
+            return MulticastGeo;
+        }
+
+        return PublicGeo(address);
     }
 
-    /// <summary>信息列文本：协议语义 + 方向。</summary>
-    /// <param name="packet">包 DTO。</param>
-    public static string InfoText(PacketRowDto packet)
+    private static IpGeo PublicGeo(uint address)
     {
-        var label = ProtoLabel(packet);
-        if (packet.AppProtocol == ProtocolId.Http1)
+        if (GeoCache.TryGetValue(address, out var cached))
         {
-            return packet.Direction switch
-            {
-                PacketDirection.Outbound => "HTTP 请求",
-                PacketDirection.Inbound => "HTTP 响应",
-                _ => "HTTP 报文",
-            };
+            return cached;
         }
 
-        if (packet.AppProtocol == ProtocolId.Dns)
+        if (!GeoIpDatabase.Shared.TryResolve(address, out var code, out var location))
         {
-            return packet.Direction == PacketDirection.Inbound ? "DNS 响应" : "DNS 查询";
+            return UnknownGeo;
         }
 
-        var direction = packet.Direction switch
+        var name = GeoIpDatabase.CountryNameZh(code);
+        var geo = new IpGeo(code, name, LocationText(location, name), "geo");
+        if (GeoCache.Count >= GeoCacheLimit)
         {
-            PacketDirection.Outbound => "发送",
-            PacketDirection.Inbound => "接收",
-            _ => "未知方向",
-        };
-        return $"{label} 数据 · {direction}";
+            GeoCache.Clear();
+        }
+
+        GeoCache.TryAdd(address, geo);
+        return geo;
     }
+
+    /// <summary>地点串（<c>省|市|运营商</c>）拼成展示文本；全空时退回国家名。</summary>
+    /// <param name="location">库内地点串（未知段为空）。</param>
+    /// <param name="countryName">国家中文名（兜底）。</param>
+    private static string LocationText(string location, string countryName)
+    {
+        if (string.IsNullOrEmpty(location))
+        {
+            return countryName;
+        }
+
+        var builder = new StringBuilder(32);
+        foreach (var part in location.Split('|'))
+        {
+            if (part.Length == 0)
+            {
+                continue;
+            }
+
+            if (builder.Length > 0)
+            {
+                builder.Append(" · ");
+            }
+
+            builder.Append(part);
+        }
+
+        return builder.Length == 0 ? countryName : builder.ToString();
+    }
+
+    /// <summary>
+    /// 信息列文本：优先使用解析树最具体协议节点的摘要（如 <c>GET / HTTP/1.1</c>、<c>443 → 52114 [PSH, ACK] Seq=…</c>、
+    /// <c>Standard query … example.com</c>）；无解析摘要时退回协议语义 + 方向。
+    /// </summary>
+    /// <param name="packet">包 DTO。</param>
+    public static string InfoText(PacketRowDto packet) => MetaOf(packet).Info;
+
+    /// <summary>
+    /// 包端点：优先取流字符串；无流信息（ARP / ICMP 等非传输层帧）时退回解析得到的 IP 头 / ARP 协议地址（端口为「—」）。
+    /// 返回值 <see cref="FlowEndpoints.HasFlow"/> 仅在流字符串有效时为 <c>true</c>（无流帧不参与会话聚合）。
+    /// </summary>
+    /// <param name="packet">包 DTO。</param>
+    public static FlowEndpoints EndpointsOf(PacketRowDto packet) => MetaOf(packet).Endpoints;
 
     /// <summary>构造网卡「数据包」视图行。</summary>
     /// <param name="packets">过滤后的包列表。</param>
     public static IReadOnlyList<NicPacketRow> PacketRows(IReadOnlyList<PacketRowDto> packets)
     {
         var rows = new List<NicPacketRow>(packets.Count);
-        foreach (var packet in packets)
+        for (var i = 0; i < packets.Count; i++)
         {
-            var ep = ParseFlow(packet.Flow);
-            var label = ProtoLabel(packet);
+            var packet = packets[i];
+            var meta = MetaOf(packet);
             rows.Add(new NicPacketRow(
                 packet,
                 packet.Timestamp.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture),
-                ep,
-                GeoOf(ep.SrcIp),
-                GeoOf(ep.DstIp),
-                label,
-                ProtoKeyOf(label),
-                InfoText(packet),
+                meta.Endpoints,
+                GeoOf(meta.Endpoints.SrcIp),
+                GeoOf(meta.Endpoints.DstIp),
+                meta.ProtoLabel,
+                meta.ProtoKey,
+                meta.Info,
                 VerdictLabel(packet.Verdict),
                 VerdictKey(packet.Verdict)));
         }
@@ -488,34 +458,40 @@ internal static class TrafficAnalysis
 
     /// <summary>聚合通信会话（同传输层 + 同一对端点，不分方向）。</summary>
     /// <param name="packets">过滤后的包列表。</param>
-    /// <param name="processName">进程名（无归属证据时传 <c>null</c>）。</param>
+    /// <param name="processName">进程名（页面级缺省；包自带归属优先，均无归属证据时用 <c>null</c> 归入「未知」）。</param>
     public static IReadOnlyList<NicFlowRow> Flows(IReadOnlyList<PacketRowDto> packets, string? processName = null)
     {
         var map = new Dictionary<string, FlowAccumulator>(StringComparer.Ordinal);
         var order = new List<FlowAccumulator>();
-        foreach (var packet in packets)
+        for (var i = 0; i < packets.Count; i++)
         {
-            var ep = ParseFlow(packet.Flow);
-            if (!ep.HasFlow)
+            var packet = packets[i];
+            var meta = MetaOf(packet);
+            if (!meta.Flow.HasFlow)
             {
                 continue;
             }
 
-            var key = FlowKeyOf(ep);
+            var key = meta.FlowKey;
             if (!map.TryGetValue(key, out var acc))
             {
-                acc = new FlowAccumulator(key, ep, packet, processName ?? "未知");
+                acc = new FlowAccumulator(key, meta.Flow, packet, processName);
                 map.Add(key, acc);
                 order.Add(acc);
             }
 
-            acc.Add(packet);
+            acc.Add(packet, meta);
         }
 
         var rows = new List<NicFlowRow>(order.Count);
-        foreach (var acc in order.OrderBy(item => item.FirstTimestamp).ThenBy(item => item.Key, StringComparer.Ordinal))
+        order.Sort(static (left, right) =>
         {
-            rows.Add(acc.ToRow());
+            var byTime = left.FirstTimestamp.CompareTo(right.FirstTimestamp);
+            return byTime != 0 ? byTime : string.CompareOrdinal(left.Key, right.Key);
+        });
+        for (var i = 0; i < order.Count; i++)
+        {
+            rows.Add(order[i].ToRow());
         }
 
         return rows;
@@ -537,32 +513,37 @@ internal static class TrafficAnalysis
         return Rank(map.Select(pair => (pair.Key, pair.Value.Label, pair.Value.Count, pair.Value.Bytes)), byBytes: true);
     }
 
-    /// <summary>进程聚合（无归属证据的流量归入「未知」）。</summary>
+    /// <summary>进程聚合：按包自带的进程归属分组；无归属证据的流量归入「未知」（页面级缺省进程名优先于「未知」）。</summary>
     /// <param name="packets">包列表。</param>
-    /// <param name="processName">已归属进程名（<c>null</c> 表示全部归入「未知」）。</param>
+    /// <param name="processName">页面级缺省进程名（包自带归属优先；<c>null</c> 表示未归属包归入「未知」）。</param>
     public static IReadOnlyList<NicProcessRow> Processes(IReadOnlyList<PacketRowDto> packets, string? processName = null)
     {
-        var name = processName ?? "未知";
-        var path = "—";
-        var flows = Flows(packets, processName).Count;
-        var protos = new List<string>();
-        var bytes = 0L;
-        foreach (var packet in packets)
-        {
-            bytes += packet.CapturedLength;
-            var label = ProtoLabel(packet);
-            if (!protos.Contains(label, StringComparer.Ordinal))
-            {
-                protos.Add(label);
-            }
-        }
-
         if (packets.Count == 0)
         {
             return [];
         }
 
-        return [new NicProcessRow(name, path, packets.Count, bytes, flows, string.Join(" · ", protos))];
+        var fallback = string.IsNullOrEmpty(processName) ? "未知" : processName!;
+        var map = new Dictionary<string, ProcessAccumulator>(StringComparer.Ordinal);
+        var order = new List<ProcessAccumulator>();
+        for (var i = 0; i < packets.Count; i++)
+        {
+            var packet = packets[i];
+            var name = string.IsNullOrEmpty(packet.ProcessName) ? fallback : packet.ProcessName!;
+            if (!map.TryGetValue(name, out var acc))
+            {
+                acc = new ProcessAccumulator(name);
+                map.Add(name, acc);
+                order.Add(acc);
+            }
+
+            acc.Add(packet, MetaOf(packet));
+        }
+
+        return [.. order
+            .OrderByDescending(acc => acc.Packets)
+            .ThenBy(acc => acc.Name, StringComparer.Ordinal)
+            .Select(acc => acc.ToRow())];
     }
 
     /// <summary>构造应用 / Web 请求列表行。</summary>
@@ -571,32 +552,94 @@ internal static class TrafficAnalysis
     /// <param name="ownerKey">归属质量键（exact/high/inferred/unknown）。</param>
     public static IReadOnlyList<TxnRow> TxnRows(IReadOnlyList<PacketRowDto> packets, string? processName, string ownerKey)
     {
-        var name = processName ?? "未知";
-        var ownerLabel = OwnerLabel(ownerKey);
-        var rows = new List<TxnRow>(packets.Count);
-        foreach (var packet in packets)
+        var fallbackName = processName ?? "未知";
+        var fallbackKey = string.IsNullOrEmpty(ownerKey) ? "unknown" : ownerKey;
+        // 同流的 HTTP 主机（来自请求包 Host / HTTP/2 :authority）与 TLS SNI：响应 / 后续包本身不带，按流回填，保证同流归组一致。
+        var flowHosts = new Dictionary<string, string>(StringComparer.Ordinal);
+        var flowNames = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var i = 0; i < packets.Count; i++)
         {
-            var ep = ParseFlow(packet.Flow);
-            var label = ProtoLabel(packet);
+            var packet = packets[i];
+            var flowKey = MetaOf(packet).FlowKey;
+            if (flowKey.Length == 0)
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrEmpty(packet.HttpHost))
+            {
+                flowHosts.TryAdd(flowKey, packet.HttpHost!);
+            }
+
+            if (!string.IsNullOrEmpty(packet.ServerName))
+            {
+                flowNames.TryAdd(flowKey, packet.ServerName!);
+            }
+        }
+
+        var rows = new List<TxnRow>(packets.Count);
+        for (var i = 0; i < packets.Count; i++)
+        {
+            var packet = packets[i];
+            var meta = MetaOf(packet);
+            var label = meta.ProtoLabel;
             var crypto = CryptoOf(packet, label);
+            // F115：优先用包自带的进程归属（按应用抓包随包落库）；无归属证据时才退回页面级缺省。
+            var name = string.IsNullOrEmpty(packet.ProcessName) ? fallbackName : packet.ProcessName;
+            var key = string.IsNullOrEmpty(packet.OwnerKey) ? fallbackKey : packet.OwnerKey;
+            var host = HostOf(packet, meta.Flow, meta.FlowKey, flowHosts, flowNames);
             rows.Add(new TxnRow(
                 packet,
                 packet.Timestamp.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture),
                 name,
-                "—",
+                string.IsNullOrEmpty(packet.HttpMethod) ? "—" : packet.HttpMethod!,
                 label,
-                ProtoKeyOf(label),
-                ep.HasFlow ? ep.DstIp : "—",
-                "—",
+                meta.ProtoKey,
+                host,
+                string.IsNullOrEmpty(packet.HttpPath) ? "—" : packet.HttpPath!,
                 VerdictLabel(packet.Verdict),
                 VerdictKey(packet.Verdict),
-                ownerLabel,
-                ownerKey,
+                OwnerLabel(key),
+                key,
                 crypto.Label,
-                crypto.Key));
+                crypto.Key,
+                packet.HttpStatus));
         }
 
         return rows;
+    }
+
+    private static string HostOf(PacketRowDto packet, FlowEndpoints ep, string flowKey, Dictionary<string, string> flowHosts, Dictionary<string, string> flowNames)
+    {
+        if (!string.IsNullOrEmpty(packet.HttpHost))
+        {
+            return packet.HttpHost!;
+        }
+
+        if (flowKey.Length > 0)
+        {
+            if (flowHosts.TryGetValue(flowKey, out var flowHost))
+            {
+                return flowHost;
+            }
+        }
+
+        if (!string.IsNullOrEmpty(packet.ServerName))
+        {
+            return packet.ServerName!;
+        }
+
+        if (flowKey.Length > 0 && flowNames.TryGetValue(flowKey, out var flowName))
+        {
+            return flowName;
+        }
+
+        if (!string.IsNullOrEmpty(packet.DnsQuery))
+        {
+            return packet.DnsQuery!;
+        }
+
+        return ep.HasFlow ? ep.DstIp : "—";
     }
 
     /// <summary>归属质量键 → 显示文本。</summary>
@@ -640,6 +683,22 @@ internal static class TrafficAnalysis
         return result;
     }
 
+    /// <summary>事务统计的分组键（与 <see cref="TxnStats"/> 的维度口径一致，供工作台单遍计数复用）。</summary>
+    /// <param name="dim">维度：app | host | status | proto | method。</param>
+    /// <param name="row">请求行。</param>
+    public static string TxnStatKey(string dim, TxnRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return dim switch
+        {
+            "app" => row.ProcessName,
+            "host" => row.Host,
+            "status" => row.StatusKey,
+            "method" => row.Method,
+            _ => row.ProtoLabel,
+        };
+    }
+
     /// <summary>事务统计：dim = app | host | status | proto | method，占比按请求数。</summary>
     /// <param name="dim">维度。</param>
     /// <param name="rows">请求行。</param>
@@ -648,13 +707,13 @@ internal static class TrafficAnalysis
         var map = new Dictionary<string, (string Label, long Count, long Bytes)>(StringComparer.Ordinal);
         foreach (var row in rows)
         {
-            var (key, label) = dim switch
+            var key = TxnStatKey(dim, row);
+            var label = dim switch
             {
-                "app" => (row.ProcessName, row.ProcessName),
-                "host" => (row.Host, row.Host),
-                "status" => (row.StatusKey, row.StatusLabel),
-                "method" => (row.Method, row.Method == "—" ? "无方法" : row.Method),
-                _ => (row.ProtoLabel, row.ProtoLabel),
+                "app" or "host" => key,
+                "status" => row.StatusLabel,
+                "method" => row.Method == "—" ? "无方法" : row.Method,
+                _ => row.ProtoLabel,
             };
             map.TryGetValue(key, out var current);
             map[key] = (label, current.Count + 1, current.Bytes + row.Packet.CapturedLength);
@@ -693,24 +752,33 @@ internal static class TrafficAnalysis
 
     private static (string Key, string Label) StatKey(string dim, PacketRowDto packet)
     {
+        var meta = MetaOf(packet);
         if (dim == "protocol")
         {
-            var label = ProtoLabel(packet);
+            var label = meta.ProtoLabel;
             return (label, label);
         }
 
         if (dim == "country")
         {
-            var ep = ParseFlow(packet.Flow);
+            var ep = meta.Endpoints;
             var src = GeoOf(ep.SrcIp);
             var dst = GeoOf(ep.DstIp);
             var peer = src.Tone == "lan" || src.Tone == "mc" ? dst : src;
             return (peer.Code, $"{peer.Country}（{peer.Code}）");
         }
 
-        var ip = ParseFlow(packet.Flow).SrcIp;
+        var ip = meta.Endpoints.SrcIp;
         return (ip, ip);
     }
+
+    private static int OwnerRank(string? key) => key switch
+    {
+        "exact" => 3,
+        "high" => 2,
+        "inferred" => 1,
+        _ => 0,
+    };
 
     private static List<StatRow> Rank(IEnumerable<(string Key, string Label, long Count, long Bytes)> items, bool byBytes)
     {
@@ -756,11 +824,7 @@ internal static class TrafficAnalysis
 
     /// <summary>包所属会话聚合键（传输层 + 排序后的端点对）；无流信息时返回空串。</summary>
     /// <param name="packet">包 DTO。</param>
-    public static string FlowKeyOf(PacketRowDto packet)
-    {
-        var ep = ParseFlow(packet.Flow);
-        return ep.HasFlow ? FlowKeyOf(ep) : string.Empty;
-    }
+    public static string FlowKeyOf(PacketRowDto packet) => MetaOf(packet).FlowKey;
 
     private static string FlowKeyOf(FlowEndpoints ep)
     {
@@ -787,19 +851,24 @@ internal static class TrafficAnalysis
         private readonly string _key;
         private readonly FlowEndpoints _ep;
         private readonly PacketRowDto _first;
-        private readonly string _processName;
-        private readonly Dictionary<string, int> _protocolCounts = new(StringComparer.Ordinal);
-        private readonly HashSet<string> _cats = new(StringComparer.Ordinal);
+        private string? _firstProto;
+        private int _firstProtoCount;
+        private Dictionary<string, int>? _protocolCounts;
+        private int _catMask;
+        private List<string>? _domains;
+        private string _processName;
+        private int _processRank;
+        private bool _hasPacketProcess;
         private long _bytes;
         private int _packets;
         private DateTimeOffset _lastTimestamp;
 
-        public FlowAccumulator(string key, FlowEndpoints ep, PacketRowDto first, string processName)
+        public FlowAccumulator(string key, FlowEndpoints ep, PacketRowDto first, string? fallbackProcess)
         {
             _key = key;
             _ep = ep;
             _first = first;
-            _processName = processName;
+            _processName = string.IsNullOrEmpty(fallbackProcess) ? "未知" : fallbackProcess!;
             FirstTimestamp = first.Timestamp;
             _lastTimestamp = first.Timestamp;
         }
@@ -808,7 +877,7 @@ internal static class TrafficAnalysis
 
         public DateTimeOffset FirstTimestamp { get; private set; }
 
-        public void Add(PacketRowDto packet)
+        public void Add(PacketRowDto packet, PacketMeta meta)
         {
             _packets++;
             _bytes += packet.CapturedLength;
@@ -822,21 +891,46 @@ internal static class TrafficAnalysis
                 _lastTimestamp = packet.Timestamp;
             }
 
-            var label = ProtoLabel(packet);
-            _protocolCounts.TryGetValue(label, out var count);
-            _protocolCounts[label] = count + 1;
-            foreach (var cat in NicCatsOf(packet))
+            // 包自带进程归属优先：同流多包按归属质量取最强证据（exact > high > inferred > 有进程名）。
+            if (!string.IsNullOrEmpty(packet.ProcessName))
             {
-                _cats.Add(cat);
+                var rank = Math.Max(1, OwnerRank(packet.OwnerKey));
+                if (!_hasPacketProcess || rank > _processRank)
+                {
+                    _processName = packet.ProcessName!;
+                    _processRank = rank;
+                    _hasPacketProcess = true;
+                }
             }
+
+            AddDomain(packet.DnsQuery);
+            AddDomain(packet.ServerName);
+            AddDomain(packet.HttpHost);
+
+            // 协议计数：单协议会话不建字典（绝大多数会话只有 1 种协议），出现第二种才升格。
+            var label = meta.ProtoLabel;
+            if (_firstProto is null)
+            {
+                _firstProto = label;
+                _firstProtoCount = 1;
+            }
+            else if (string.Equals(_firstProto, label, StringComparison.Ordinal))
+            {
+                _firstProtoCount++;
+            }
+            else
+            {
+                _protocolCounts ??= new Dictionary<string, int>(StringComparer.Ordinal) { [_firstProto] = _firstProtoCount };
+                _protocolCounts.TryGetValue(label, out var count);
+                _protocolCounts[label] = count + 1;
+            }
+
+            _catMask |= meta.CatMask;
         }
 
         public NicFlowRow ToRow()
         {
-            var proto = _protocolCounts.Keys
-                .OrderBy(label => Array.IndexOf(ProtocolRank, label) is var index && index >= 0 ? index : ProtocolRank.Length)
-                .ThenBy(label => label, StringComparer.Ordinal)
-                .FirstOrDefault() ?? _ep.Transport;
+            var proto = PrimaryProtocol();
             var start = FirstTimestamp.ToLocalTime().ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
             var duration = DurationText(FirstTimestamp, _lastTimestamp);
             return new NicFlowRow(
@@ -853,10 +947,97 @@ internal static class TrafficAnalysis
                 duration,
                 _packets,
                 _bytes,
-                "—",
-                _cats.OrderBy(cat => cat, StringComparer.Ordinal).ToList(),
+                _domains is { Count: > 0 } ? string.Join(" · ", _domains) : "—",
+                SortedCatsForMask(_catMask),
                 _first);
         }
+
+        private string PrimaryProtocol()
+        {
+            if (_firstProto is null)
+            {
+                return _ep.Transport;
+            }
+
+            if (_protocolCounts is null)
+            {
+                return _firstProto;
+            }
+
+            var best = _firstProto;
+            var bestRank = ProtocolRankIndex(best);
+            foreach (var pair in _protocolCounts)
+            {
+                var rank = ProtocolRankIndex(pair.Key);
+                if (rank < bestRank || (rank == bestRank && string.CompareOrdinal(pair.Key, best) < 0))
+                {
+                    best = pair.Key;
+                    bestRank = rank;
+                }
+            }
+
+            return best;
+        }
+
+        private static int ProtocolRankIndex(string label)
+        {
+            var index = Array.IndexOf(ProtocolRank, label);
+            return index >= 0 ? index : ProtocolRank.Length;
+        }
+
+        private void AddDomain(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return;
+            }
+
+            var trimmed = value.Trim();
+            _domains ??= [];
+            if (!_domains.Contains(trimmed, StringComparer.Ordinal))
+            {
+                _domains.Add(trimmed);
+            }
+        }
+    }
+
+    private sealed class ProcessAccumulator
+    {
+        private readonly HashSet<string> _flowKeys = new(StringComparer.Ordinal);
+        private readonly List<string> _protos = [];
+        private long _bytes;
+        private string? _path;
+
+        public ProcessAccumulator(string name) => Name = name;
+
+        public string Name { get; }
+
+        public int Packets { get; private set; }
+
+        public void Add(PacketRowDto packet, PacketMeta meta)
+        {
+            Packets++;
+            _bytes += packet.CapturedLength;
+            var flowKey = meta.FlowKey;
+            if (flowKey.Length > 0)
+            {
+                _flowKeys.Add(flowKey);
+            }
+
+            var label = meta.ProtoLabel;
+            if (!_protos.Contains(label, StringComparer.Ordinal))
+            {
+                _protos.Add(label);
+            }
+
+            if (string.IsNullOrEmpty(_path) && !string.IsNullOrEmpty(packet.ProcessPath))
+            {
+                _path = packet.ProcessPath;
+            }
+        }
+
+        public NicProcessRow ToRow() =>
+            new(Name, _path ?? "—", Packets, _bytes, _flowKeys.Count, string.Join(" · ", _protos));
     }
 
     private sealed class GroupAccumulator
@@ -872,6 +1053,7 @@ internal static class TrafficAnalysis
         private DateTimeOffset _lastTimestamp;
         private string _cryptoKey = "clear";
         private string _cryptoLabel = "明文";
+        private string? _packetOwnerKey;
 
         public GroupAccumulator(string key, TxnRow first)
         {
@@ -909,13 +1091,26 @@ internal static class TrafficAnalysis
                 _cryptoKey = "tunnel";
                 _cryptoLabel = row.CryptoLabel;
             }
+
+            // F115：只统计包自带归属（随包落库）的最强证据；页面级缺省不参与分组归属判定。
+            var packetKey = row.Packet.OwnerKey;
+            if (!string.IsNullOrEmpty(packetKey) && OwnerRank(packetKey) > OwnerRank(_packetOwnerKey))
+            {
+                _packetOwnerKey = packetKey;
+            }
         }
 
         public TxnGroupRow ToRow(string mode, string? processName, string ownerKey)
         {
             var protos = string.Join(" · ", _protos.OrderByDescending(pair => pair.Value).Select(pair => pair.Key));
             var range = $"{_firstTimestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)} ~ {_lastTimestamp.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)}";
-            var running = mode == "app" && processName is not null && processName != "未知";
+            // F115：分组的归属质量取组内最强的随包归属证据；组内均无证据时退回页面级缺省。
+            var hasPacketOwner = OwnerRank(_packetOwnerKey) > 0;
+            var effectiveOwnerKey = hasPacketOwner ? _packetOwnerKey! : ownerKey;
+            var running = mode == "app"
+                && _key is not ("未知" or "—")
+                && !string.IsNullOrEmpty(_key)
+                && ((processName is not null && processName != "未知") || hasPacketOwner);
             var parts = new List<string>(3);
             foreach (var (key, label) in StatusLabels)
             {
@@ -936,13 +1131,21 @@ internal static class TrafficAnalysis
                 _bytes,
                 protos,
                 statusSummary,
-                OwnerLabel(ownerKey),
-                ownerKey,
+                OwnerLabel(effectiveOwnerKey),
+                effectiveOwnerKey,
                 _cryptoLabel,
                 _cryptoKey,
                 range,
                 _first);
         }
+
+        private static int OwnerRank(string? key) => key switch
+        {
+            "exact" => 3,
+            "high" => 2,
+            "inferred" => 1,
+            _ => 0,
+        };
     }
 
     private static string DurationText(DateTimeOffset start, DateTimeOffset end)
@@ -991,7 +1194,7 @@ internal sealed class PacketFilter
 
         if (Protocol != "all")
         {
-            var transport = TrafficAnalysis.ParseFlow(packet.Flow).Transport;
+            var transport = TrafficAnalysis.TransportOf(packet);
             var hit = Protocol switch
             {
                 "tcp" => transport == "TCP",

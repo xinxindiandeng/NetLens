@@ -17,6 +17,9 @@ public sealed class CaptureViewModel : ObservableObject
 {
     private const int LivePageSize = 200;
 
+    /// <summary>应用 / 清除显示过滤器时每次向查询层取的页大小（逐页拉全，避免把超过一页的结果截断）。</summary>
+    private const int FilterPageSize = 2000;
+
     private readonly ListNetworkInterfacesUseCase _interfaces;
     private readonly ListRunningAppsUseCase _apps;
     private readonly ListSessionsUseCase _listSessions;
@@ -30,9 +33,11 @@ public sealed class CaptureViewModel : ObservableObject
     private readonly EnsureCertificateUseCase? _certificate;
     private readonly GetAppCaptureSummaryUseCase? _appSummary;
     private readonly UpdateCaptureTargetsUseCase? _updateTargets;
+    private readonly UpdateCaptureInterfacesUseCase? _updateInterfaces;
 
     private Action? _cancel;
-    private NetworkInterfaceDto? _selectedInterface;
+    // F199：已选网卡按顺序保存（第一张为主选）；多于一张时走多源归并采集。
+    private readonly List<NetworkInterfaceDto> _selectedInterfaces = [];
     private RunningAppDto? _selectedApp;
     private AppCaptureSelection? _pendingSelection;
     private string _selectedMode = "网卡";
@@ -44,11 +49,15 @@ public sealed class CaptureViewModel : ObservableObject
     private string _proxyPortText = "8888";
     private bool _systemProxyEnabled;
     private string _statusText = "选择接口后点击「开始抓包」";
+    /// <summary>最近一次实时抓包所属通道（<c>网卡通道</c> / <c>应用通道</c>）：启动时按模式定格，切页不改写。</summary>
+    private string _lastCaptureChannel = "网卡通道";
     private string _detailText = "选择包表中的一行查看协议树。";
     private PacketRowDto? _selectedPacket;
     private long? _sessionId;
     private long _lastSequence;
     private long _seen;
+    /// <summary>启动抓包前已有会话的最大 ID：轮询只认比它新的会话，避免启动瞬间把上一会话误当成本次抓包。</summary>
+    private long _sessionBaseline;
     private bool _isCapturing;
     private bool _interfacesAvailable;
 
@@ -66,7 +75,8 @@ public sealed class CaptureViewModel : ObservableObject
         PacketPresentationService? presentation = null,
         EnsureCertificateUseCase? certificate = null,
         GetAppCaptureSummaryUseCase? appSummary = null,
-        UpdateCaptureTargetsUseCase? updateTargets = null)
+        UpdateCaptureTargetsUseCase? updateTargets = null,
+        UpdateCaptureInterfacesUseCase? updateInterfaces = null)
     {
         ArgumentNullException.ThrowIfNull(interfaces);
         ArgumentNullException.ThrowIfNull(apps);
@@ -88,6 +98,7 @@ public sealed class CaptureViewModel : ObservableObject
         _certificate = certificate;
         _appSummary = appSummary;
         _updateTargets = updateTargets;
+        _updateInterfaces = updateInterfaces;
 
         // §24.2（11）：备注在别处增删（含另一个页面的字节视图）时增量刷新，不重载整页
         _events?.Subscribe<NoteChanged>((change, _) =>
@@ -105,8 +116,12 @@ public sealed class CaptureViewModel : ObservableObject
     /// <summary>运行中的应用（按应用抓包用）。</summary>
     public ObservableCollection<RunningAppDto> RunningApps { get; } = [];
 
-    /// <summary>实时包表（增量追加，直接绑定 <see cref="PacketRowDto"/>）。</summary>
-    public ObservableCollection<PacketRowDto> Packets { get; } = [];
+    /// <summary>
+    /// 实时包表（增量追加，直接绑定 <see cref="PacketRowDto"/>）。
+    /// F299：改用 <see cref="BatchObservableCollection{T}"/>（30 Hz 合并刷新）——轮询一轮的 N 条新包合并成 1 条通知，
+    /// 由 <see cref="PollAsync"/> / <see cref="ApplyDisplayFilterAsync"/> / <see cref="ClearPackets"/> 在批次结束时显式冲刷。
+    /// </summary>
+    public BatchObservableCollection<PacketRowDto> Packets { get; } = [];
 
     /// <summary>抓包来源模式：网卡 / 应用。</summary>
     public IReadOnlyList<string> Modes { get; } = ["网卡", "应用"];
@@ -133,11 +148,92 @@ public sealed class CaptureViewModel : ObservableObject
     /// <summary>是否按应用抓包。</summary>
     public bool IsAppMode => string.Equals(_selectedMode, "应用", StringComparison.Ordinal);
 
-    /// <summary>选中网卡。</summary>
+    /// <summary>
+    /// 最近一次实时抓包所属通道（<c>网卡通道</c> / <c>应用通道</c>）。会话管理、配置等非通道页的页脚与状态栏
+    /// 用它显示“这次抓包到底走的哪个通道”，避免从应用抓包切到会话管理后被一律显示成「网卡通道」。
+    /// </summary>
+    public string LastCaptureChannel => _lastCaptureChannel;
+
+    /// <summary>选中网卡（F199 桌面多选入口：按选择顺序，可同时选多张走多源归并采集）。</summary>
+    public IReadOnlyList<NetworkInterfaceDto> SelectedInterfaces => _selectedInterfaces;
+
+    /// <summary>主选网卡（已选列表第一张）；赋值等价于把选择重置为单张（<c>null</c> 清空）。</summary>
     public NetworkInterfaceDto? SelectedInterface
     {
-        get => _selectedInterface;
-        set => SetProperty(ref _selectedInterface, value);
+        get => _selectedInterfaces.Count == 0 ? null : _selectedInterfaces[0];
+        set
+        {
+            _selectedInterfaces.Clear();
+            if (value is not null)
+            {
+                _selectedInterfaces.Add(value);
+            }
+
+            OnPropertyChanged(nameof(SelectedInterface));
+            OnPropertyChanged(nameof(SelectedInterfaces));
+        }
+    }
+
+    /// <summary>
+    /// 切换一张网卡的选中状态（目标条 chip 点击）：已选则移除、未选则追加。
+    /// 只剩一张时不移除——空选择会退回「自动选首选网卡」，界面上更难理解。
+    /// </summary>
+    public void ToggleInterfaceSelection(NetworkInterfaceDto iface)
+    {
+        ArgumentNullException.ThrowIfNull(iface);
+        var index = _selectedInterfaces.FindIndex(item => string.Equals(item.Id, iface.Id, StringComparison.Ordinal));
+        if (index >= 0)
+        {
+            if (_selectedInterfaces.Count == 1)
+            {
+                return;
+            }
+
+            _selectedInterfaces.RemoveAt(index);
+        }
+        else
+        {
+            _selectedInterfaces.Add(iface);
+        }
+
+        OnPropertyChanged(nameof(SelectedInterface));
+        OnPropertyChanged(nameof(SelectedInterfaces));
+    }
+
+    /// <summary>
+    /// 网卡 chip 点击入口（F199 网卡增减热更新）：抓包进行中切换网卡会热增删该采集源（不中断会话），
+    /// 其余场景只改启动前的选择。至少保留一张网卡，移除最后一张时直接忽略。
+    /// </summary>
+    public async Task ToggleInterfaceDuringCaptureAsync(NetworkInterfaceDto iface)
+    {
+        ArgumentNullException.ThrowIfNull(iface);
+        var selected = _selectedInterfaces.Exists(item => string.Equals(item.Id, iface.Id, StringComparison.Ordinal));
+        if (selected && _selectedInterfaces.Count == 1)
+        {
+            return;
+        }
+
+        var attach = !selected;
+        ToggleInterfaceSelection(iface);
+
+        // 非抓包中 / 应用模式 / 未接入用例：只改选择，不下发热更新。
+        if (_updateInterfaces is null || !IsCapturing || IsAppMode || _sessionId is not { } sessionId)
+        {
+            return;
+        }
+
+        var result = await _updateInterfaces.ExecuteAsync(sessionId, iface.Id, attach, CancellationToken.None);
+        if (result.IsSuccess)
+        {
+            StatusText = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{(attach ? "已加入" : "已移除")}采集网卡：{iface.Name} · 会话 {sessionId} · 已有包与序号不变（当前 {_selectedInterfaces.Count} 张）");
+            return;
+        }
+
+        // 失败时回滚界面选择，避免 chip 显示与实际采集源不一致。
+        ToggleInterfaceSelection(iface);
+        StatusText = $"失败：{(attach ? "加入" : "移除")}采集网卡：{result.Error?.Message ?? "未知错误"}";
     }
 
     /// <summary>选中应用（运行中应用单选；修改后清空选择器确认的待启动范围，避免两种来源并存）。</summary>
@@ -267,6 +363,9 @@ public sealed class CaptureViewModel : ObservableObject
         private set => SetProperty(ref _detailText, value);
     }
 
+    /// <summary>协议树结构化详情（详情坞折叠树用）；无详情时为 <c>null</c>。</summary>
+    public PacketDetailDto? DetailDto { get; private set; }
+
     /// <summary>包表当前选中行。</summary>
     public PacketRowDto? SelectedPacket
     {
@@ -310,26 +409,96 @@ public sealed class CaptureViewModel : ObservableObject
     {
         try
         {
-            var interfaces = await _interfaces.ExecuteAsync(ct).ConfigureAwait(true);
-            Interfaces.Clear();
-            _interfacesAvailable = interfaces.IsSuccess && interfaces.Value is { Available: true };
-            if (interfaces.IsSuccess && interfaces.Value is { } list)
+            await LoadInterfacesAsync(preserveSelection: false, ct).ConfigureAwait(true);
+            await RefreshAppsAsync(ct).ConfigureAwait(true);
+            StartCommand.RaiseCanExecuteChanged();
+            OnPropertyChanged(nameof(DriverText));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：加载抓包环境异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>
+    /// 刷新网卡列表并保留当前选择（按 Id 匹配；已消失的网卡从选择中移除，全部消失时回落到主选 / 在线 / 第一张）。
+    /// 列表刷新入口（网卡选择列表「刷新」）专用，避免 <see cref="LoadAsync"/> 把多选重置回主选网卡。
+    /// </summary>
+    public async Task RefreshInterfacesAsync(CancellationToken ct = default)
+    {
+        var previous = _selectedInterfaces.Select(item => item.Id).ToList();
+        try
+        {
+            await LoadInterfacesAsync(preserveSelection: true, ct).ConfigureAwait(true);
+            var restored = new List<NetworkInterfaceDto>(previous.Count);
+            foreach (var id in previous)
             {
-                foreach (var item in list.Items)
+                var match = Interfaces.FirstOrDefault(item => string.Equals(item.Id, id, StringComparison.Ordinal));
+                if (match is not null)
                 {
-                    Interfaces.Add(item);
+                    restored.Add(match);
                 }
-
-                SelectedInterface = Interfaces.FirstOrDefault(item => item.IsUp) ?? Interfaces.FirstOrDefault();
-                StatusText = _interfacesAvailable
-                    ? $"发现 {Interfaces.Count} 个可抓包接口"
-                    : $"抓包不可用：{list.UnavailableReason ?? "未检测到抓包驱动"}";
             }
-            else
+
+            if (restored.Count > 0)
             {
-                StatusText = $"失败：列出网卡：{interfaces.Error?.Message ?? "未知错误"}";
+                _selectedInterfaces.Clear();
+                _selectedInterfaces.AddRange(restored);
+                OnPropertyChanged(nameof(SelectedInterface));
+                OnPropertyChanged(nameof(SelectedInterfaces));
+            }
+            else if (previous.Count > 0 && Interfaces.Count > 0)
+            {
+                // 已选网卡全部消失：回落到主选 / 在线 / 第一张。
+                SelectedInterface = Interfaces.FirstOrDefault(item => item.IsPrimary)
+                    ?? Interfaces.FirstOrDefault(item => item.IsUp)
+                    ?? Interfaces.FirstOrDefault();
             }
 
+            StartCommand.RaiseCanExecuteChanged();
+            OnPropertyChanged(nameof(DriverText));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            StatusText = $"失败：加载抓包环境异常：{ex.Message}";
+        }
+    }
+
+    /// <summary>重载网卡列表（<paramref name="preserveSelection"/> 为 true 时不动当前选择，由调用方回填）。</summary>
+    private async Task LoadInterfacesAsync(bool preserveSelection, CancellationToken ct)
+    {
+        var interfaces = await _interfaces.ExecuteAsync(ct).ConfigureAwait(true);
+        Interfaces.Clear();
+        _interfacesAvailable = interfaces.IsSuccess && interfaces.Value is { Available: true };
+        if (interfaces.IsSuccess && interfaces.Value is { } list)
+        {
+            foreach (var item in list.Items)
+            {
+                Interfaces.Add(item);
+            }
+
+            if (!preserveSelection)
+            {
+                SelectedInterface = Interfaces.FirstOrDefault(item => item.IsPrimary)
+                    ?? Interfaces.FirstOrDefault(item => item.IsUp)
+                    ?? Interfaces.FirstOrDefault();
+            }
+
+            StatusText = _interfacesAvailable
+                ? $"发现 {Interfaces.Count} 个可抓包接口"
+                : $"抓包不可用：{list.UnavailableReason ?? "未检测到抓包驱动"}";
+        }
+        else
+        {
+            StatusText = $"失败：列出网卡：{interfaces.Error?.Message ?? "未知错误"}";
+        }
+    }
+
+    /// <summary>刷新运行中应用列表（只重载应用候选，不影响网卡选择）。</summary>
+    public async Task RefreshAppsAsync(CancellationToken ct = default)
+    {
+        try
+        {
             var apps = await _apps.ExecuteAsync(ct).ConfigureAwait(true);
             RunningApps.Clear();
             if (apps.IsSuccess && apps.Value is { } appList)
@@ -339,13 +508,10 @@ public sealed class CaptureViewModel : ObservableObject
                     RunningApps.Add(item);
                 }
             }
-
-            StartCommand.RaiseCanExecuteChanged();
-            OnPropertyChanged(nameof(DriverText));
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            StatusText = $"失败：加载抓包环境异常：{ex.Message}";
+            StatusText = $"失败：加载运行中应用异常：{ex.Message}";
         }
     }
 
@@ -408,10 +574,19 @@ public sealed class CaptureViewModel : ObservableObject
 
         var request = BuildStartRequest(proxy, maxPackets);
 
+        // 抓包会话由后台服务在启动后创建：先记下当前最大会话 ID，轮询只认比它更新的会话，
+        // 否则启动瞬间的轮询可能锁到上一会话，把旧会话的包混进本次抓包。
+        _sessionBaseline = await ReadSessionBaselineAsync(ct).ConfigureAwait(true);
+
+        // 通道在启动时定格：之后即使切到会话管理 / 配置页（或切回网卡页改了模式选择），页脚仍如实反映本次会话所属通道。
+        _lastCaptureChannel = IsAppMode ? "应用通道" : "网卡通道";
+        OnPropertyChanged(nameof(LastCaptureChannel));
         _lastSequence = 0;
         _seen = 0;
         SessionId = null;
         Packets.Clear();
+        Packets.Flush();
+        DetailDto = null;
         DetailText = "抓包进行中，选择包表中的一行查看协议树。";
         IsCapturing = true;
         StatusText = "抓包中…点击「停止」结束";
@@ -429,7 +604,19 @@ public sealed class CaptureViewModel : ObservableObject
                 return;
             }
 
-            SessionId = result.Value.SessionId;
+            var finishedSessionId = result.Value.SessionId;
+            if (SessionId != finishedSessionId)
+            {
+                // 轮询没有锁到本次会话（或锁到了别的会话）：丢弃已有行，按本次会话整量重载
+                SessionId = finishedSessionId;
+                _lastSequence = 0;
+                await ReloadAllAsync(finishedSessionId, NormalizeFilter(_appliedFilter), CancellationToken.None).ConfigureAwait(true);
+            }
+            else
+            {
+                SessionId = finishedSessionId;
+            }
+
             StatusText = string.Create(
                 CultureInfo.InvariantCulture,
                 $"抓包结束：会话 {result.Value.SessionId}「{result.Value.Name}」{result.Value.PacketCount} 包 / {result.Value.ByteCount} 字节，用时 {result.Value.ElapsedSeconds:0.0}s");
@@ -482,8 +669,15 @@ public sealed class CaptureViewModel : ObservableObject
             _cancel = null;
         }
 
-        // 收尾：把最后一批包拉进表格
-        await PollAsync(CancellationToken.None).ConfigureAwait(true);
+        // 收尾：把最后一批包拉进表格；超出单页时继续按游标取，避免高速抓包漏掉尾部
+        do
+        {
+            if (SessionId is null && !await TryLatchSessionAsync(CancellationToken.None).ConfigureAwait(true))
+            {
+                break;
+            }
+        }
+        while (SessionId is { } tailSessionId && await PollOnceAsync(tailSessionId, CancellationToken.None).ConfigureAwait(true));
     }
 
     /// <summary>停止抓包（取消后台任务，状态由 <see cref="StartAsync"/> 收尾）。</summary>
@@ -563,7 +757,9 @@ public sealed class CaptureViewModel : ObservableObject
 
         return new StartCaptureRequestDto(
             Interface: IsAppMode ? null : SelectedInterface?.Id,
-            BpfFilter: string.IsNullOrWhiteSpace(BpfFilter) ? null : BpfFilter.Trim(),
+            // 内核 BPF 仅属于网卡工作台：应用模式若沿用残留 BPF（例如网卡页输入过 udp port 53 后切页），
+            // 目标应用的流量会在内核态被整段滤掉，界面表现为“已采集 0 包”。
+            BpfFilter: IsAppMode || string.IsNullOrWhiteSpace(BpfFilter) ? null : BpfFilter.Trim(),
             MaxPackets: maxPackets,
             Apps: apps,
             IncludeChildren: includeChildren,
@@ -571,14 +767,20 @@ public sealed class CaptureViewModel : ObservableObject
             EnableSystemProxy: proxy is not null && SystemProxyEnabled,
             ExcludeApps: excludeApps,
             AppIds: appIds,
-            ExcludeAppIds: excludeAppIds);
+            ExcludeAppIds: excludeAppIds,
+            // F199：网卡模式下多选（>1）走多源归并，单张仍用 Interface 走原链路。
+            Interfaces: !IsAppMode && _selectedInterfaces.Count > 1
+                ? _selectedInterfaces.Select(item => item.Id).ToArray()
+                : null);
     }
 
     /// <summary>清空当前表格显示（只影响界面行，不删除会话库中已落库的包）。</summary>
     public void ClearPackets()
     {
         Packets.Clear();
+        Packets.Flush();
         SelectedPacket = null;
+        DetailDto = null;
         DetailText = "选择包表中的一行查看协议树。";
         StatusText = "已清空表格显示（会话库中的包不受影响）";
         OnPropertyChanged(nameof(SeenCount));
@@ -611,11 +813,15 @@ public sealed class CaptureViewModel : ObservableObject
             return;
         }
 
-        if (SessionId is not { } sessionId)
+        if (SessionId is { } sessionId)
         {
-            return;
+            await PollOnceAsync(sessionId, ct).ConfigureAwait(true);
         }
+    }
 
+    /// <summary>按游标取一页实时包；返回是否还有更多页。</summary>
+    private async Task<bool> PollOnceAsync(long sessionId, CancellationToken ct)
+    {
         try
         {
             var result = await _query.ExecuteAsync(
@@ -627,12 +833,14 @@ public sealed class CaptureViewModel : ObservableObject
             if (!result.IsSuccess || result.Value is null)
             {
                 StatusText = $"失败：拉取实时包：{result.Error?.Message ?? "未知错误"}";
-                return;
+                return false;
             }
 
+            // F299：整批追加后再显式冲刷——一轮轮询的 N 条新包只发一条多元素 Add 通知。
+            Packets.AddRange(result.Value.Items);
+            Packets.Flush();
             foreach (var row in result.Value.Items)
             {
-                Packets.Add(row);
                 if (row.Sequence > _lastSequence)
                 {
                     _lastSequence = row.Sequence;
@@ -641,13 +849,16 @@ public sealed class CaptureViewModel : ObservableObject
 
             OnPropertyChanged(nameof(SeenCount));
             OnPropertyChanged(nameof(StatisticsText));
+            return result.Value.HasMore && result.Value.Items.Count > 0;
         }
         catch (OperationCanceledException)
         {
+            return false;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             StatusText = $"失败：拉取实时包异常：{ex.Message}";
+            return false;
         }
     }
 
@@ -667,19 +878,24 @@ public sealed class CaptureViewModel : ObservableObject
         var expression = NormalizeFilter(DisplayFilter);
         try
         {
-            var result = await _query.ExecuteAsync(sessionId, null, LivePageSize, expression, ct).ConfigureAwait(true);
-            if (!result.IsSuccess || result.Value is null)
+            // 过滤 / 清除后要恢复「整个匹配集」，不能只取一页（LivePageSize=200）：
+            // 逐页游标拉全（每页最多 2000），否则总包数与分页在第 1 页外全部丢失。
+            var fetched = await FetchAllAsync(sessionId, expression, ct).ConfigureAwait(true);
+            if (!fetched.Ok)
             {
-                StatusText = $"失败：应用显示过滤器：{result.Error?.Message ?? "未知错误"}";
+                StatusText = $"失败：应用显示过滤器：{fetched.Error}";
                 return;
             }
 
             _appliedFilter = expression ?? string.Empty;
             Packets.Clear();
             _lastSequence = 0;
-            foreach (var row in result.Value.Items)
+
+            // F299：清空 + 整批追加合并为一次刷新（Reset 语义），然后显式冲刷。
+            Packets.AddRange(fetched.Rows);
+            Packets.Flush();
+            foreach (var row in fetched.Rows)
             {
-                Packets.Add(row);
                 if (row.Sequence > _lastSequence)
                 {
                     _lastSequence = row.Sequence;
@@ -705,6 +921,76 @@ public sealed class CaptureViewModel : ObservableObject
         return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 
+    /// <summary>逐页按游标拉取某会话符合表达式的全部包（每页最多 <see cref="FilterPageSize"/>）。</summary>
+    private async Task<(bool Ok, string? Error, List<PacketRowDto> Rows)> FetchAllAsync(long sessionId, string? expression, CancellationToken ct)
+    {
+        var rows = new List<PacketRowDto>();
+        long? cursor = null;
+        while (true)
+        {
+            var result = await _query.ExecuteAsync(sessionId, cursor, FilterPageSize, expression, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                return (false, result.Error?.Message ?? "未知错误", rows);
+            }
+
+            rows.AddRange(result.Value.Items);
+            if (!result.Value.HasMore || result.Value.Items.Count == 0)
+            {
+                return (true, null, rows);
+            }
+
+            cursor = result.Value.NextAfterSequence;
+        }
+    }
+
+    /// <summary>按整量结果替换包表（会话切换 / 收尾兜底用）：保留当前生效的显示过滤器。</summary>
+    private async Task ReloadAllAsync(long sessionId, string? expression, CancellationToken ct)
+    {
+        var fetched = await FetchAllAsync(sessionId, expression, ct).ConfigureAwait(true);
+        if (!fetched.Ok)
+        {
+            StatusText = $"失败：加载包表：{fetched.Error}";
+            return;
+        }
+
+        Packets.Clear();
+        _lastSequence = 0;
+        Packets.AddRange(fetched.Rows);
+        Packets.Flush();
+        foreach (var row in fetched.Rows)
+        {
+            if (row.Sequence > _lastSequence)
+            {
+                _lastSequence = row.Sequence;
+            }
+        }
+
+        OnPropertyChanged(nameof(SeenCount));
+        OnPropertyChanged(nameof(StatisticsText));
+    }
+
+    /// <summary>读取当前已有会话的最大 ID；读不到时返回 <see cref="long.MaxValue"/>（不抢先锁会话）。</summary>
+    private async Task<long> ReadSessionBaselineAsync(CancellationToken ct)
+    {
+        var sessions = await _listSessions.ExecuteAsync(ct).ConfigureAwait(true);
+        if (!sessions.IsSuccess || sessions.Value is not { Count: > 0 } list)
+        {
+            return long.MaxValue;
+        }
+
+        var max = 0L;
+        foreach (var session in list)
+        {
+            if (session.Id > max)
+            {
+                max = session.Id;
+            }
+        }
+
+        return max;
+    }
+
     /// <summary>读取当前选中包的协议树。</summary>
     public async Task InspectSelectedAsync(CancellationToken ct = default)
     {
@@ -720,9 +1006,11 @@ public sealed class CaptureViewModel : ObservableObject
             if (!result.IsSuccess || result.Value is null)
             {
                 StatusText = $"失败：读取包详情：{result.Error?.Message ?? "未知错误"}";
+                DetailDto = null;
                 return;
             }
 
+            DetailDto = result.Value;
             DetailText = _presentation.FormatDetail(result.Value);
             StatusText = $"包 #{result.Value.Sequence}：{result.Value.TopProtocol}/{result.Value.AppProtocol}，{result.Value.CapturedLength} 字节";
         }
@@ -854,14 +1142,28 @@ public sealed class CaptureViewModel : ObservableObject
 
     private async Task<bool> TryLatchSessionAsync(CancellationToken ct)
     {
-        // 抓包一开始会话就已建好，但用例要到结束才返回会话 ID，所以从会话列表里取最新的一条
+        // 抓包一开始会话就已建好，但用例要到结束才返回会话 ID，所以从会话列表里取比启动基线更新的最新一条
         var sessions = await _listSessions.ExecuteAsync(ct).ConfigureAwait(true);
         if (!sessions.IsSuccess || sessions.Value is not { Count: > 0 } list)
         {
             return false;
         }
 
-        SessionId = list.Max(session => session.Id);
+        var next = 0L;
+        foreach (var session in list)
+        {
+            if (session.Id > _sessionBaseline && session.Id > next)
+            {
+                next = session.Id;
+            }
+        }
+
+        if (next <= 0)
+        {
+            return false;
+        }
+
+        SessionId = next;
         StatusText = $"抓包中…会话 {SessionId}，点击「停止」结束";
         return true;
     }

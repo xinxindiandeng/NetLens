@@ -233,9 +233,16 @@ public sealed class WorkScheduler : IWorkScheduler, IDisposable
             WorkItem? dropped = null;
             ErrorInfo? reject = null;
             var accepted = false;
+            var disposed = false;
             lock (lane.Sync)
             {
-                if (lane.Queue.Count < capacity)
+                // 审计 AUD-01：Dispose 会唤醒等待腾位的排队者并清空队列，
+                // 被唤醒者必须重新确认存活，否则会向已释放调度器的空队列插入任务并在停机后继续执行。
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    disposed = true;
+                }
+                else if (lane.Queue.Count < capacity)
                 {
                     InsertByPriority(lane.Queue, item);
                     accepted = true;
@@ -260,6 +267,8 @@ public sealed class WorkScheduler : IWorkScheduler, IDisposable
                         Retryable: true);
                 }
             }
+
+            ObjectDisposedException.ThrowIf(disposed, this);
 
             if (accepted)
             {
@@ -405,22 +414,43 @@ public sealed class WorkScheduler : IWorkScheduler, IDisposable
         var waitMs = Stopwatch.GetElapsedTime(item.EnqueuedAt).TotalMilliseconds;
         var startedAt = Stopwatch.GetTimestamp();
         var timeout = item.Options.Timeout ?? lane.Policy.DefaultTimeout;
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(item.CallerToken, _disposeCts.Token);
+        CancellationTokenSource? linked = null;
+        lock (lane.Sync)
+        {
+            // 审计 AUD-01：Dispose 在置位 _disposed 后会释放 _disposeCts；在通道锁内完成"存活检查 + 建立联动 CTS"，
+            // 避免已释放的 CTS 被再次取 Token / Register（会抛 ObjectDisposedException 并让槽位泄漏）。
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                linked = CancellationTokenSource.CreateLinkedTokenSource(item.CallerToken, _disposeCts.Token);
+            }
+            else
+            {
+                lane.Active--;
+            }
+        }
+
+        if (linked is null)
+        {
+            item.Completion.TrySetException(new ObjectDisposedException(nameof(WorkScheduler)));
+            return;
+        }
+
+        using var linkedSource = linked;
         if (timeout > TimeSpan.Zero)
         {
-            linked.CancelAfter(timeout);
+            linkedSource.CancelAfter(timeout);
         }
 
         try
         {
-            await item.Work(linked.Token).ConfigureAwait(false);
+            await item.Work(linkedSource.Token).ConfigureAwait(false);
             item.Completion.TrySetResult();
         }
         catch (OperationCanceledException) when (item.CallerToken.IsCancellationRequested)
         {
             item.Completion.TrySetCanceled(item.CallerToken);
         }
-        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        catch (OperationCanceledException) when (linkedSource.IsCancellationRequested)
         {
             item.Completion.TrySetException(new NetLensException(CreateQueueError(ErrorKind.Timeout, "sch.exec_timeout", $"任务执行超时：{Describe(item.Options)}（{timeout.TotalMilliseconds:0} ms）。")));
             LogWarn(LogEvents.SchedulerQueueFull, $"调度任务执行超时：{item.Options.Lane}，{Describe(item.Options)}");

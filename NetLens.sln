@@ -91,6 +91,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NetLens.PluginHost", "src\N
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NetLens.Workbench.Tests", "tests\NetLens.Workbench.Tests\NetLens.Workbench.Tests.csproj", "{315B7589-BE9D-4B12-9E6F-0690A598098A}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NetLens.FullChain.Tests", "tests\NetLens.FullChain.Tests\NetLens.FullChain.Tests.csproj", "{B3031E3B-8846-4606-8184-FFC34734798B}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -605,6 +607,18 @@ Global
 		{315B7589-BE9D-4B12-9E6F-0690A598098A}.Release|x64.Build.0 = Release|Any CPU
 		{315B7589-BE9D-4B12-9E6F-0690A598098A}.Release|x86.ActiveCfg = Release|Any CPU
 		{315B7589-BE9D-4B12-9E6F-0690A598098A}.Release|x86.Build.0 = Release|Any CPU
+		{B3031E3B-8846-4606-8184-FFC34734798B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B3031E3B-8846-4606-8184-FFC34734798B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B3031E3B-8846-4606-8184-FFC34734798B}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{B3031E3B-8846-4606-8184-FFC34734798B}.Debug|x64.Build.0 = Debug|Any CPU
+		{B3031E3B-8846-4606-8184-FFC34734798B}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{B3031E3B-8846-4606-8184-FFC34734798B}.Debug|x86.Build.0 = Debug|Any CPU
+		{B3031E3B-8846-4606-8184-FFC34734798B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B3031E3B-8846-4606-8184-FFC34734798B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B3031E3B-8846-4606-8184-FFC34734798B}.Release|x64.ActiveCfg = Release|Any CPU
+		{B3031E3B-8846-4606-8184-FFC34734798B}.Release|x64.Build.0 = Release|Any CPU
+		{B3031E3B-8846-4606-8184-FFC34734798B}.Release|x86.ActiveCfg = Release|Any CPU
+		{B3031E3B-8846-4606-8184-FFC34734798B}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -652,5 +666,6 @@ Global
 		{DE1B9F91-D5F6-426D-8F85-5627E347C94B} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{A172E09A-0364-4A42-9A7B-7C52F0F11BCB} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{315B7589-BE9D-4B12-9E6F-0690A598098A} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{B3031E3B-8846-4606-8184-FFC34734798B} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

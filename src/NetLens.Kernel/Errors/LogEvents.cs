@@ -72,6 +72,12 @@ public static class LogEvents
     /// <summary>BIN-1005：选区备注删除（Info；只记 noteId 与 packetId/source）。</summary>
     public const string PacketNoteRemoved = "BIN-1005";
 
+    /// <summary>BIN-1006：包书签切换（Info；只记 packetId 与切换后状态）。</summary>
+    public const string PacketBookmarkToggled = "BIN-1006";
+
+    /// <summary>BIN-1007：TLS 证书链解析 / PEM 导出（Info；只记包 ID、证书数与导出结果）。</summary>
+    public const string TlsCertificateChain = "BIN-1007";
+
     /// <summary>PDT-1001：保存包数据完成。</summary>
     public const string PacketDataSaved = "PDT-1001";
 
@@ -98,6 +104,9 @@ public static class LogEvents
 
     /// <summary>ATR-2001：归属降级（ETW/连接表/抓包组件不可用，回退其他来源或未归属）。</summary>
     public const string AttributionDegraded = "ATR-2001";
+
+    /// <summary>ATR-2004：多源归并迟到率超阈值（迟到包已追加并标 IsLateArrival，不回头插队）。</summary>
+    public const string AttributionLateArrival = "ATR-2004";
 
     /// <summary>TSH-2001：tshark 启动失败/异常退出（Error/Warn；熔断后回退内置解析）。</summary>
     public const string TSharkProcessFailed = "TSH-2001";
@@ -164,6 +173,12 @@ public static class LogEvents
 
     /// <summary>PRX-2005：请求被规则直接回包（Info；命中 <c>mock-response</c>，未转发上游）。</summary>
     public const string ProxyRuleMockServed = "PRX-2005";
+
+    /// <summary>PRX-2006：连接目标改写生效（Info；命中 <c>redirect</c>，上游连接改到新 host:port，请求字节与 Host 头不变）。</summary>
+    public const string ProxyRuleRedirectApplied = "PRX-2006";
+
+    /// <summary>PRX-2007：断点暂停 / 决议（Info；命中 <c>breakpoint</c> 时暂停，放行、中止或超时后结束）。</summary>
+    public const string ProxyBreakpointPaused = "PRX-2007";
 
     /// <summary>PRX-4001：代理连接异常断开（Warn）。</summary>
     public const string ProxyConnectionAborted = "PRX-4001";
@@ -357,6 +372,9 @@ public static class LogEvents
     /// <summary>HOK-1001：WebHook 服务启动 / 停止（Info）。</summary>
     public const string WebHookStateChanged = "HOK-1001";
 
+    /// <summary>HOK-1002：WebHook 外部决策命中——放行（内置规则让位）或拒绝阻断（Info）。</summary>
+    public const string WebHookDecisionApplied = "HOK-1002";
+
     /// <summary>HOK-2001：WebHook 目标 5xx / 超时 / 网络错误，按策略放行（Warn）。</summary>
     public const string WebHookTargetFailed = "HOK-2001";
 
@@ -365,6 +383,9 @@ public static class LogEvents
 
     /// <summary>HOK-2003：WebHook 返回协议非法或回调载荷无法解析（Warn）。</summary>
     public const string WebHookProtocolInvalid = "HOK-2003";
+
+    /// <summary>HOK-2004：WebHook 规则匹配条件无法解析，跳过该规则（fail-open，Warn）。</summary>
+    public const string WebHookRuleInvalid = "HOK-2004";
 
     /// <summary>FWD-1001：转发器启动 / 停止（Info）。</summary>
     public const string ForwarderStateChanged = "FWD-1001";
@@ -497,4 +518,7 @@ public static class LogEvents
 
     /// <summary>CTX-3001：未知命令 / 无权限 / 目标失效（Warn）。</summary>
     public const string ContextMenuInvalidCommand = "CTX-3001";
+
+    /// <summary>DIA-2002：日志落点/队列丢弃（Warn，按窗口自记一条，F90 LogPipeline/FileLogSink）。</summary>
+    public const string LogFanoutDropped = "DIA-2002";
 }

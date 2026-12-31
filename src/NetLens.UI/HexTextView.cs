@@ -16,15 +16,29 @@ using NetLens.Kernel.Models;
 /// </summary>
 internal sealed class HexTextView : Control, ICustomHitTest
 {
-    private const double DefaultFontSize = 10.5;
+    private const double DefaultFontSize = 11.5;
+    private const double MinLineHeight = 20;
+    /// <summary>原型 .hrow / .hcolhead 的左右内边距（14px）。</summary>
+    private const double PadX = 14;
+    /// <summary>原型 .hexpane 的上下内边距（2px 顶 / 8px 底）。</summary>
+    private const double PadTop = 2;
+    private const double PadBottom = 8;
     private const char WideCharThreshold = '\u2E7F';
     private const double MaxTextWidth = 100000;
+    /// <summary>字号缩放下限：再小就看不清字节，宁可保留横向滚动。</summary>
+    private const double MinScale = 0.72;
 
     private readonly Typeface _typeface;
-    private readonly double _charWidth;
-    private readonly double _lineHeight;
-    private readonly double _textOffsetY;
-    private readonly double _underlineY;
+    private readonly double _baseCharWidth;
+    private readonly double _baseLineHeight;
+    private readonly double _baseTextOffsetY;
+    private readonly double _baseUnderlineY;
+    private double _charWidth;
+    private double _lineHeight;
+    private double _textOffsetY;
+    private double _underlineY;
+    private double _scale = 1;
+    private double _fitWidth;
     private HexDump? _dump;
     private string _message = string.Empty;
     private IReadOnlyList<HexSegment> _bands = [];
@@ -55,10 +69,12 @@ internal sealed class HexTextView : Control, ICustomHitTest
             ? sample.WidthIncludingTrailingWhitespace / 16
             : 6.3;
         var measuredHeight = sample.Height > 0 ? sample.Height : DefaultFontSize * 1.35;
-        _lineHeight = Math.Ceiling(measuredHeight);
-        _textOffsetY = Math.Max(0, (_lineHeight - measuredHeight) / 2);
+        _baseCharWidth = _charWidth;
+        _baseLineHeight = Math.Max(MinLineHeight, Math.Ceiling(measuredHeight));
+        _baseTextOffsetY = Math.Max(0, (_baseLineHeight - measuredHeight) / 2);
         var baseline = sample.Baseline > 0 ? sample.Baseline : measuredHeight * 0.8;
-        _underlineY = _textOffsetY + baseline + 1;
+        _baseUnderlineY = _baseTextOffsetY + baseline + 1;
+        ApplyScale();
         EffectiveViewportChanged += OnEffectiveViewportChanged;
     }
 
@@ -94,6 +110,44 @@ internal sealed class HexTextView : Control, ICustomHitTest
     /// <summary>单行高度（像素），滚动到行时用于换算偏移。</summary>
     public double LineHeight => _lineHeight;
 
+    /// <summary>基准字符宽（未缩放的 10.5 号等宽字宽），供宿主按宽度挑选每行字节数。</summary>
+    public double CharWidth => _baseCharWidth;
+
+    /// <summary>
+    /// 按可用宽度缩放字号：内容（整行）比容器宽时按比例缩小（下限 <see cref="MinScale"/>），
+    /// 让字节区跟随面板容器而不是横向溢出一屏；宽裕时不放大（保持 100%）。
+    /// </summary>
+    /// <param name="availableWidth">可用宽度（像素，已扣除纵向滚动条）。</param>
+    public void FitWidth(double availableWidth)
+    {
+        _fitWidth = availableWidth;
+        var content = HexViewLayout.ContentWidth(_dump, _message, _baseCharWidth);
+        if (availableWidth <= 0 || content <= 0)
+        {
+            return;
+        }
+
+        var scale = Math.Clamp(availableWidth / content, MinScale, 1.0);
+        if (Math.Abs(scale - _scale) < 0.01)
+        {
+            return;
+        }
+
+        _scale = scale;
+        ApplyScale();
+    }
+
+    /// <summary>按当前适配比例重算字符宽 / 行高 / 下划线位置（绘制与命中测试共用这些度量）。</summary>
+    private void ApplyScale()
+    {
+        _charWidth = _baseCharWidth * _scale;
+        _lineHeight = Math.Max(1, Math.Round(_baseLineHeight * _scale));
+        _textOffsetY = _baseTextOffsetY * _scale;
+        _underlineY = _baseUnderlineY * _scale;
+        InvalidateMeasure();
+        InvalidateVisual();
+    }
+
     /// <summary>设置转储与叠加样式（色带 / 备注标记），并按新转储夹取旧选区。</summary>
     /// <param name="dump">转储（<c>null</c> 表示只显示消息）。</param>
     /// <param name="bands">协议分区色带片段（Hex 列 + 文本列，按起点升序）。</param>
@@ -108,6 +162,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
         _selectionEnd = ClampChar(_selectionEnd);
         InvalidateMeasure();
         InvalidateVisual();
+        FitWidth(_fitWidth);
     }
 
     /// <summary>清空转储并显示纯文本消息（空串即空白）。</summary>
@@ -124,6 +179,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
         _message = message ?? string.Empty;
         InvalidateMeasure();
         InvalidateVisual();
+        FitWidth(_fitWidth);
     }
 
     /// <summary>清空内容（空态）。</summary>
@@ -169,7 +225,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
     /// <param name="point">控件坐标（内容坐标，含滚动位移）。</param>
     /// <param name="index">字节偏移。</param>
     public bool TryGetByteAt(Point point, out int index) =>
-        HexViewLayout.ByteAt(_dump, point.X, point.Y, _charWidth, _lineHeight, out index);
+        HexViewLayout.ByteAt(_dump, point.X - PadX, point.Y - PadTop, _charWidth, _lineHeight, out index);
 
     /// <inheritdoc />
     bool ICustomHitTest.HitTest(Point point) => new Rect(Bounds.Size).Contains(point);
@@ -177,9 +233,9 @@ internal sealed class HexTextView : Control, ICustomHitTest
     /// <inheritdoc />
     protected override Size MeasureOverride(Size availableSize)
     {
-        var width = HexViewLayout.ContentWidth(_dump, _message, _charWidth) + 2;
+        var width = HexViewLayout.ContentWidth(_dump, _message, _charWidth) + (PadX * 2) + 2;
         var lines = _dump is not null ? HexViewLayout.TotalLines(_dump) : HexViewLayout.MessageLines(_message);
-        var height = HexViewLayout.ContentHeight(lines, _lineHeight) + 2;
+        var height = HexViewLayout.ContentHeight(lines, _lineHeight) + PadTop + PadBottom + 2;
         return new Size(Math.Ceiling(width), Math.Ceiling(height));
     }
 
@@ -194,8 +250,9 @@ internal sealed class HexTextView : Control, ICustomHitTest
             : new Rect(0, 0, Bounds.Width, Bounds.Height);
         if (_dump is { } dump && dump.Text.Length > 0)
         {
+            DrawHeaderBands(context, palette);
             var totalLines = HexViewLayout.TotalLines(dump);
-            var (first, last) = HexViewLayout.VisibleLines(viewport.Top, viewport.Bottom, _lineHeight, totalLines);
+            var (first, last) = HexViewLayout.VisibleLines(viewport.Top - PadTop, viewport.Bottom - PadTop, _lineHeight, totalLines);
             for (var line = first; line <= last; line++)
             {
                 if (line < HexViewLayout.HeaderLines)
@@ -214,10 +271,10 @@ internal sealed class HexTextView : Control, ICustomHitTest
         if (_message.Length > 0)
         {
             var lines = _message.Split('\n');
-            var (first, last) = HexViewLayout.VisibleLines(viewport.Top, viewport.Bottom, _lineHeight, lines.Length);
+            var (first, last) = HexViewLayout.VisibleLines(viewport.Top - PadTop, viewport.Bottom - PadTop, _lineHeight, lines.Length);
             for (var line = first; line <= last; line++)
             {
-                DrawText(context, lines[line], 0, (line * _lineHeight) + _textOffsetY, palette.Text);
+                DrawText(context, lines[line], PadX, PadTop + (line * _lineHeight) + _textOffsetY, palette.Text);
             }
         }
     }
@@ -252,7 +309,20 @@ internal sealed class HexTextView : Control, ICustomHitTest
             return;
         }
 
-        var anchor = HexViewLayout.CharIndexAt(dump, position.X, position.Y, _charWidth, _lineHeight);
+        if (TryGetByteAt(position, out var clickedByte) &&
+            HexDumpFormatter.TrySelectRange(dump, clickedByte, 1, out var clickedStart, out var clickedEnd))
+        {
+            // 单击即选中该字节（点在 Hex 分隔空格或文本列时也吸附到对应字节）
+            _anchor = clickedStart;
+            _dragging = true;
+            e.Pointer.Capture(this);
+            SetSelection(clickedStart, clickedEnd);
+            SelectionChanged?.Invoke(this, EventArgs.Empty);
+            e.Handled = true;
+            return;
+        }
+
+        var anchor = HexViewLayout.CharIndexAt(dump, position.X - PadX, position.Y - PadTop, _charWidth, _lineHeight);
         if (anchor < 0)
         {
             _anchor = -1;
@@ -266,7 +336,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
         _anchor = anchor;
         _dragging = true;
         e.Pointer.Capture(this);
-        SetSelection(anchor, anchor);
+        SetSelection(anchor, Math.Min(anchor + 1, dump.Text.Length));
         SelectionChanged?.Invoke(this, EventArgs.Empty);
         e.Handled = true;
     }
@@ -281,13 +351,14 @@ internal sealed class HexTextView : Control, ICustomHitTest
         }
 
         var position = e.GetPosition(this);
-        var current = HexViewLayout.CharIndexAt(dump, position.X, position.Y, _charWidth, _lineHeight);
+        var current = HexViewLayout.CharIndexAt(dump, position.X - PadX, position.Y - PadTop, _charWidth, _lineHeight);
         if (current < 0)
         {
             return;
         }
 
-        var (start, end) = HexViewLayout.Order(_anchor, current);
+        var start = Math.Min(_anchor, current);
+        var end = Math.Min(dump.Text.Length, Math.Max(_anchor, current) + 1);
         if (start == _selectionStart && end == _selectionEnd)
         {
             return;
@@ -378,6 +449,15 @@ internal sealed class HexTextView : Control, ICustomHitTest
         _underlinePen = new Pen(palette.Text, 1);
     }
 
+    /// <summary>表头两行底色与分隔线（原型 .hcolhead 浅底 24px + .hsubhead 底边线）。</summary>
+    private void DrawHeaderBands(DrawingContext context, UiPalette palette)
+    {
+        var width = Math.Max(Bounds.Width, 1);
+        context.FillRectangle(palette.SurfaceAlt, new Rect(0, PadTop, width, _lineHeight));
+        context.FillRectangle(palette.Divider, new Rect(0, PadTop + _lineHeight - 1, width, 1));
+        context.FillRectangle(palette.Divider, new Rect(0, PadTop + (2 * _lineHeight) - 1, width, 1));
+    }
+
     private void DrawHeaderLine(DrawingContext context, HexDump dump, int line, UiPalette palette)
     {
         var text = HexViewLayout.LineText(dump, line);
@@ -386,7 +466,17 @@ internal sealed class HexTextView : Control, ICustomHitTest
             return;
         }
 
-        DrawText(context, text, 0, (line * _lineHeight) + _textOffsetY, palette.Text);
+        var formatted = new FormattedText(
+            text,
+            CultureInfo.InvariantCulture,
+            Avalonia.Media.FlowDirection.LeftToRight,
+            new Typeface(Ui.MonoFont, FontStyle.Normal, line == 0 ? FontWeight.SemiBold : FontWeight.Normal),
+            DefaultFontSize * _scale,
+            palette.Muted)
+        {
+            MaxTextWidth = MaxTextWidth,
+        };
+        context.DrawText(formatted, new Point(PadX, PadTop + (line * _lineHeight) + _textOffsetY));
     }
 
     private void DrawDataRow(DrawingContext context, HexDump dump, int line, UiPalette palette)
@@ -398,7 +488,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
             return;
         }
 
-        var top = line * _lineHeight;
+        var top = PadTop + (line * _lineHeight);
         var runs = HexViewLayout.BuildRuns(lineStart, lineText.Length, _bands, _marks, _selectionStart, _selectionEnd);
         foreach (var run in runs)
         {
@@ -407,7 +497,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
                 continue;
             }
 
-            var x = (run.Start - lineStart) * _charWidth;
+            var x = PadX + ((run.Start - lineStart) * _charWidth);
             var rect = new Rect(x, top, run.Length * _charWidth, _lineHeight);
             if (run.Band is { } kind)
             {
@@ -426,7 +516,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
             DrawRunText(context, lineText, lineStart, run.Start, run.Length, textY, palette.Text);
             if (run.Noted && _underlinePen is not null)
             {
-                var x0 = (run.Start - lineStart) * _charWidth;
+                var x0 = PadX + ((run.Start - lineStart) * _charWidth);
                 var x1 = x0 + (run.Length * _charWidth);
                 context.DrawLine(_underlinePen, new Point(x0, top + _underlineY), new Point(x1, top + _underlineY));
             }
@@ -446,7 +536,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
         {
             if (IsWide(lineText[i]))
             {
-                DrawText(context, lineText.Substring(i, 1), i * _charWidth, y, foreground);
+                DrawText(context, lineText.Substring(i, 1), PadX + (i * _charWidth), y, foreground);
                 i++;
                 continue;
             }
@@ -457,7 +547,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
                 i++;
             }
 
-            DrawText(context, lineText.Substring(start, i - start), start * _charWidth, y, foreground);
+            DrawText(context, lineText.Substring(start, i - start), PadX + (start * _charWidth), y, foreground);
         }
     }
 
@@ -473,7 +563,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
             CultureInfo.InvariantCulture,
             Avalonia.Media.FlowDirection.LeftToRight,
             _typeface,
-            DefaultFontSize,
+            DefaultFontSize * _scale,
             foreground)
         {
             MaxTextWidth = MaxTextWidth,

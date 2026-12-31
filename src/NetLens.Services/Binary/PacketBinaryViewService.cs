@@ -3,8 +3,10 @@ namespace NetLens.Services.Binary;
 using System.Globalization;
 using System.Text;
 using NetLens.Kernel.Binary;
+using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
+using NetLens.Modules.Flows;
 using NetLens.Services.Query;
 using NetLens.Services.Toolbox;
 
@@ -30,6 +32,7 @@ public enum ByteSelectionFormat
 /// <param name="Unavailable">来源当前不可用（此时不返回伪字节）。</param>
 /// <param name="SourceNote">来源说明或不可用原因。</param>
 /// <param name="Regions">窗口内的协议分区（偏移相对窗口起点）。</param>
+/// <param name="FocusOffset">来源建议聚焦的来源内偏移（如重组流中本包贡献的起点；无建议时为 <c>null</c>）。</param>
 public sealed record ByteWindow(
     long PacketId,
     long Sequence,
@@ -41,7 +44,8 @@ public sealed record ByteWindow(
     bool Truncated,
     bool Unavailable,
     string? SourceNote,
-    IReadOnlyList<ByteRegion> Regions);
+    IReadOnlyList<ByteRegion> Regions,
+    int? FocusOffset = null);
 
 /// <summary>字节来源可用性（供来源切换与诊断展示）。</summary>
 /// <param name="Source">来源。</param>
@@ -82,6 +86,10 @@ public sealed class PacketBinaryViewService
 
     private const int UdpHeaderLength = 8;
     private const int Ipv6HeaderLength = 40;
+
+    /// <summary>重组流来源单次载入的字节上限（1 MB）：超过只保留前 1 MB 并在来源说明中标注真实流总长，避免单次翻窗拖入过大内存。</summary>
+    private const int MaxReassembledStreamBytes = 1024 * 1024;
+
     private static readonly byte[] HexSeparator = " "u8.ToArray();
 
     private readonly PacketInspectionService _inspection;
@@ -134,7 +142,10 @@ public sealed class PacketBinaryViewService
         var limit = ClampLimit(maxBytes);
         var take = Math.Min(limit, bytes.Length - windowStart);
         var slice = bytes.AsSpan(windowStart, take).ToArray();
-        var regions = BuildRegions(resolved.Inspection!, resolved.BaseOffset + windowStart, take);
+        // 重组流自带「该包贡献区间」分区（相对来源起点），其余来源按已解析层的帧内偏移换算。
+        var regions = resolved.Regions is { Count: > 0 } custom
+            ? ClipRegions(custom, windowStart, take)
+            : BuildRegions(resolved.Inspection!, resolved.BaseOffset + windowStart, take);
         return Result<ByteWindow>.Success(new ByteWindow(
             resolved.Inspection!.Record.Id,
             resolved.Inspection.Record.Sequence,
@@ -146,7 +157,8 @@ public sealed class PacketBinaryViewService
             Truncated: windowStart + take < bytes.Length,
             Unavailable: false,
             SourceNote: resolved.Note,
-            Regions: regions));
+            Regions: regions,
+            FocusOffset: resolved.FocusOffset));
     }
 
     /// <summary>按虚拟行号取窗（行号 0 起；等价于 offset = lineIndex × bytesPerLine）。</summary>
@@ -447,12 +459,228 @@ public sealed class PacketBinaryViewService
 
                 return ResolvedSource.Available(inspection, payload.ToArray(), baseOffset, $"载荷起点 = 帧内偏移 0x{baseOffset:X4}（链路/IP/传输头之后）");
             case ByteViewSource.ReassembledStream:
-                return ResolvedSource.Unavailable(inspection, "TCP 重组流尚未接入（需 Kernel IPacketByteSource 提供流内偏移）。");
+                return await ResolveReassembledStreamAsync(inspection, ct).ConfigureAwait(false);
             case ByteViewSource.DecryptedAppLayer:
                 return ResolvedSource.Unavailable(inspection, "该包没有可用明文（需会话密钥解锁，且用户显式开启明文显示）。");
             default:
                 return ResolvedSource.Unavailable(inspection, "改包预览仅在改包工作台由 ModificationService.Preview 提供。");
         }
+    }
+
+    /// <summary>
+    /// 解析 TCP 重组流来源：按流重放同流包的 TCP 段（与 <c>FollowStreamService</c> 共用 <see cref="TcpStreamTracker"/> 口径），
+    /// 返回该包所在方向的连续重组字节（0 = 流起点，最多保留 <see cref="MaxReassembledStreamBytes"/>），
+    /// 并用 <see cref="ByteRegionKind.PacketContribution"/> 标出本包载荷在流内的字节区间。
+    /// 非 TCP 流、无载荷控制段不给伪字节；缺口 / 乱序 / 重传在来源说明中如实标注。
+    /// </summary>
+    private async Task<ResolvedSource> ResolveReassembledStreamAsync(PacketInspection inspection, CancellationToken ct)
+    {
+        var record = inspection.Record;
+        if (record.FlowKey is not { } ownKey || record.FlowId is not { } flowId || flowId <= 0)
+        {
+            return ResolvedSource.Unavailable(inspection, "该包未归属任何流（非 TCP / UDP 或流表未建立），无法查看重组流。");
+        }
+
+        if (ownKey.Transport != ProtocolId.Tcp)
+        {
+            return ResolvedSource.Unavailable(inspection, "仅 TCP 流支持重组流（UDP 为数据报，无重组流）。");
+        }
+
+        if (record.SessionId <= 0)
+        {
+            return ResolvedSource.Unavailable(inspection, "该包缺少会话归属，无法重放所属流。");
+        }
+
+        var packets = await LoadFlowPacketsAsync(record.SessionId, flowId, ct).ConfigureAwait(false);
+        if (packets.Count == 0)
+        {
+            return ResolvedSource.Unavailable(inspection, $"会话 {record.SessionId} 中未找到流 {flowId} 的包记录。");
+        }
+
+        var referenceKey = packets[0].FlowKey ?? ownKey;
+        var pipeline = _inspection.Pipeline;
+        var tracker = new TcpStreamTracker();
+        var forward = new MemoryStream();
+        var reverse = new MemoryStream();
+        long forwardTotal = 0, reverseTotal = 0;
+        uint? forwardBase = null, reverseBase = null;
+        var targetFound = false;
+        long targetOffset = 0;
+        var targetLength = 0;
+        var targetRetransmission = false;
+        var targetOutOfOrder = false;
+        var targetDirection = ownKey == referenceKey ? FlowDirection.Forward : FlowDirection.Reverse;
+
+        foreach (var packet in packets)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (packet.Buffer is null || packet.FlowKey is not { } key)
+            {
+                continue;
+            }
+
+            var dissection = pipeline.Run(packet.Buffer, packet.Id);
+            var tcpNode = dissection.Layer("tcp");
+            if (tcpNode is null || !TransportPayload.TryReadTcpSegment(tcpNode, packet.Buffer.Memory, packet.Timestamp, out var segment))
+            {
+                continue;
+            }
+
+            var direction = key == referenceKey ? FlowDirection.Forward : FlowDirection.Reverse;
+            // 单向流起点 = 该方向首个被喂入段的载荷起点序号（与 TcpReassembler.Start 的 dataSeq 一致），后续按 32 位回绕安全差值换算流内偏移。
+            var dataSeq = segment.Sequence + (segment.IsSyn ? 1u : 0u);
+            if (direction == FlowDirection.Forward)
+            {
+                forwardBase ??= dataSeq;
+            }
+            else
+            {
+                reverseBase ??= dataSeq;
+            }
+
+            var result = tracker.OnSegment(direction, segment);
+            if (direction == FlowDirection.Forward)
+            {
+                foreach (var chunk in result.NewData)
+                {
+                    AppendCapped(forward, ref forwardTotal, chunk.Span);
+                }
+            }
+            else
+            {
+                foreach (var chunk in result.NewData)
+                {
+                    AppendCapped(reverse, ref reverseTotal, chunk.Span);
+                }
+            }
+
+            if (packet.Id != record.Id)
+            {
+                continue;
+            }
+
+            var baseSeq = direction == FlowDirection.Forward ? forwardBase!.Value : reverseBase!.Value;
+            targetFound = true;
+            targetDirection = direction;
+            targetOffset = unchecked((int)(dataSeq - baseSeq));
+            targetLength = segment.Payload.Length;
+            targetRetransmission = result.IsRetransmission && !result.OutOfOrder;
+            targetOutOfOrder = result.OutOfOrder;
+        }
+
+        if (!targetFound)
+        {
+            return ResolvedSource.Unavailable(inspection, "未能从该包读取 TCP 段信息，无法定位其在重组流中的区间。");
+        }
+
+        if (targetLength <= 0)
+        {
+            return ResolvedSource.Unavailable(inspection, "该包没有 TCP 载荷（纯控制段 / 空载荷），在重组流中没有字节区间。");
+        }
+
+        var isForward = targetDirection == FlowDirection.Forward;
+        var stream = isForward ? forward : reverse;
+        var streamTotal = isForward ? forwardTotal : reverseTotal;
+        var bytes = stream.ToArray();
+        var gaps = (isForward ? tracker.Forward : tracker.Reverse).Gaps.Count;
+        var regionStart = targetOffset <= 0 ? 0 : (int)Math.Min(targetOffset, bytes.Length);
+        var regionLength = targetOffset < 0 ? 0 : Math.Min(targetLength, bytes.Length - regionStart);
+        var notes = new List<string>(4)
+        {
+            $"流内偏移 0x{Math.Max(targetOffset, 0):X4}（{targetLength} B，{(isForward ? "正向" : "反向")}，0 = 流起点）",
+        };
+        notes.Add(streamTotal > bytes.Length
+            ? $"流总长 {streamTotal} B，超出 {MaxReassembledStreamBytes / 1024} KB 上限仅保留前 {bytes.Length} B"
+            : $"流总长 {bytes.Length} B");
+        if (gaps > 0)
+        {
+            notes.Add($"存在 {gaps} 处未补齐缺口");
+        }
+
+        if (targetOutOfOrder)
+        {
+            notes.Add("乱序段（按序号归位）");
+        }
+        else if (targetRetransmission)
+        {
+            notes.Add("重传 / 重复段");
+        }
+
+        if (regionLength < targetLength)
+        {
+            notes.Add(regionLength > 0
+                ? $"本包仅前 {regionLength} B 在保留窗口内"
+                : "本包字节未包含在保留窗口中");
+        }
+
+        List<ByteRegion>? regions = regionLength > 0
+            ? [new ByteRegion(ByteRegionKind.PacketContribution, regionStart, regionLength)]
+            : null;
+        return ResolvedSource.Available(inspection, bytes, 0, string.Join(" · ", notes), regions, regionLength > 0 ? regionStart : null);
+    }
+
+    /// <summary>按流 ID 分页读取会话内该流全部包（按序号升序，口径同 <c>FollowStreamService</c>）。</summary>
+    private async Task<List<PacketRecord>> LoadFlowPacketsAsync(long sessionId, long flowId, CancellationToken ct)
+    {
+        var packets = new List<PacketRecord>();
+        long? after = null;
+        while (true)
+        {
+            var count = 0;
+            await foreach (var packet in _inspection.Store.QueryPacketsAsync(new PacketQuery(sessionId, after, PacketQuery.MaxLimit, FlowId: flowId), ct).ConfigureAwait(false))
+            {
+                ct.ThrowIfCancellationRequested();
+                packets.Add(packet);
+                after = packet.Sequence;
+                count++;
+            }
+
+            if (count < PacketQuery.MaxLimit)
+            {
+                return packets;
+            }
+        }
+    }
+
+    /// <summary>向重组流缓冲追加新数据：总计数照常累加，缓冲最多写 <see cref="MaxReassembledStreamBytes"/> 字节。</summary>
+    private static void AppendCapped(MemoryStream stream, ref long total, ReadOnlySpan<byte> data)
+    {
+        if (data.IsEmpty)
+        {
+            return;
+        }
+
+        total += data.Length;
+        var room = MaxReassembledStreamBytes - (int)stream.Length;
+        if (room <= 0)
+        {
+            return;
+        }
+
+        stream.Write(data[..Math.Min(room, data.Length)]);
+    }
+
+    /// <summary>把「相对来源起点」的自定义分区裁剪到当前窗口（输出偏移相对窗口起点）。</summary>
+    private static List<ByteRegion> ClipRegions(IReadOnlyList<ByteRegion> regions, int windowStart, int byteCount)
+    {
+        var clipped = new List<ByteRegion>(regions.Count);
+        if (byteCount <= 0)
+        {
+            return clipped;
+        }
+
+        var windowEnd = windowStart + byteCount;
+        foreach (var region in regions)
+        {
+            var start = Math.Max(region.Offset, windowStart);
+            var stop = Math.Min(region.Offset + region.Length, windowEnd);
+            if (stop > start)
+            {
+                clipped.Add(new ByteRegion(region.Kind, start - windowStart, stop - start));
+            }
+        }
+
+        return clipped;
     }
 
     private static bool TryTransportPayload(
@@ -559,12 +787,20 @@ public sealed class PacketBinaryViewService
         int BaseOffset,
         string? Note,
         string? UnavailableReason,
-        ErrorInfo? Error)
+        ErrorInfo? Error,
+        IReadOnlyList<ByteRegion>? Regions = null,
+        int? FocusOffset = null)
     {
         public static ResolvedSource Fail(ErrorInfo error) => new(null, [], 0, null, null, error);
 
-        public static ResolvedSource Available(PacketInspection inspection, byte[] bytes, int baseOffset, string? note) =>
-            new(inspection, bytes, baseOffset, note, null, null);
+        public static ResolvedSource Available(
+            PacketInspection inspection,
+            byte[] bytes,
+            int baseOffset,
+            string? note,
+            IReadOnlyList<ByteRegion>? regions = null,
+            int? focusOffset = null) =>
+            new(inspection, bytes, baseOffset, note, null, null, regions, focusOffset);
 
         public static ResolvedSource Unavailable(PacketInspection inspection, string reason) =>
             new(inspection, [], 0, null, reason, null);

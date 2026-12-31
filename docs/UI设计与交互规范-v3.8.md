@@ -1,9 +1,9 @@
-# NetLens UI 设计与交互规范 v3.70（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.130（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
 > 不在本文范围：内核契约、模块、服务、应用层、日志与异常、许可证、依赖选型 → 见《架构设计-v2-内核模块服务应用UI.md》**§0–§22、§30**。
-> 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，零构建，`node docs/ui-prototype/tests/channels.check.js` 与 `node docs/ui-prototype/tests/wechat.check.js` 自检）。
+> 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.16，零构建，`node docs/ui-prototype/tests/channels.check.js` / `toolbox.check.js` / `wechat.check.js` / `contrast.check.js` 四个自检）。
 
 > **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.70 跨层条目已回填主文档版本记录，细节以主文档为准）
 > - **v2.8**：多平台支持与跨端 UI 规范（§23）。
@@ -44,7 +44,7 @@
 > - **v3.39**：**跨窗备注跳转**：备注锚点统一为「来源 0 起」的绝对偏移——保存时 `offset + _windowOffset`，chip 与编辑条的区间显示、底部偏移信息条一并换成绝对偏移；点 chip 时若锚点不在当前窗口（每窗 4096 B）内，先经 `DetailDock.WindowStartFor` 对齐翻到包含它的那一窗（复用 `LoadHexAsync` 重读，不另写读取逻辑），再换算成窗口内偏移选中，本窗内仍走原路径不重读。新增 1 条 UI 测试守住窗口对齐边界（`0` / `4095` / `4096` / `5000` / `8192`）。实机（系统级鼠标模拟）：`big.pcap`（5092 B）包 `#1` → 字节页签 → 点图例「应用」选中 `0x36–0xfff` → `＋ 选区备注` 存「跨窗备注」→ `窗 ▶` 翻到第 1 窗（`共 996 B`、`◀ 窗` 出现）→ 点该 chip，自动翻回第 0 窗并选中 `偏移 0x0036–0x0fff · 4042 B`，`◀ 窗` 随之隐藏。
 > - **v3.40**：**详情坞宽度记忆（落盘 + 启动恢复）**：`Ui.cs` 新增 `DockLayout`（默认 274 px、上限 720 px），把坞宽落盘到会话库同目录的 `%LOCALAPPDATA%/NetLens/ui-layout.json`（一行 `dockWidth=356`）；文件缺失 / 读失败 / 越界 / 脏值一律回落默认宽度，写盘失败静默，均不阻断启动。`DockSplitterBar` 只在拖动结束（`PointerReleased`，且宽度真的变了）与 `←/→` 调宽后写盘，拖动过程中不落盘。三个工作台与会话管理页的坞列初始宽由硬编码 `274` 改为 `DockLayout.Width`，`TxnWorkbenchPage.ApplyPanelLayout` 面板显隐时也按记忆宽度恢复（此前每次显隐都会把列宽重置回 274）。新增 1 条 UI 测试守住「缺失回默认 / 写后读回取整 / 越界夹回上限 / 脏值回默认」。实机（系统级鼠标模拟）：会话管理页分隔条由 client-x 1271 拖到 1168（坞 274→356），`ui-layout.json` 同步为 `dockWidth=356`；关进程重启后分隔条落在 1169，宽度保持。
 > - **v3.41**：**工作台面板显隐记忆（落盘 + 启动恢复）**：`DockLayout` 扩成 `UiLayout`（包内改名，默认坞宽 274 / 上限 720 不变），同一份 `ui-layout.json` 增加 `panel.<面板Id>=0|1` 键；`PanelService` 注册时按记忆覆盖注册方给的默认可见（关掉过的面板重启后仍关着），`SetVisible` 成功后写盘。为免单测写进真实用户目录，`PanelService` 的记忆读写改为构造期注入的 `Func<string,bool>` / `Action<string,bool>`，`AppComposition` 接 `UiLayout.IsPanelVisible` / `SetPanelVisible`，测试缺省只走内存。`UiLayout.ParseDockWidth` 顺带把读回的坞宽取整（px 无小数意义）。新增 1 条 UI 测试守住「坞宽读写 / 越界夹取 / 脏值回默认」与「注册按记忆恢复、切换写回」。实机（系统级鼠标模拟）：配置中心关掉应用工作台的「统计分析」→ `ui-layout.json` 出现 `panel.workbench.app.stats=0` → 重启后应用抓包页签只剩「请求列表 / 应用会话 / 拦截改写」，该面板的页签与内容保持收起。
-> - **v3.42**：**协议工具箱补全（37 项中 30 项可执行）与文档对齐**：`ProtocolToolCatalog` 新增 20 项 `Implemented=true` 工具（VLAN、EtherType、MAC OUI、子网、ICMP、分片、RTT、DNS 记录类型/标志位、证书、SNI、密钥日志、QUIC 版本、JWT、Cookie、curl、HTTP/2 帧、WS 帧/掩码、JSON-RPC），工具箱页按清单动态展示 30 项「可执行」/ 7 项「规划中」（灰显不可执行）；文档地图对齐架构主文档 v3.26。
+> - **v3.42**：**协议工具箱补全（37 项中 30 项可执行）与文档对齐**：`ProtocolToolCatalog` 新增 20 项 `Implemented=true` 工具（VLAN、EtherType、MAC OUI、子网、ICMP、分片、RTT、DNS 记录类型/标志位、证书、SNI、密钥日志、QUIC 版本、JWT、Cookie、curl、HTTP/2 帧、WS 帧/掩码、JSON-RPC），工具箱页按清单动态展示 30 项「可执行」/ 7 项「规划中」（灰显不可执行）；文档地图对齐架构主文档 v3.26。〔**历史口径提示**：本条的 30 / 7 是 v3.42 当时状态；后续版本已把剩余 7 项补齐，`ProtocolToolCatalog` 当前 37 项全部 `Implemented=true`，阅读时以 **37/37 全部可执行、规划 0** 为准。〕
 > - **v3.43**：**工作台面板内核化 · 字节查看器真虚拟化 · 独立应用事件总线 · 面板工作台内容**（代码：`NetLens.Kernel` / `NetLens.UI`）。① **Kernel 面板契约与布局持久化**：新增 `NetLens.Kernel.Workspaces`（`WorkspacePanelGroup` / `WorkspacePanelPlacement` / `WorkspacePanelAvailability` / `WorkspacePanelDescriptor`（含 `NeedsSelection`）/ `WorkspaceLayoutState` / `WorkspaceLayoutDefaults` / `WorkspaceCapabilitySnapshot` / `IWorkspacePanelRegistry` + `WorkspacePanelRegistry`（`All` 按分组 → 顺序 → Id 排序，`Resolve` 顺序 选中 → 模块 → 能力）/ `IWorkspacePanelStateStore` + `JsonWorkspacePanelStateStore`（`config/workspace.json`，去抖 500ms、原子写、坏文件备份 `.bad` 并记 `WKS-2001`）/ `InMemoryWorkspacePanelStateStore` / `WorkspaceLayoutService`（`DockWidth` / `ActivePanelId` / `FilterPresetId` / `Track` / 显隐 / 分组折叠 / `FlushAsync` / `Changed`）），布局记忆从 UI 层上收到内核；`LogEvents` 登记 `WKS-1001`（面板切换 Debug）/ `WKS-2001`（布局回退 Warn）/ `WKS-2002`（面板不可用 Warn）。② **独立应用事件总线**：新增 `IAppEventBus` / `TypedAppEventBus` 与 `NetLens.Kernel.Events`（`NoteChanged` / `PacketsAppended` / `CaptureStateChanged`），备注增删经总线广播，`DetailDock.RefreshNotes` 订阅增量刷新。③ **字节查看器真虚拟化**：新增 `HexTextView`（`Control` + `ICustomHitTest` + `EffectiveViewportChanged`，只绘制视口内可见行）与纯函数 `HexViewLayout`（`VisibleLines` / `LineText` / `ByteAt` / `CharIndexAt` / `BuildRuns` 等，10 条单测），`DetailDock` 字节页签由整段 `SelectableTextBlock` + `Inlines` 改为该控件，保留色带 / 备注下划线 / 选区 / 拖选 / 双击选字节 / `Ctrl+C` / `Ctrl+A` / 悬停命中 / 右键菜单 / 滚到行 / 跨窗备注行为。④ **面板工作台（20 面板）**：新增 `ShellPage.Panels` 与 `PanelWorkbenchPage`（左栏 7 组折叠与显隐记忆，右栏 loading / empty / error 三态），`PanelWorkbenchViewModel`（`Panels` / `Resolve` / `SnapshotLogs` / `WKS-1001` / `WKS-2002`）、`WorkspacePanelCatalog`（20 个描述符经 `ToUiPanel` 注册进 `IPanelService`，配置中心「工作区面板」分区统一开关）、`PacketDiff`（行 LCS 差异 + 统一 diff 文本）、`TrafficStatsSummary`（方向 / 结论 / 协议 / 流聚合）、`ComparePanel`、`LogPanel`；`detail` / `packet`（复用 `DetailDock` + 封包选择器）、`home`、`stats`、`compare`、`log`、`toolbox` 落地真实内容，其余 13 个面板按能力 / 模块门控显示原因与下一步动作（`decoder` 已登记但能力键未接线，走「能力未启用」）。新增 `HexViewLayoutTests`（10）、`PacketDiffTests`（5）、`TrafficStatsSummaryTests`（3）、`PanelWorkbenchViewModelTests`（7），`NetLens.UI.Tests` 88 项；文档地图对齐架构主文档 v3.27。
 > - **v3.44**：**解码器与取值器面板落地（20 面板中 9 个真实内容）**。① **解码器（§26.4.11）**：新增 `DecoderViewModel`（`ShellViewModel.Decoder`）+ `DecoderPanel`：清单取自工具箱解码链路（`ListDecodersUseCase` / `RunDecoderUseCase`），输入框 +「解码 >>」/「编码 <<」+「复制结果」/「清空」/「刷新」，非法字符给中文原因（如「第 N 个字符 'x' 不是 Base64 合法字符」）且输出保持不变；`WorkspacePanelCatalog.Features` 增 `decoder` 能力键。② **取值器（§26.4.8「从封包取值」）**：新增 `NetLens.Services.Values.PacketValueReader`（偏移 + 长度 + 类型：整数 1/2/4/8 字节、浮点 4/8 字节，均按网络序大端；字节数组 Hex（展示超 32 字节截断、复制取全文）；字符串 UTF-8），越界给「可用范围 0–N」、长度不支持给支持集合，统一抛中文 `FormatException`；新增 `ValuesPanel`：「值名称（留空按『类型@偏移+长度』自动命名）」+ 类型芯片（整数 / 浮点 / 字节数组 / 字符串）+ 偏移 + 长度 +「从当前包取值」/「全部重算」/「清空列表」，值清单右键「复制结果 / 删除」，失败在结果列红字 + 状态栏同名原因；当前封包取「面板内已选 → 实时抓包当前包 → 会话库当前包」；`Features` 增 `values` 能力键。③ **测试与实机**：`NetLens.Services.Tests` 新增 `PacketValueReaderTests`（7 条：大端整数 / IEEE754 / Hex 截断 / UTF-8 / 越界可用范围 / 长度不支持 / Hex 入口），总数 166；`NetLens.Architecture.Tests` 16、`NetLens.UI.Tests` 90 全绿；实机验证解码器往返与取值器（`02 00 00 00` → `33554432 (0x2000000)`），长度 999 时行内红字「整数只支持 1 / 2 / 4 / 8 字节（当前 999）。」。
 > - **v3.45**：**修复「会话管理 · 刷新」抛 `NullReferenceException`（根因在共享表格行模板）**。现象：点会话列表旁「刷新」后状态栏显示「失败：刷新会话列表异常：Object reference not set to an instance of an object.」，且列表只剩部分会话、名称被截断。根因：`MainViewModel.RefreshAsync` 先 `SessionItems.Clear()` 再逐条 `Add`，`Clear()` 走 Avalonia 的容器 Reset 回收路径，`ContentPresenter` 会以 `null` 内容重建行模板（`RecycleElementOnItemRemoved` → `ClearItemContainer`），而 `Ui.TableList` 的 `FuncDataTemplate` 直接把 `null` 交给单元格取值器，`SessionDto.Id` 取值即 NRE（堆栈落 `LibraryPage.BuildSessionColumns`，且异常从 `Clear()` 同步冒回 `RefreshAsync` 的 catch）。修复：在共享帮助类 `Ui.BuildRow` 加 `null` 守卫（返回同高透明空行），一处覆盖全部 `Ui.TableList`（会话 / 包列表 / 搜索结果 / 工作台 20 面板 / 配置中心），任何列表 `Clear()` 都不再触发同类崩溃；规则写入 §30.5（行模板必须容忍 `null`）。验证：实机点「刷新」两次，会话列表 3 行正常、状态栏「共 3 个会话」，无失败文案；`NetLens.Services.Tests` 166 / `NetLens.Architecture.Tests` 16 / `NetLens.UI.Tests` 90 全绿（该守卫在 Avalonia 渲染路径内，未引入 Headless 依赖，故以实机复测为准）。
@@ -72,6 +72,36 @@
 > - **v3.67**：**应用层与领域服务补齐（`ComposerService` · `PacketCompareService` 上移 · 发送 / 方案 / 比对用例）**：① 服务层新增 `NetLens.Services.Replay.ComposerService`（校验传输 / 主机 / 端口 / Hex 载荷 / 次数 1–1000 / 间隔 0–600000，解析 IP 或 DNS，组装 `SendPlan` 委托 `IPacketSender`，发送方案 CRUD 与 `config/composer-schemes.json` 原子持久化）；② `PacketCompareService` 从 UI 内部类上移为 `NetLens.Services.Codec.PacketCompareService`（`Compare` / `Page` / `DiffPage` 公开，`ComparePanel` 复用）；③ 应用层新增 `ManageSenderSchemesUseCase` / `SendPacketsUseCase` / `ComparePacketsUseCase` 与 `SenderSchemeDto` / `SendResultDto` / `DiffBlockDto` / `PacketCompareDto`；④ `ComposerPanel` 改经 `ComposerService` 发送 TCP / UDP，`PanelWorkbenchViewModel` 增可选 `Composer`，`AppComposition` 注册服务与 3 个用例；⑤ 测试：新增 `ComposerAndCompareTests`（4），Services 504、UI 146、Architecture 23 全绿，Release 0 代码警告，`doc-lint` 通过。发送方案管理 UI 与规则 / 取值器 / 统计 / 本地服务用例仍为后续。细节见主文档 v3.67。
 > - **v3.68**：**插件装载器（M15）落地（无界面改动）**：`NetLens.Kernel` 增 `PluginPermissions` / `PluginQuota` / `PluginState.Unloaded` / `PluginExtension` / `IPluginRegistration` / `IPluginEntry`，`IPluginHost` 增加载 / 卸载 / 重载 / 授权 / 启停 / 失败上报；`NetLens.Modules.Plugins` 落地可卸载 `PluginLoadContext`、`PluginRegistration`（LIFO 回滚）、`DeclarativePluginLoader`、权限门控与 `plugin-grants.json` 持久化、单飞加载、失败自动禁用；`LogEvents` 登记 `PLG-1001`–`1003` / `PLG-2001`–`2003` / `PLG-3001`。插件设置页与 `ManagePluginsUseCase` 仍为后续，面板工作台 21/21 不变。细节见主文档 v3.68。
 > - **v3.69**：**包知识助手模块（M18）落地（无界面改动）**：新增 `NetLens.Kernel.Contracts.KnowledgeContracts`（`PacketTrait` / `TraitMatch` / `KnowledgeArticle` / `KnowledgeQuery` / `KnowledgeAnswer` / `LearningPath` / `IPackTraitCatalog` / `IPackKnowledgeBase` / `IKnowledgeProvider` 等）与 `NetLens.Modules.Knowledge`（内嵌 `kb/*.json` 离线知识库、`PacketTraitCatalog` 规则匹配、`KnowledgeAssistant` 五模式离线问答、`OfflineAnswerComposer`、`KnowledgeCitationVerifier`、`KnowledgeGapRecorder`）；知识面板 / 字段悬停 / CLI 命令仍为后续，面板工作台 21/21 不变。细节见主文档 v3.69。
+> - **v3.93**：**F299 批量视图集合落地（UI 层）**：新增 `BatchObservableCollection<T>`（`ObservableCollection<T>` 子类，33 ms ≈ 30 Hz 合并通知：尾部 `Add`/`AddRange` 合并为一条多元素 `Add`，插入/删除/覆盖/移动/清空/`ReplaceAll` 合并为一条 `Reset`，`Flush()` 冲刷尾批，`FlushInterval` / `HasPendingNotifications` / `MutationCount` / `FlushCount` 可观测，`TimeSpan.Zero` 为立即模式）；`CaptureViewModel.Packets` 接入并在 `PollAsync` / `ApplyDisplayFilterAsync` 用 `AddRange` + `Flush` 整批提交；§30.2 表新增「集合」行；新增 `BatchObservableCollectionTests` 7 项 + `CaptureViewModelTests` 1 项，全量 **1156/1156**。留白：其余视图集合未切换、尾批依赖显式 `Flush`。
+> - **v3.94**：**F74 WebHook 外部决策接入（UI 补「决策测试」入口）**：`WebHookPanel` 新增「决策测试」按钮（`WebHookViewModel.TestDecisionAsync` → `AutomationService.DecideWebHookAsync`），发送固定样例请求摘要 `{"event":"netlens.webhook.decision","method":"GET","url":"http://example.com/","host":"example.com","path":"/","query":""}` 并读回 `{"decision":"allow|deny"}`：拒绝 / 放行写「外部决策：拒绝 / 放行（HTTP 状态码）」，无法识别或超时写「回落内置规则（RUL-2006）」；帮助文本补充决策测试说明；代理明文 HTTP 转发侧同步接入决策闸（拒绝回 403、放行让内置规则让位、回落走内置规则，命中记 `HOK-1002`，见主文档 §4.4 / v3.94）。
+> - **v3.98**：**F199 抓包中网卡增减（热更新）**：目标条网卡 chips 的点击语义按会话状态分档——**未抓包**时仍是启动前多选（至少保留一张）；**抓包中**点击 chip 直接热增删该采集源（`CaptureViewModel.ToggleInterfaceDuringCaptureAsync`：先切选中态，再经 `UpdateCaptureInterfacesUseCase` 落到服务层；成功状态行回显「已加入 / 已移除采集网卡：名称 · 会话 N · 已有包与序号不变（当前 M 张）」，失败回滚 chip 选中态并回显「失败：加入 / 移除采集网卡：原因」）；抓包中**最后一张**不可取消（点击无效，服务层另有 `capture.multi.last_interface` 兜底，避免会话被静默结束）；应用模式与非抓包态不触发热更新，只改启动前选择。已采到的包与序号不因增删而改写，热加入源若时间戳落后已释放游标按迟到包追加队尾。无新增页面元素。
+> - **v3.107**：**抓包工作台参考 easytshark 补齐流量趋势与表头排序**：① 视图栏右侧新增最近 60 秒流量趋势条（`TrafficTrendStrip`：每秒一柱、柱高按该秒字节数归一峰值，悬停显示峰值读数），右侧计数文本追加当前「N 包/s · 吞吐」；数据来自 `TrafficTrend.Build`（按包时间戳归桶、固定 60 秒窗口、空秒补零、晚于 now 归末桶）。② 数据包表（时间 / 源 IP / 源端口 / 目的 IP / 目的端口 / 协议 / 大小 / 信息）与会话表（端点 1 / 端点 2 / 进程 / 应用协议 / 开始 / 包·字节 / 域名信息）表头可点击排序：带 `SortKey` 的列显示 ▲ / ▼，同列点击切换升序 → 降序 → 取消，排序仅视图（不改数据与序号）；排序态刷新以整表替换呈现，行序未变时不重建。测试 `TrafficTrendTests` 7 项 + `TrafficSortTests` 9 项，全量 1263/1263。
+> - **v3.108**：**全链路 UI 实机测试（三通道）后的交互修复与一致性补齐**：① 列表行右键菜单可达（`Ui.AttachContextMenu` 以 `handledEventsToo: true` 接收被 `ListBoxItem` 选中吞掉的右键，通道页 / 会话管理包表 / Web 事务行弹出「复制 URL · 复制包号 · 查看详情 · 改包 / 封包… · 在追踪流中查看」）。② 清空 / 筛选后工具栏「已捕获 · 已显示」即时刷新（`CapturePage` / `TxnWorkbenchPage` 发 `DisplayedCountChanged`，`MainWindow` 在通道页刷新）。③ 会话管理搜索结果点击联动详情坞（当前页行完整选中；不在当前页用 `LastInspectedDetail` 组最小行填充头部与协议树 / 字节）。④ 进入会话管理自动刷新会话列表（`OnShown`）；非通道页页脚 / 状态栏通道标签沿用最近一次抓包通道（`LastCaptureChannel`），不再一律显示「网卡通道」。⑤ 改包对话框：应用 / 代理会话点「封包发送」即提示回抓不会命中及替代方案（「发送改后字节」配合本地监听），回抓说明与代理模式措辞统一。⑥ 应用模式不继承网卡 BPF（按应用抓包不再被残留 BPF 滤成 0 包）；日志落点队列排空即刷盘（日志尾部不再缺行）。全量 1265/1265。
+> - **v3.109**：**UI 原型同步（网卡 / 应用左侧列表 + 抓包列表列宽可调与横向滚动）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.10。① **网卡 / 应用改为左侧列表**：目标条横向 chips 移到工作台左侧 264 px 的 `.picker`（网卡多选至少保留 1 张、主选 = 最后选中；应用支持搜索、已选置顶、PID / 路径副行；标题 + 数量 + 刷新 + 空态），目标条只留两行摘要（目标 / 次级统计）+「隐藏列表 / 显示列表」折叠开关 + 入口 chip（`toggle-picker` / `picker-refresh` / `nic-pick`）；Web 代理条与其他面板不变。② **抓包列表表头可调列宽 + 超宽横向滚动**：网卡四视图、应用 / Web 四视图与批量解码表头右缘加拖拽手柄（`.col-resize`，最小 36 px，双击恢复默认，列宽按表键写入 `state.colWidths` 并在重渲染保持）；表格宽度 = 列宽之和且 `min-width:100%`，超过容器时 `.pkt-list` 横向滚动（滚动条常显可拖，`render()` 同时恢复 `scrollLeft`）。③ **验证**：`channels.check.js` / `toolbox.check.js` / `wechat.check.js` 全绿，`node --check` 全量脚本通过；无头 Chrome 实测网卡列表 4 行、目标条摘要与折叠、列宽 64→144 px（表宽 992→1072）、应用搜索「微信」只剩 1 行、双击恢复 64 px，控制台 0 报错。
+> - **v3.110**：**UI 原型同步（全工作台面板横向滑动与溢出提示）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.11。① **数据包 / 列表面板**：统一 `.pkt-list / .dock-body / .dlg-body / .pk-list / .detail / .diag / .wx / .wx-table-wrap / .binv-pane / 移动端滚动区` 的滚动条为 12 px 可见轨道 + 可拖 thumb（移除 Chromium 121+ 会屏蔽自定义滚动条的 `scrollbar-width`），数据包表超宽时横向滚动条明显可见；`render()` 末尾按实际溢出给容器加 `.hx` 并监听 `resize` 刷新。② **所有面板按内容展开不挤压**：功能坞 / 弹窗 / 微信（差异·关联）/ 移动端面板内 `.tiny-table / .mini-table` 改 `width:max-content; min-width:100%; table-layout:auto` 且单元格不再省略截断，超出由所在面板横向滑动；`.targetbar / .sessbar / .statusbar / .toolbar / .dock-foot / .nic-views / .nic-subs` 允许横向滚动（隐藏滚动条，菜单栏保持 `overflow:visible` 以免裁剪二级菜单）；修复 `base.css` 拆分残留的 `<style>` 标签，使 `*{box-sizing:border-box}` 生效、输入框不再撑出假溢出。③ **拖动平移与滚轮**：溢出容器（`.hx`）支持鼠标 / 笔按住横向拖动（位移 >4 px 进入平移并吞掉松手 click，列宽手柄 / 输入框 / 按钮 / 链接不参与，触摸走原生滚动）；仅横向溢出且无纵向滚动时滚轮转为横向滚动。④ **验证**：三个原型自检全绿，`node --check` 全量脚本通过；无头 Chrome 实测 1280 / 1000 宽下数据包列表 `scrollWidth 992 > clientWidth 439`、拖动表头 / 行平移 140→240 px 且选中包不变、点击行仍选中 #1039、协议分层坞拖动 110 px、列宽拖拽 64→114 px 与双击恢复、会话管理弹窗表格不挤压、移动端面板可横滑；`node tools/doc-lint.js` 通过。
+> - **v3.111**：**UI 原型同步（整体视觉现代化 + 网卡工作台对齐 easytshark + 应用 / Web 工作台对齐 FatbeansCreater）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.12。① **整体**：外壳栏 / 规范面板 / 窗口阴影 / 工具栏 / 筛选 / 表格选中与异常行 / 滚动条统一收口为更简洁的现代布局（去掉目标条上的占位搜索框，搜索与筛选由各工作台内的真实控件承担）。② **网卡工作台（easytshark）**：左侧分组导航（数据包：全部 / ARP / ICMP / ICMPv6；通信会话：TCP / UDP / DNS / HTTP / SSL·TLS / SSH；进程分析；统计分析：IP / 协议 / 国家，均带实时计数）；过滤表达式输入框 +「查找」+ 快捷表达式 chips（支持协议关键字 / `tcp.port == 443` / `ip.addr == …` / `host contains …` / `&&` 组合，纯函数 `nicExprMatch` / `nicQueryFilter`）；数据包表列改为 序号 / 时间 / 源 IP + 归属地 / 源端口 / 目的 IP + 归属地 / 目的端口 / 协议 / 长度 / 信息 / 操作（`nicPageSlice` 分页：共 N 条 · 页码 · 每页 50/100/200 条）；底部协议解析树 + Hex/ASCII 字节面板（可收起，固定取原始帧）；状态栏改为 数据包总数 / 总字节数 / 显示 / 网卡；右侧功能坞改为可收起抽屉（工具栏「工具」或菜单选面板展开）。③ **应用 / Web 工作台（FatbeansCreater）**：主工具栏按通道分化（配置 F4 / 目标进程 / 启动 / 停止 / 挂机 / 重开 / 清空 / 断点 + 快捷工具 工具箱·取值器·重定向·封包比对·日志·AI-MCP）；列表页签「封包列表 | 批量解码」；快捷筛选行（全部 / 发送 / 接收 / TCP / UDP / HTTP / HTTPS / WS·WSS / GET / POST / 正常放行 / 已拦截 / 已修改 / 已发送 / 重定向 / 已转发，`workPkts()` 增 HTTPS / WS 判定）；封包列表列改为 序号 / 备注 / 时间 / 进程（Web 为来源）/ 协议 / 方法 / 访问地址（主机 + 路径）/ 状态 / 数据长度 / 归属或加密；底部列表筛选条（生效条件 chip 点击移除 + 清空 + 已选中字节）；功能坞顶部图标页签行（`dock-tabs`）；状态栏改为 当前配置 · 已捕获 / 已显示 / 已拦截 / 已修改 / 已发送 · 已选中字节。④ **验证**：三个原型自检全绿，`node --check` 全量脚本通过；无头 Chrome 实测 1600 / 1280 宽与亮 / 暗主题：网卡 14 个分组导航项、12 列表头、分页条、协议树 4 节点 + 8 行字节、过滤表达式 `tcp.port == 443` 命中 9 条且输入焦点保持、功能坞抽屉 23 页签可开关、应用页 16 个快捷筛选与列表筛选条联动、Web 页 10 列、移动端 9 张包卡渲染，控制台 0 报错；`node tools/doc-lint.js` 通过。
+> - **v3.112**：**UI 原型同步（图标轨导航 + 合并顶栏 + 列表隐藏图标 + 系统进程对话框 + 应用 / Web 对齐网卡分类过滤）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.13。① **外壳与布局简洁化**：左侧导航收为 64 px 图标轨（图标 + 9.5 px 标签 + 通道采集点 + 悬停提示：抓包工作台 / 应用抓包 / Web 抓包 / 归属诊断 / 微信小程序 / 会话 / 配置）；旧「会话条 + 目标条 + 筛选栏 + 菜单栏」合并为单行 42 px 顶栏（会话 + 目标摘要 + 右侧图标入口：捕获过滤 / 代理设置 / 列表显示隐藏 / 配置中心）；主工具栏只保留当前通道最常用的采集动作，右侧固定六组面板二级菜单（弹层 `.pmenu-pop.pop-fix` 以 `position:fixed` 定位，不被工具栏横向滚动裁剪）；去掉重复计数与快捷工具堆叠。② **左侧列表可隐藏**：网卡 / 应用列表标题行加操作图标（应用为获取进程＋ / 刷新 / 隐藏，网卡为刷新 / 隐藏），顶栏也有同一开关；隐藏后收成 34 px 细轨（展开图标 + 数量徽标），列表区宽度让给表格（网卡表格 746 → 940 px）。③ **系统进程对话框**：应用页工具栏「获取进程」/ 应用列表「＋」打开 `procs` 对话框——顶部进程总数 / 运行中数量 / 更新时间 +「重新获取」；搜索（进程名 / PID / 路径 / 用户）+ 分组 chips（全部 / 桌面应用 / 后台进程 / 系统服务 / 已选，带计数）+ 全选当前 / 全选全部 / 清空；列表按类别分组，行内展示图标 / 名称 / 运行中标签 / 可执行文件路径 / PID / 用户 / 内存；点行即多选，底部回显已选并「开始定向抓包（N）」；`APPS` 扩至 19 项（新增 `kind` / `path` / `user` / `mem`，纯函数 `procKindOf` / `procFilterList`）。④ **应用 / Web 工作台对齐网卡**：`renderTxnWs(mode)` 改为与网卡同构——左侧分组导航 `TXN_NAV`（请求分类 / 应用会话或域名会话 / 统计分析 / 拦截改写队列，带实时计数）+ 过滤表达式条（`txnExprTerm` / `txnExprMatch` / `txnQueryFilter`：`method == POST` · `host contains X` · `status == blocked` · `pid == 7312` · `len >= 1000` · `&&` 组合）+ 快捷 chips + 命中计数 + 批量解码 / 工具入口 + 分页条（`txnPage` / `txnPageSize`）+ 底部请求详情面板（可收起）+ 生效筛选列表筛选条；请求表字段优化：应用 10 列 序号 / 时间 / 进程（图标 + 名称）/ PID / 方法（彩色标签）/ 协议 / 访问地址（主机加粗 + 路径弱化）/ 状态 / 大小 / 备注（归属质量移入详情面板与「按应用」视图），Web 10 列 序号 / 时间 / 来源 / 方法 / 协议 / 访问地址 / 状态 / 大小 / 加密 / 备注，列宽按 1600 视口收窄不横向滚动。⑤ **验证**：三个原型自检全绿，`node --check` 全量通过；无头 Chrome 实测 1600 / 1280 宽与亮 / 暗主题：图标轨 7 项、顶栏 42 px、网卡列表 4 行且可隐藏为 34 px 细轨（表格宽 746 → 940）、过滤 `tcp.port == 443` 命中 9 条且输入焦点保持、应用页 10 列 9 行无横向溢出（746 = 746）、进程对话框 19 行 / 三组 10·5·4 / 搜索 chrome 剩 1 行 / 切「系统服务」4 行、`method == GET` 命中 4 条 + 列表筛选条、菜单弹层 `position:fixed` 命中测试通过、功能坞 25 页签可开关、Web 页 10 列 4 行、移动端 12 卡片，控制台 0 报错；`node tools/doc-lint.js` 通过。
+> - **v3.113**：**UI 原型同步（现代设计规范对齐：中性画布 + 层级收敛 + 交互反馈 + 命令面板 Ctrl+K）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.14。调研基准：Linear 2026 界面刷新（「不为未赢得的注意力而竞争」「结构应被感知而非被看见」）、Raycast 设计系统（键盘优先 / 紧凑列表 / 中文不小于 12px 正文）、Vercel Geist 色阶（1–3 背景 / 4–6 边框 / 9–10 文字）、JetBrains Islands（圆角分区 / 活动项一眼可辨）、Proxyman / Reqable / Wireshark（列表 + 详情 + 检查器、主题跟随）。① **外壳去噪**：原型画布由蓝紫双径向渐变改为中性炭底 `#0A0B0D` + 极弱单色顶光，舞台 / 规范面板 / 分段控件 / 主题按钮改中性灰阶；修复外壳分段控件被窗口 `.win .seg` 覆盖为浅色并继承 `flex:1` + 省略号导致「Win… / mac…」截断的问题（窗口分段控件限定 `.win .seg`）。② **窗口内层级**：图标轨背景与主区同底（`--tk-bg`）退后、仅选中项用主色浅底 + 左侧强调条、标签 10px，采集点描边同步；表头加 0.2px 字距；窗口内键盘焦点统一 2px 主色描边（行 / 命令项内描边）；纯图标按钮补 `aria-label`、当前页补 `aria-current="page"`。③ **交互反馈**：弹窗 / 应用选择器 / 命令面板 / 工具二级菜单短促进入动效（`fadeIn` / `dlgIn` / `cmdkIn` / `popIn`），`prefers-reduced-motion` 降级；表格空态统一为图标 + 说明块（`emptyCell`，覆盖网卡 / 应用 / Web 的 8 处空态）。④ **命令面板（Ctrl/⌘+K）**：顶栏搜索图标或快捷键打开 `.cmdk` 浮层，统一搜索三类命令（跳转页面 / 打开当前通道面板 / 常用动作：开始与停止抓包、捕获过滤、获取系统进程、代理设置、会话管理、配置中心、切换主题、展开与收起功能坞）；↑/↓ 选择、Enter 执行、Esc 关闭，输入框焦点与选中项重渲染后保持；空搜索显示图标 + 提示。⑤ **验证**：三个原型自检全绿，`node --check` 全量通过；无头 Chrome 实测 1600 / 1280 与亮 / 暗：外壳分段控件为深色且不截断、图标轨与主区同底、命令面板 38 项分 3 组、搜索「进程」剩 2 项、↓ 后 Enter 打开系统进程对话框（19 行）、搜索「web」Enter 跳 Web 页（通道同步）、过滤无命中显示图标空态、主题命令切换暗色成功，控制台 0 报错；`node tools/doc-lint.js` 通过。
+> - **v3.114**：**UI 原型同步（主题三态 + 强调色预设 + WCAG 对比度自检 + 命令面板扩展与最近使用）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.15。① **主题三态**：`state.themePref`（light / dark / system）+ `resolveTheme()` / `cycleTheme()`（`js/core/ui-kit.js`）；外壳「主题」按钮按 亮色 → 暗色 → 跟随系统 循环并提示下一态；`system` 跟随 `prefers-color-scheme` 并监听 `change` 重渲染，`?theme=system` 直达；`state.theme` 为解析后的实际主题，令牌注入仍单点（`applyTokens`）。② **强调色预设**：`ACCENT_PRESETS`（`js/data/tokens.js`）7 档——平台默认 + 海洋蓝 / 靛蓝 / 青碧 / 琥珀 / 玫红 / 紫罗兰，每档亮暗各一套 `accent` / `accentFg` / `accentSoft` / `accentText` / `selected`；`tokensOf(platform, theme, accent)` 只覆盖 accent 系列令牌；外壳色点（`syncAccentPick`）一键切换并标出当前项，`?accent=teal` 直达，≤1100px 隐藏。③ **对比度自检（WCAG AA）**：`js/pages/spec.js` 新增 `contrastRatio()` / `contrastRows()`——对当前令牌（含强调色预设；半透明令牌先叠到底色）实时计算 6 组前景 / 背景比值（正文 / 背景、正文 / 表面、次要文字 / 背景、主按钮文字 / 主色、强调文字 / 浅底、选中行 / 正文），徽标分 AA（≥ 4.5）/ 大字（≥ 3）/ 不足（< 3）；规范面板同时显示主题偏好与当前强调色名。④ **命令面板扩展**：常用动作 10 → 19 项（挂机、重新开始、清空当前会话、新建 / 保存 / 导出会话、显示与隐藏左侧列表、切换批量解码、打开字节查看器、主题三态切换等），总数 47 项；空查询把最近执行的 5 条置顶为「最近使用」分组（`state.cmdRecent`），搜索按「标题前缀 > 标题包含 > 关键字」相关度排序。⑤ **验证**：三个原型自检全绿，`node --check` 全量通过；无头 Chrome 实测：外壳栏 57px 单行（品牌 360 + 平台 / 页面分段 + 主题 + 7 个色点）、主题循环 亮 → 暗 → 跟随系统（模拟 prefers-color-scheme: dark 时解析为暗色）、切青碧后 `--tk-accent #0D9488` / `--tk-selected #D2EEE9` 且规范面板对比度重算（主按钮 3.74 大字、强调文字 4.79 AA）、命令面板 47 项 / 3 组、搜「导出」首项「导出当前会话」、执行后「最近使用」置顶 2 条、批量解码切到 batch 表、`?theme=system&accent=violet` 直达暗色 + 紫罗兰，6 端 × 亮暗 12 组对比度自检全部出值，控制台 0 报错；`node tools/doc-lint.js` 通过。
+> - **v3.115**：**UI 原型同步（令牌对比度按 WCAG AA 校正 + 命令面板最近使用跨刷新保留）**：`docs/ui-prototype/netlens-ui-platforms.html` 升 v3.16，令牌源 `design/tokens/platform-tokens.json` 升 **v3.0**。① **令牌对比度校正（唯一来源 + 原型副本同步）**：亮色主题压深次要文字与主色，使正文 / 次要文字 / 主按钮文字全部 ≥ 4.5 : 1——Linux `muted #6A737D → #656E78`、`accent #3584E4 → #1C71D8`；macOS `muted #6E6E73 → #636368`、`accent #0A84FF → #0071E3`、`accentText #0060DF → #0058C4`（`accentSoft` / `selected` 同步改为 `rgba(0,113,227,…)`）；iOS `muted #8E8E93 → #6B6B70`、`accent #007AFF → #0062CC`、`accentText #007AFF → #0052AD`（`accentSoft` / `selected` 同步改为 `rgba(0,98,204,…)`）。暗色主题保留各端高亮主色（Linux `#3584E4`、macOS / iOS `#0A84FF`、HarmonyOS `#3D7DFF`）而把 `accentFg` 改为深色（`#08182E` / `#06182E` / `#00173D`），与 Windows 暗色（`#4CC2FF` + `#00263D`）、Android 暗色（`#D0BCFF` + `#381E72`）同一手法；强调色预设「青碧」亮色主色 `#0D9488 → #0F766E`。② **新增令牌对比度自检** `docs/ui-prototype/tests/contrast.check.js`：逐键校验 `js/data/tokens.js` 副本与 `platform-tokens.json` 一致，六端 × 亮暗 6 组前景 / 背景与 7 档强调色预设（亮暗各 3 组）全部 ≥ 4.5 : 1，并断言 `tokensOf` / `accentPreset` 的覆盖与回落行为。③ **命令面板最近使用跨刷新保留**：`state.cmdRecent` 初值改由 `loadCmdRecent()` 从 `localStorage`（键 `netlens.cmdRecent.v1`，最多 5 条、过滤非字符串）读取，`runCmdk()` 更新后 `saveCmdRecent()` 写回；`localStorage` 不可用（`file://` 受限或自检环境）时静默降级为会话内。④ **文档同步**：§23.6 主色 Accent 表更新为校正后亮色主色并补令牌 v3.0 说明；§29.14 表格补「令牌对比度」一行、更新「状态」与「对比度自检」行，验收追加第 9、10 项。⑤ **验证**：四个原型自检全绿（`channels` / `toolbox` / `wechat` / `contrast`），`node --check` 全量通过；无头 Chrome 实测：六端 × 亮暗规范面板对比度自检 72 组比值全部为 AA（最低 Linux 亮色强调文字 / 浅底 4.56、HarmonyOS 亮色次要文字 4.52，iOS 亮色次要文字 2.92 → 4.75），切青碧后主按钮文字 3.74 大字 → 5.47 AA；命令面板执行命令后刷新页面，最近使用仍置顶保留；`node tools/doc-lint.js` 通过。
+> - **v3.116**：**桌面客户端按原型 v3.16 完整复刻（新增 §29.15）**（代码：`src/NetLens.UI`）。原型定稿后桌面端按同一套外壳尺寸、令牌与交互重写外壳与三张工作台，不再维护第二套视觉：① **外壳**：`ShellMetrics`（图标轨 64 / 顶栏 42 / 工具栏 38 / 状态栏 28 / 选择列表 228、折叠 34 / 功能坞 256 / 圆角 8·4·6）、`MainWindow` 重写为「64px 图标轨（brand + 三通道条目带采集点 + 会话徽标 + 配置）+ 42px 合并顶栏（会话按钮 + 目标摘要两行 + 通道专属图标入口 + 搜索 + 列表显隐 + 配置 + 主题三态 + 7 档强调色点）+ 38px 单行工具栏（网卡 / 应用 / Web 三套 + 右侧 7 组面板二级菜单 Popup）+ 28px 状态栏（计数 + 代理 / API / WebHook / MCP 服务开关）+ 左侧 228px 选择列表（网卡 / 应用，可折叠为 34px 细轨）+ 右侧 256px 可收起功能坞（22 面板图标页签 + 详情 +「在面板工作台中打开」）」；② **主题**：`UiTheme` 增 `Overlay` 令牌与 7 档强调色预设（平台默认 + 海洋蓝 / 靛蓝 / 青碧 / 琥珀 / 玫红 / 紫罗兰，各 5 个 accent 令牌），亮暗令牌与原型 `tokens.js` 一致，强调色落盘 `%LOCALAPPDATA%/NetLens/ui-accent.txt`，主题三态循环后重建窗口并保留位置；③ **工作台**：新增 `ShellChrome.cs`（`ShellUi.IconButton/Pill/VSep`、`ShellToolButton`）、重写 `WorkbenchChrome.cs`（`GroupNav` 136px 分组导航卡片、`PagerBar` 分页脚）、`FilterBar.cs`（查询行：搜索图标 + 过滤表达式 + 查找 + 快捷 chips + 共 N 条 + 工具 / 批量解码）、`CapturePage.cs`（网卡 easytshark 布局 + 分页 + 底部 236px 检查面板 +「字节面板」）、`TxnWorkbenchPage.cs`（应用 / Web 布局 + 10 列请求表 + 批量解码表 + 底部列表筛选条 +「详情面板」）；④ **命令面板**：新增 `CommandPalette.cs`（Ctrl+K，52 项 = 跳转页面 10 + 面板 22 + 常用动作 19，分组标题 + 相关度排序 + 最近使用置顶 5 条并写 `ui-cmd-recent.json`）；⑤ **验证**：`dotnet build NetLens.UI -c Release` 0 警告 0 错误，`NetLens.UI.Tests` 212 / `NetLens.Architecture.Tests` 31 全绿，实机逐页截图核对三通道、非通道页、命令面板、功能坞、折叠细轨、亮暗主题与强调色，`node tools/doc-lint.js` 通过。
+> - **v3.117**：**桌面客户端 MVVM 重构（前后分离：View → ViewModel → 用例 | UI 服务）**（代码：`src/NetLens.UI`，新增 §30.9）：① **外壳视图模型**：新增 `ShellChromeViewModel`（约 1650 行，承载图标轨、合并顶栏、单行工具栏与七组面板菜单、状态栏、左侧选择列表、右侧功能坞与命令面板的全部状态 / 命令 / 投影；实现 `IDisposable`，`RecreateRequested` 通知视图重建窗口）及 `ChannelPickerViewModel`、`CommandPaletteViewModel`；② **工作台视图模型**：新增 `CaptureWorkbenchViewModel`（三视图分组导航 + 分页 + 四表投影 + 排序 + 检查面板 + 详情 / 备注委托）与 `TxnWorkbenchViewModel`（应用 / Web 双通道复用，由 `WorkbenchViewModels` 组合持有；列表筛选、批量解码、右键菜单项、统计维度切换），并以 `PagerViewModel` / `FilterBarViewModel` 抽出分页与查询行；③ **视图瘦身**：`MainWindow` 由 2502 行收敛为纯视图（构造改为 `MainWindow(ShellChromeViewModel, UiServices)`，`BindChrome()` 只做属性 → 控件写入与点击转发；保留 `RunSafeAsync` / `CopyAsync` / `SaveBytesAsync` / `ExportPacketPayloadAsync` / `OpenFollow` / `OpenModify` / `AddShortcut` / `ToggleDock` / `Recreate` 兼容转发供其余 20 个面板页使用；实现 `IDisposable`），`CapturePage`、`TxnWorkbenchPage`、`FilterBar`、`CommandPalette`、`WorkbenchChrome`（`GroupNav` / `PagerBar`）全部改为构造注入视图模型，绑定统一经 `BindingScope`（`Watch` 立即应用并订阅、窗口关闭统一退订）；④ **服务层**：新增 `ShellCommandService`（窗口级后台动作：异常兜底 `RunSafeAsync`、复制 / 保存 / 导出、清空确认、应用选择器、追踪流 / 改包窗口、主题与强调色切换，`AppearanceChanged` 事件）；`UiServiceContracts.cs` 追加 3 个外壳级契约 `IAppPickerDialogService` / `IShellWindowService` / `ICommandRecentStore`（不引 Avalonia，不计入 §30.3 的 13 个框架级服务）及实现 `AppPickerDialogService` / `ShellWindowService` / `JsonCommandRecentStore`；`UiTheme` 增 `IsDark`；`AppComposition.RegisterUiServices` 追加 7 项注册，`App` 改为 `new MainWindow(ShellChromeViewModel, UiServices)`；⑤ **验证**：`dotnet build NetLens.UI -c Release` 0 警告 0 错误，`NetLens.UI.Tests` 212 / `NetLens.Architecture.Tests` 31 全绿（含 `UiViewModels_ExposeNoAvaloniaOrArcTypes` / `UiServiceContracts_ExposeNoUiFrameworkTypes` / `UiServiceImplementations_DoNotReferenceModules` / `ShellPages_AllRoutedToPageRoots`），实机核对三通道切换、命令面板（Ctrl+K）、功能坞开关、分组菜单 Popup、亮暗主题与强调色重建、查询行输入；`node tools/doc-lint.js` 通过。
+> - **v3.118**：**桌面端数据包面板表头按规范对齐（网卡 12 列 / 应用 10 列 / Web 10 列）**（代码：`NetLens.UI`）：① **网卡数据包表**（`CapturePage` / `CaptureWorkbenchViewModel`）：新增独立的「源归属地」「目的归属地」两列（显示 `IpGeo.Region`，悬停给出「国家 · 归属地」）与「操作」列（小按钮「会话」）；点「会话」经 `OpenFlow` 切到通信会话视图的「全部」分类并记录所属会话键（`FlowFocusKey`），页面随后在会话表选中并滚动到对应行、底部详情面板联动该会话首包；手动切换视图 / 分类清除高亮；列序为 序号 / 时间 / 源 IP / 源归属地 / 源端口 / 目的 IP / 目的归属地 / 目的端口 / 协议 / 长度 / 信息 / 操作。② **应用请求表**：按规范 10 列 序号 / 时间 / 进程 / PID / 方法 / 协议 / 访问地址 / 状态 / 大小 / 备注（新增 `PacketRowDto.Pid` 列，无归属时为「—」；移除列表中的「归属」列，归属质量仍在详情面板与「按应用」视图）。③ **Web 请求表**：10 列 序号 / 时间 / 来源 / 方法 / 协议 / 访问地址 / 状态 / 大小 / 加密 / 备注（「进程」列按规范更名为「来源」）。④ **通用表格**：`Ui.TableList` 增可选 `onListReady`（把「选中并滚动到指定行」委托交给页面，供「会话」跳转高亮）；新增 `CaptureWorkbenchViewModelTests` 1 项（`OpenFlow` 切到 flow / all 并写入 `FlowFocusKey`，`SelectView` 清除），全量 1266/1266；实机截图核对网卡 12 列（抓包数据行显示归属地与「会话」按钮；点击跳转高亮并联动详情）与应用 / Web 10 列（PID 显示进程号、Web 第三列为「来源」）。留白：公网 IP 归属地仍走 `GeoOf` 离线兜底显示「未收录」（NIC-3001），离线 GeoIP 库接入另案（见任务清单）。
+> - **v3.119**：**离线 IPv4 国家归属地库接入（公网 IP 归属地补齐）**（代码：`NetLens.Modules.Knowledge` / `NetLens.UI` / `tests` / `tools`）：① `GeoIpDatabase`（`NetLens.Modules.Knowledge.Geo`）内嵌 `geo/iptoasn-country-ipv4.geo`（iptoasn-country，PDDL-1.0，225130 条区间 / 240 码，gzip 382 KB），首次访问解压为只读数组二分查找（零分配），`CountryNameZh` 提供 240 码中文国名（中国香港 / 中国澳门 / 中国台湾按全称）；② `TrafficAnalysis.GeoOf` 公网 IPv4 返回 `IpGeo(code, 中文国名, 中文国名, "geo")` 并按地址做 4096 条有界缓存，无分配 IPv4 解析；回环 / 私有 / 组播 / 链路本地与 IPv6 判定不变，IPv6 公网与未收录地址仍按 NIC-3001 显示「未知 / ??」；③ `GeoCell` 悬停国家与归属地相同时不重复拼接；国家统计改为真实国家（如 中国（CN）、美国（US））；M18 预算 160 → 560 KB，应用启动后台预热；④ 测试 +5（知识模块 3 / UI 2）并更新旧 `GeoOf` 用例，全量 **1271/1271**；实机抓包见公网 IP 归属地 `CN 中国`、`US 美国`、`SG 新加坡` 与国家统计 5 项；留白：仅国家粒度、IPv6 公网未收录、库不热更新。
+> - **v3.120**：**包详情拆为独立窗口 + 启动恢复上次详情**（与主文档 v3.110 同一批次）：网卡通道页与会话管理页不再内嵌详情坞，改用独立 `PacketDetailWindow`（标题「包详情」，关闭仅隐藏、主窗口关闭才真正销毁），入口收敛为工具栏「包详情」按钮与包行右键「查看详情 / 查看二进制与文本…」；新增 `UiDetailMemory`（`%LOCALAPPDATA%\NetLens\ui-detail.txt`，`会话ID|包ID|开`）记上次选中的包与开窗状态，启动时切到会话管理页并按记忆恢复选中行与详情窗口；应用 / Web 工作台与面板工作台仍保留内嵌详情坞。
+> - **v3.121**：**全链路审计实测（第二轮）与两处默认路径修复（规则面板文案 · 日志句柄）**（代码：`NetLens.UI` / `NetLens.Kernel` / `NetLens.Modules.Proxy` / `tests`）：① **规则面板文案纠偏**：拦截器 / 修改器 / 回复器 / 重定向四个面板的横幅原一律写「转发侧改写 / 自动应答尚未接入」，与代理链路实际接线不符（`HttpProxyServer` 已接 `IRewriteEngine` 与 `IRequestBlocker`）——修改器改为「请求头 / 响应头改写已生效（HTTP/1.1 与解密后 HTTPS，同主机且不改正文；跨主机或改正文跳过并原样转发）」，回复器改为「命中本规则直接回发响应、不建上游连接」，拦截器 / 重定向仍如实写未接入；保存回执去掉「转发侧改写尚未接线」尾巴。② **日志句柄释放**：`CompositeLogSink` 实现 `IDisposable` 并逐落点隔离异常地透传释放——原先 `LogPipeline.Dispose` 只释放「本身可释放」的落点，包裹在内的 `FileLogSink` 句柄滞留到 GC，进程内删除日志目录偶发 `IOException`（`CaptureWorkbenchViewModelTests.SelectPacket_DoesNotOpenDetailPanel` 间歇失败的根因）；新增 `LoggingPipelineTests.Pipeline_Dispose_ReleasesWrappedFileSinkHandle` 回归（管道释放后可独占打开并删除日志目录）。③ **握手失败可诊断**：MITM 客户端握手失败日志补异常消息（原只记类型名），便于区分吊销检查 / 证书未信任等原因。④ **实测**：CLI 三通道（`import samples/demo.pcap` 会话 22 · 网卡 `--iface 6 --duration 12` 会话 23 / 5444 包 + pcapng 导出 · `--proxy 8899` 会话 32 / 连接 3 解密 2 / 事务 3，HTTPS 请求响应体解码正常）；UI 启动无异常，`ui-detail.txt` 写「1|1|1」后启动自动重开「包详情」窗口；全量 **1300/1300**。留白：curl（Schannel）默认吊销检查对本机根 CA 签发的叶子证书报 `CRYPT_E_NO_REVOCATION_CHECK`（`--ssl-no-revoke` / 浏览器 / .NET 客户端正常），叶子证书不内置 CRL / OCSP，属已知限制。
+> - **v3.122**：**归属地显示升级为「省 · 市 · 运营商」**（代码：`NetLens.Modules.Knowledge` / `NetLens.UI`）：离线库升级 NLG2（554093 条区间 / 58873 条地点串，gzip 1.9 MB，来源与格式见主文档 v3.112）后，`TrafficAnalysis.GeoOf` 的 `IpGeo.Region` 由「国家中文名」改为地点串拼接（`省 · 市 · 运营商`，空段跳过，全空退回国家名），数据包表归属地列、端点单元格悬停、会话表与国家统计读同一字段；本地（`LAN` / `MC`）与未收录（`??`，NIC-3001）展示不变；IPv6 公网仍为「未知 / ??」。
+> - **v3.123**：**拦截器断点等待队列落地 + 拦截器 / 重定向横幅改为如实描述已接入范围**（代码：`NetLens.UI` / `NetLens.Modules.Rules` / `NetLens.Modules.Proxy`，与主文档 v3.113 同一批次）：① **断点等待队列**：拦截器面板在操作行与规则表之间新增队列区（`RuleService.ActiveBreakpoints` 快照，`DispatcherTimer` 1.5 s 轮询、`Root.IsEffectivelyVisible` 为假时跳过；无暂停时整条隐藏），每项显示「摘要（已等 Ns，Ns 后自动放行）」+「放行」（`ResumeAsync`，按原请求转发）/「中止」（`AbortAsync`，代理回 403），失败经统一 `RunAsync` 提示，队列随下一轮轮询自动收起；面板根 Grid 行定义按面板切换（拦截器 `Auto,Auto,Auto,Auto,*,Auto`，其余不变）。② **横幅口径**：拦截器由「断点尚未接入」改为「命中断点规则的明文 HTTP 请求在转发前暂停，等队列放行或中止（5 分钟自动放行）；解密后的 HTTPS 中继不做请求级暂停、改正文不支持」；重定向由「连接目标改写尚未接入」改为「命中规则的请求改连到『重定向至』，HTTP 转发与 CONNECT 隧道均生效，原 Host 头与 SNI 不变；只改 TCP 目标、不做 https→http 降级」；类注释同步。③ **文档**：§26.4.3 / §26.4.9 落地现状与队列行改为已接入口径（放行 / 中止两动作，取代原「放行 / 丢弃 / 改后放行 / 批量放行」），审计报告 §4 G7 随之关闭。
+> - **v3.125**：**拦截器横幅口径跟随「keep-alive 全量暂停」更新**（与主文档 v3.115 同一批次）：① 横幅改为「明文 HTTP 请求与解密 HTTPS 的每个请求（按 Content-Length / chunked 分帧，keep-alive 逐请求生效）都会在转发前暂停；HTTP/2 解密分支与协议升级后不暂停，改正文不支持」；② 队列交互不变（放行 / 中止、1.5 s 轮询、面板不可见时跳过、5 分钟自动放行）；③ §26.4.3 落地现状同步为「逐请求分帧」口径：同一 keep-alive 连接上连续请求会依次出现在等待队列里，中止只影响被中止的那个请求（连接随之关闭），此前已完成的请求响应不受影响。
+> - **v3.124**：**拦截器横幅口径跟随「断点接入 HTTPS 解密」更新**（与主文档 v3.114 同一批次）：① 拦截器横幅改为「明文 HTTP 请求与解密 HTTPS 每个连接的首个请求在转发前暂停，等队列放行或中止（5 分钟自动放行）；keep-alive 后续请求与 HTTP/2 不暂停，改正文不支持」；② 队列交互不变（放行 / 中止、1.5 s 轮询、面板不可见时跳过、5 分钟自动放行）；③ §26.4.3 落地现状同步为「明文 HTTP + 解密 HTTPS 首个请求」口径。
+> - **v3.126**：**协议工具箱历史条目补「现状」提示（仅文档，无代码与界面变化）**：v3.42 条目里「30 项可执行 / 7 项规划中」是当时的发布口径，后续版本已把剩余 7 项补齐，故在该条就地加历史口径提示——`ProtocolToolCatalog` 当前 **37 项全部 `Implemented=true`**（源码复核：30 + 7 两段声明，无 `false`），阅读以 37/37、规划 0 为准；历史条目本身不篡改。对应架构审计报告 §46（G6 关闭）。
+> - **v3.127**：**桌面客户端按原型 1:1 复刻（右键菜单 + 二进制与文本查看器）**（代码：`NetLens.UI` / `NetLens.Services` / `tests`）：① **右键菜单自绘与原型顺序**：`ContextMenuView` 改自绘 `Popup`（`.ctx-menu.win` 尺寸 / 图标 / 右对齐快捷键 / 禁用原因 / 分组线 / 插件分组标题 / 键盘导航 / 高度自适应滚动），`BuildRows` 纯函数按原型排成包行 22 项、载荷选区 10 项；`PacketContextMenu` 不再裁剪能力缺口，改为 `WithPageCapability` 置灰并写明原因，新增 `LoadCurl`（`HttpCurlBuilder`）、`ToggleBookmark`、`FilterApp` 能力与 `acme.tls-tools` 插件 provider（`TlsToolsContextMenuProvider`，非 TLS 禁用于「非 TLS 会话」），会话页补按协议筛选。② **二进制查看器按 `.binv` 重构**：`PacketDetailWindow` 780×566；`DetailDock` 字节视图改为头部带 / 浅底工具带 / 查找带 / 两行表头表 / 底部带；新增「格式化 · 2 位+空格」宽松 / 紧凑开关（`HexDumpFormatter.Spaced` + 紧凑列宽 / 标尺 / 映射，选区按字节保持）；`HexTextView` 字号 11.5 / 行高 20 / 14px 内边距 / 表头底色与分隔线，修复单击字节无法形成选区（原写入零宽选区）。③ **测试**：新增 `PrototypeParityTests` 与 TLS provider 用例；Debug / Release **1324/1324**，实机截图核对菜单与查看器，`node tools/doc-lint.js` 通过。
+> - **v3.128**：**自适应布局 + 书签存储 + 应用维度过滤 + acme.tls-tools 证书链/PEM 导出 + 内嵌坞紧凑高度**（代码：`NetLens.Kernel` / `NetLens.Modules.Storage` / `NetLens.Modules.Filtering` / `NetLens.Services` / `NetLens.Application` / `NetLens.UI` / `tests`）：① **自适应布局**：`Ui.BuildColumns<T>` 改为按权重分配星号列（`StarUnitWeight = 120`），`Ui.TableList` 横向滚动改 `Auto`（列最小宽仍放不下时退化横滚，避免直接裁掉尾列）；`MainWindow.UpdateDockWidth` 详情坞 36% 封顶、`UpdatePickerWidth` 选择器 20% 夹 170–228、`BuildToolbar` 左组改 `WrapPanel` 换行；`FilterBar` chips 横向滚动 + 滚轮横滚；`LibraryPage.BuildLeftPanel` 重写为 13 行 Grid（`leftHost` 固定 300 宽替代 `leftScroll`）；`TxnWorkbenchPage.UpdateInspectHeight` 矮窗（`height < 600`）36% 夹 140–220；`PanelWorkbenchPage` 列权重化（`1*,4.2*`、`1.1*,3.2*`）。② **书签存储**：schema v4 新增 `packet_bookmarks(packet_id PK, created_at_ns, FK → packets ON DELETE CASCADE)`；新增 `IBookmarkStore` / `SqlitePacketBookmarkStore`（单连接 + 锁，切换事务先删后插、缺包 `KeyNotFoundException`）/ `PacketBookmarkService`（校验、错误映射、`BIN-1006`）/ `ManagePacketBookmarksUseCase`；`PacketMenuData.IsBookmarked` + `PacketMenuHooks.ToggleBookmark: Func<Task<bool?>>`，三页面右键先查状态再 `ToggleAsync`，`PacketBookmarkUi` 统一提示（`BIN-1006`，成功/失败中文通知），替换原置灰「添加书签」。③ **应用维度过滤**：`BuiltInFilterFields` 增 `app.name` / `app.id` / `app.pid` / `app.path`（读 `PacketOwnership`）与协议存在性字段 `icmpv6` / `websocket`；`TxnFilter` 增 `app` / `app.name` / `app.pid` / `app.path`（`app.id` 仅显示过滤器）；新增 `FilterExpressionBuilder.ByApp` / `ProtocolKeyword`（`Http1→http`、`Http2→http2`、`Http3→http3`、`Tls→tls` 等映射 + 字符串转义），右键「按应用筛选 / 按协议筛选」写入显示过滤器表达式并应用。④ **acme.tls-tools 插件本体**：新增 `TlsCertificateChain.Parse` / `ToPem` 与 `TlsCertificateInfo`（扫描 TLS 1.2 / 1.3 Certificate 握手记录，`X509CertificateLoader` 解析主题 / 颁发者 / 序列号 / 有效期 / 签名算法 / 公钥 / SAN / CA / SHA-256 指纹 / PEM）；新增 `TlsCertificateChainWindow`（证书卡列表、复制 PEM、导出 PEM…）；`PacketContextMenu` 的 `acme.tls.chain` / `acme.tls.export-pem` 改为真实解析与 `SaveTextFileAsync` 导出（`BIN-1007`，无证书 / 仅加密握手时中文提示，不再提示插件未安装）；`MainWindow` 新增 `Bookmarks` 与 `SaveTextFileAsync`。⑤ **测试与复核**：新增 `BookmarkAndTlsToolsTests`（5 项）、`SqliteStorageTests` 书签级联用例、`EvaluationTests` 应用归属过滤、`TxnFilterTests` 应用维度过滤、`PacketContextMenuTests` 书签 / TLS 能力与 `FilterExpressionBuilder` 用例；全量 **1334/1334**（UI 测试 258），实机复核书签切换、按应用筛选、TLS 证书链窗口与复制 PEM，`node tools/doc-lint.js` 通过。
+> - **v3.129**：**字节查看器「重组流」来源接入**（代码：`NetLens.Kernel` / `NetLens.Services` / `NetLens.Application` / `NetLens.UI` / `tests`）：① **服务层**：`PacketBinaryViewService.ResolveReassembledStreamAsync` 取代 `Unavailable` 占位——经 `PacketInspectionService` 新增的 `internal Store` / `Pipeline` 按 `PacketQuery(FlowId)` 分页读同流包，用 `NetLens.Modules.Flows` 的 `TcpStreamTracker` 逐段重放 `TransportPayload.TryReadTcpSegment` 读出的 TCP 段（与 `FollowStreamService` / `TcpReassembler` 同一 `dataSeq = Sequence + (IsSyn ? 1 : 0)` 口径），正向 / 反向各自成流（0 = 该方向流起点），保留窗口上限 `MaxReassembledStreamBytes = 1 MB`（`AppendCapped` 总长照累加、缓冲封顶）；目标包贡献区间按 32 位回绕安全差值 `unchecked((int)(dataSeq - baseSeq))` 定位，乱序（`OutOfOrder`）/ 重传 / 缺口数（`Gaps.Count`）/ 超限 / 反向在 `SourceNote` 逐条标注，无流归属 / 非 TCP / 无会话 / 无流包记录 / 读不到 TCP 段 / 纯控制段空载荷按 B4 返回 `Unavailable` + 中文原因。② **契约**：`ByteRegionKind` 新增 `PacketContribution`（重组流来源标「本包」区间）；`GetWindowAsync` 对自定义分区走 `ClipRegions` 裁剪到当前窗口、取代协议分区 `BuildRegions`；`ByteWindow` 与 `PacketHexDto` 新增 `int? FocusOffset`（来源建议聚焦的来源内偏移，重组流 = 本包贡献起点），`GetPacketHexUseCase` 透传。③ **界面**：`DetailDock` 来源下拉「重组流」解禁（删除 `ReassembledStream => (false, "尚未接入")`）；图例 `本包` 用 `AccentSoft` 色块；`LoadHexAsync(applyFocus)` 在换包 / 换来源 / 首次进字节页时应用 `FocusOffset`——不在当前窗口先按 `WindowStartFor` 翻到含该偏移的那一窗（递归仍带 `applyFocus`），在窗内则经 `Dispatcher.Post(…, DispatcherPriority.Background)` 等新转储布局完成后 `ScrollToRow` 滚到本包起始行（否则会被旧 Extent 钳回）；手动翻窗（`ShiftWindowAsync`）与备注跳转（`SelectNoteAsync`）不带 `applyFocus`，不把用户拉回聚焦窗。④ **测试与实机**：新增 `ReassembledStream_ReplaysOutOfOrderAndRetransmittedSegments_MarksContributionAndNotes`（乱序 / 重传 / 反向 / 分窗裁剪 / `FocusOffset`）与 `ReassembledStream_NonTcpAndControlSegments_ReturnReasonWithoutBytes`；`TransportPayload_…` 与 `ToolUseCaseTests.PacketHex_…` 中重组流断言由「不可用」改为「可用」（非 TCP / 空载荷才不可用）；Release 全量 **1336/1336**（较 v3.128 的 1334 +2；UI 258 / Services 658），构建 0 警告 0 错误。实机复核（Windows 桌面）：`samples/demo.pcap` TCP 包 #1 切「重组流」得 `流内偏移 0x0000（73 B，正向，0 = 流起点） · 流总长 73 B`、图例 `本包 · 0x0000–0x0048（73 B）`；DNS 包 #2 显示「仅 TCP 流支持重组流（UDP 为数据报，无重组流）。」；6×1200 B 流第 6 包（贡献 0x1770）切「重组流」自动翻到 `窗口 0x1000–0x1C1F` 并滚到行 119（`00000770`，即本包起始行），图例 `本包 · 0x0770–0x0C1F（1200 B）`（图例偏移相对窗口起点）；点「◀ 上窗」回到 `窗口 0x0000–0x0FFF` 且不跳走；`node tools/doc-lint.js` 通过。
+> - **v3.130**：**包详情区与协议树视觉改版**（代码：`NetLens.UI` / `tests`，纯视图层，无契约与行为变化）：① **头部卡片**：`DetailDock` 协议树视图头部改为 30px 主色浅底图标 + 14.5 号「包 #N」标题 + 协议 / 结论 / 方向三枚胶囊（外边距 6）+ 描边胶囊「复制详情」（新增 `copy` 矢量图标）；元信息改为 `SurfaceAlt` 描边圆角键值卡（左列 时间 / 长度 / 结论，右列 流 / 方向 / 专家，列间 1px 竖线；时间 / 流 / 长度用等宽字，结论按语义着色——放行绿 / 改包琥珀 / 拦截·丢弃红，专家非零时琥珀色加粗）。② **页签与树工具条**：「协议树 / 字节」改胶囊页签（`TabChip` + `StyleTab`：激活 `AccentSoft` 底 + `AccentText` 半粗字，非激活仅悬停给中性底色；树视图与字节视图两处头部同步）；树面板改为白底 1px 描边圆角卡 + 浅底头部带，右侧新增统计「N 个协议 · M 个字段[ · K 条专家]」（`ProtocolTreeView.Count` 纯函数）与带 `expand` / `collapse` 矢量图标的「全展开」「全折叠」小胶囊，坞宽 < 430px 自动隐藏统计避免挤压。③ **协议树结构化渲染**（`ProtocolTreeView`；`ProtocolTreeRow` 增 `Field` / `Expert` DTO 引用，`Flatten` / `Text` 纯文本列格式不变）：协议节点行整行可点击折叠（悬停 `Hover` 底色）、矢量箭头按展开态旋转 90°（叶子节点 4px 圆点占位）、过滤名徽标按协议层级取色（`LayerKey`：链路 `TagSlate` / 网络 `TagBlue` / 传输 `TagAmber` / TLS·QUIC `TagPurple` / 应用 `TagGreen`）、标题半粗 + 摘要弱化 + 右侧 `off N · len M` 等宽元信息；字段行保留可选中文本（`SelectableTextBlock` + `Inlines`：过滤名 `AccentText` 半粗、` = ` 弱化、值加粗、`（中文名，类型，off=… len=…）` 9.5 号弱化），层级缩进 13px 并画 1px 导线，文本起点与节点徽标左对齐；专家行按严重级着色（错误 `Bad` / 警告 `Inf` / 提示 `Hi` / 对话 `Unk`：低饱和 tint 底 + 胶囊标签 + 同色系可选中文本）；回落纯文本改 `Muted` 色。④ **测试与实机**：`ProtocolTreeViewTests` 新增 `Flatten_CarriesFieldAndExpertDto_ForStructuredRendering`、`Count_WalksWholeTree_IgnoringCollapseState` 与 `LayerKey` 14 组映射；Release 全量 **1352/1352**（较 v3.129 的 1336 +16），构建 0 警告 0 错误。实机复核（Windows 桌面 780×566 详情窗，`stream-big.pcap` 会话 #4 包 #6）：初开默认展开 `eth` / `ip`、`tcp` 折叠；点击 `ip` 节点行整行折叠（箭头 `▾`→`▸`、悬停底色）；「全展开」25 字段全显且统计显示「3 个协议 · 25 个字段」；切「字节」页签胶囊激活态正确、切回树保留折叠状态；`node tools/doc-lint.js` 通过。
+> - **v3.97**：**F199 桌面多选网卡（目标条网卡 chips 可多选）**：`CaptureViewModel` 新增有序多选 `SelectedInterfaces` 与 `ToggleInterfaceSelection(iface)`——点击 chip 选中 / 取消，**至少保留一张**（只剩一张时点击不生效，避免空选择退回自动选卡）；`SelectedInterface` 保留为主选读写入口（赋值即重置为单张、`null` 清空）。目标条网卡 chips 选中态按 `SelectedInterfaces` 判定，右侧摘要多选时显示「A + B」（单选仍显示地址）；网卡页页脚同步显示「A + B」；`BuildStartRequest` 选中 >1 张时填 `Interfaces` 走多源归并，单张仍只传 `Interface`，应用模式不带网卡选择；`CaptureViewModelTests` +1（多选进请求、回退单张、最后一张不可取消、应用模式不带网卡），全量 **1176/1176**。
+> - **v3.96**：**`MainViewModel.PacketRows` 切换批量集合（无界面元素变更）**：库页 / 工作台共用的包列表 DTO 集合改 `BatchObservableCollection<PacketRowDto>`，`LoadPacketsAsync` 由「清空 + 逐条 `Add`」改为 `ReplaceAll` + `Flush`，一整页（默认 `PacketPageSize` 条）只发一条 `Reset`，选中态与右键菜单逻辑不变；`AiAssistantViewModel` 在代码库中不存在（AI 侧为 `AiService` + `AnalysisInsightPanelViewModel`，无消息集合），原计划项结案；其余面板小集合（协议树、下拉选项等）保持 `ObservableCollection<T>`——它们一次性整体重建而非高频追加，批量窗口只会增加刷新延迟。
+> - **v3.95**：**F299 扩展（其余高频视图集合切换）**：`CapturePage`（`_packetRows` / `_flowRows` / `_statRows` / `_processRows`）、`TxnWorkbenchPage`（`_reqRows` / `_groupRows` / `_statRows` / `_blockRows`）、`LogPanel`（`_rows`）由 `ObservableCollection<T>` 改为 `BatchObservableCollection<T>`——每轮刷新把 N 条追加合并为一条多元素 `Add`，批次末尾 `Flush()` 冲刷尾批；`MainViewModel.PacketRows` 与各面板小集合未切换（详见主文档 §7.1 落地现状）。同时代理侧 HTTPS 解密内 HTTP/1.1 请求接入 WebHook 决策闸（拒绝回 403，不新增界面元素）。
 > - **v3.70**：**界面三处接线（无新增页面）**：① 发送方案管理区——`ComposerPanel` 非 HTTP 表单追加「发送方案（TCP / UDP）」区（方案名、`保存当前为方案` / `刷新方案`、方案行「填入」「删除」，`ComposerInput.TrySchemeFromInput` / `FillFields`，未注入 `ManageSenderSchemesUseCase` 时显示中文提示）；② 知识面板——新增 `KnowledgePanel`（`KnowledgePanelText` 格式化答案 / 特性 / 路径 / 缺口 / 来源标注），接入面板工作台 `knowledge` 面板（Analyze 组，面板工作台 **22 面板 / 7 组**，`WorkspacePanelCatalog.Features` / `Modules` 增 `knowledge`）；③ 插件设置页——新增 `PluginCenterViewModel`（11 权限开关、状态/形态标签、选中详情）+ `PluginCenterPage`（列表 / 详情 / 权限勾选 / 加载 / 卸载 / 重载 / 启停 / 应用权限），接入 `ShellPage.Plugins` 页面根、导航项「插件中心」与激活刷新；测试：`NetLens.Services.Tests` 新增 `WorkbenchFeatureTests`（8 项）、新建 `NetLens.Workbench.Tests`（`ModuleStubTests` 8 项）、`PanelWorkbenchViewModelTests` 改 22 面板断言、`NetLens.Cli.Tests` 期望表加 `knowledge`；Release 构建 0 错误（84 警告），全量测试通过，`doc-lint` 通过。**未做**：知识面板字段悬停独立宿主与面板内联引用跳转、LLM 在线润色在组合根注入 `IAiEngine`（默认离线回退）。细节见主文档 v3.70。
 
 ---
@@ -82,12 +112,12 @@
 
 | 文档 | 内容 | 版本 |
 |---|---|---|
-| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.61（文件名保留 v3.8） |
-| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.61 |
-| 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F345 归属 / 事件码前缀与码段 | v3.59（内容冻结于 v3.59） |
+| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.130（文件名保留 v3.8） |
+| 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.108 |
+| 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F345 归属 / 事件码前缀与码段 | v3.103 / v3.95 |
 | 《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》 | 微信/小程序：事实基础 · 格式 · 解密画像 · 工作流 · 解码矩阵 · 安全 · 测试 · 来源 | v1.3 |
 | 《[编程与架构规范.md](./编程与架构规范.md)》 | 编码 · 契约 · 日志 · 测试 · CI 门禁 · 文档关系 | v1.6 |
-| 《[架构审计报告-v3.9.md](./架构审计报告-v3.9.md)》 | 审计发现 · 文档去重盘点 · 优化执行记录 | v6.8 |
+| 《[架构审计报告-v3.9.md](./架构审计报告-v3.9.md)》 | 审计发现 · 文档去重盘点 · 优化执行记录 | v6.38 |
 
 - **平台与设计系统**：§23 多平台支持与跨端 UI 规范（形态 · 能力矩阵 · 抽象契约 · 设计令牌 · 分发与测试）
 - **交互基础**：§24 上下文菜单与包二进制/文本查看（四类触发 · 命令目录 · Hex/文本双栏 · 查找与选区备注）
@@ -242,7 +272,7 @@ flowchart LR
 
 | 令牌类别 | Windows（Fluent） | Linux（Adwaita） | macOS | Android（Material 3） | iOS | HarmonyOS |
 |---|---|---|---|---|---|---|
-| 主色 Accent | `#0067C0` | `#3584E4` | `#0A84FF` | `#6750A4`（动态取色可选） | `#007AFF` | `#0A59F7` |
+| 主色 Accent | `#0067C0` | `#1C71D8` | `#0071E3` | `#6750A4`（动态取色可选） | `#0062CC` | `#0A59F7` |
 | 背景 Surface | `#F3F3F3` / 暗 `#202020` | `#F6F5F4` / 暗 `#242424` | `#ECECEC`（半透明材质）/ 暗 `#1E1E1E` | `#FEF7FF` / 暗 `#141218` | `#F2F2F7` / 暗 `#000000` | `#F1F3F5` / 暗 `#000000` |
 | 圆角 CornerRadius | 8 dp（控件 4） | 6–12 dp | 6–10 dp | 16 dp（卡片）/ 28 dp（胶囊） | 10–14 dp | 16 dp（卡片）/ 胶囊按钮 |
 | 字体 Typography | Segoe UI Variable | Cantarell / Noto Sans | SF Pro / 苹方 | Roboto / 系统中文 | SF Pro / 苹方 | HarmonyOS Sans |
@@ -253,6 +283,8 @@ flowchart LR
 | 动效 Motion | 短 150–250ms，缓出 | 200ms 标准 | 200–300ms 弹簧 | 300ms 强调曲线 | 300ms 弹簧/淡入 | 250ms 曲线 |
 
 > 所有颜色/圆角/字号/间距以 JSON 令牌为唯一来源；原型文件中的 CSS 变量仅用于展示，落地时由生成器产出 Avalonia `ResourceDictionary`、SwiftUI `Color/Font` 扩展、ArkTS `$r('app.color.*')` 资源。v2.9 增补协议分区色令牌 `regionLink/regionNetwork/regionTransport/regionTls/regionApp/regionPadding`（`regionSemantic`，亮/暗各一套并写入六端 `tokens.light/dark`），仅用于字节查看器分区色带（§24.2）。
+>
+> 令牌 **v3.0**（`v3.16`）按 WCAG AA 校正对比度，上表主色为**亮色主题**取值：亮色下把主色压深到与白字 ≥ 4.5 : 1（Linux `#1C71D8`、macOS `#0071E3`、iOS `#0062CC`，macOS 强调文字 `#0058C4`、iOS `#0052AD`），次要文字同步压深（Linux `#656E78`、macOS `#636368`、iOS `#6B6B70`）；**暗色主题**保留各端高亮主色（Linux `#3584E4`、macOS / iOS `#0A84FF`、HarmonyOS `#3D7DFF`），主色上的文字改用深色 `accentFg`（`#08182E` / `#06182E` / `#00173D`，与 Windows 暗色 `#4CC2FF` + `#00263D`、Android 暗色 `#D0BCFF` + `#381E72` 同一手法）。原型外壳的平台色点仍用各端品牌主色；`tests/contrast.check.js` 守住六端 × 亮暗 6 组比值与 7 档强调色预设全部 ≥ 4.5 : 1。
 
 **（2）响应式断点与布局**
 
@@ -359,6 +391,11 @@ flowchart LR
 > 涉及层：内核 `§3.9` 模型/契约 → 服务 `ContextMenuService` / `PacketBinaryViewService`（§5）→ 应用 `ShowContextMenuUseCase` / `InvokeContextMenuCommandUseCase` / `InspectPacketBytesUseCase`（§6.1）→ UI `ContextMenuController` / `BinaryViewerViewModel` + `HexTextView`（§7.1）；功能编号 F221–F244（§10.9）；事件码 `CTX-*` / `BIN-*`（§24.4、§11.7）。令牌与原型见 §23.6/§23.7。
 >
 > **落地现状（`v3.19`，桌面最小闭环）**：包列表行右键已可用——`Ui.TableList` 增可选 `contextMenu` 工厂（`Func<T, IReadOnlyList<(Text, Invoke)>>`），右键命中的行自动选中，菜单项在打开时按该行生成，定位 / 点外关闭 / 键盘导航交给平台原生 `ContextMenu`（不重复造浮层）。会话管理包行提供 复制包号 · 复制五元组 · 查看详情 · 在追踪流中查看，应用 / Web 工作台请求行提供 复制 URL · 复制包号 · 查看详情 · 在追踪流中查看。**未做**：Kernel `NetLens.Kernel.Menus` 模型与 `IContextMenuProvider` 插件贡献、`ContextMenuService` 去重排序与能力门控、`⋯` 溢出入口、长按 / 菜单键档案、字节查看器的多来源 / 查找 / 备注（见 §24.2「落地现状」）；届时把行内工厂替换为 `ContextMenuModel` 渲染器即可，调用点不变。`IOverlayService` 仍留作抽屉 / 自定义浮层宿主（菜单这类"贴指针弹出"交给原生控件更少代码）。
+>
+> **详情查看形态（`v3.120`）**：`packet.open.detail`（查看详情）与 `packet.binary.open`（查看二进制与文本…）在**网卡通道页与会话管理页**都落到**独立窗口** `PacketDetailWindow`（内部即 §24.2 的协议树 + 字节视图），这两页不再内嵌详情坞；关闭窗口 = 隐藏（选中包与视图状态保留），主窗口关闭时才销毁。应用 / Web 工作台的详情坞与面板工作台的 `detail` / `packet` 仍为内嵌面板。启动时按 `ui-detail.txt` 记忆自动恢复上次打开的那个包详情（见 §29.12 第 16 条）。
+>
+> **原型 1:1 复刻（`v3.127`，右键菜单 + 二进制与文本查看器）**：① **右键菜单**：`ContextMenuView` 由原生 `ContextMenu` 改为自绘 `Popup`（`.ctx-menu.win`：min 252 / max 330、圆角 8、内边距 4、项高 30、16px 图标槽、12px 文案、右对齐等宽快捷键、禁用项 `opacity .55` + 右侧 118px 原因、危险项红字、分组分隔线与插件分组标题「插件 · acme.tls-tools（Plugin 分区）」），纯函数 `BuildRows` 把模型项按原型顺序重排为 **包行 22 项 / 载荷选区 10 项**；键盘 ↑/↓ 跳禁用项、Enter 执行、Esc 取消；菜单最大高度按屏幕工作区动态约束并滚动（原型 `max-height: calc(100% - top - 8px)`）。模型项**不再按页面能力裁剪**：本页没有落点的命令保留原位置并置灰写明原因（`PacketContextMenu.WithPageCapability` / `PageUnavailableReason`），页面新增 `LoadCurl`（`HttpCurlBuilder` 从原始帧定位 HTTP/1.x 请求行生成 `curl -X … -H … --data-raw …`）、`ToggleBookmark`、`FilterApp` 能力；新增插件 provider `TlsToolsContextMenuProvider`（`acme.tls-tools`，优先级 100 走 Plugin 分区，非 TLS 会话禁用原因「非 TLS 会话」）；`packet.filter.proto` / `packet.filter.app` 文案带协议显示名与应用名，`packet.copy.curl` 禁用原因统一为「仅解码成功的 HTTP 请求可用」；会话管理页补「按协议筛选」接线。② **二进制与文本查看器**：`PacketDetailWindow` 尺寸改为原型模态 `780×566`（客户区）；`DetailDock` 字节视图按 `.binv` 分带重构——头部带（26px 主色浅底 cube 图标 + 两行标题「包 #N · 协议 · 长度」/「应用 · src → dst · 来源：X · 总长 N B」+ 协议树 / 字节页签）、浅底工具带（来源下拉 5 项含不可用原因、每行 8/16/32 共用描边分段控件、Hex 大小写、**格式化 · 2 位+空格**（宽松 / 紧凑，`HexDumpFormatter` 新增 `Spaced` 与紧凑列宽/标尺/映射）、偏移十六进制 / 十进制、编码下拉、分区色带、明文显示、查找、上 / 下窗、复制 Hex、复制文本、保存 .bin）、查找带（输入 + 自动 / Hex / 文本分段 + 计数 / 错误 + ↑ ↓ ×）、两行表头 + 数据行（`HexTextView` 字号 11.5 / 行高 ≥20、左右 14px 内边距、表头浅底与分隔线）、底部带（备注 chips / 编辑条 → 选区信息 + 添加选区备注 + 来源 / 总长说明 → 带 9px 色块的图例）；单击字节即按字节选中（`HexTextView` 单点选区由零宽改为整字节，拖选闭区间），档位重排后选区按原字节区间恢复；字节区右键为原型载荷选区菜单（10 项，未接入项置灰带原因，`查找下一处相同字节` 直接按选区 Hex 定位下一处）。③ **验证**：`NetLens.UI.Tests` 新增 `PrototypeParityTests`（`BuildRows` 22 / 10 项顺序与插件分组、`WithPageCapability` 降级、`HttpCurlBuilder`、`Find` 三模式、紧凑排列映射），`ContextMenuServiceTests` 新增 `TlsToolsContextMenuProvider` 用例；Debug / Release 全量 **1324/1324**，`node tools/doc-lint.js` 通过；Windows 桌面实机截图核对包行 22 项菜单（图标 / 快捷键 / 禁用原因 / 插件分组）、780×566 二进制查看器（头部 / 工具带 / 查找条 / 紧凑切换 / 选区信息 / 备注编辑与 chips / 图例）与载荷选区菜单 10 项。
+> **落地现状（`v3.128`）**：右键 `packet.bookmark.toggle` 接真实存储（`packet_bookmarks` 表，schema v4），切换后通知 `BIN-1006` 并刷新菜单勾选态；`packet.filter.app` / `packet.filter.proto` 写入显示过滤器表达式（`app.name == "…"` 等）并应用；`acme.tls-tools` 两个插件命令由占位提示改为真实 TLS Certificate 握手解析（`TlsCertificateChain.Parse`）与 PEM 导出（`TlsCertificateChainWindow` + `SaveTextFileAsync`，`BIN-1007`），仅 TLS 1.3 加密握手的包会给出中文提示。
 
 ### 24.1 上下文菜单（右击 / 长按 / 键盘 / 溢出）
 
@@ -390,7 +427,7 @@ flowchart LR
 |---|---|---|---|---|---|---|
 | `packet.open.detail` | 查看详情 | `Primary` | `PacketRow` | `Enter` | UI 选中该行并聚焦详情 | 目标存在 |
 | `packet.binary.open` | 查看二进制与文本… | `Primary` | `PacketRow` | `Ctrl+Shift+B`（macOS `⌘⇧B`） | `Effect=OpenView(BinaryViewer, source=RawFrame)` | 包已入库且原始字节可读（否则说明“仅元数据可用”） |
-| `packet.bookmark.toggle` | 添加/移除书签 | `Primary` | `PacketRow` | `Ctrl+D` | 既有书签能力（UI 状态 + 存储） | 会话可写 |
+| `packet.bookmark.toggle` | 添加/移除书签 | `Primary` | `PacketRow` | `Ctrl+D` | `PacketMenuHooks.ToggleBookmark` → `ManagePacketBookmarksUseCase.ToggleAsync`（`IBookmarkStore` · `packet_bookmarks` 表，`BIN-1006`） | 会话可写且包已入库 |
 | `packet.copy.summary` | 复制包摘要 | `Copy` | `PacketRow` | `Ctrl+C` | 摘要文本（序号/时间/应用/协议/源→目的/长度/归属） | 目标存在 |
 | `packet.copy.hex` | 复制字节（Hex） | `Copy` | `PacketRow` / 选区 | `Ctrl+Shift+H` | `PacketBinaryViewService.FormatSelectionAsync(HexWithOffsets)` | 原始字节可读 |
 | `packet.copy.text` | 复制文本（ASCII/UTF-8） | `Copy` | `PacketRow` / 选区 | — | `FormatSelectionAsync(Text)` | 文本列可解码（Auto 回退后仍可复制） |
@@ -402,8 +439,8 @@ flowchart LR
 | `packet.trait.explain` | 解读包特性 | `Inspect` | `PacketRow` | — | `QueryPacketKnowledgeUseCase.GetPacketTraitsQuery` | 同上 |
 | `packet.analyze.ai` | AI 协助分析 | `Inspect` | `PacketRow` | — | `AnalyzeTrafficUseCase(scope=packet)`；Ai 不可用时降级离线分析 | Ai 模块可用或离线分析可用（`OfflineOnly` 恒可用） |
 | `packet.modify.draft` | 基于此包生成改包草案… | `Modify` | `PacketRow` | — | `Effect=OpenDialog(ModificationWorkbench, sourcePacketId)` → `ModifyTrafficUseCase.Plan`（**只出草案，不执行**） | Rules 改包通道可用；只读会话提示“不可改包” |
-| `packet.filter.app` | 按应用筛选 | `Filter` | `PacketRow` | — | `ApplyFilterUseCase(app == "...")` | 包有应用归属 |
-| `packet.filter.proto` | 按协议筛选 | `Filter` | `PacketRow` | — | `ApplyFilterUseCase(protocol == "...")` | 协议已识别 |
+| `packet.filter.app` | 按应用筛选 | `Filter` | `PacketRow` | — | `FilterExpressionBuilder.ByApp(app)` → 显示过滤器 `app.name == "…"` | 包有应用归属（菜单项显示进程名） |
+| `packet.filter.proto` | 按协议筛选 | `Filter` | `PacketRow` | — | `FilterExpressionBuilder.ProtocolKeyword(protocol)` → 显示过滤器（`http` / `http2` / `tls` 等） | 协议已识别 |
 | `session.follow` | 追踪所属流 | `Filter` | `PacketRow` / `ExchangeRow` | `Ctrl+Shift+F` | `FollowStreamUseCase` → `FlowStreamViewModel` | 流可定位 |
 | `packet.export.selected` | 导出所选包… | `Export` | `PacketRow` | — | `Effect=OpenDialog(Export, packetIds)` → `ExportDataUseCase` | 会话已持久化 |
 | `payload.binary.open` | 在字节查看器中查看选区… | `Primary` | `PacketPayloadSelection` | — | `OpenView(BinaryViewer, packetId, source, selStart, selLen)` | 选区有效且来源可读 |
@@ -515,7 +552,7 @@ flowchart TD
 ### 24.2 包的二进制与文本对照查看
 
 > **落地现状（`v3.28`，桌面最小闭环）**：详情坞「字节」页签把既有 `LoadPacketHexAsync` 数据源升级为本文的行格式——`HexDumpFormatter` 复用 Kernel `HexFormat`（`ToHex` 每字节 2 位 + 空格、8 B 分组；`ToText` 逐字节列映射、不可打印为 `·`；`FormatOffset` 8 位偏移），并补**行号列**与**两行表头**（`行号` / `偏移` / `Hex（每字节 2 位 + 空格）` / `文本（ASCII）` + `00…0F` 字节序号标尺，中文列名按显示宽度补齐，保证与数据列逐列对齐）。行宽固定，因此文本选区的字符索引经 `TryMapSelection` 纯算术映射回字节区间：底部选区信息条显示 `偏移 0x起始–0x结束 · N B · 十六进制 · 文本「…」`，「复制」在有选区时复制选中字节的十六进制、无选区复制整份转储。**每行字节 8 / 16 / 32** 三档芯片即时重排（行号、偏移与字节序号标尺同步重算，旧选区清空）；**查找条**按（10）的自动规则解析查询（去 `0x` / 空白 / 逗号后全为十六进制且偶数位，且原文含分隔或 `0x` 或长度 ≥ 4 走 Hex，否则按查询的 UTF-8 字节），在当前窗口内不重叠匹配、上限 500（截断显示 `+`），计数显示 `n/m`，`↑` / `↓` 循环回绕并选中命中字节、滚到对应行（行高按文本块实际高度推算，不按字体估算）。查找命中字节 ↔ Hex 列字符区间由 `TrySelectRange` 纯算术换算，与 `TryMapSelection` 互逆。**文本列编码 Auto / ASCII / UTF-8 / Latin-1** 与 **Hex 大小写** 芯片即时重排：编码回退按整窗判一次（Auto 严格 UTF-8 不通过则回退 Latin-1，表头标注「回退」，§24.2 B6），大小写同时作用于行内 Hex、选区信息条与复制结果（字节序号标尺恒为大写）。**偏移基数 `0x` / `dec`** 芯片切换偏移列（十六进制 8 位补零 / 十进制右对齐，列宽不变，表头与字节序号标尺无需重算），选区信息条的偏移区间随基数显示（`0x0010–0x0011` 或 `16–17`）。**查找条按需显示**：`Ctrl+F` 切到字节视图并打开（输入框聚焦、内容全选），`F3` 下一处命中（未打开时先打开），`Esc` 关闭并清空选区；手势经 `IShortcutService` 登记，同手势同命令在注册表内去重（三个页面的详情坞各登记一次不报冲突），`MainWindow` 手势表改为返回 `bool` 的处理器——由 `Root.IsEffectivelyVisible` 判定哪个详情坞响应，不适用即让位给后续处理器。
-> **多字节来源（`v3.25`）**：字节视图在编码芯片上方新增**来源芯片** `原始帧 / 载荷 / 重组流 / 明文 / 改包预览`；切换来源即清空选区、按新来源重读当前包并把滚动复位到顶部（每个来源有自己的 0 偏移，§24.2（2）），不可用来源只显示原因（B4）。`GetPacketHexUseCase` 增 `ByteViewSource` 参数：`TransportPayload` 的起点 = 传输层节点头之后，长度按 `tcp.len` / `udp.length` 字段取并夹到捕获长度内，头部信息显示「载荷起点 = 帧内偏移 0x…」；`ReassembledStream`（未接入流内偏移）、`DecryptedAppLayer`（未接入解密，遵守明文最小暴露）、`ModifiedPreview`（仅改包工作台提供）以及 IP 分片 / 空载荷包一律 `Unavailable` + 原因，不渲染伪数据。
+> **多字节来源（`v3.25`）**：字节视图在编码芯片上方新增**来源芯片** `原始帧 / 载荷 / 重组流 / 明文 / 改包预览`；切换来源即清空选区、按新来源重读当前包并把滚动复位到顶部（每个来源有自己的 0 偏移，§24.2（2）），不可用来源只显示原因（B4）。`GetPacketHexUseCase` 增 `ByteViewSource` 参数：`TransportPayload` 的起点 = 传输层节点头之后，长度按 `tcp.len` / `udp.length` 字段取并夹到捕获长度内，头部信息显示「载荷起点 = 帧内偏移 0x…」；`ReassembledStream`（`v3.129` 接入，见本节「重组流来源」）、`DecryptedAppLayer`（未接入解密，遵守明文最小暴露）、`ModifiedPreview`（仅改包工作台提供）以及 IP 分片 / 空载荷包一律 `Unavailable` + 原因，不渲染伪数据。
 > **`.bin` 导出（`v3.26`）**：字节视图动作区在「复制」旁新增「导出 .bin」：有选区只导出选中字节、无选区导出当前来源已加载窗口的全部字节（单窗上限 4096 B）；路径经 `IFilePickerService.PickSaveAsync`（`*.bin`）选择，取消不动作，成功后头部信息回显「已导出 N B · 文件名」，不写日志、不展示明文以外内容。
 > **协议分区色带（`v3.27`）**：编码芯片行新增「色带」开关（默认开）。分区只取已解析层的**起始偏移**：链路头到网络头、网络头到传输头、传输头按 `tcp` / `udp` 头长收尾，之后到帧尾为应用层；换算到当前来源的 0 偏移并裁剪，完全落在窗口外的丢弃。Hex 列按分区 token 的 16% tint 上色（`HexDumpFormatter.Band` 给字符区间，详情坞用 `Inlines` 的 `Run.Background` 渲染），色带不跨行合并，同一分区字节间的空格并入色带；底部图例列出色块与区间，点击即选中该分区字节并把滚动带到其所在行，选区信息条同步。文本列同步着色见 `v3.30`，逐字节悬停提示见 `v3.31`，填充区见 `v3.32`。
 > **文本列同步着色（`v3.30`）**：`Band` 增 `textColumn` 开关，同一分区映射同时产出文本列字符区间（每字节 1 字符、无分隔符、行尾留白不染），详情坞把两组区间按字符位置合并排序后用同一 tint 渲染，色带开关一次管两列。
@@ -529,6 +566,8 @@ flowchart TD
 > **选区右键菜单（`v3.38`）**：字节视图的转储文本上挂 `ContextMenu`——`复制选中字节（Hex）` / `导出选中字节 .bin` / `＋ 选区备注`，三项都直接复用工具条已有的动作方法（选区映射、文件选择、备注编辑条不另写一套）；无选区时在 `Opening` 里取消，不弹空菜单。
 > **真虚拟化控件与独立事件总线（`v3.43`）**：字节页签由整段 `SelectableTextBlock` + `Inlines` 改为自绘 `HexTextView`（`Control` + `ICustomHitTest` + `EffectiveViewportChanged`，只绘制视口内可见行，行高与字符宽构造期实测缓存），布局与命中抽成纯函数 `HexViewLayout`（可见行计算 / 行文本 / `ByteAt` / `CharIndexAt` / 色带·备注·选区切分，10 条单测）；色带、行内备注下划线、选区高亮、拖选、双击选字节、`Ctrl+C` / `Ctrl+A`、悬停命中、右键菜单、滚到行与跨窗备注行为保持不变。控件落在 `NetLens.UI`（Kernel 保持零 UI 依赖，未新增 Kernel 侧 `HexTextView`）；备注增删由独立 `IAppEventBus.NoteChanged` 广播（`TypedAppEventBus` + `NetLens.Kernel.Events`）。
 > **导出包载荷（对齐主文档 v3.37）**：字节视图右键菜单新增「导出包载荷」子菜单——Hex 文本（`.hex`）/ Base64（`.b64`）/ 原始字节（`.bin`）/ 文本（`.txt`），经 `IFilePickerService.PickSaveAsync` 选路径后调 `MainViewModel.ExportPacketPayloadAsync` → `ExportPayloadUseCase.ExecutePacketAsync`（`PayloadExportService` 用 `ByteViewSource.TransportPayload` 取载荷、`TextPayloadExporter` 格式化、临时文件 + 原子替换写盘）；成功后头部信息回显「已导出载荷（格式）· 文件名」，失败走状态条「失败：导出载荷」；纯 ACK 等空载荷按 `app.payload.unavailable` 提示原因。
+> **重组流来源（`v3.129`）**：来源下拉「重组流」对 TCP 包可用——字节 = 该包所在方向（`FlowKey` 同向为正向、对向为反向）的连续重组流，0 = 该方向流起点；单次查询按 `FlowId` 分页读同流包并用 `TcpStreamTracker` 重放 `TransportPayload.TryReadTcpSegment`（数据与 `FollowStreamService` 同口径），保留窗口上限 1 MB（超出只累加总长并注明「超出 1024 KB 上限仅保留前 N B」），仍按 4096 B 分窗返回。本包载荷贡献区间以 `ByteRegionKind.PacketContribution` 单段返回（裁剪到当前窗口，图例「本包 · 0x起点–0x终点（N B）」，色块 `AccentSoft`），不叠协议分区；`SourceNote` 显示「流内偏移 0x…（N B，正向/反向，0 = 流起点） · 流总长 N B」并按需追加「存在 n 处未补齐缺口」「乱序段（按序号归位）」「重传 / 重复段」「本包仅前 N B 在保留窗口内 / 本包字节未包含在保留窗口中」。`ByteWindow.FocusOffset` = 本包贡献起点：换包 / 换来源 / 首次进字节页时界面自动翻到包含它的窗口并滚到对应行；手动翻窗与备注跳转不触发聚焦。UDP、无流归属、纯控制段 / 空载荷返回 `Unavailable` + 中文原因（B4），不渲染伪数据。
+> **协议详情区与协议树视觉改版（`v3.130`）**：包详情（独立窗口 `PacketDetailWindow` 与应用 / Web 工作台、面板工作台的内嵌详情坞共用 `DetailDock`）统一换装——头部为图标 + 包号 + 胶囊标签 + 「复制详情」描边按钮，元信息为 `SurfaceAlt` 键值卡（列间 1px 竖线，时间 / 流 / 长度等宽，结论与专家按语义着色）；「协议树 / 字节」为胶囊页签（激活 `AccentSoft` 底 + `AccentText` 字）；树面板为白底描边卡片，头部带含页签、统计（协议 / 字段 / 专家计数，坞宽不足自动隐藏）与带图标的「全展开 / 全折叠」。协议树行结构化：节点行 = 整行点击折叠 + 旋转矢量箭头 + 层级色过滤名徽标（`LayerKey`：链路灰蓝 / 网络蓝 / 传输琥珀 / TLS·QUIC 紫 / 应用绿）+ 半粗标题 + 弱化摘要 + 右侧 `off N · len M`；字段行 = 13px 层级缩进 + 1px 导线 + 可选中文本（过滤名 `AccentText` 半粗、值加粗、中文说明与 off/len 9.5 号弱化）；专家行 = 严重级着色底 + 胶囊标签 + 同色文字。折叠 / 展开逻辑与纯文本列格式（`ProtocolTreeRow.Text`）保持不变，`Flatten` / `Count` / `LayerKey` 为纯函数并由 `ProtocolTreeViewTests` 覆盖。
 > **未做**：移动端触控长按选字节与移动端子集渲染（当前 `HexTextView` 仅桌面）。
 
 **（1）目标与硬性不变量**
@@ -555,11 +594,11 @@ flowchart TD
 |---|---|---|---|---|
 | `RawFrame` | 抓到的原始帧（WinDivert NETWORK 层原始 IP 包 / pcap 帧 / TUN IP 包） | 原始帧长度 | 该包保留了原始字节（Storage `packet.raw_bytes` 或内存环） | 校验首部字段、整体 Hex 核对、跨抓包方式对照 |
 | `TransportPayload` | 去掉链路/IP/传输头之后的载荷（TCP/UDP 载荷） | 载荷长度（由字段偏移算出） | 包已解析且非 IP 分片（分片标注 `Unavailable`） | TLS 记录、HTTP/WS 载荷、DNS 报文 |
-| `ReassembledStream` | TCP 重组流中该包贡献的字节区间 | 流总字节数（可能远大于单包） | 流重组可用（无缺口或缺口已标注，未超重组上限） | 跨段消息、压缩/分块传输、大 JSON 文本 |
+| `ReassembledStream` | TCP 重组流中该包贡献的字节区间（`ByteRegionKind.PacketContribution`，图例「本包」） | 该方向流总字节数（按序号归位去重，可能远大于单包；保留窗口 1 MB） | 包归属 TCP 流且带 TCP 载荷（无流归属 / 非 TCP / 纯控制段 / 空载荷返回 `Unavailable` + 原因） | 跨段消息、压缩/分块传输、大 JSON 文本 |
 | `DecryptedAppLayer` | 已授权解密后的应用层明文区间 | 明文长度 | 会话/密钥已解锁 + 用户开启明文显示 + 隐私策略允许 | TLS/WS 明文、HTTP/2 头部与数据文本 |
 | `ModifiedPreview` | 改包干跑后的字节（仅内存） | 预览长度 | 仅在改包工作台 / 轨迹上下文中由 `ModificationService.Preview` 提供 | 改包前后字节对照、校验修复后长度变化 |
 
-> 每个来源有各自的偏移起点（例如 `TransportPayload` 的 0 = IP 头长度处；`ReassembledStream` 的 0 = 流起点）；切换来源时 UI 清空选区并把滚动重置到该包区间（若来源提供 `StreamOffset`）。`ByteWindow.SourceNote` 用于显示来源说明（如“已解密 · 仅本机显示”或“流内偏移 0x004A00–0x004E9A”）。
+> 每个来源有各自的偏移起点（例如 `TransportPayload` 的 0 = IP 头长度处；`ReassembledStream` 的 0 = 该方向流起点，正 / 反向各自从 0 起）。切换来源或换包时 UI 清空选区，并按来源给出的聚焦偏移（`ByteWindow.FocusOffset`，重组流 = 本包贡献起点）自动翻到包含它的窗口并滚到对应行；手动翻窗与备注跳转不触发聚焦。`ByteWindow.SourceNote` 用于显示来源说明（如“已解密 · 仅本机显示”或“流内偏移 0x004A00（73 B，正向，0 = 流起点） · 流总长 2700 B”）。
 
 **（3）行布局、格式与示例**
 
@@ -600,7 +639,7 @@ flowchart TD
 
 1. 分区**只从 Dissection 已产出的字段 `Offset/Length` 计算**（`IPacketByteSource.GetRegionsAsync` 或服务侧读取字段索引），不重复解析，也不改变解析结果。
 2. 行内字节背景采用对应分区色的低饱和 tint（亮/暗各一套，见令牌）；悬停字节显示 tooltip：`偏移 0x0012 (18) · Network · IP 头`；悬停分区图例高亮整段；点击图例选中整段字节（`SelectBytesCommand`）。
-3. `ReassembledStream` 不显示协议分区（按流消息边界显示淡分隔线即可）；`ModifiedPreview` 只标“改动区间”（由 Diff 结果给出），不叠协议分区。
+3. `ReassembledStream` 不叠协议分区，只用 `PacketContribution` 标本包贡献区间（图例「本包」，色块 `AccentSoft`），其余流字节无色带；`ModifiedPreview` 只标“改动区间”（由 Diff 结果给出），不叠协议分区。
 
 **（5）双向选区联动**
 
@@ -638,7 +677,7 @@ flowchart TD
 | 查找输入即时重算（v2.9.1） | 输入防抖 ≤ 150 ms；渲染 ≤ 16 ms | 只重算当前窗口与可见行；输入法组合期间不触发重算 |
 | 选区备注渲染（v2.9.1） | ≤ 2 ms | 行内标记按可见行区间查表（按 `Offset` 排序 + 二分）；chip 列表 ≤ 200 条，超出折叠为“更多” |
 | 内存 | 单窗口 ≤ 8 KB 字节 + ≤ 16 KB 行模型 | 数组池租用，关闭/换窗即归还；ViewModel 不持有整包字节 |
-| 大包 / 长流 | — | `RawFrame` ≥ 1 MB 也只按窗口读取；`ReassembledStream` 按窗口范围读，不重放整条流 |
+| 大包 / 长流 | — | `RawFrame` ≥ 1 MB 也只按窗口读取；`ReassembledStream`（v3.129）按流重放构建前 1 MB 保留窗口后按 4096 B 分窗返回（单次切换来源重放该流全部包，属已知取舍；超出上限只累加总长并标注） |
 
 **（8）安全与隐私**
 
@@ -895,7 +934,7 @@ public interface IWorkspacePanelStateStore
 
 #### 26.4.3 拦截器（Modify · `intercept`）
 
-> **落地现状（`v3.60`）**：按 W6 保留顶部横幅（原因 + 缺什么 + 重试），横幅下方是 `RuleShellPanel`——规则经 `RuleService` 落到真实规则存储（新增 / 编辑 / 勾选 / 启停 / 上下移 / 删除 / 热加载），表单映射为 `breakpoint` 规则（`PathRegex` 条件、`Phase=Request`），「空规则不可启用」在面板与服务两处校验；「试跑当前会话」由启用规则在真实事务上累计命中并刷新「命中」列。转发侧断点队列（放行 / 丢弃 / 改后放行 / 批量放行）仍需 `IBreakpointController` 接入代理转发路径，横幅如实标注未接线。
+> **落地现状（`v3.60`）**：按 W6 保留顶部横幅（原因 + 缺什么 + 重试），横幅下方是 `RuleShellPanel`——规则经 `RuleService` 落到真实规则存储（新增 / 编辑 / 勾选 / 启停 / 上下移 / 删除 / 热加载），表单映射为 `breakpoint` 规则（`PathRegex` 条件、`Phase=Request`），「空规则不可启用」在面板与服务两处校验；「试跑当前会话」由启用规则在真实事务上累计命中并刷新「命中」列。转发侧断点已接入（`v3.113` / `v3.114`）：命中 `breakpoint` 规则的明文 HTTP 请求与解密 HTTPS 每个连接的首个请求，在连接上游前暂停，横幅下方新增「断点等待队列」（`RuleService.ActiveBreakpoints`，1.5 s 轮询、面板不可见时跳过），每项给「放行」（`ResumeAsync`，按原请求转发，可带方法 / 同主机 URL / 请求头修改）/「中止」（`AbortAsync`，代理回 403），5 分钟自动放行超时；keep-alive 后续请求、HTTP/2 解密分支不暂停，改正文与跨主机改名不支持，横幅如实标注。
 
 | 控件/按钮 | 行为 | 归属与失败 |
 |---|---|---|
@@ -905,7 +944,7 @@ public interface IWorkspacePanelStateStore
 | 启用/停用 | 切换启用；重复启用幂等 | `InterceptRuleStore`；写失败恢复原态 |
 | 导入/导出（全部/选中） | JSON 文件导入导出（不含载荷） | `IRuleStore`；版本不兼容 → 明确错误 |
 | 规则双击 | 打开条件编辑器（语法与显示过滤同源） | `InterceptMatchEvaluator`；语法错误行内提示 |
-| 队列区：放行 / 丢弃 / 改后放行 / 批量放行 | 逐条推进队列并记录耗时 | `BreakpointResumeUseCase`；超时策略可配（默认等待） |
+| 队列区：放行 / 中止 | 放行按原请求转发，中止由代理回 403；未处理时 5 分钟自动放行 | `IBreakpointController`；暂停不存在 → 提示并可刷新队列 |
 | 队列：暂停接管 | 暂停新增拦截（已排队仍处理） | `IBreakpointController`；状态栏显示 |
 
 #### 26.4.4 修改器（Modify · `modifier`）
@@ -979,7 +1018,7 @@ public interface IWorkspacePanelStateStore
 
 #### 26.4.9 重定向（Modify · `redirect`）
 
-> **落地现状（`v3.60`）**：两个添加入口（`添加 TCP 重定向` / `添加 HTTP 重定向`，后者预填协议 `HTTP`），字段为「协议 / 原地址 / 重定向至」；保存映射为 `redirect` 规则（`protocol` / `from` / `to`），规则读写真实存储并可试跑累计命中；真正改写连接目标仍需代理侧 CONNECT 目标改写（横幅如实标注）。
+> **落地现状（`v3.60`）**：两个添加入口（`添加 TCP 重定向` / `添加 HTTP 重定向`，后者预填协议 `HTTP`），字段为「协议 / 原地址 / 重定向至」；保存映射为 `redirect` 规则（`protocol` / `from` / `to`），规则读写真实存储并可试跑累计命中；连接目标改写已接入（`v3.113`）：命中 `redirect` 规则的请求由代理改连「重定向至」（HTTP 转发与 CONNECT 隧道均生效），只改 TCP 目标、不改请求字节与 Host / SNI，不做 https→http 协议降级（横幅如实标注）。
 
 | 控件/按钮 | 行为 | 归属与失败 |
 |---|---|---|
@@ -1075,6 +1114,7 @@ public interface IWorkspacePanelStateStore
 | 接管域（请求/响应） | 勾选由 WebHook 接管的域 | `AutomationGate`；接管时列出让位规则 |
 | 一键恢复内置规则 | 解除接管并恢复规则 | `AutomationGate`；状态栏同步 |
 | 测试回调 | 发送固定样例并展示响应 | 5xx/超时显示原因；`HOK-200x` |
+| 决策测试 | 发送固定样例请求摘要并展示外部决策结果（放行 / 拒绝 / 回落内置规则） | `DecideAsync`；回落记 `RUL-2006`，命中记 `HOK-1002` |
 | 帮助页签（功能/示例） | 本地静态内容 | 不加载远程页面 |
 
 #### 26.4.17 转发器（Service · `forwarder`）
@@ -1090,6 +1130,8 @@ public interface IWorkspacePanelStateStore
 | 丢弃计数（只读） | 队满丢弃与失败计数 | `FWD-200x` |
 
 > **落地现状（`v3.65`）**：`NetLens.Modules.Automation`（`AutomationModule` / `AutomationGate` / `AutomationBudget` / `InMemoryAutomationRuleStore` / `WebHookDispatcher` / `ForwarderDispatcher`）+ `AutomationService` + `WebHookViewModel` / `WebHookPanel` + `ForwarderViewModel` / `ForwarderPanel` 已落地；`WorkspacePanelCatalog` 的 `Features` 增 `webhook` / `forwarder`、`Modules` 增 `automation`，面板工作台 **22 面板全部为真实内容**。WebHook：启动前校验 `http/https` 绝对 URL，目标未配置时启动按钮禁用，接管域互斥（同一时刻仅 WebHook 或转发器之一，内置规则让位），测试回调发送固定样例并展示响应（失败标注 `HOK-2001`），支持一键恢复内置规则（停止分发器、解除接管、两域规则恢复默认）与规则表增删启停排序 / 恢复默认；转发器：并发 1–16、队列上限 ≤100000 越界拒绝保存并保留旧值，目标地址 + 测试转发，规则表支持增删启停排序 / 全选与批量启停删除 / JSON 导入导出，丢弃计数只读（队满 `FWD-2002`、熔断 `FWD-2003`）；配置原子写入 `config/automation.json`（`RuntimeServiceState` 统一服务开关仍为后续）。**未做**：`WebHookRuleEngine` 规则匹配与抓包管线自动触发、转发器自动入队、移动端面板布局。
+> **落地现状（v3.94，F74）**：`WebHookPanel` 新增「决策测试」按钮（`WebHookViewModel.TestDecisionAsync` → `AutomationService.DecideWebHookAsync`）——发送固定样例请求摘要并展示外部决策结果（放行 / 拒绝 / 回落内置规则与 HTTP 状态码），回落记 `RUL-2006`、命中记 `HOK-1002`；代理明文 HTTP 转发侧接入决策闸（见主文档 §4.4 / v3.94）：拒绝直接回 403、放行让内置规则让位、回落走内置规则。
+
 #### 26.4.18 MCP / 更新 / 主页（System · `mcp` / `update` / `home`）
 
 | 面板/控件 | 行为 | 归属与失败 |
@@ -1859,9 +1901,12 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 | 会话聚合 | `flowKey(p)` + `nicFlows(list)` | 键 = 传输层 + 排序后的端点对（不分方向）；聚合出开始 / 持续 / 包 / 字节 / 域名 / 所属分类 |
 | 统计 | `nicStats(dim, list)` | `ip`=源 IP、`protocol`=最具体的应用协议、`country`=对端国家；占比按**字节**算，合计恒等于全量 |
 | 进程 | `nicProcesses(list)` + `procPath(id)` | 进程归属取 §21 的 PID / 套接字证据；无证据归「未知」，路径用于核对目标进程 |
-| 归属地 | `ipMeta(ip)`（原型常量表） | 正式实现为 GeoIP 离线库；缺库时显示「未知」并退回按 IP 归类，不阻塞列表 |
+| 归属地 | `ipMeta(ip)`（原型常量表）→ `TrafficAnalysis.GeoOf` + `GeoIpDatabase` | 正式实现为内置离线 IPv4 归属库（`NetLens.Modules.Knowledge.Geo`，格式 NLG2，数据源 ip2region v4 xdb / Apache-2.0 或 iptoasn-country CSV，554093 条区间 / 240 码 / 58873 条地点串，gzip 1.9 MB 嵌入）：回环 / 私有 / 组播 / 链路本地本地判定，公网 IPv4 显示两位国家码 + 中文国名 + 地点（`省 · 市 · 运营商`，如 `CN/中国/杭州 · 阿里`）并缓存；地点串为空退回国家名；IPv6 公网与未收录地址按 NIC-3001 显示「未知 / ??」，不阻塞列表 |
 | 页面 | `renderNicWs()`（`renderWsDesktop()` 在 `captureMode==='nic'` 时分流） | 视图条 + 子标签 + 按视图切表格，右侧功能坞与六分组菜单不变 |
 | 动作 | `nic-view` / `nic-tab` / `nic-flow-open` / `nic-flow-pick` | 切视图重置子标签；「会话」跳转并高亮该会话；会话行点击把详情面板切到该会话首包 |
+
+> 布局（`v3.12`）：左侧分组导航 `NIC_NAV`（数据包 / 通信会话 / 进程分析 / 统计分析）替代顶部视图条 + 子标签；数据包面板自上而下为 过滤表达式条 → 表格 → 分页条 → 协议解析树 + Hex/ASCII 字节面板（可收起）；状态栏显示数据包总数 / 总字节数 / 显示 / 网卡；右侧功能坞为可收起抽屉（`state.dockOpen`），工具栏「工具」或菜单选面板展开。
+> 布局（`v3.13`）：左侧导航收为 64 px 图标轨，会话与目标摘要合并进单行 42 px 顶栏；左侧网卡列表标题行与顶栏均带隐藏图标，隐藏后收成 34 px 细轨（展开图标 + 数量徽标，表格区宽 746 → 940）；主工具栏只留采集动作与右侧六组面板菜单（弹层 `position:fixed`，不被工具栏横向滚动裁剪）。
 
 不变量（`v3.7`）：
 
@@ -1887,6 +1932,15 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 5. 「进程分析」每个进程至少 1 条会话，可执行文件路径完整显示（超长省略 + `title` 全路径）。
 6. 网卡页筛选栏不含「方法」维度；切到应用 / Web 页后 HTTP 事务列与「方法」筛选照常出现。
 7. `node tests/channels.check.js` 全绿（含第 9 节网卡分析断言）；`node --check` 25 个脚本通过；浏览器实测四视图切换无控制台报错。
+8. （`v3.107`）视图栏右侧显示最近 60 秒流量趋势条（每秒一柱，柱高按该秒字节数归一峰值；右侧读数带当前「N 包/s · 速率」，悬停提示峰值）；数据包 / 会话表点击表头按「升序 → 降序 → 取消」排序（表头显示 ▲ / ▼），仅视图排序、不改数据与序号。
+9. （`v3.108`）通道页 / 会话管理包表 / Web 事务行右键弹出上下文菜单；清空后工具栏显示「已捕获 0 · 已显示 0」；会话管理进入即刷新会话列表，搜索结果点击联动详情坞；非通道页页脚通道标签沿用最近一次抓包通道；改包对话框在应用 / 代理会话封包后提示回抓不命中原因。
+10. （`v3.109`）网卡页目标条为两行摘要 +「隐藏列表 / 显示列表」开关，接口选择在左侧列表（多选至少保留 1 张、已选置顶）；数据包 / 会话 / 统计 / 进程表头右缘可拖拽调列宽（双击恢复默认），超宽时列表横向滚动且重渲染保持滚动位置。
+11. （`v3.110`）抓包工作台数据包 / 会话 / 统计 / 进程列表在容器宽度不足时显示 12 px 横向滚动条，可拖滚动条、按住表头 / 行拖动平移或滚轮横滑，滚动位置在重渲染后保持；功能坞 / 弹窗 / 微信 / 移动端面板内表格按内容展开不被省略截断，超出时由所在面板横向滑动；目标条 / 会话条 / 状态栏 / 工具条 / 视图条在窄窗口下可横向滑动。
+12. （`v3.111`）网卡工作台采用 easytshark 布局：左侧分组导航（数据包 / 通信会话 / 进程分析 / 统计分析，带计数）替代顶部视图条与子标签；数据包面板顶部为过滤表达式 +「查找」+ 快捷表达式 chips，表列为 序号 / 时间 / 源 IP / 源归属地 / 源端口 / 目的 IP / 目的归属地 / 目的端口 / 协议 / 长度 / 信息 / 操作，表下分页条显示 共 N 条 · 页码 · 每页条数，底部协议解析树 + Hex/ASCII 字节面板可收起；状态栏显示 数据包总数 / 总字节数 / 显示 / 网卡；右侧功能坞为可收起抽屉。
+13. （`v3.112`）网卡页左侧导航为 64 px 图标轨（7 项，当前页高亮 + 通道采集点），顶栏为单行 42 px（会话 + 目标摘要 + 捕获过滤 / 列表隐藏 / 配置图标）；左侧网卡列表可经顶栏或列表头图标隐藏为 34 px 细轨（展开图标 + 数量徽标，点击恢复）；主工具栏精简为 开始抓包 / 停止抓包 / 分析文件 / 保存 / 捕获过滤… / 断点 + 右侧六组面板菜单（弹层不被裁剪）。
+14. （`v3.118`）桌面网卡数据包表为 12 列 序号 / 时间 / 源 IP / 源归属地 / 源端口 / 目的 IP / 目的归属地 / 目的端口 / 协议 / 长度 / 信息 / 操作；点行尾「会话」切到通信会话视图「全部」分类并选中高亮该会话行、底部详情面板切到该会话首包；手动切换视图 / 分类清除高亮。
+15. （`v3.119`）网卡数据包表归属地列对公网 IPv4 显示离线国家库结果（国家码徽标 + 中文国名，如 `CN 中国`、`US 美国`、`SG 新加坡`；中国香港 / 中国澳门 / 中国台湾按全称显示），悬停给出「国家 · 归属地」（相同时不重复）；局域网 / 回环 / 组播与 IPv6 / 未收录地址维持原分类；国家统计按真实国家聚合（如 中国（CN））。
+16. （`v3.120`）**包详情改为独立窗口**：网卡通道页与会话管理页不再内嵌详情坞，详情统一在 `PacketDetailWindow`（1180×800、居中于主窗口、可缩到 640×420）查看——工具栏 / 包列表头「包详情」按钮与包行右键「查看详情」（协议树）/「查看二进制与文本…」（字节视图）是唯一入口，双击不打开；关闭窗口只隐藏（保留当前包与滚动位置），主窗口关闭时才真正销毁。应用 / Web 工作台的详情坞与面板工作台 `detail` / `packet` 面板仍为内嵌形态。**启动记忆**：记忆「会话 + 包 + 详情窗口是否打开」（`%LOCALAPPDATA%\NetLens\ui-detail.txt`，`会话ID|包ID|开`），选包 / 开窗 / 关窗都写入（关窗写 `0`），下次启动读到「开」即自动切到会话管理页并重开该包详情；会话或包已不存在时静默跳过，脏值当作无记忆。
 
 ### 29.13 应用 / Web 工作台视图（`v3.8`）
 
@@ -1914,6 +1968,9 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 | 页面 | `renderTxnWs(mode)`（`renderWsDesktop()` 在 `app`/`web` 时分流） | 视图条 + 子标签 + 按视图切表；视图条右侧保留「批量解码」开关（`listTab`） |
 | 动作 | `txn-view` / `txn-tab` / `txn-group-pick` | 切视图重置子标签；点会话行高亮并把详情切到该应用 / 域名的首个请求 |
 
+> 布局（`v3.12`）：主工具栏按通道分化（网卡 easytshark / 应用与 Web FatbeansCreater）；应用 / Web 的列表区自上而下为 列表页签（封包列表 | 批量解码）→ 视图分类条（请求列表 / 会话 / 统计 / 拦截改写 + 子标签）→ 表格 → 底部列表筛选条；快捷筛选行在主工具栏下方（`renderFilterbar`）；功能坞顶部为图标页签行。
+> 布局（`v3.13`）：与网卡工作台同构——左侧分类导航 `TXN_NAV` + 过滤表达式 + 分页条 + 底部请求详情 + 可收起功能坞；应用 / Web 工具栏带「获取进程」/「代理 127.0.0.1:8888」入口；系统进程对话框 `procs`（分组 / 搜索 / 多选 / 全选）见验收第 11 项。
+
 不变量（`v3.8`）：
 
 | 编号 | 不变量 |
@@ -1938,9 +1995,83 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 5. Web「域名会话」：6 条请求聚成 4 个域名（`api.weixin.qq.com` / `stream.dingtalk.com` / `neverssl.com` / `example.org`）；处理结果列只显示非放行计数。
 6. 两页「统计分析」各维度均有数据，请求数合计 = 全量；视图条右侧「批量解码」可切回，勾选与页脚计数不被视图切换清空。
 7. `node tests/channels.check.js` 全绿（含第 10 节应用 / Web 分析断言）；`node --check` 26 个脚本通过；浏览器实测两页八视图切换无运行时错误。
+8. （`v3.109`）应用页目标条为两行摘要 + 左侧应用列表（搜索 / 已选置顶 / 折叠）；应用 / Web 请求、会话、统计、拦截与批量解码表头同样支持拖拽调列宽与超宽横向滚动。
+9. （`v3.110`）应用 / Web 页的请求、会话、统计、拦截、批量解码表与右侧功能坞、弹窗同样遵循「超宽即横向滑动」：表格按内容展开不截断，溢出容器支持拖动平移，目标条与状态栏在窄窗口下可横向滑动。
+10. （`v3.111`）应用 / Web 工作台采用 FatbeansCreater 布局：主工具栏（配置 F4 / 目标进程 / 启动 / 挂机 / 停止 / 重开 / 清空 / 断点 + 快捷工具）；列表页签「封包列表 | 批量解码」；快捷筛选行（全部 / 发送 / 接收 / TCP / UDP / HTTP / HTTPS / WS·WSS / GET / POST / 正常放行 / 已拦截 / 已修改 / 已发送 / 重定向 / 已转发）；封包列表列为 序号 / 备注 / 时间 / 进程（Web 为来源）/ 协议 / 方法 / 访问地址 / 状态 / 数据长度 / 归属或加密；底部列表筛选条（生效条件 chip 点击移除 + 清空 + 已选中字节）；功能坞顶部为带图标的页签行。
+11. （`v3.112`）应用 / Web 工作台对齐网卡：左侧分组导航（请求分类 / 应用会话或域名会话 / 统计分析 / 拦截改写队列，带计数）、过滤表达式（`method == POST` · `host contains X` · `status == blocked` · `pid == 7312` · `len >= 1000` · `&&` 组合）与快捷 chips、分页条、底部请求详情面板（可收起）；应用请求表 10 列（序号 / 时间 / 进程 / PID / 方法 / 协议 / 访问地址 / 状态 / 大小 / 备注，1600 视口不横向滚动），Web 请求表 10 列（序号 / 时间 / 来源 / 方法 / 协议 / 访问地址 / 状态 / 大小 / 加密 / 备注）；应用工具栏「获取进程」与应用列表「＋」打开系统进程对话框（19 个进程按桌面应用 / 后台进程 / 系统服务分组，搜索 + 分组 chips + 全选当前 / 全选全部 / 清空 + 多选 + 开始定向抓包）。
+12. （`v3.118`）桌面应用请求表 10 列 序号 / 时间 / 进程 / PID / 方法 / 协议 / 访问地址 / 状态 / 大小 / 备注（无归属时 PID 显示「—」，列表不含归属列）；Web 请求表 10 列 序号 / 时间 / 来源 / 方法 / 协议 / 访问地址 / 状态 / 大小 / 加密 / 备注。
 
 
 ---
+
+### 29.14 工作台外壳视觉基准与命令面板（`v3.14`）
+
+> 结论：信息密度高的抓包工具不是「元素越少越好」，而是**每层只承担一种信息层级**——主体（包表 / 详情）高对比，导航与辅助控件退后；层级靠亮度微差与 1px 发丝描边表达，不靠阴影与重色分割线（Linear 2026 刷新、Vercel Geist 色阶、JetBrains Islands 的共同结论）。键盘优先入口（命令面板）让高频动作不必在工具栏与菜单之间找（Raycast / Linear）。
+
+| 维度 | 基准（v3.14） | 说明 |
+|---|---|---|
+| 画布 | 中性炭底 `#0A0B0D` + 极弱单色顶光 | 去掉蓝紫径向渐变；外壳栏 / 舞台 / 规范面板用中性灰阶（`#0F1114` / `rgba(16,18,22,.92)`） |
+| 导航退后 | 图标轨背景 = 主区底色（`--tk-bg`） | 仅选中项用 `--tk-selected` 浅底 + 左侧 3px 主色条；标签 10px；采集点描边同步底色 |
+| 描边与圆角 | 1px 发丝描边，平台令牌圆角（Windows 4–8 / macOS 6–12 / Android 12–16） | 表头 / 卡片 / 弹窗沿用平台令牌，不新增重色分割线 |
+| 强调色 | 单一主色（各平台 accent）+ 独立状态色 | 主按钮只给当前通道的采集动作；状态色（正常 / 拦截 / 修改 / 发送 / 迟到）不混用 |
+| 焦点与可访问 | 窗口内 `:focus-visible` 2px 主色描边；纯图标按钮 `aria-label` + `title`；当前页 `aria-current="page"` | 行 / 命令项用内描边避免覆盖选中条 |
+| 动效 | 弹窗 / 菜单 / 命令面板 0.12–0.16s 进入；`prefers-reduced-motion` 全部降级 | 反馈即时，不做持续装饰动画 |
+| 空态 | 图标（20px，40% 不透明度）+ 11.5px 说明文字 | `emptyCell(colspan, text)` 统一生成 |
+| 命令面板 | Ctrl/⌘+K 或顶栏搜索图标；`page:` / `panel:` / `dialog:` / `act:` 四类命令 | 38 项分「跳转页面 / 打开面板 / 常用动作」；↑↓ 选择、Enter 执行、Esc 关闭 |
+
+| 概念 | 实现（原型） | 说明 |
+|---|---|---|
+| 命令集合 | `cmdkCommands()` / `cmdkFiltered()` / `renderCmdk()`（`js/components/workspace-chrome.js`） | 页面 5 + 当前通道面板（按 `panelVisible`）+ 常用动作 19（v3.15）；关键字含中英文与快捷键（`f4` / `f5` / `f6` / `f7`）；搜索按标题前缀 > 包含 > 关键字排序 |
+| 执行 | `runCmdk(id)`（`js/core/actions.js`） | `page:` → `setPage`；`panel:` → 展开功能坞并切面板；`dialog:` → 打开对话框（`procs` 同时刷新获取时间）；`act:` → 采集 / 主题 / 功能坞 |
+| 键盘 | `events.js` 文档级 keydown | Ctrl/⌘+K 开关；面板打开时拦截 ↑/↓/Enter/Esc；输入法组合中不执行 Enter |
+| 状态 | `state.cmdOpen` / `cmdQuery` / `cmdIndex` / `cmdRecent` | 关闭时清空查询与下标；重渲染通过 `data-focus="cmdk-q"` 恢复焦点与选区；`cmdRecent` 记最近 5 条，空查询时置顶为「最近使用」分组；`v3.16` 起经 `loadCmdRecent()` / `saveCmdRecent()` 写入 `localStorage`（键 `netlens.cmdRecent.v1`）跨刷新保留，存储不可用时静默降级为会话内 |
+| 主题偏好 | `state.themePref`（light / dark / system）+ `resolveTheme()` / `cycleTheme()`（`js/core/ui-kit.js`） | system 跟随 `prefers-color-scheme` 并监听 `change` 重渲染；外壳按钮三态循环并提示下一态；`?theme=system` 直达 |
+| 强调色预设 | `ACCENT_PRESETS`（`js/data/tokens.js`）+ `tokensOf()` + `syncAccentPick()` | 7 档（平台默认 + 海洋蓝 / 靛蓝 / 青碧 / 琥珀 / 玫红 / 紫罗兰），亮暗各一套 5 个 accent 令牌；`?accent=teal` 直达；≤1100px 隐藏色点 |
+| 对比度自检 | `contrastRatio()` / `contrastRows()`（`js/pages/spec.js`） | 对当前令牌（含预设与半透明叠加）实时计算 6 组比值：AA ≥ 4.5 / 大字 ≥ 3 / 不足 < 3 |
+| 令牌对比度 | `design/tokens/platform-tokens.json` v3.0 + `tests/contrast.check.js` | 六端 × 亮暗 6 组前景 / 背景与 7 档预设（亮暗各 3 组）全部 ≥ 4.5 : 1（最低 4.52）；亮色压深 `muted` / `accent`，暗色保留高亮主色改用深色 `accentFg`；自检同时逐键校验 `js/data/tokens.js` 副本与唯一来源一致 |
+
+验收（`v3.14`）：
+
+1. 外壳分段控件（平台 / 页面）为深色底、文字不截断（修复 `.win .seg` 覆盖）；画布无蓝紫渐变。
+2. 图标轨与主区同底，选中项浅底 + 左侧主色条，当前页带 `aria-current="page"`；纯图标按钮均带 `aria-label` 与 `title`。
+3. Ctrl/⌘+K 或顶栏搜索图标打开命令面板（默认 38 项 / 3 组）；输入「进程」剩 2 项，↓ 后 Enter 打开系统进程对话框（19 行）；输入「web」Enter 跳到 Web 页且通道切到 web；「主题」Enter 切换亮 / 暗。
+4. 表格筛选无命中时显示图标 + 说明空态；`prefers-reduced-motion` 下弹窗 / 菜单 / 命令面板无动画。
+5. `node tests/channels.check.js` / `toolbox.check.js` / `wechat.check.js` 全绿，`node --check` 全量通过，`node tools/doc-lint.js` 通过；无头 Chrome 实测控制台 0 报错。
+6. （`v3.15`）主题按钮按 亮色 → 暗色 → 跟随系统 循环，按钮文字与 `title` 提示下一态；偏好为跟随系统且系统为暗色时 `state.theme === "dark"`、`html[data-theme="dark"]`；`?theme=system` 直达。
+7. （`v3.15`）外壳 7 个强调色点：点选青碧后 `--tk-accent` 为 `#0D9488`、`--tk-selected` 为 `#D2EEE9`，规范面板主色色块、对比度自检与「强调色」一行同步；`?accent=violet` 直达；平台默认项恢复各端主色。
+8. （`v3.15`）规范面板「对比度自检（WCAG AA）」显示 6 组比值与 AA / 大字 / 不足徽标，切换平台 / 主题 / 强调色后实时重算；命令面板 47 项，搜索「导出」首项为「导出当前会话」，执行后再次打开顶部出现「最近使用」分组且最多 5 条；「切换批量解码」在应用 / Web 页切到批量解码表，在网卡页提示属于应用 / Web 通道。
+9. （`v3.16`）令牌源 v3.0：六端 × 亮暗规范面板对比度自检全部为 AA（最低 4.52 : 1；iOS 亮色次要文字由 2.92 升到 4.75，Linux / macOS / iOS / HarmonyOS 主按钮文字 ≥ 4.69，青碧预设亮色主按钮文字由 3.74 升到 5.47）；切换 6 端 × 亮暗不再出现「大字 / 不足」徽标；`node tests/contrast.check.js` 通过（含副本与唯一来源逐键一致、7 档预设亮暗全部达标）。
+10. （`v3.16`）命令面板执行命令后刷新页面，再次打开命令面板顶部「最近使用」分组仍保留（最多 5 条、最近执行的排最前、重复执行只置顶不重复）；`localStorage` 不可用时静默降级为会话内，命令面板与自检均不报错。
+
+### 29.15 桌面客户端复刻原型 v3.16（`v3.116`）
+
+> 结论：原型（`docs/ui-prototype/netlens-ui-platforms.html` v3.16）是视觉与交互的唯一基准；桌面客户端（`src/NetLens.UI`，手写 Avalonia 控件树 + MVVM）按同一套外壳尺寸、令牌与交互复刻，不维护第二套视觉。原型改版时先改原型与自检，再按本节映射落到控件树。
+
+| 概念 | 桌面实现（`src/NetLens.UI`） | 说明 |
+|---|---|---|
+| 外壳尺寸 | `ShellMetrics`（`ShellChrome.cs`） | 图标轨 64 / 顶栏 42 / 工具栏 38 / 状态栏 28 / 选择列表 228、折叠 34 / 功能坞 256 / 圆角 8·4·6；窗口 1300×730（最小 1120×640） |
+| 图标轨 | `MainWindow.BuildRail` / `AddRailItem` | `SurfaceAlt` 底 + 右 1px 分隔；brand 26px 主色圆角 6；条目 54×50、图标 18、标签 10px；选中 `Selected` 底 + 左侧 3×22 主色条 + 半粗；三通道条目右上 6px 采集点（采集中 `OkFg`）；底部「会话」带数量徽标（`Library.SessionItems.Count`）与「配置」 |
+| 合并顶栏 | `MainWindow.BuildTopBar` | 42px：会话按钮（7px 状态点 + 会话名 + 状态胶囊，点击进会话管理）+ 竖分隔 + 目标摘要两行（11.5 半粗 / 10 次要）+ 右侧图标入口（通道专属 sliders / apps / gear、搜索 Ctrl+K、列表显隐、配置）+ 主题三态（sun / moon / monitor，System→Light→Dark 循环，应用后重建窗口并保留位置）+ 7 档强调色点（18×18，外环 2px 选中，内 10×10 色块） |
+| 单行工具栏 | `MainWindow.BuildToolbars` / `BuildToolbar` + `ShellToolButton` | 38px，按通道三套：网卡「开始抓包 / 停止抓包 / 分析文件 / 保存 / 捕获过滤… / 断点」；应用「获取进程 / 启动 / 停止 / 挂机 / 重开 / 清空 / 断点」；Web「代理 {端口} / 启动 / 停止 / 挂机 / 重开 / 清空 / 断点」。右侧 7 组面板二级菜单（检查 / 分析 / 改写 / 发送 / 服务 / 工具 / 系统，`WorkspacePanelCatalog.Descriptors` 按 `Group` 分组，Popup 贴按钮下缘，点选即打开功能坞对应面板） |
+| 状态栏 | `MainWindow.BuildStatusBar` | 28px：左 = 采集点 + 抓包中 / 已停止 + 通道 + 计数（网卡：数据包总数 · 总字节数 / 显示 / 网卡名；其他页：当前配置 · 已捕获 / 已显示 / 已拦截 / 已修改 / 已发送）+ 通知位；右 = 代理 / API / WebHook / MCP 四个服务开关（6px 点 + 10px 标签，开启 `OkFg` 点 + `AccentText` 字，点击确认后切换：代理改 `ProxyEnabled`，其余为界面态） |
+| 左侧选择列表 | `MainWindow.UpdatePicker` / `BuildNicPicker` / `BuildAppPicker` | 228px 卡片：网卡「网卡列表 N 张」+ 刷新 + 隐藏，行（选中 `AccentSoft` + 主色边、`☑/☐`、pulse / stop 图标、名称 + 副标题地址 / 无地址、`主选` / `离线` 标签）；应用「应用列表 运行中 N 个」+ 刷新 + 获取进程，搜索框（应用名 / PID / 路径），行（已选置顶、名称 + PID、路径）。折叠为 34px 细轨（展开按钮 + 数量），仅网卡 / 应用页显示 |
+| 网卡工作台 | `CapturePage` + `GroupNav` + `FilterBar` + `PagerBar` + `DetailDock` | 左侧 136px 分组导航（数据包：全部数据包 / ARP / ICMP / ICMPv6；通信会话：TCP / UDP / DNS / HTTP / SSL·TLS / SSH 会话；进程分析；统计分析：IP / 协议 / 国家统计）+ 主卡片（38px 查询行：搜索图标 + 过滤表达式输入 + 清空 + 查找 + 快捷 chips TCP / UDP / DNS / TLS / HTTP / ARP + 共 N 条 + 工具；表格 12 列 序号 / 时间 / 源 IP / 源归属地 / 源端口 / 目的 IP / 目的归属地 / 目的端口 / 协议 / 长度 / 信息 / 操作（源 IP 带国家码徽标，「会话」按钮跳转到对应会话并高亮联动）；分页脚「共 N 条 · 第 x / y 页」+ `‹ 1 … p-1 p p+1 … y ›` +「字节面板」；底部 236px 检查面板内嵌 `DetailDock`，选中包自动展开；归属地列数据来自 `GeoIpDatabase`（离线 IPv4 国家库，公网 IP 显示国家码 + 中文国名，国家统计按真实国家聚合））+ 右侧可收起功能坞 |
+| 应用 / Web 工作台 | `TxnWorkbenchPage` | 同三栏：查询行快捷 chips（应用：GET / POST / HTTPS / WS / 已拦截 / 已修改；Web：HTTP/1.1 / HTTP/2 / WS / 隧道 / 已拦截）+「批量解码」+「工具」；请求表 10 列（应用：序号 / 时间 / 进程 / PID / 方法 / 协议 / 访问地址 / 状态 / 大小 / 备注；Web：序号 / 时间 / 来源 / 方法 / 协议 / 访问地址 / 状态 / 大小 / 加密 / 备注；备注列显示 拦截 / 改写 / 发送，归属质量仅在详情面板与「按应用」视图显示）；底部「列表筛选」条（过滤表达式生效时出现，当前表达式胶囊 + 清空 + 已选中 N 字节）；分页脚「详情面板」按钮；批量解码表（包 / 协议 / Hex 预览，取前 2 包各 48 B） |
+| 功能坞 | `MainWindow.RebuildDock` / `ToggleDock` / `SetDock` | 256px：顶部 22 面板图标页签（26×26，横向滚动 + 滚轮横滚）、头部（图标 + 标题 + 分组胶囊 + 关闭）、正文（说明 + 分组 / 标识 / 模块 / 能力 KV +「在面板工作台中打开 →」经 `PanelWorkbenchPage.RequestOpen`）、页脚（索引 / 总数 · 通道 · 采集状态）；顶栏列表显隐图标或命令面板 `panel:` 均可开关 |
+| 命令面板 | `CommandPalette` + `MainWindow.BuildPaletteCommands` | Ctrl+K；52 项 = 跳转页面 10 + 面板 22 + 常用动作 19（与原型同 id）；分组标题 + 行高 32；空查询「最近使用」置顶（最多 5 条，`%LOCALAPPDATA%/NetLens/ui-cmd-recent.json` 跨重启保留）；输入按 标题前缀 > 包含 > 关键字 > 说明 排序；↑↓ / Enter / Esc 由面板优先处理，Esc 先于全局快捷键 |
+| 主题与强调色 | `UiTheme`（`UiPalette` / `AccentPresets` / `SetAccent`） | 亮暗令牌与原型 `tokens.js` 一致（light `#F3F3F3` / `#FFFFFF` / `#1B1B1B` / `#5D5D5D` / `#0067C0`，dark `#202020` / `#2B2B2B` / `#FFFFFF` / `#C7C7C7` / `#4CC2FF`），新增 `Overlay`；7 档预设（平台默认 + 海洋蓝 / 靛蓝 / 青碧 / 琥珀 / 玫红 / 紫罗兰）各 5 个 accent 令牌；强调色写 `%LOCALAPPDATA%/NetLens/ui-accent.txt` |
+| 非通道页 | `MainWindow.ApplyPage` / `ApplyNav` | 会话管理 / 配置中心 / 归属诊断 / 微信 / 面板工作台 / 工具箱 / 插件中心：顶栏、工具栏、选择列表隐藏，页面占满主区，图标轨选中项高亮，状态栏保留（通道沿用 `LastCaptureChannel`） |
+
+验收（`v3.116`）：
+
+1. `dotnet build src/NetLens.UI/NetLens.UI.csproj -c Release` 0 警告 0 错误（Release 开 `TreatWarningsAsErrors`）。
+2. 网卡页外壳尺寸与原型一致（64 / 42 / 38 / 28 / 228 / 256）；三通道条目采集点、会话徽标、选中主色条正常；图标轨 / 顶栏 / 工具栏 / 状态栏在 1300×730 下不溢出。
+3. 应用页「获取进程」弹出系统进程对话框；应用列表可搜索、已选置顶；查询行「批量解码」切到批量解码表（包 / 协议 / Hex 预览），「工具」开关功能坞；过滤表达式生效时出现列表筛选条。
+4. Ctrl+K 打开命令面板（52 项 / 3 组），输入「主题」过滤到 1 项，Enter 执行；重启后最近使用仍置顶。
+5. 顶栏列表显隐图标折叠选择列表为 34px 细轨（图标 + 数量）并可展开；功能坞 22 页签可横向滚动，「在面板工作台中打开」跳到面板工作台并定位该面板。
+6. 主题三态循环（亮 → 暗 → 跟随系统）重建窗口后位置保留；7 档强调色点切换即重建并落盘 `ui-accent.txt`。
+7. 非通道页（会话 / 配置 / 面板工作台等）顶栏与工具栏隐藏、图标轨选中、状态栏正常；Web 页不显示选择列表。
+8. `NetLens.UI.Tests` 212 / `NetLens.Architecture.Tests` 31 全绿（含 `ShellPages_AllRoutedToPageRoots`）；`node tools/doc-lint.js` 通过。
 
 ## 30. UI 实现架构：MVVM 与界面服务（`v3.10` 新增）
 
@@ -1967,7 +2098,8 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 | 基类 | 手写 `ObservableObject`（`SetProperty`/`OnPropertyChanged`）+ `AsyncCommand`（ADR-0001）；**不引** `CommunityToolkit.Mvvm`，不依赖源生成 |
 | 属性 | 私有字段 + `SetProperty(ref field, value)`（值相同不通知）；派生属性在 setter 内显式 `OnPropertyChanged(nameof(...))` |
 | 命令 | `AsyncCommand`：执行期自禁用（防重复触发），`CanExecute` 由状态派生并 `RaiseCanExecuteChanged()` 联动；**禁止** `async void`、禁止命令里 `catch` 后静默 |
-| 线程 | 只经 `IUiDispatcher.Post/InvokeAsync` 回 UI 线程；热路径批量刷新由视图合并（工作台 500 ms 轮询 + `_posted` 去抖，见主文档 §7.1） |
+| 线程 | 只经 `IUiDispatcher.Post/InvokeAsync` 回 UI 线程；热路径列表用 `BatchObservableCollection<T>`（见下行「集合」）；视图侧仍有工作台 500 ms 轮询 + `_posted` 去抖（见主文档 §7.1） |
+| 集合 | 热路径列表（每轮批量追加）用 `BatchObservableCollection<T>`（F299）：33 ms 窗口（约 30 Hz）合并通知，尾部 `Add`/`AddRange` 合并为一条多元素 `Add`，其余变更合并为一条 `Reset`，批次末尾调用 `Flush()` 冲刷尾批；低频或小列表仍可用 `ObservableCollection<T>`；已接入 `CaptureViewModel.Packets`、`MainViewModel.PacketRows`、`CapturePage` / `TxnWorkbenchPage` 四表、`LogPanel` |
 | 生命周期 | 实现 `IActivatable`（`Activate`/`Deactivate`）与 `IAsyncDisposable`；`Deactivate` 内退订 `IAppEventBus`、取消在飞任务、停定时器 |
 | 数据 | 只持有 DTO/值类型；不持有可变共享对象（会话、包数组）的引用，按需经用例取投影 |
 | 可测 | 每个 ViewModel 至少 1 个 headless 用例（`Avalonia.Headless`）：命令可执行性 + 状态迁移；UI 服务用假实现注入 |
@@ -2000,14 +2132,14 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 **必须**：13 个契约与实现分别在 `src/NetLens.UI/Services/UiServiceContracts.cs` 与 `UiServices.cs`；组合根把 13 个单例再聚合成 `UiServices` 快照（唯一注入点，替代容器定位）。
 **必须**：服务实现不缓存业务数据；`IPanelService` 的显隐 / 坞宽读写 Kernel `WorkspaceLayoutService`（布局状态落 `config/workspace.json`，见 §26.3 / §26.7），`UiLayout` 的 `ui-layout.json` 仅保留页签面板开关兼容。
 **必须**：`IThemeService` 只经主题 API 改外观（§31.3），禁止局部硬编码颜色。
-**禁止**：新增「窗口服务/屏幕服务/控件工厂」这类把 View 泄漏给 VM 的契约。
+**禁止**：新增「窗口服务/屏幕服务/控件工厂」这类把 Avalonia `Window`/`Control` 类型暴露给 VM 的契约；`v3.117` 的 `IShellWindowService` 只含 `OpenFollow` / `OpenModify` 两个动作方法（返回 `void`，签名不出现窗口类型），属于外壳动作契约，不计入本节 13 个框架级服务。
 
 ### 30.4 装配与生命周期
 
 | 项 | 约定 |
 |---|---|
 | 注册 | `AppComposition.RegisterUiServices`：13 个契约全部单例注册，再聚合成 `UiServices` 快照（与单契约同实例） |
-| 解析 | 无反射、无容器定位：`App.OnFrameworkInitializationCompleted` 显式 `new MainWindow(graph.Get<ShellViewModel>(), graph.Get<UiServices>())` |
+| 解析 | 无反射、无容器定位：`App.OnFrameworkInitializationCompleted` 显式 `new MainWindow(graph.Get<ShellChromeViewModel>(), graph.Get<UiServices>())`（`v3.117` 起窗口只接收外壳视图模型与 `UiServices` 快照） |
 | 会话绑定 | 页面根控件随 `ShellPage` 切换显隐（一页一通道）；窗口关闭时 `ComponentGraph.Dispose()` 统一释放 |
 | 首屏 | 壳级 VM 只允许初始化 T0/T1 资源（主文档 §16.7）；页面数据在 `Loaded` 后分片加载 |
 | 插件 | 插件面板只拿到 `INotificationService` / `IDialogService` / `IUiErrorPresenter` 三个契约，拿不到全局容器 |
@@ -2058,6 +2190,42 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 4. 真实调用点已接线（v3.18 起 13 个契约中 12 个已接线）：`IUiDispatcher`（工作台三处 `_posted` 去抖）、`IClipboardService`（主窗口 / 追踪流复制）、`INavigationService`（左侧导航）、`IFilePickerService`（会话管理导入 / 导出「浏览」）、`IShortcutService`（4 个手势 + 冲突告警）、`IDialogService`（抓包中清空确认）、`INotificationService` + `IUiErrorPresenter`（状态栏右侧通知位）、`IShellBusyService`（导入 / 导出）、`IThemeService`（配置中心外观）、`ILocalizationService`（壳级标题与确认文案）、`IPanelService`（工作台面板注册 / 显隐 + 配置中心开关，§26.3 落地现状）；`IOverlayService` 待 §24 上下文菜单宿主落地后接入。
 5. 首屏不触发 T2–T4 资源加载（主文档 §16.7、§16.10 验收）。
 6. 任一 UI 服务缺失时，界面降级为占位且可继续操作（手工注入空实现验证）。
+
+### 30.9 外壳 MVVM 落地现状（`v3.117`）
+
+> `v3.117` 起桌面外壳与三张工作台按 §30.1 完成前后分离：视图只保留控件树与绑定，状态 / 命令 / 投影全部在视图模型，窗口级动作在 `ShellCommandService`。
+
+| 视图（`src/NetLens.UI`） | 视图模型（`ViewModels/`） | 职责划分 |
+|---|---|---|
+| `MainWindow.cs`（外壳纯视图） | `ShellChromeViewModel` | 图标轨 / 合并顶栏 / 单行工具栏与七组面板 Popup 菜单 / 状态栏 / 选择列表布局 / 功能坞 / 命令面板命令目录；`BindChrome()` 只做属性 → 控件写入，点击一律执行 VM 命令 |
+| 选择列表（`MainWindow.BuildPicker`） | `ChannelPickerViewModel` | 网卡 / 应用两套行投影、折叠细轨、搜索过滤（`AppFilter`）、可见性与计数 |
+| `CommandPalette.cs` | `CommandPaletteViewModel` | 52 项命令目录、相关度排序、最近使用 5 条（`ICommandRecentStore`）、键盘上下移动与执行 |
+| `CapturePage.cs` | `CaptureWorkbenchViewModel` | 分组导航（`View` / `Tab`）、分页、包 / 流 / 统计 / 进程四表投影、排序、检查面板开关、选中与详情 / 备注委托 |
+| `TxnWorkbenchPage.cs` | `TxnWorkbenchViewModel` | 应用 / Web 双通道复用（`Mode`）；请求 / 分组 / 统计 / 阻断 / 批量五表投影、列表筛选、批量解码、右键菜单项（`RequestMenu`）、选中与详情 / 备注委托 |
+| `WorkbenchChrome.cs` | `GroupNav` / `PagerBar` 只读视图模型数据 | `GroupNav` 不再自持选中态，点击只回调 `onSelect`；`PagerBar(PagerViewModel)` 按 `Summary` / `Buttons` 重绘 |
+| `FilterBar.cs` | `FilterBarViewModel` | 过滤表达式双向同步、快捷 chips 开关、`ApplyCommand` / `ClearCommand`、计数文案 |
+
+| 新增组件 | 位置 | 说明 |
+|---|---|---|
+| `BindingScope` | `ViewModels/BindingScope.cs` | 视图侧绑定助手：`Watch(source, property, apply)` 立即应用并订阅、`WatchAll`、`Add(Action)` 统一退订（`IDisposable`） |
+| `ShellCommandService` | `Services/ShellCommandService.cs` | 窗口级动作服务：`RunSafeAsync`、`CopyAsync`、`SaveBytesAsync`、`ExportPacketPayloadAsync`、`ExportCurrentAsync`、`ClearPacketsAsync`、`PickAppsAsync`、`PickStartupAppsAsync`、`RefreshCurrentAsync`、`CycleThemeAsync`、`SetAccent`、`PickDiagnosticsPathAsync`、`OpenFollow`、`OpenModify`、`OpenPanelInWorkbench`、`OpenAttributionDiagnostics` |
+| `IAppPickerDialogService` | `Services/UiServiceContracts.cs`（实现 `AppPickerDialogService`） | 打开系统进程选择对话框，返回 `AppCaptureSelection?` |
+| `IShellWindowService` | `Services/UiServiceContracts.cs`（实现 `ShellWindowService`） | 打开追踪流窗口与改包 / 封包对话框（不向 VM 暴露窗口类型） |
+| `ICommandRecentStore` | `Services/UiServiceContracts.cs`（实现 `JsonCommandRecentStore`） | 命令面板最近使用记录，落盘 `%LOCALAPPDATA%/NetLens/ui-cmd-recent.json` |
+| `WorkbenchViewModels` | `ViewModels/WorkbenchViewModels.cs` | 组合根按通道各建一个 `TxnWorkbenchViewModel` 单例（`App` / `Web`）供外壳装配 |
+| `NavModels` | `ViewModels/NavModels.cs` | 分组导航与分页的只读投影：`NavItem` / `NavGroup` / `PillState` / `KvRow` / `PageButtonItem` |
+
+**必须**：视图不持有业务状态与业务判断；`MainWindow` 只保留控件字段、事件订阅（经 `_scope` 统一退订）与旧面板页所需的兼容转发成员。
+**必须**：其余 20 个面板页（`DetailDock`、`LibraryPage`、`PanelWorkbenchPage`、`WeChatPage`、`ToolboxPage`、`ConfigPage`、`PluginCenterPage`、`DiagPage` 及各面板）暂保持 `(…, MainWindow host)` 构造，经 `host` 的 `RunSafeAsync` / `CopyAsync` / `SaveBytesAsync` / `ExportPacketPayloadAsync` / `OpenFollow` / `OpenModify` / `AddShortcut` / `ToggleDock` 兼容转发工作；后续按本节同一模式逐页迁移，迁移完成后再收紧 `MainWindow` 的转发成员。
+**应该**：新增视图统一 `构造(ViewModel vm, MainWindow host)`，绑定经 `BindingScope`，窗口重建时由 `MainWindow.Dispose()` 释放页面与绑定作用域（视图模型是组合根单例，不随窗口销毁）。
+
+验收（`v3.117`）：
+
+1. `ShellChromeViewModel` 不引用 `Avalonia.*`；`MainWindow` 不再包含业务判断（仅属性写入、命令执行与控件树拼装）。
+2. `MainWindow` 的 `_pageRoots` 仍登记全部 10 个 `ShellPage`（`ShellPages_AllRoutedToPageRoots` 通过）。
+3. `CapturePage` / `TxnWorkbenchPage` / `FilterBar` / `CommandPalette` / `WorkbenchChrome` 均以视图模型构造，窗口关闭后 `Dispose()` 释放绑定。
+4. 组合根可解析 `ShellChromeViewModel`、`CaptureWorkbenchViewModel`、`WorkbenchViewModels`、`ShellCommandService` 与 3 个新外壳契约；`UiServiceTests` 仍全绿。
+5. 实机核对：三通道切换、命令面板打开 / Esc 关闭、功能坞开关、工具栏分组菜单 Popup、亮 / 暗主题切换（重建窗口后保留页面与状态）、强调色切换、查询行输入双向同步。
 
 ---
 
@@ -2193,8 +2361,9 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 | 归属诊断页（`v3.57`） | `DiagPage` + `AttributionDiagnosticsViewModel` | 服务诊断区：6 组件状态标签（Npcap / ETW / WinDivert / 系统连接表 / 应用目录 / Flow 过滤模式）、未归属率 / 流归属表 / 范围外丢弃 / 未解析丢弃 / ETW 兜底 / 保留与 Pending 溢出 6 计数格、建议列表；流归属表 TopFlows 表（流键 / PID / 实例 / 来源 / 置信度 / 更新）；工具栏「刷新诊断 / 导出诊断包（.json 保存对话框）/ 组件指南（提示弹窗）」与状态文本；进入页面自动刷新，`CaptureScopeChanged` / `CaptureStateChanged` 只跟踪会话并提示刷新；WinDivert 未接入与 `PendingOverflows` 恒 0 如实呈现 |
 | 应用选择器（`v3.58`） | `AppPickerDialog` + `AppPickerViewModel` | 模态对话框：搜索 / 选项（含系统应用、含后台应用、仅前台窗口、包含子进程、包含未来新实例）/ 排除列表 / 多选候选列表（两行：名称 + 实例数与系统·管理员·有窗口标签；发布者 + 路径）/ 状态与摘要 / 取消与确定；「仅前台窗口」切换即按窗口过滤刷新，「含后台应用」关闭时本地仅显示有窗口候选并提示近似口径 |
 | 应用抓包目标条（`v3.59`） | `CaptureTargetsBarViewModel` + `AppChipVm` | chips（名称 / 固定实例与 PID / 身份目标标注 / 移除）+「含子进程」开关 + 「含未来实例：开/关」独立 chip（选中态高亮）+ 归属统计与未归属率警告；开关经 `ToggleFutureInstancesAsync` 归一当前范围（开 = 按应用身份、关 = 按当前运行实例固定），无运行实例整体拒绝并提示，不持久化 |
+| 网卡增减热更新（`v3.98`） | 目标条网卡 chips | 抓包中点击 chip 直接热增删该采集源（`ToggleInterfaceDuringCaptureAsync` → `UpdateCaptureInterfacesUseCase` → `AddCaptureInterfaceAsync` / `RemoveCaptureInterfaceAsync`），成功状态行回显「已加入 / 已移除采集网卡：名称 · 会话 N · 已有包与序号不变（当前 M 张）」，失败回滚选中态并回显原因；抓包中最后一张不可取消；未抓包 / 应用模式仍只改启动前多选 |
 | 控件现状（`v3.23`） | 原生 Avalonia 控件树 + Arc 主题初始化 | `Program.BuildAvaloniaApp` 调 `UseArc(...WithTheme(Appearance=System))`；视图全部用 C# 构建（`Ui.cs`），未使用 Arc 的 `Table`/`Tabs`/`Badge` 等控件；§31.4 需求→控件映射仍为规划 |
-| 字节查看器（`v3.27`，`v3.36` 续记） | 详情坞「协议树 / 字节」双页签 | `DetailDock` 重写：切到「字节」按需经 `GetPacketHexUseCase` 读取当前包（`HexDumpFormatter` 16 字节/行，偏移 + Hex + ASCII）；复制按钮按页签复制详情或字节；`v3.29` 起选区备注（`INoteStore` / `ManagePacketNotesUseCase` + 底部 chips 与编辑条），`v3.30` 起协议分区色带同时作用于 Hex 列与文本列，`v3.31` 起逐字节悬停提示（`TryByteAt` + `ToolTip`），`v3.32` 起填充区色带（按网络层声明长度切 `Padding`），`v3.34` 起行内备注下划线（`HexDumpFormatter.Marks` + 下划线画笔），`v3.35` 起备注删除（chip `×`，`BIN-1005`）与 `PacketNoteChanged` 增量刷新，`v3.36` 起按窗口分页（`offset` + 「◀ 窗 / 窗 ▶」，单窗仍 4096 B），`v3.39` 起跨窗备注跳转（锚点为绝对偏移，点 chip 自动翻到目标窗），`v3.43` 起自绘 `HexTextView` 按可见行真虚拟化渲染（`HexViewLayout` 纯函数负责可见行 / 命中 / 色带·备注·选区切分） |
+| 字节查看器（`v3.27`，`v3.36` 续记，`v3.120` 续记） | 网卡通道页 / 会话管理页为独立窗口 `PacketDetailWindow` 的「协议树 / 字节」双页签（应用 / Web 工作台详情坞与面板工作台 `detail` / `packet` 仍内嵌复用 `DetailDock`） | `DetailDock` 重写：切到「字节」按需经 `GetPacketHexUseCase` 读取当前包（`HexDumpFormatter` 16 字节/行，偏移 + Hex + ASCII）；复制按钮按页签复制详情或字节；`v3.29` 起选区备注（`INoteStore` / `ManagePacketNotesUseCase` + 底部 chips 与编辑条），`v3.30` 起协议分区色带同时作用于 Hex 列与文本列，`v3.31` 起逐字节悬停提示（`TryByteAt` + `ToolTip`），`v3.32` 起填充区色带（按网络层声明长度切 `Padding`），`v3.34` 起行内备注下划线（`HexDumpFormatter.Marks` + 下划线画笔），`v3.35` 起备注删除（chip `×`，`BIN-1005`）与 `PacketNoteChanged` 增量刷新，`v3.36` 起按窗口分页（`offset` + 「◀ 窗 / 窗 ▶」，单窗仍 4096 B），`v3.39` 起跨窗备注跳转（锚点为绝对偏移，点 chip 自动翻到目标窗），`v3.43` 起自绘 `HexTextView` 按可见行真虚拟化渲染（`HexViewLayout` 纯函数负责可见行 / 命中 / 色带·备注·选区切分）；`v3.120` 起通道页与会话管理页改由独立窗口承载（主界面不再内嵌详情坞），并由 `UiDetailMemory` 记忆上次会话 / 包 / 窗口开关供启动恢复 |
 | 追踪流窗口（`v3.24`） | `FollowStreamWindow` + `FollowStreamViewModel` | 通道工具栏 / 菜单栏「追踪流」按当前会话打开（网卡 / 应用取抓包会话，Web 取库会话）；左侧流摘要列表（`ListFlowsUseCase`），右侧 `FollowFlowUseCase` 重组文本或「Hex 转储」切换、复制、刷新 |
 | 显示过滤输入（`v3.24`） | `FilterBar` 表达式输入 + 应用 / 清除 | 位于筛选栏最左（chips 之前），回车或「应用」提交；网卡 / 应用通道走 `CaptureViewModel.ApplyDisplayFilterAsync`（查询层过滤并重查包表，`PollAsync` 沿用已生效表达式），Web 通道走 `MainViewModel.FilterExpression` / `ApplyFilterAsync`；表达式非法时保留上次生效结果并回写「失败：」状态 |
 | 界面服务（`v3.25` 落地 / `v3.26` 起接线） | §30.3 的 13 个契约与实现已落地，12 个已接线 | `src/NetLens.UI/Services/UiServiceContracts.cs`（无 Avalonia）+ `UiServices.cs`（Avalonia 实现 + `UiServices` 聚合）；`AppComposition.RegisterUiServices` 显式注册。已接线：`IUiDispatcher`（三处工作台 `_posted` 去抖）、`IClipboardService`（主窗口 / 追踪流复制）、`INavigationService`（左侧导航）、`IFilePickerService`（会话管理导入 / 导出「浏览」）、`IShortcutService`（4 个手势 + 启动冲突告警）、`IDialogService`（抓包中清空确认）、`INotificationService` + `IUiErrorPresenter`（状态栏右侧通知位）、`IShellBusyService`（导入 / 导出）、`IThemeService`（配置中心外观三档）、`ILocalizationService`（壳级标题 / 确认文案）、`IPanelService`（工作台面板注册 / 显隐 + 配置中心开关，v3.43 起 `DockWidth` / `Layout` 直读 Kernel `WorkspaceLayoutService`）；未接线：`IOverlayService`（右键菜单 / 抽屉尚无宿主） |
@@ -2360,6 +2529,6 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 
 ## 25. 文档结束标记（UI 设计与交互）
 
-> 本文档为 NetLens **UI 与交互规范**（v3.58），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
+> 本文档为 NetLens **UI 与交互规范**（v3.130），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
 > 内核 / 模块 / 服务 / 应用层契约、日志与异常、许可证与依赖选型见《架构设计-v2-内核模块服务应用UI.md》§0–§22、§30；微信/小程序格式与合规细节见《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》；若与其他文档冲突，以两侧文档各自的不变量（§21 / §29 / §30）为准。
-> UI 参考原型：`docs/ui-prototype/netlens-ui-platforms.html`（v3.9，入口薄壳 + `css/` 8 个 + `js/` 28 个 + `tests/channels.check.js` 与 `tests/wechat.check.js`，零构建）；§32 微信工作台原型同步已补齐（验收第 15 项，`?page=wechat` 视图与 `tests/wechat.check.js`）。
+> UI 参考原型：`docs/ui-prototype/netlens-ui-platforms.html`（v3.16，入口薄壳 + `css/` 8 个 + `js/` 29 个 + `tests/channels.check.js` / `toolbox.check.js` / `wechat.check.js` / `contrast.check.js`，零构建）；§32 微信工作台原型同步已补齐（验收第 15 项，`?page=wechat` 视图与 `tests/wechat.check.js`）。

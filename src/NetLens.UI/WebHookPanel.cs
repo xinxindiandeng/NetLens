@@ -71,6 +71,13 @@ internal sealed class WebHookPanel
             border: palette.Border,
             radius: 4,
             padding: new Thickness(12, 4, 12, 4)));
+        buttons.Children.Add(Ui.Clickable(
+            Ui.Text("决策测试", 10.5, palette.Text),
+            () => _ = _host.RunSafeAsync(_vm.TestDecisionAsync),
+            bg: palette.Surface,
+            border: palette.Border,
+            radius: 4,
+            padding: new Thickness(12, 4, 12, 4)));
         serviceCard.Children.Add(buttons);
 
         var statsText = Ui.Text(string.Empty, 10, palette.Muted, ellipsis: true);

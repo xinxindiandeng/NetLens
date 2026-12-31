@@ -1,5 +1,6 @@
 namespace NetLens.UI;
 
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -7,271 +8,253 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 
-/// <summary>工作台视图条（原型 <c>.nic-views</c>：数据包 / 通信会话 / 统计分析 / 进程分析 等四视图切换 + 右侧计数）。</summary>
-internal sealed class ViewBar
+/// <summary>
+/// 左侧分组导航卡片（原型 <c>.et-nav</c>，136px 圆角卡片）：按分组列出视图分类条目 + 计数；
+/// 当前条目高亮（主色浅底 + 主色文字 + 半粗），计数为 0 时半透明。
+/// 纯视图：条目定义、当前项与计数全部来自工作台视图模型（经 <see cref="SetActive"/> / <see cref="SetCounts"/> / <see cref="SetViewVisible"/> 写入）。
+/// </summary>
+internal sealed class GroupNav
 {
-    private readonly List<(string Key, Border Root, TextBlock Label)> _tabs = [];
-    private readonly TextBlock _right;
-    private readonly Action<string> _onSelect;
+    private readonly List<(NavItem Item, Border Root, TextBlock Label, TextBlock Count)> _items = [];
+    private readonly Action<string, string> _onSelect;
+    private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
+    private string _activeKey = string.Empty;
 
-    /// <summary>构造视图条。</summary>
-    /// <param name="views">视图定义（键 + 标签）。</param>
-    /// <param name="initial">初始激活视图键。</param>
-    /// <param name="onSelect">切换回调。</param>
-    public ViewBar(IReadOnlyList<(string Key, string Label)> views, string initial, Action<string> onSelect)
+    /// <summary>构造分组导航。</summary>
+    /// <param name="groups">分组定义（来自工作台视图模型的 <c>Navigation</c>）。</param>
+    /// <param name="onSelect">选择回调（视图键、分类键），由页面转发给视图模型。</param>
+    public GroupNav(IReadOnlyList<NavGroup> groups, Action<string, string> onSelect)
     {
-        ArgumentNullException.ThrowIfNull(views);
+        ArgumentNullException.ThrowIfNull(groups);
         ArgumentNullException.ThrowIfNull(onSelect);
         _onSelect = onSelect;
         var palette = Ui.P;
-        var row = Ui.HStack(0);
-        foreach (var (key, label) in views)
+        var stack = new StackPanel { Spacing = 1 };
+        stack.Margin = new Thickness(6, 8, 6, 8);
+        foreach (var group in groups)
         {
-            var text = Ui.Text(label, 11.5, palette.Muted);
-            var tab = new Border
+            var cap = Ui.Text(group.Title, 10, palette.Muted, FontWeight.SemiBold);
+            cap.Margin = new Thickness(8, 8, 8, 4);
+            stack.Children.Add(cap);
+            foreach (var item in group.Items)
             {
-                Height = 31,
-                Padding = new Thickness(12, 0, 12, 0),
-                BorderThickness = new Thickness(0, 0, 0, 2),
-                BorderBrush = palette.Transparent,
-                Background = palette.Transparent,
-                Cursor = new Cursor(StandardCursorType.Hand),
-                Child = text,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            var captured = key;
-            tab.PointerEntered += (_, _) =>
-            {
-                if (ActiveKey != captured)
+                var label = Ui.Text(item.Label, 11.5, palette.Text, ellipsis: true);
+                var count = Ui.Text(string.Empty, 10, palette.Muted, mono: true);
+                count.HorizontalAlignment = HorizontalAlignment.Right;
+                count.Margin = new Thickness(4, 0, 4, 0);
+                var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                Grid.SetColumn(label, 0);
+                Grid.SetColumn(count, 1);
+                grid.Children.Add(label);
+                grid.Children.Add(count);
+                var root = new Border
                 {
-                    text.Foreground = palette.Text;
-                }
-            };
-            tab.PointerExited += (_, _) => ApplyTab(tab, text, captured);
-            tab.PointerPressed += (_, e) =>
-            {
-                if (!e.GetCurrentPoint(tab).Properties.IsLeftButtonPressed)
+                    Height = 26,
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(8, 0, 4, 0),
+                    Background = palette.Transparent,
+                    Cursor = new Cursor(StandardCursorType.Hand),
+                    Child = grid,
+                };
+                var captured = item;
+                root.PointerEntered += (_, _) =>
                 {
-                    return;
-                }
+                    if (_activeKey != captured.Key)
+                    {
+                        root.Background = palette.Hover;
+                    }
+                };
+                root.PointerExited += (_, _) =>
+                {
+                    if (_activeKey != captured.Key)
+                    {
+                        root.Background = palette.Transparent;
+                    }
+                };
+                root.PointerPressed += (_, e) =>
+                {
+                    if (!e.GetCurrentPoint(root).Properties.IsLeftButtonPressed)
+                    {
+                        return;
+                    }
 
-                if (ActiveKey != captured)
-                {
-                    ActiveKey = captured;
-                    ApplyAll();
-                    _onSelect(captured);
-                }
+                    if (_activeKey != captured.Key)
+                    {
+                        _onSelect(captured.View, captured.Tab);
+                    }
 
-                e.Handled = true;
-            };
-            _tabs.Add((key, tab, text));
-            row.Children.Add(tab);
+                    e.Handled = true;
+                };
+                ToolTip.SetTip(root, item.Label);
+                _items.Add((item, root, label, count));
+                stack.Children.Add(root);
+            }
         }
 
-        _right = Ui.Text(string.Empty, 10, palette.Muted);
-        _right.VerticalAlignment = VerticalAlignment.Center;
-        _right.Margin = new Thickness(0, 0, 8, 0);
-
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        Grid.SetColumn(row, 0);
-        Grid.SetColumn(_right, 1);
-        grid.Children.Add(row);
-        grid.Children.Add(_right);
         Root = new Border
         {
+            Width = 136,
             Background = palette.Surface,
             BorderBrush = palette.Border,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Height = 32,
-            Child = grid,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            ClipToBounds = true,
+            Child = new ScrollViewer
+            {
+                Content = stack,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            },
         };
-        ActiveKey = initial;
         ApplyAll();
     }
 
-    /// <summary>视图条根控件。</summary>
+    /// <summary>导航卡片根控件。</summary>
     public Border Root { get; }
 
-    /// <summary>当前激活视图键。</summary>
-    public string ActiveKey { get; private set; }
-
-    /// <summary>设置右侧计数说明。</summary>
-    /// <param name="text">说明文本。</param>
-    public void SetRight(string text) => _right.Text = text;
-
-    /// <summary>程序化设置激活视图（不触发回调）。</summary>
-    /// <param name="key">视图键。</param>
-    public void SetActive(string key)
+    /// <summary>更新各条目计数（键为 <see cref="NavItem.Key"/>；缺省不显示计数）。</summary>
+    /// <param name="counts">计数表；<c>null</c> 表示清空计数。</param>
+    public void SetCounts(IReadOnlyDictionary<string, int>? counts)
     {
-        ActiveKey = key;
+        _counts.Clear();
+        if (counts is not null)
+        {
+            foreach (var (key, value) in counts)
+            {
+                _counts[key] = value;
+            }
+        }
+
         ApplyAll();
     }
 
-    /// <summary>按面板显隐收起/展开页签（§26.3 工作台面板框架）。</summary>
-    /// <param name="key">视图键。</param>
+    /// <summary>按面板显隐收起 / 展开某视图的全部条目（配置中心面板开关，§26.3）。</summary>
+    /// <param name="view">视图键。</param>
     /// <param name="visible">是否可见。</param>
-    public void SetVisible(string key, bool visible)
+    public void SetViewVisible(string view, bool visible)
     {
-        foreach (var (tabKey, root, _) in _tabs)
+        foreach (var (item, root, _, _) in _items)
         {
-            if (tabKey == key)
+            if (string.Equals(item.View, view, StringComparison.Ordinal))
             {
                 root.IsVisible = visible;
             }
         }
     }
 
-    private void ApplyAll()
+    /// <summary>按视图模型当前视图与分类高亮对应条目（不触发回调）。</summary>
+    /// <param name="view">视图键。</param>
+    /// <param name="tab">分类键。</param>
+    public void SetActive(string view, string tab)
     {
-        foreach (var (key, root, label) in _tabs)
+        var key = $"{view}:{tab}";
+        if (string.Equals(_activeKey, key, StringComparison.Ordinal))
         {
-            ApplyTab(root, label, key);
-        }
-    }
-
-    private void ApplyTab(Border root, TextBlock label, string key)
-    {
-        var palette = Ui.P;
-        var on = key == ActiveKey;
-        root.BorderBrush = on ? palette.Accent : palette.Transparent;
-        label.Foreground = on ? palette.Text : palette.Muted;
-        label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
-    }
-}
-
-/// <summary>工作台子标签条（原型 <c>.nic-subs</c>：分类 chips + 计数；计数为 0 时半透明）。</summary>
-internal sealed class SubBar
-{
-    private readonly StackPanel _row;
-    private readonly Action<string> _onSelect;
-    private readonly List<(string Key, Border Root, TextBlock Label, TextBlock Count, bool Zero)> _chips = [];
-
-    /// <summary>构造子标签条。</summary>
-    /// <param name="onSelect">选择回调。</param>
-    public SubBar(Action<string> onSelect)
-    {
-        ArgumentNullException.ThrowIfNull(onSelect);
-        _onSelect = onSelect;
-        var palette = Ui.P;
-        _row = Ui.HStack(3);
-        _row.Margin = new Thickness(6, 0, 6, 0);
-        var scroll = new ScrollViewer
-        {
-            Content = _row,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Height = 25,
-        };
-        Root = new Border
-        {
-            Background = palette.SurfaceAlt,
-            BorderBrush = palette.Divider,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = scroll,
-        };
-    }
-
-    /// <summary>子标签条根控件。</summary>
-    public Border Root { get; }
-
-    /// <summary>当前激活子标签键。</summary>
-    public string ActiveKey { get; private set; } = "all";
-
-    /// <summary>重建子标签（切换视图时调用）。</summary>
-    /// <param name="items">子标签（键 / 标签 / 计数；null 表示不显示计数）。</param>
-    /// <param name="active">激活键。</param>
-    public void SetItems(IReadOnlyList<(string Key, string Label, int? Count)> items, string active)
-    {
-        ArgumentNullException.ThrowIfNull(items);
-        ActiveKey = active;
-        var sameKeys = _chips.Count == items.Count;
-        for (var i = 0; sameKeys && i < items.Count; i++)
-        {
-            sameKeys = _chips[i].Key == items[i].Key;
-        }
-
-        if (sameKeys)
-        {
-            for (var i = 0; i < items.Count; i++)
-            {
-                var (_, _, label, count, _) = _chips[i];
-                var item = items[i];
-                count.Text = item.Count is { } n ? n.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty;
-                _chips[i] = (item.Key, _chips[i].Root, label, count, item.Count == 0);
-            }
-
-            ApplyAll();
             return;
         }
 
-        _row.Children.Clear();
-        _chips.Clear();
-        var palette = Ui.P;
-        foreach (var (key, label, count) in items)
-        {
-            var labelBlock = Ui.Text(label, 10.5, palette.Muted);
-            var countBlock = Ui.Text(count is { } n ? n.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty, 9.5, palette.Muted, mono: true);
-            var content = Ui.HStack(4);
-            content.Children.Add(labelBlock);
-            content.Children.Add(countBlock);
-            var root = new Border
-            {
-                Height = 19,
-                Padding = new Thickness(8, 0, 8, 0),
-                CornerRadius = new CornerRadius(999),
-                Background = palette.Transparent,
-                Cursor = new Cursor(StandardCursorType.Hand),
-                Child = content,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            var captured = key;
-            root.PointerEntered += (_, _) =>
-            {
-                if (ActiveKey != captured)
-                {
-                    root.Background = palette.Hover;
-                }
-            };
-            root.PointerExited += (_, _) => ApplyChip(root, labelBlock, countBlock, captured, count == 0);
-            root.PointerPressed += (_, e) =>
-            {
-                if (!e.GetCurrentPoint(root).Properties.IsLeftButtonPressed)
-                {
-                    return;
-                }
-
-                if (ActiveKey != captured)
-                {
-                    ActiveKey = captured;
-                    ApplyAll();
-                    _onSelect(captured);
-                }
-
-                e.Handled = true;
-            };
-            _chips.Add((key, root, labelBlock, countBlock, count == 0));
-            _row.Children.Add(root);
-        }
-
+        _activeKey = key;
         ApplyAll();
     }
 
     private void ApplyAll()
     {
-        foreach (var (key, root, label, count, zero) in _chips)
+        var palette = Ui.P;
+        foreach (var (item, root, label, count) in _items)
         {
-            ApplyChip(root, label, count, key, zero);
+            var on = item.Key == _activeKey;
+            var hasCount = _counts.TryGetValue(item.Key, out var n);
+            count.Text = hasCount ? n.ToString(CultureInfo.InvariantCulture) : string.Empty;
+            root.Background = on ? palette.AccentSoft : palette.Transparent;
+            root.Opacity = hasCount && n == 0 && !on ? 0.55 : 1.0;
+            label.Foreground = on ? palette.AccentText : palette.Text;
+            label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
+            count.Foreground = on ? palette.AccentText : palette.Muted;
+        }
+    }
+}
+
+/// <summary>
+/// 分页脚（原型 <c>.et-foot .et-pager</c>）：共 N 条 · 第 x / y 页 + 上一页 / 页码 / 下一页。
+/// 纯视图：绑定 <see cref="PagerViewModel"/> 的 <see cref="PagerViewModel.Summary"/> 与 <see cref="PagerViewModel.Buttons"/>，
+/// 点击页码转发为 <see cref="PagerViewModel.MoveTo"/>。
+/// </summary>
+internal sealed class PagerBar : IDisposable
+{
+    private readonly PagerViewModel _vm;
+    private readonly TextBlock _total;
+    private readonly StackPanel _pages;
+    private readonly BindingScope _scope = new();
+
+    /// <summary>构造分页脚。</summary>
+    /// <param name="vm">分页脚视图模型。</param>
+    public PagerBar(PagerViewModel vm)
+    {
+        ArgumentNullException.ThrowIfNull(vm);
+        _vm = vm;
+        var palette = Ui.P;
+        _total = Ui.Text(vm.Summary, 10.5, palette.Muted);
+        _pages = Ui.HStack(3);
+        _pages.VerticalAlignment = VerticalAlignment.Center;
+        var row = Ui.HStack(8);
+        row.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(_total);
+        row.Children.Add(_pages);
+        Root = row;
+
+        _scope.Watch(vm, nameof(PagerViewModel.Summary), () => _total.Text = vm.Summary);
+        _scope.Watch(vm, nameof(PagerViewModel.Buttons), RenderButtons);
+    }
+
+    /// <summary>分页脚根控件。</summary>
+    public StackPanel Root { get; }
+
+    /// <inheritdoc />
+    public void Dispose() => _scope.Dispose();
+
+    private void RenderButtons()
+    {
+        _pages.Children.Clear();
+        foreach (var item in _vm.Buttons)
+        {
+            _pages.Children.Add(item.IsEllipsis ? Ui.Text(item.Text, 10, Ui.P.Muted) : PageButton(item));
         }
     }
 
-    private void ApplyChip(Border root, TextBlock label, TextBlock countBlock, string key, bool zero)
+    private Border PageButton(PageButtonItem item)
     {
         var palette = Ui.P;
-        var on = key == ActiveKey;
-        root.Background = on ? palette.AccentSoft : palette.Transparent;
-        root.Opacity = zero && !on ? 0.55 : 1.0;
-        label.Foreground = on ? palette.AccentText : palette.Muted;
-        label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
-        countBlock.Foreground = on ? palette.AccentText : palette.Muted;
+        var enabled = item.Enabled && !item.Active;
+        var button = new Border
+        {
+            MinWidth = 22,
+            Height = 22,
+            Padding = new Thickness(5, 0, 5, 0),
+            CornerRadius = new CornerRadius(4),
+            Background = item.Active ? palette.AccentSoft : palette.Transparent,
+            BorderBrush = item.Active ? palette.Accent : palette.Border,
+            BorderThickness = new Thickness(1),
+            Cursor = enabled ? new Cursor(StandardCursorType.Hand) : Cursor.Default,
+            Opacity = item.Enabled ? 1 : 0.4,
+            Child = Ui.Text(item.Text, 10, item.Active ? palette.AccentText : palette.Muted, item.Active ? FontWeight.SemiBold : FontWeight.Normal, mono: true),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (enabled)
+        {
+            button.PointerEntered += (_, _) => button.Background = palette.Hover;
+            button.PointerExited += (_, _) => button.Background = palette.Transparent;
+            button.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed)
+                {
+                    return;
+                }
+
+                _vm.MoveTo(item.Page);
+                e.Handled = true;
+            };
+        }
+
+        return button;
     }
 }

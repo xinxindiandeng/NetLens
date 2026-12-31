@@ -120,12 +120,23 @@ public sealed class ToolUseCaseTests : IDisposable
         var row = Assert.Single((await host.QueryUseCase().ExecuteAsync(1, null, 1, null, CancellationToken.None)).Value!.Items);
         var stream = await host.PacketHexUseCase().ExecuteAsync(row.Id, 2048, CancellationToken.None, ByteViewSource.ReassembledStream);
 
-        // §24.2 B4：不可用来源给原因，不显示伪数据
+        // 单包 TCP 流：重组流来源可用，正文字节 = HTTP 载荷，并带「本包」贡献分区。
         Assert.True(stream.IsSuccess);
-        Assert.True(stream.Value!.Unavailable);
-        Assert.Empty(stream.Value.Hex);
-        Assert.Equal(0, stream.Value.TotalBytes);
-        Assert.Contains("重组流", stream.Value.SourceNote!, StringComparison.Ordinal);
+        Assert.False(stream.Value!.Unavailable);
+        Assert.StartsWith("47 45 54", stream.Value.Hex, StringComparison.Ordinal);
+        Assert.Contains("流内偏移", stream.Value.SourceNote!, StringComparison.Ordinal);
+        Assert.Equal(0, stream.Value.FocusOffset);
+        var contribution = Assert.Single(stream.Value.Regions!);
+        Assert.Equal(ByteRegionKind.PacketContribution, contribution.Kind);
+        Assert.Equal(0, contribution.Offset);
+
+        // §24.2 B4：不可用来源给原因，不显示伪数据（明文来源在未解密时不可用）。
+        var unavailable = await host.PacketHexUseCase().ExecuteAsync(row.Id, 2048, CancellationToken.None, ByteViewSource.DecryptedAppLayer);
+        Assert.True(unavailable.IsSuccess);
+        Assert.True(unavailable.Value!.Unavailable);
+        Assert.Empty(unavailable.Value.Hex);
+        Assert.Equal(0, unavailable.Value.TotalBytes);
+        Assert.Contains("明文", unavailable.Value.SourceNote!, StringComparison.Ordinal);
     }
 
     [Fact]

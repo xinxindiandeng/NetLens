@@ -4,18 +4,50 @@
  * 3. 演示数据（与 §21 模型一致：应用 / 包 / 归属 / 迟到）
  * ========================================================================= */
 const APPS = [
-  { id:'chrome',   name:'Chrome',   glyph:'C', color:'#1A73E8', running:true,  group:'running', instances:'3 个实例', detail:'PID 4820 · 5124 · 6032', pid:4820 },
-  { id:'wechat',   name:'微信',     glyph:'微', color:'#07C160', running:true,  group:'running', instances:'1 个实例', detail:'PID 7312', pid:7312 },
-  { id:'dingtalk', name:'钉钉',     glyph:'钉', color:'#1E7BFF', running:true,  group:'running', instances:'1 个实例', detail:'PID 8120', pid:8120 },
-  { id:'terminal', name:'终端',     glyph:'终', color:'#3F4752', running:true,  group:'running', instances:'1 个实例', detail:'PID 4460', pid:4460 },
-  { id:'updater',  name:'系统更新', glyph:'系', color:'#6B7A90', running:false, group:'other',   instances:'后台服务', detail:'PID 1104 · 系统组件', pid:1104 },
-  { id:'mail',     name:'邮件',     glyph:'邮', color:'#B45309', running:false, group:'other',   instances:'未运行', detail:'启动时自动纳入', pid:0 },
-  { id:'music',    name:'音乐',     glyph:'音', color:'#A21CAF', running:false, group:'other',   instances:'未运行', detail:'启动时自动纳入', pid:0 }
+  /* v3.13：补齐系统进程字段（kind 分类 / path 可执行文件 / user 用户 / mem 内存），
+   * 供「获取系统进程」对话框展示与选择；id 与原有种子、自检保持兼容 */
+  { id:'chrome',    name:'Chrome',              glyph:'C',  color:'#1A73E8', running:true,  group:'running', kind:'app',        instances:'3 个实例', detail:'PID 4820 · 5124 · 6032', pid:4820, path:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', user:'Administrator', mem:'412 MB' },
+  { id:'wechat',    name:'微信',                glyph:'微', color:'#07C160', running:true,  group:'running', kind:'app',        instances:'1 个实例', detail:'PID 7312', pid:7312, path:'C:\\Program Files\\Tencent\\WeChat\\WeChat.exe', user:'Administrator', mem:'286 MB' },
+  { id:'dingtalk',  name:'钉钉',                glyph:'钉', color:'#1E7BFF', running:true,  group:'running', kind:'app',        instances:'1 个实例', detail:'PID 8120', pid:8120, path:'C:\\Program Files\\DingDing\\DingTalk.exe', user:'Administrator', mem:'198 MB' },
+  { id:'terminal',  name:'终端',                glyph:'终', color:'#3F4752', running:true,  group:'running', kind:'app',        instances:'1 个实例', detail:'PID 4460', pid:4460, path:'C:\\Windows\\System32\\OpenSSH\\ssh.exe', user:'Administrator', mem:'12 MB' },
+  { id:'explorer',  name:'Windows 资源管理器',   glyph:'资', color:'#C27D1A', running:true,  group:'running', kind:'app',        instances:'1 个实例', detail:'PID 3120', pid:3120, path:'C:\\Windows\\explorer.exe', user:'Administrator', mem:'94 MB' },
+  { id:'msedge',    name:'Microsoft Edge',      glyph:'E',  color:'#0F7FC4', running:true,  group:'running', kind:'app',        instances:'2 个实例', detail:'PID 5610 · 5728', pid:5610, path:'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', user:'Administrator', mem:'334 MB' },
+  { id:'code',      name:'Visual Studio Code',  glyph:'VS', color:'#007ACC', running:true,  group:'running', kind:'app',        instances:'1 个实例', detail:'PID 8840', pid:8840, path:'C:\\Users\\Administrator\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe', user:'Administrator', mem:'512 MB' },
+  { id:'powershell',name:'Windows PowerShell',  glyph:'PS', color:'#1E3A8A', running:true,  group:'other',   kind:'app',        instances:'1 个实例', detail:'PID 7210', pid:7210, path:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', user:'Administrator', mem:'48 MB' },
+  { id:'feishu',    name:'飞书',                glyph:'飞', color:'#3370FF', running:false, group:'other',   kind:'app',        instances:'未运行', detail:'启动时自动纳入', pid:0, path:'C:\\Users\\Administrator\\AppData\\Local\\Feishu\\Feishu.exe', user:'Administrator', mem:'—' },
+  { id:'qq',        name:'QQ',                  glyph:'Q',  color:'#12B7F5', running:false, group:'other',   kind:'app',        instances:'未运行', detail:'启动时自动纳入', pid:0, path:'C:\\Program Files\\Tencent\\QQNT\\QQ.exe', user:'Administrator', mem:'—' },
+  { id:'updater',   name:'系统更新',            glyph:'系', color:'#6B7A90', running:false, group:'other',   kind:'background', instances:'后台服务', detail:'PID 1104 · 系统组件', pid:1104, path:'C:\\Windows\\System32\\svchost.exe', user:'SYSTEM', mem:'36 MB' },
+  { id:'onedrive',  name:'OneDrive',            glyph:'O',  color:'#0364B8', running:false, group:'other',   kind:'background', instances:'后台进程', detail:'PID 6620', pid:6620, path:'C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe', user:'Administrator', mem:'72 MB' },
+  { id:'mail',      name:'邮件',                glyph:'邮', color:'#B45309', running:false, group:'other',   kind:'background', instances:'未运行', detail:'启动时自动纳入', pid:0, path:'C:\\Program Files\\WindowsApps\\Mail\\Mail.exe', user:'Administrator', mem:'—' },
+  { id:'music',     name:'音乐',                glyph:'音', color:'#A21CAF', running:false, group:'other',   kind:'background', instances:'未运行', detail:'启动时自动纳入', pid:0, path:'C:\\Program Files\\WindowsApps\\Music\\Music.exe', user:'Administrator', mem:'—' },
+  { id:'steam',     name:'Steam',               glyph:'S',  color:'#1B2838', running:false, group:'other',   kind:'background', instances:'未运行', detail:'启动时自动纳入', pid:0, path:'C:\\Program Files (x86)\\Steam\\steam.exe', user:'Administrator', mem:'—' },
+  { id:'svchost',   name:'服务主机',            glyph:'服', color:'#64748B', running:true,  group:'other',   kind:'system',     instances:'多实例', detail:'PID 2044 · DcomLaunch', pid:2044, path:'C:\\Windows\\System32\\svchost.exe', user:'SYSTEM', mem:'28 MB' },
+  { id:'lsass',     name:'本地安全机构',        glyph:'安', color:'#475569', running:true,  group:'other',   kind:'system',     instances:'1 个实例', detail:'PID 712', pid:712, path:'C:\\Windows\\System32\\lsass.exe', user:'SYSTEM', mem:'22 MB' },
+  { id:'dwm',       name:'桌面窗口管理器',      glyph:'窗', color:'#0E7490', running:true,  group:'other',   kind:'system',     instances:'1 个实例', detail:'PID 1560', pid:1560, path:'C:\\Windows\\System32\\dwm.exe', user:'DWM-1', mem:'86 MB' },
+  { id:'spoolsv',   name:'打印后台处理',        glyph:'打', color:'#6B7280', running:true,  group:'other',   kind:'system',     instances:'1 个实例', detail:'PID 2880', pid:2880, path:'C:\\Windows\\System32\\spoolsv.exe', user:'SYSTEM', mem:'14 MB' }
 ];
 const APP_BY_ID = {};
 APPS.forEach(a => { APP_BY_ID[a.id] = a; });
 const UNKNOWN_APP = { id:'unknown', name:'未知', glyph:'?', color:'#8A94A6' };
 const OWNER_LABEL = { exact:'Exact', high:'High', inferred:'Inferred', unknown:'Unknown' };
+
+/* v3.13：系统进程分组与过滤（「获取系统进程」对话框与左侧应用列表共用；纯函数，不读 state） */
+const PROC_KINDS = [['app','桌面应用'],['background','后台进程'],['system','系统服务']];
+const PROC_KIND_NAME = {};
+PROC_KINDS.forEach(([k, l]) => { PROC_KIND_NAME[k] = l; });
+function procKindOf(a){ return a.kind || (a.running ? 'app' : 'background'); }
+function procFilterList(group, q, selected){
+  const sel = selected || [];
+  const kw = String(q || '').trim().toLowerCase();
+  return APPS.filter(a => {
+    if (group && group !== 'all'){
+      if (group === 'selected'){ if (sel.indexOf(a.id) < 0) return false; }
+      else if (procKindOf(a) !== group) return false;
+    }
+    if (!kw) return true;
+    return (a.name + ' ' + a.id + ' ' + (a.pid || '') + ' ' + (a.path || '') + ' ' + (a.detail || '') + ' ' + (a.user || '')).toLowerCase().indexOf(kw) >= 0;
+  });
+}
 
 /* 包列表：追加顺序 = 采集顺序；1038 为迟到包（追加尾部、不重排）
  * v3.0：补 method / url / dir（out|in|loop）/ status（pass|blocked|modified|sent），供筛选栏与列表列使用

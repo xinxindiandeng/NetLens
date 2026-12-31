@@ -41,7 +41,7 @@ internal sealed class UpdatePanel
 
         // 头部：版本 / 渠道 / 操作按钮
         var headerStack = new StackPanel { Spacing = 8 };
-        var titleRow = Ui.HStack(8);
+        var titleRow = Ui.WrapStack(8);
         titleRow.Children.Add(Ui.Icon("share", 14, palette.Text));
         titleRow.Children.Add(Ui.Text("更新与热插拔", 12, palette.Text, FontWeight.SemiBold));
         _versionTag = new TextBlock { FontSize = 10, FontWeight = FontWeight.SemiBold, Foreground = palette.OkFg, VerticalAlignment = VerticalAlignment.Center };
@@ -50,7 +50,7 @@ internal sealed class UpdatePanel
         titleRow.Children.Add(_channelTag);
         headerStack.Children.Add(titleRow);
 
-        var actionRow = Ui.HStack(6);
+        var actionRow = Ui.WrapStack(6);
         actionRow.Children.Add(ActionButton("刷新", () => _ = _host.RunSafeAsync(() => _vm.LoadAsync()), primary: true));
         actionRow.Children.Add(ActionButton("检查更新", () => _ = _host.RunSafeAsync(() => _vm.CheckAsync())));
         actionRow.Children.Add(ActionButton("生成计划", () => _ = _host.RunSafeAsync(() => _vm.PlanAsync())));
@@ -58,7 +58,7 @@ internal sealed class UpdatePanel
         actionRow.Children.Add(ActionButton("刷新热插拔", () => _ = _host.RunSafeAsync(() => _vm.RefreshHotSwapAsync())));
         headerStack.Children.Add(actionRow);
 
-        var channelRow = Ui.HStack(6);
+        var channelRow = Ui.WrapStack(6);
         channelRow.Children.Add(Ui.Text("发布渠道", 10.5, palette.Muted));
         foreach (var channel in Channels)
         {
@@ -72,7 +72,10 @@ internal sealed class UpdatePanel
                 padding: new Thickness(10, 3, 10, 3)));
         }
 
-        channelRow.Children.Add(Ui.Text("切换渠道后需重新检查更新；版本源未接入时检查结果会如实显示不可用。", 10, palette.Muted, ellipsis: true));
+        // 换行容器里不能靠 ellipsis 兜底（测量宽度不受限），用 MaxWidth 约束后再省略
+        var channelHint = Ui.Text("切换渠道后需重新检查更新；版本源未接入时检查结果会如实显示不可用。", 10, palette.Muted, ellipsis: true);
+        channelHint.MaxWidth = 360;
+        channelRow.Children.Add(channelHint);
         headerStack.Children.Add(channelRow);
         root.Children.Add(Ui.Card(headerStack, new Thickness(10)));
 

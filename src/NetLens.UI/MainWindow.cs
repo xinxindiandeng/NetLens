@@ -1,35 +1,39 @@
 namespace NetLens.UI;
 
-using System.Collections.Specialized;
-using System.ComponentModel;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
-using Avalonia.Data;
 using Avalonia.Input;
-using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using NetLens.Application.Dto;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
+using NetLens.Kernel.Workspaces;
 using NetLens.UI.Services;
 
 /// <summary>
-/// 主窗口（原型桌面外壳 §26.2 / §29.10）：左侧导航（抓包工作台 / 应用抓包 / Web 抓包 / 归属诊断 / 微信与小程序 +
-/// 会话管理 / 协议工具箱 / 配置中心）+ 抓包通道页的会话条 / 目标条 / 工具栏 / 菜单栏 / 筛选栏 + 工作台 + 状态栏。
-/// 视图零业务逻辑（ADR-0001/ADR-0002）：只做绑定命令、把选择事件转发给视图模型、用 500ms 定时器驱动增量拉取。
+/// 主窗口（原型桌面外壳 §26.2 / §29.10，v3.13 布局 / MVVM §30.1）：
+/// 64px 图标轨导航 + 42px 合并顶栏（会话按钮 + 目标摘要两行 + 通道入口 / 命令面板 / 列表显隐 / 配置 / 主题三态 / 强调色预设）+
+/// 38px 单行工具栏（当前通道采集动作 + 右侧七分组面板二级菜单）+ 工作台（左侧选择列表卡片 + 页面 + 可收起右侧功能坞）+ 28px 状态栏（计数 + 服务开关）。
+/// 纯视图：所有状态、命令与投影来自 <see cref="ShellChromeViewModel"/>（及其子视图模型），本类只构建控件树、
+/// 绑定属性变化、把输入转发给视图模型命令，并在关闭时释放绑定与页面订阅。
 /// </summary>
-public sealed class MainWindow : Window
+public sealed class MainWindow : Window, IDisposable
 {
+    private const string GestureExport = "Ctrl+E";
+    private const string GestureFollow = "Ctrl+Shift+F";
+
+    private readonly ShellChromeViewModel _chrome;
     private readonly ShellViewModel _shell;
     private readonly UiServices _ui;
+    private readonly BindingScope _scope = new();
+    private bool _disposed;
     private readonly DispatcherTimer _pollTimer;
     private readonly Dictionary<ShellPage, Control> _pageRoots = [];
-    private readonly Dictionary<ShellPage, NavEntry> _nav = [];
     private readonly CapturePage _nicPage;
     private readonly TxnWorkbenchPage _appPage;
     private readonly TxnWorkbenchPage _webPage;
@@ -37,68 +41,86 @@ public sealed class MainWindow : Window
     private readonly PanelWorkbenchPage _panelsPage;
     private readonly WeChatPage _weChatPage;
     private readonly PluginCenterPage? _pluginCenterPage;
-    private readonly Border _sessBar;
-    private readonly Grid _targetHost;
-    private readonly Border _nicBar;
-    private readonly Border _appBar;
-    private readonly Border _webBar;
+    private readonly CommandPalette _palette;
+    private readonly LayoutTransformControl _zoomHost;
+    private double _zoom = 1.0;
+    private readonly Border _rail;
+    private readonly Border _topBar;
+    private readonly Border _pickerHost;
+    private readonly Border _dockHost;
     private readonly Grid _toolHost;
-    private readonly Border _captureToolbar;
-    private readonly Border _webToolbar;
-    private readonly Border _menuBar;
-    private readonly ContentControl _filterHost;
-    private readonly Border _startBtn;
-    private readonly Border _stopBtn;
-    private readonly Border _restartBtn;
-    private readonly Border _clearBtn;
-    private readonly TextBlock _captureCountText;
-    private readonly TextBlock _webCountText;
-    private readonly Border _sessDot;
-    private readonly TextBlock _sessName;
-    private readonly StackPanel _sessTags;
-    private readonly TextBlock _sessInfo;
-    private readonly Border _statusDot;
-    private readonly TextBlock _statusCapture;
-    private readonly TextBlock _statusCounts;
-    private readonly TextBlock _statusBlocked;
-    private readonly TextBlock _statusModified;
-    private readonly Border _navFootDot;
-    private readonly TextBlock _navFootText;
-    private readonly TextBlock _statusRight;
-    private readonly DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromSeconds(6) };
+    private readonly Border _statusBar;
+    private readonly Dictionary<(string Mode, string Group), Border> _menuAnchors = [];
     private readonly List<(Key Key, KeyModifiers Modifiers, Func<bool> Invoke)> _shortcuts = [];
-    private string? _noticeText;
-    private IBrush? _noticeBrush;
-    private bool _updating;
+
+    // 顶栏
+    private Border _sessButton = null!;
+    private Border _sessDot = null!;
+    private TextBlock _sessName = null!;
+    private StackPanel _sessTags = null!;
+    private TextBlock _tbMain = null!;
+    private TextBlock _tbSub = null!;
+    private ContentControl _tbActionHost = null!;
+    private Border _pickerToggleBtn = null!;
+    private Border _themeBtn = null!;
+    private StackPanel _accentRow = null!;
+
+    // 左侧选择列表
+    private TextBlock _pickerTitle = null!;
+    private TextBlock _pickerCount = null!;
+    private Border _pickerPickAppsBtn = null!;
+    private Border _pickerSearchField = null!;
+    private TextBox _pickerSearch = null!;
+    private StackPanel _pickerList = null!;
+    private Grid _pickerGrid = null!;
+    private StackPanel _pickerRail = null!;
+    private TextBlock _pickerRailCount = null!;
+    private Border _pickerExpandBtn = null!;
+    private bool _pickerSyncing;
+
+    // 状态栏
+    private Border _statusDot = null!;
+    private TextBlock _statusCapture = null!;
+    private TextBlock _statusCounts = null!;
+    private TextBlock _statusDisplay = null!;
+    private TextBlock _statusBlocked = null!;
+    private TextBlock _statusModified = null!;
+    private TextBlock _statusSent = null!;
+    private TextBlock _statusRight = null!;
+
+    // 面板分组二级菜单弹层
+    private Popup? _menuPopup;
+    private string? _menuPopupGroup;
 
     /// <summary>构造主窗口并绑定外壳视图模型。</summary>
-    /// <param name="shell">外壳视图模型（组合根解析）。</param>
-    /// <param name="ui">界面服务聚合（导航 / 剪贴板 / 调度等，§30.3）。</param>
-    public MainWindow(ShellViewModel shell, UiServices ui)
+    /// <param name="chrome">外壳视图模型（图标轨 / 顶栏 / 工具栏 / 状态栏 / 选择列表 / 功能坞 / 命令面板）。</param>
+    /// <param name="ui">界面服务聚合（快捷键注册 / 主题刷新等，§30.3）。</param>
+    internal MainWindow(ShellChromeViewModel chrome, UiServices ui)
     {
-        ArgumentNullException.ThrowIfNull(shell);
+        ArgumentNullException.ThrowIfNull(chrome);
         ArgumentNullException.ThrowIfNull(ui);
-        _shell = shell;
+        _chrome = chrome;
+        _shell = chrome.Shell;
         _ui = ui;
-        DataContext = shell;
+        DataContext = chrome;
         Title = ui.Localization["app.title"];
-        Width = 1320;
-        Height = 860;
+        Width = 1300;
+        Height = 730;
         MinWidth = 1120;
-        MinHeight = 680;
+        MinHeight = 640;
         Background = Ui.P.Bg;
 
-        _nicPage = new CapturePage(shell.Capture, this, ui.Dispatcher, ui.Panels);
-        _appPage = new TxnWorkbenchPage("app", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
-        _webPage = new TxnWorkbenchPage("web", shell.Capture, shell.Library, this, ui.Dispatcher, ui.Panels);
-        var diagPage = new DiagPage(shell.Capture, shell.Library, ui.Dispatcher, shell.AttributionDiagnostics);
-        _weChatPage = new WeChatPage(shell.WeChat, this, ui);
-        _libraryPage = new LibraryPage(shell.Library, this, ui);
-        var toolboxPage = new ToolboxPage(shell, this);
+        _nicPage = new CapturePage(chrome.Nic, this);
+        _appPage = new TxnWorkbenchPage(chrome.App, this);
+        _webPage = new TxnWorkbenchPage(chrome.Web, this);
+        var diagPage = new DiagPage(_shell.Capture, _shell.Library, ui.Dispatcher, _shell.AttributionDiagnostics);
+        _weChatPage = new WeChatPage(_shell.WeChat, this, ui);
+        _libraryPage = new LibraryPage(_shell.Library, this, ui);
+        var toolboxPage = new ToolboxPage(_shell, this);
         // 面板工作台先于配置中心构造：把工作区 20 面板登记进 ui.Panels，配置中心才能统一开关显隐
-        _panelsPage = new PanelWorkbenchPage(shell, this, ui, shell.Panels);
-        _pluginCenterPage = shell.PluginCenter is { } pluginCenter ? new PluginCenterPage(this, pluginCenter) : null;
-        var configPage = new ConfigPage(shell.Capture, this, ui);
+        _panelsPage = new PanelWorkbenchPage(_shell, this, ui, _shell.Panels);
+        _pluginCenterPage = _shell.PluginCenter is { } pluginCenter ? new PluginCenterPage(this, pluginCenter) : null;
+        var configPage = new ConfigPage(_shell.Capture, this, ui);
 
         _pageRoots[ShellPage.Nic] = _nicPage.Root;
         _pageRoots[ShellPage.App] = _appPage.Root;
@@ -116,593 +138,356 @@ public sealed class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        _sessBar = BuildSessBar(out _sessDot, out _sessName, out _sessTags, out _sessInfo);
-        _targetHost = new Grid();
-        _nicBar = BuildBarHost();
-        _appBar = BuildBarHost();
-        _webBar = BuildBarHost();
-        _targetHost.Children.Add(_nicBar);
-        _targetHost.Children.Add(_appBar);
-        _targetHost.Children.Add(_webBar);
+        _rail = BuildRail();
+        _topBar = BuildTopBar();
+        _toolHost = BuildToolbars();
 
-        _toolHost = new Grid();
-        _captureToolbar = BuildCaptureToolbar(out _startBtn, out _stopBtn, out _restartBtn, out _clearBtn, out _captureCountText);
-        _webToolbar = BuildWebToolbar(out _webCountText);
-        _toolHost.Children.Add(_captureToolbar);
-        _toolHost.Children.Add(_webToolbar);
-        _menuBar = new Border
+        // 网卡 / 应用页左侧选择列表（卡片 228px；折叠后 34px 细轨可一键展开）
+        _pickerHost = new Border
         {
+            Width = ShellMetrics.PickerWidth,
             Background = Ui.P.Surface,
             BorderBrush = Ui.P.Divider,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Height = 30,
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            IsVisible = false,
         };
-        _filterHost = new ContentControl();
 
-        Content = BuildContent(out _statusDot, out _statusCapture, out _statusCounts, out _statusBlocked, out _statusModified, out _statusRight, out _navFootDot, out _navFootText);
-
-        _shell.PropertyChanged += OnShellChanged;
-        _shell.Capture.PropertyChanged += OnCaptureChanged;
-        _shell.Library.PropertyChanged += OnLibraryChanged;
-        _shell.Library.SessionItems.CollectionChanged += OnSessionsChanged;
-        _shell.Capture.Interfaces.CollectionChanged += OnInterfacesChanged;
-        _shell.Capture.RunningApps.CollectionChanged += OnAppsChanged;
-        _shell.TargetsBar.PropertyChanged += OnTargetsBarChanged;
-        // 目标条「选择应用…」/ PickAppsCommand：抓包中重新选择目标集合走应用选择器对话框（返回结果整体热更新）。
-        _shell.TargetsBar.AttachPicker(PickAppsAsync);
-        // 目标条「归属诊断」/ OpenAttributionDiagnosticsCommand：切到归属诊断页并刷新诊断。
-        _shell.TargetsBar.AttachDiagnosticsOpener(OpenAttributionDiagnostics);
-        if (_shell.AttributionDiagnostics is { } attributionDiagnostics)
+        // 右侧功能坞（默认收起；工具栏分组菜单 / 查询行「工具」展开）。
+        // 宽度由 UpdateDockWidth 按窗口宽度与实际坞宽记忆值计算：未拖拽时随窗口放大，拖拽后固定。
+        _dockHost = new Border
         {
-            attributionDiagnostics.AttachExportPathPicker(_ => PickDiagnosticsPathAsync());
-            attributionDiagnostics.AttachComponentGuide(text => _ = _ui.Dialogs.AlertAsync("归属组件指南", text));
-        }
-
-        // 状态栏右侧一栏复用为「通知 / 忙碌」提示（§30.3 INotificationService / IShellBusyService）
-        _noticeTimer.Tick += (_, _) =>
-        {
-            _noticeTimer.Stop();
-            _noticeText = null;
-            UpdateStatusRight();
+            Background = Ui.P.Surface,
+            BorderBrush = Ui.P.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(ShellMetrics.CardRadius),
+            ClipToBounds = true,
+            Margin = new Thickness(10, 8, 10, 8),
+            IsVisible = false,
         };
-        _ui.Notifications.Notified += OnNotified;
-        _ui.Busy.Changed += OnBusyChanged;
-        RegisterShortcuts();
+
+        _statusBar = BuildStatusBar();
+        BuildPicker();
+        _palette = new CommandPalette(chrome.Palette);
+        // 缩放包在根内容外层：整体布局随档位缩放，自绘字节视图也跟随视觉变换
+        _zoomHost = new LayoutTransformControl { Child = BuildContent() };
+        Content = _zoomHost;
+        _zoom = UiZoom.Load();
+        ApplyZoom(_zoom);
+        UpdateDockWidth();
+        SizeChanged += (_, _) => UpdateDockWidth();
+
+        BindChrome();
+
+        _chrome.RecreateRequested += OnRecreateRequested;
 
         // 抓包进行中每 500ms 拉一次新包：抓包线程只计数，表格更新永远在 UI 线程
         _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        _pollTimer.Tick += async (_, _) => await RunPollAsync();
+        _pollTimer.Tick += async (_, _) => await _chrome.PollAsync();
         Loaded += async (_, _) =>
         {
             _pollTimer.Start();
-            await RunSafeAsync(() => _shell.LoadAsync());
-            ApplyPage();
+            await _chrome.LoadAsync();
+            await RestoreLastDetailAsync();
         };
         Closed += (_, _) =>
         {
             _pollTimer.Stop();
-            // 服务是单例：窗口重建（外观切换）后旧窗必须退订，否则事件会留住已关闭窗口。
-            _ui.Notifications.Notified -= OnNotified;
-            _ui.Busy.Changed -= OnBusyChanged;
-            _shell.TargetsBar.PropertyChanged -= OnTargetsBarChanged;
-            _shell.TargetsBar.AttachDiagnosticsOpener(null);
-            if (_shell.AttributionDiagnostics is { } attributionDiagnostics)
-            {
-                attributionDiagnostics.AttachExportPathPicker(null);
-                attributionDiagnostics.AttachComponentGuide(null);
-            }
+            _chrome.RecreateRequested -= OnRecreateRequested;
+            CloseMenuPopup();
+            Dispose();
         };
+
+        RegisterShortcuts();
+    }
+
+    /// <summary>释放窗口持有的绑定作用域与页面订阅（窗口重建后旧窗必须断开，否则会留住已关闭窗口的控件树）。</summary>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _scope.Dispose();
+        _palette.Dispose();
+        _nicPage.Dispose();
+        _appPage.Dispose();
+        _webPage.Dispose();
     }
 
     /// <summary>外壳视图模型（供页面导航）。</summary>
     internal ShellViewModel Shell => _shell;
 
-    private Grid BuildContent(
-        out Border statusDot,
-        out TextBlock statusCapture,
-        out TextBlock statusCounts,
-        out TextBlock statusBlocked,
-        out TextBlock statusModified,
-        out TextBlock statusRight,
-        out Border navFootDot,
-        out TextBlock navFootText)
+    /// <summary>切换右侧功能坞显隐（工具栏「工具」/ 查询行「工具」/ 命令面板共用）。</summary>
+    internal void ToggleDock() => _chrome.ToggleDockCommand.Execute(null);
+
+    /// <summary>窗口级异常兜底（旧页面兼容入口，转发给外壳命令服务）：写回当前页的状态文本并统一呈现（§30.3 IUiErrorPresenter）。</summary>
+    /// <param name="action">要执行的动作。</param>
+    internal Task RunSafeAsync(Func<Task> action) => _chrome.Commands.RunSafeAsync(action);
+
+    /// <summary>上下文菜单用例（§24：包行 / 载荷选区右键菜单模型的构建入口；未接入时为 <c>null</c>）。</summary>
+    internal NetLens.Application.UseCases.ShowContextMenuUseCase? ContextMenus => _ui.ContextMenus;
+
+    /// <summary>通知中心（页面经宿主提示而不是自己弹窗）。</summary>
+    internal INotificationService Notifications => _ui.Notifications;
+
+    /// <summary>包书签用例（F59：右键菜单切换 / 读取书签状态；未接入时为 <c>null</c>）。</summary>
+    internal NetLens.Application.UseCases.ManagePacketBookmarksUseCase? Bookmarks => _ui.Bookmarks;
+
+    /// <summary>保存文本文件：弹保存框（扩展名过滤）→ UTF-8（无 BOM）写盘；取消或失败返回 <c>null</c>。</summary>
+    /// <param name="title">保存框标题。</param>
+    /// <param name="extensions">扩展名过滤（如 <c>".pem"</c>）。</param>
+    /// <param name="content">文本内容。</param>
+    internal async Task<string?> SaveTextFileAsync(string title, IReadOnlyList<string> extensions, string content)
     {
-        var palette = Ui.P;
-        var root = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Background = palette.Bg };
-
-        var body = new Grid { ColumnDefinitions = new ColumnDefinitions("172,*") };
-        body.Children.Add(BuildSide(out navFootDot, out navFootText));
-
-        var main = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,*") };
-        main.Children.Add(_sessBar);
-        Grid.SetRow(_targetHost, 1);
-        main.Children.Add(_targetHost);
-        Grid.SetRow(_toolHost, 2);
-        main.Children.Add(_toolHost);
-        Grid.SetRow(_menuBar, 3);
-        main.Children.Add(_menuBar);
-        Grid.SetRow(_filterHost, 4);
-        main.Children.Add(_filterHost);
-
-        var pageHost = new Grid();
-        foreach (var page in _pageRoots.Values)
+        try
         {
-            page.IsVisible = false;
-            pageHost.Children.Add(page);
+            var path = await _ui.Files.PickSaveAsync(new UiFilePickerOptions(title, extensions)).ConfigureAwait(true);
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return null;
+            }
+
+            await File.WriteAllTextAsync(path, content, new System.Text.UTF8Encoding(false)).ConfigureAwait(true);
+            return path;
         }
-
-        Grid.SetRow(pageHost, 5);
-        main.Children.Add(pageHost);
-        Grid.SetColumn(main, 1);
-        body.Children.Add(main);
-        root.Children.Add(body);
-
-        var status = BuildStatusBar(out statusDot, out statusCapture, out statusCounts, out statusBlocked, out statusModified, out statusRight);
-        Grid.SetRow(status, 1);
-        root.Children.Add(status);
-        return root;
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            _ui.Notifications.Show(UiNotificationLevel.Warning, LogEvents.UiClipboardOrPickerFailed, $"写入文件失败：{ex.Message}");
+            return null;
+        }
     }
 
-    private Border BuildSide(out Border footDot, out TextBlock footText)
+    /// <summary>复制文本到剪贴板（工具箱与详情坞用；失败提示而不静默，UI 规范 §30.7）。</summary>
+    /// <param name="text">待复制文本。</param>
+    internal async Task CopyAsync(string text)
     {
-        var palette = Ui.P;
-        var stack = Ui.VStack(2);
-        stack.Margin = new Thickness(8, 10, 8, 8);
+        _ = await _chrome.Commands.CopyAsync(text).ConfigureAwait(true);
+    }
 
-        var brand = Ui.HStack(8);
-        brand.Margin = new Thickness(6, 2, 6, 10);
-        brand.Children.Add(new Border
+    /// <summary>把字节保存成 .bin（详情坞字节视图「导出 .bin」用）；取消返回 <c>null</c>。</summary>
+    /// <param name="bytes">字节。</param>
+    internal Task<string?> SaveBytesAsync(byte[] bytes) => _chrome.Commands.SaveBytesAsync(bytes);
+
+    /// <summary>把指定包载荷按格式导出为文本/原始字节文件（详情坞「导出包载荷」用）；取消或失败返回 <c>null</c>。</summary>
+    /// <param name="packetId">包 ID。</param>
+    /// <param name="format">载荷导出格式。</param>
+    internal Task<string?> ExportPacketPayloadAsync(long packetId, PayloadExportFormat format) =>
+        _chrome.Commands.ExportPacketPayloadAsync(packetId, format);
+
+    /// <summary>按会话打开追踪流窗口（工具栏 / 右键菜单 / 快捷键共用）。</summary>
+    /// <param name="sessionId">会话 ID。</param>
+    internal void OpenFollow(long sessionId) => _chrome.Commands.OpenFollow(sessionId);
+
+    /// <summary>打开改包 / 封包 / 回抓验证对话框（F129：工具栏与包 / 请求行右键菜单共用）。</summary>
+    /// <param name="packetId">源包 ID。</param>
+    /// <param name="sequence">源包序号（标题展示）。</param>
+    /// <param name="sessionId">源包所属会话 ID（可空）。</param>
+    /// <param name="flow">五元组文本（预填目标主机端口；可空）。</param>
+    internal void OpenModify(long packetId, long sequence, long? sessionId, string? flow) =>
+        _chrome.Commands.OpenModify(packetId, sequence, sessionId, flow);
+
+    /// <summary>
+    /// 外观切换后重建控件树：颜色令牌在构建期取快照，只改 <see cref="Application.RequestedThemeVariant"/> 不会重绘手写控件。
+    /// 先显示新窗再关旧窗，避免「最后窗口关闭」触发应用退出。
+    /// </summary>
+    internal void Recreate()
+    {
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
         {
-            Width = 20,
-            Height = 20,
-            CornerRadius = new CornerRadius(6),
-            Background = palette.Accent,
-            Child = new TextBlock
-            {
-                Text = "N",
-                FontSize = 11,
-                FontWeight = FontWeight.ExtraBold,
-                Foreground = palette.AccentFg,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
+            return;
+        }
+
+        var position = Position;
+        var next = new MainWindow(_chrome, _ui)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Position = position,
+        };
+        desktop.MainWindow = next;
+        next.Show();
+        Close();
+    }
+
+    // ───────────────────────── 绑定：外壳视图模型 → 控件 ─────────────────────────
+
+    private void BindChrome()
+    {
+        var chrome = _chrome;
+        var picker = chrome.Picker;
+
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.Page), () => ApplyPage(chrome.Page));
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.IsChannelPage), () =>
+        {
+            _topBar.IsVisible = chrome.IsChannelPage;
+            _toolHost.IsVisible = chrome.IsChannelPage;
         });
-        brand.Children.Add(Ui.Text("NetLens", 13, palette.Text, FontWeight.Bold));
-        stack.Children.Add(brand);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.ShowPicker), () => _pickerHost.IsVisible = chrome.ShowPicker);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.PickerToggleActive), () =>
+            _pickerToggleBtn.Background = chrome.PickerToggleActive ? Ui.P.AccentSoft : Ui.P.Transparent);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.PickerToggleTip), () => ToolTip.SetTip(_pickerToggleBtn, chrome.PickerToggleTip));
 
-        stack.Children.Add(Cap("抓包"));
-        AddNav(stack, ShellPage.Nic, "抓包工作台", "pulse");
-        AddNav(stack, ShellPage.App, "应用抓包", "apps");
-        AddNav(stack, ShellPage.Web, "Web 抓包", "share");
-        stack.Children.Add(SideSeparator());
-        stack.Children.Add(Cap("诊断"));
-        AddNav(stack, ShellPage.Diag, "归属诊断", "diag");
-        stack.Children.Add(SideSeparator());
-        stack.Children.Add(Cap("专项"));
-        AddNav(stack, ShellPage.WeChat, "微信与小程序", "cube");
-        AddNav(stack, ShellPage.Toolbox, "协议工具箱", "sliders");
-        AddNav(stack, ShellPage.Panels, "面板工作台", "apps");
-
-        var spacer = new Border { Height = 12 };
-        stack.Children.Add(spacer);
-        AddNav(stack, ShellPage.Sessions, "会话管理", "clock", "0");
-        AddNav(stack, ShellPage.Config, "配置中心", "gear");
-        AddNav(stack, ShellPage.Plugins, "插件中心", "cube");
-
-        footDot = new Border
+        // 顶栏：会话按钮 / 目标摘要 / 主题 / 强调色
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.SessionDotOn), () => _sessDot.Background = chrome.SessionDotOn ? Ui.P.OkFg : Ui.P.TagSlateFg);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.SessionName), () => _sessName.Text = chrome.SessionName);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.SessionPills), () =>
         {
-            Width = 7,
-            Height = 7,
-            CornerRadius = new CornerRadius(4),
-            Background = palette.TagSlateFg,
-            VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 4, 0, 0),
-        };
-        footText = new TextBlock
-        {
-            Text = "已停止",
-            FontSize = 10.5,
-            Foreground = palette.Muted,
-            TextWrapping = TextWrapping.Wrap,
-            LineHeight = 15,
-        };
-        var foot = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 6, Margin = new Thickness(8, 8, 8, 2) };
-        Grid.SetColumn(footDot, 0);
-        Grid.SetColumn(footText, 1);
-        foot.Children.Add(footDot);
-        foot.Children.Add(footText);
-        stack.Children.Add(foot);
-
-        return new Border
-        {
-            Background = palette.SurfaceAlt,
-            BorderBrush = palette.Border,
-            BorderThickness = new Thickness(0, 0, 1, 0),
-            Child = new ScrollViewer
+            _sessTags.Children.Clear();
+            foreach (var pill in chrome.SessionPills)
             {
-                Content = stack,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            },
-        };
+                _sessTags.Children.Add(ShellUi.Pill(pill.Text, pill.Warn));
+            }
+        });
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.TargetMain), () =>
+        {
+            _tbMain.Text = chrome.TargetMain;
+            _tbMain.Foreground = chrome.TargetMuted ? Ui.P.Muted : Ui.P.Text;
+            _tbMain.FontWeight = chrome.TargetMuted ? FontWeight.Normal : FontWeight.SemiBold;
+        });
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.TargetSub), () => _tbSub.Text = chrome.TargetSub);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.TargetMuted), () =>
+        {
+            _tbMain.Foreground = chrome.TargetMuted ? Ui.P.Muted : Ui.P.Text;
+            _tbMain.FontWeight = chrome.TargetMuted ? FontWeight.Normal : FontWeight.SemiBold;
+        });
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.TargetActionIcon), ApplyTargetAction);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.TargetActionTip), ApplyTargetAction);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.TargetActionCommand), ApplyTargetAction);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.ThemeIcon), () => _themeBtn.Child = Ui.Icon(chrome.ThemeIcon, 15, Ui.P.Text));
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.ThemeTip), () => ToolTip.SetTip(_themeBtn, chrome.ThemeTip));
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.AccentDots), RebuildAccentDots);
+
+        // 状态栏
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusDotOn), () => _statusDot.Background = chrome.StatusDotOn ? Ui.P.OkFg : Ui.P.TagSlateFg);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusCapture), () => _statusCapture.Text = chrome.StatusCapture);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusCounts), () => _statusCounts.Text = chrome.StatusCounts);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusDisplay), () => _statusDisplay.Text = chrome.StatusDisplay);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusDisplayVisible), () => _statusDisplay.IsVisible = chrome.StatusDisplayVisible);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusBlocked), () => _statusBlocked.Text = chrome.StatusBlocked);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusBlockedVisible), () => _statusBlocked.IsVisible = chrome.StatusBlockedVisible);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusModified), () => _statusModified.Text = chrome.StatusModified);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusModifiedVisible), () => _statusModified.IsVisible = chrome.StatusModifiedVisible);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusSent), () => _statusSent.Text = chrome.StatusSent);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusSentVisible), () => _statusSent.IsVisible = chrome.StatusSentVisible);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusRight), () => _statusRight.Text = chrome.StatusRight);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.StatusRightTone), () => _statusRight.Foreground = ToneBrush(chrome.StatusRightTone));
+
+        // 功能坞
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.DockOpen), ApplyDock);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.DockTabs), ApplyDock);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.DockTitle), ApplyDock);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.DockIcon), ApplyDock);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.DockGroupLabel), ApplyDock);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.DockDescription), ApplyDock);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.DockKv), ApplyDock);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.DockFooterLeft), ApplyDock);
+        _scope.Watch(chrome, nameof(ShellChromeViewModel.DockFooterRight), ApplyDock);
+
+        // 左侧选择列表（网卡 / 应用）
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.Visible), () => _pickerHost.IsVisible = picker.Visible);
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.Collapsed), ApplyPickerLayout);
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.Kind), ApplyPickerLayout);
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.Title), ApplyPickerLayout);
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.CountText), ApplyPickerLayout);
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.RailCount), ApplyPickerLayout);
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.RailTip), ApplyPickerLayout);
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.ExpandTip), ApplyPickerLayout);
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.ShowSearch), ApplyPickerLayout);
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.AppFilter), ApplyPickerLayout);
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.Rows), () =>
+        {
+            if (!picker.Collapsed)
+            {
+                RefreshPickerRows();
+            }
+        });
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.EmptyText), () =>
+        {
+            if (!picker.Collapsed)
+            {
+                RefreshPickerRows();
+            }
+        });
+        _scope.Watch(picker, nameof(ChannelPickerViewModel.HasRows), () =>
+        {
+            if (!picker.Collapsed)
+            {
+                RefreshPickerRows();
+            }
+        });
+
+        // 命令面板打开时收起分组菜单
+        _scope.Watch(chrome.Palette, nameof(CommandPaletteViewModel.IsOpen), () =>
+        {
+            if (chrome.Palette.IsOpen)
+            {
+                chrome.CloseMenuCommand.Execute(null);
+            }
+        });
     }
 
-    private static TextBlock Cap(string text)
+    /// <summary>应用界面缩放：整体布局按档位缩放并记忆（0.8–1.5）。</summary>
+    /// <param name="zoom">目标缩放值（会归一到最近档位）。</param>
+    private void ApplyZoom(double zoom)
     {
-        var block = Ui.Text(text, 10.5, Ui.P.Muted);
-        block.Margin = new Thickness(8, 6, 8, 4);
-        return block;
+        _zoom = UiZoom.Normalize(zoom);
+        // ponytail: 只缩放窗口内容；ToolTip / Popup / 独立窗口不套 LayoutTransform，系统 DPI 缩放仍由平台叠加
+        _zoomHost.LayoutTransform = new ScaleTransform(_zoom, _zoom);
+        UiZoom.Save(_zoom);
     }
 
-    private static Border SideSeparator() => new()
+    /// <summary>刷新右侧坞宽：未拖拽过时随窗口放大（上限 420），拖拽后固定为用户宽度。</summary>
+    private void UpdateDockWidth()
     {
-        Height = 1,
-        Background = Ui.P.Divider,
-        Margin = new Thickness(6, 8, 6, 8),
-    };
+        var windowWidth = Bounds.Width > 0 ? Bounds.Width : Width;
+        var preferred = WorkspaceLayoutDefaults.ResponsiveDockWidth(_ui.Panels.DockWidth, windowWidth);
+        // 窗口越窄，右侧坞占比越高会把主区挤扁：按窗口宽度 36% 封顶（不低于坞最小宽 200）
+        var cap = Math.Max(WorkspaceLayoutDefaults.MinDockWidth, Math.Round(windowWidth * 0.36));
+        _dockHost.Width = Math.Min(preferred, cap);
+        UpdatePickerWidth();
+    }
 
-    private void AddNav(StackPanel host, ShellPage page, string label, string icon, string? badge = null)
+    /// <summary>左侧选择列表宽度：随窗口宽度收缩（下限 170、上限 228），窄窗口下把空间让给主区。</summary>
+    private void UpdatePickerWidth()
     {
-        var palette = Ui.P;
-        var indicator = new Border
+        var picker = _chrome.Picker;
+        var windowWidth = Bounds.Width > 0 ? Bounds.Width : Width;
+        _pickerHost.Width = picker.Collapsed
+            ? ShellMetrics.PickerRailWidth
+            : Math.Clamp(Math.Round(windowWidth * 0.2), 170, ShellMetrics.PickerWidth);
+    }
+
+    /// <summary>启动时恢复上次的包详情：有记忆且上次窗口是打开的，就切到会话管理页并重开该包的详情窗口。</summary>
+    private async Task RestoreLastDetailAsync()
+    {
+        if (UiDetailMemory.Load() is not { Open: true } last)
         {
-            Width = 3,
-            CornerRadius = new CornerRadius(2),
-            Background = palette.Accent,
-            Margin = new Thickness(0, 7, 0, 7),
-            IsVisible = false,
-        };
-        var iconControl = Ui.Icon(icon, 15, palette.Text);
-        iconControl.Opacity = 0.82;
-        iconControl.Margin = new Thickness(8, 0, 8, 0);
-        var labelBlock = Ui.Text(label, 12.5, palette.Text, ellipsis: true);
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("3,Auto,*,Auto") };
-        Grid.SetColumn(indicator, 0);
-        Grid.SetColumn(iconControl, 1);
-        Grid.SetColumn(labelBlock, 2);
-        grid.Children.Add(indicator);
-        grid.Children.Add(iconControl);
-        grid.Children.Add(labelBlock);
-        TextBlock? badgeBlock = null;
-        if (badge is not null)
-        {
-            badgeBlock = new TextBlock
-            {
-                Text = badge,
-                FontSize = 9.5,
-                FontWeight = FontWeight.SemiBold,
-                Foreground = palette.Muted,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(4, 0, 8, 0),
-            };
-            Grid.SetColumn(badgeBlock, 3);
-            grid.Children.Add(badgeBlock);
+            return;
         }
 
-        var root = new Border
-        {
-            Height = 32,
-            CornerRadius = new CornerRadius(4),
-            Background = palette.Transparent,
-            Cursor = new Cursor(StandardCursorType.Hand),
-            Child = grid,
-        };
-        root.PointerEntered += (_, _) =>
-        {
-            if (_shell.Page != page)
-            {
-                root.Background = palette.Hover;
-            }
-        };
-        root.PointerExited += (_, _) =>
-        {
-            if (_shell.Page != page)
-            {
-                root.Background = palette.Transparent;
-            }
-        };
-        root.PointerPressed += (_, e) =>
-        {
-            if (e.GetCurrentPoint(root).Properties.IsLeftButtonPressed)
-            {
-                _ui.Navigation.Navigate(page);
-                e.Handled = true;
-            }
-        };
-        host.Children.Add(root);
-        _nav[page] = new NavEntry(root, indicator, labelBlock, badgeBlock);
+        _chrome.Navigate(ShellPage.Sessions);
+        await _libraryPage.RestoreAsync(last.SessionId, last.PacketId);
     }
 
-    private Border BuildSessBar(out Border dot, out TextBlock name, out StackPanel tags, out TextBlock info)
+    private void ApplyPage(ShellPage page)
     {
-        var palette = Ui.P;
-        dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = palette.TagSlateFg };
-        name = Ui.Text("未开始会话", 12, palette.Text, FontWeight.SemiBold, ellipsis: true);
-        tags = Ui.HStack(6);
-        info = Ui.Text(string.Empty, 11, palette.Muted, ellipsis: true);
-        var actions = Ui.HStack(6);
-        actions.Children.Add(SmallAction("切换", () => _ui.Navigation.Navigate(ShellPage.Sessions)));
-        var export = SmallAction("导出", () => _ = RunSafeAsync(ExportCurrentAsync));
-        ToolTip.SetTip(export, $"{GestureExport} 导出当前会话");
-        actions.Children.Add(export);
-
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto"),
-            ColumnSpacing = 7,
-            Margin = new Thickness(12, 0, 12, 0),
-        };
-        Grid.SetColumn(dot, 0);
-        Grid.SetColumn(name, 1);
-        Grid.SetColumn(tags, 2);
-        Grid.SetColumn(info, 3);
-        Grid.SetColumn(actions, 4);
-        grid.Children.Add(dot);
-        grid.Children.Add(name);
-        grid.Children.Add(tags);
-        grid.Children.Add(info);
-        grid.Children.Add(actions);
-        return new Border
-        {
-            Height = 32,
-            Background = palette.Surface,
-            BorderBrush = palette.Divider,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = grid,
-        };
-    }
-
-    private static Border BuildBarHost() => new()
-    {
-        Height = 46,
-        Background = Ui.P.Bg,
-        BorderBrush = Ui.P.Divider,
-        BorderThickness = new Thickness(0, 0, 0, 1),
-    };
-
-    private Border BuildCaptureToolbar(
-        out Border start,
-        out Border stop,
-        out Border restart,
-        out Border clear,
-        out TextBlock countText)
-    {
-        var palette = Ui.P;
-        var row = Ui.HStack(4);
-        row.Margin = new Thickness(9, 0, 9, 0);
-        start = ToolButton("启动", "play", () => _ = RunSafeAsync(() => _shell.Capture.StartAsync()), () => !_shell.Capture.IsCapturing, primary: true);
-        stop = ToolButton("停止", "stop", () => _ = RunSafeAsync(() => _shell.Capture.StopAsync()), () => _shell.Capture.IsCapturing);
-        restart = ToolButton("重新开始", "pulse", () => _ = RunSafeAsync(() => _shell.Capture.RestartAsync()), () => true);
-        clear = ToolButton("清空", "x", () => _ = RunSafeAsync(ClearPacketsAsync), () => _shell.Capture.Packets.Count > 0);
-        row.Children.Add(start);
-        row.Children.Add(stop);
-        row.Children.Add(restart);
-        row.Children.Add(clear);
-        row.Children.Add(ToolSeparator());
-        row.Children.Add(ToolButton("配置", "gear", () => _ui.Navigation.Navigate(ShellPage.Config), () => true));
-        row.Children.Add(ToolButton("断点", "sliders", () => _ui.Navigation.Navigate(ShellPage.Config), () => false));
-        var follow = ToolButton("追踪流", "send", OpenFollowFromCurrent, () => FollowSessionId() is not null);
-        ToolTip.SetTip(follow, $"{GestureFollow} 追踪流");
-        row.Children.Add(follow);
-
-        countText = Ui.Text(string.Empty, 11, palette.Muted);
-        countText.HorizontalAlignment = HorizontalAlignment.Right;
-        countText.Margin = new Thickness(0, 0, 12, 0);
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        Grid.SetColumn(row, 0);
-        Grid.SetColumn(countText, 1);
-        grid.Children.Add(row);
-        grid.Children.Add(countText);
-        return new Border
-        {
-            Height = 40,
-            Background = palette.Surface,
-            BorderBrush = palette.Divider,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = grid,
-        };
-    }
-
-    private Border BuildWebToolbar(out TextBlock countText)
-    {
-        var palette = Ui.P;
-        var row = Ui.HStack(4);
-        row.Margin = new Thickness(9, 0, 9, 0);
-        row.Children.Add(ToolButton("会话管理", "clock", () => _ui.Navigation.Navigate(ShellPage.Sessions), () => true));
-        row.Children.Add(ToolButton("刷新会话", "pulse", () => _ = RunSafeAsync(() => _shell.Library.RefreshAsync()), () => true));
-        row.Children.Add(ToolButton("导出", "share", () => _ = RunSafeAsync(() => _shell.Library.ExportAsync()), () => _shell.Library.SelectedSession is not null));
-        countText = Ui.Text(string.Empty, 11, palette.Muted);
-        countText.HorizontalAlignment = HorizontalAlignment.Right;
-        countText.Margin = new Thickness(0, 0, 12, 0);
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        Grid.SetColumn(row, 0);
-        Grid.SetColumn(countText, 1);
-        grid.Children.Add(row);
-        grid.Children.Add(countText);
-        return new Border
-        {
-            Height = 40,
-            Background = palette.Surface,
-            BorderBrush = palette.Divider,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = grid,
-        };
-    }
-
-    private static Border BuildStatusBar(
-        out Border dot,
-        out TextBlock capture,
-        out TextBlock counts,
-        out TextBlock blocked,
-        out TextBlock modified,
-        out TextBlock right)
-    {
-        var palette = Ui.P;
-        dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = palette.TagSlateFg };
-        capture = Ui.Text("已停止", 11, palette.Muted);
-        var statusText = Ui.Text(string.Empty, 11, palette.Muted, ellipsis: true);
-        statusText.Bind(TextBlock.TextProperty, new Binding(nameof(ShellViewModel.StatusText)));
-        counts = Ui.Text("0 已捕获", 11, palette.Muted);
-        blocked = Ui.Text("拦截 0", 11, palette.Muted);
-        modified = Ui.Text("修改 0", 11, palette.Muted);
-        right = Ui.Text("NetLens 桌面 · 本地处理", 10.5, palette.Muted, ellipsis: true);
-
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto,Auto,Auto,Auto"),
-            ColumnSpacing = 10,
-            Margin = new Thickness(10, 0, 10, 0),
-        };
-        var children = new Control[] { dot, capture, statusText, counts, blocked, modified, right };
-        for (var i = 0; i < children.Length; i++)
-        {
-            Grid.SetColumn(children[i], i);
-            grid.Children.Add(children[i]);
-        }
-
-        return new Border
-        {
-            Height = 28,
-            Background = palette.SurfaceAlt,
-            BorderBrush = palette.Border,
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Child = grid,
-        };
-    }
-
-    private static Border ToolButton(string label, string icon, Action onClick, Func<bool> isEnabled, bool primary = false)
-    {
-        var palette = Ui.P;
-        var content = Ui.HStack(5);
-        content.Children.Add(Ui.Icon(icon, 12, primary ? palette.AccentFg : palette.Text));
-        content.Children.Add(Ui.Text(label, 11.5, primary ? palette.AccentFg : palette.Text, primary ? FontWeight.SemiBold : FontWeight.Normal));
-        var button = new Border
-        {
-            Child = content,
-            Background = primary ? palette.Accent : palette.Transparent,
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(9, 5, 9, 5),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        button.PointerEntered += (_, _) =>
-        {
-            if (isEnabled())
-            {
-                button.Background = primary ? palette.Accent : palette.Hover;
-            }
-        };
-        button.PointerExited += (_, _) => button.Background = primary ? palette.Accent : palette.Transparent;
-        button.PointerPressed += (_, e) =>
-        {
-            if (isEnabled() && e.GetCurrentPoint(button).Properties.IsLeftButtonPressed)
-            {
-                onClick();
-                e.Handled = true;
-            }
-        };
-        return button;
-    }
-
-    private static Border ToolSeparator() => new()
-    {
-        Width = 1,
-        Height = 16,
-        Background = Ui.P.Divider,
-        Margin = new Thickness(4, 0, 4, 0),
-        VerticalAlignment = VerticalAlignment.Center,
-    };
-
-    private static Border SmallAction(string label, Action onClick)
-    {
-        var palette = Ui.P;
-        return Ui.Clickable(
-            Ui.Text(label, 10.5, palette.Text),
-            onClick,
-            bg: palette.Surface,
-            border: palette.Border,
-            radius: 4,
-            padding: new Thickness(7, 3, 7, 3));
-    }
-
-    private static Border MakeChip(Control content, bool selected, Action onClick, bool dashed = false)
-    {
-        var palette = Ui.P;
-        var chip = new Border
-        {
-            Height = 26,
-            Padding = new Thickness(9, 0, 9, 0),
-            CornerRadius = new CornerRadius(999),
-            Background = selected ? palette.AccentSoft : (dashed ? palette.Transparent : palette.Surface),
-            BorderBrush = selected ? palette.Transparent : palette.Border,
-            BorderThickness = new Thickness(1),
-            Cursor = new Cursor(StandardCursorType.Hand),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = content,
-        };
-        chip.PointerEntered += (_, _) =>
-        {
-            if (!selected)
-            {
-                chip.Background = palette.Hover;
-            }
-        };
-        chip.PointerExited += (_, _) => chip.Background = selected ? palette.AccentSoft : (dashed ? palette.Transparent : palette.Surface);
-        chip.PointerPressed += (_, e) =>
-        {
-            if (e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed)
-            {
-                onClick();
-                e.Handled = true;
-            }
-        };
-        return chip;
-    }
-
-    private void ApplyPage()
-    {
-        var page = _shell.Page;
-        if (!_shell.Capture.IsCapturing)
-        {
-            if (page == ShellPage.App)
-            {
-                _shell.Capture.SelectedMode = "应用";
-            }
-            else if (page == ShellPage.Nic)
-            {
-                _shell.Capture.SelectedMode = "网卡";
-            }
-        }
-
         foreach (var (key, control) in _pageRoots)
         {
             control.IsVisible = key == page;
         }
 
-        var channel = _shell.IsChannelPage;
-        _sessBar.IsVisible = channel;
-        _targetHost.IsVisible = channel;
-        _toolHost.IsVisible = channel;
-        _menuBar.IsVisible = channel;
-        _filterHost.IsVisible = channel;
-        if (channel)
+        _topBar.IsVisible = _chrome.IsChannelPage;
+        _toolHost.IsVisible = _chrome.IsChannelPage;
+        _dockHost.IsVisible = _chrome.DockOpen;
+        UpdateDockWidth();
+
+        if (page == ShellPage.Sessions)
         {
-            _filterHost.Content = page switch
-            {
-                ShellPage.Nic => _nicPage.FilterRoot,
-                ShellPage.App => _appPage.FilterRoot,
-                _ => _webPage.FilterRoot,
-            };
-            _captureToolbar.IsVisible = page is ShellPage.Nic or ShellPage.App;
-            _webToolbar.IsVisible = page == ShellPage.Web;
-            UpdateMenuBar();
-            UpdateTargetBar();
-            UpdateToolbar();
+            // 进入会话管理即刷新会话列表：刚结束的网卡 / 应用 / 代理会话无需先点「刷新」才出现。
+            _libraryPage.OnShown();
         }
 
-        ApplyNav();
-        UpdateChrome();
-        UpdateStatusBar();
         if (page == ShellPage.Panels)
         {
             _panelsPage.OnShown();
@@ -724,656 +509,1056 @@ public sealed class MainWindow : Window
         }
     }
 
-    private void ApplyNav()
+    private void ApplyTargetAction()
+    {
+        var icon = _chrome.TargetActionIcon;
+        if (string.IsNullOrEmpty(icon))
+        {
+            _tbActionHost.Content = null;
+            _tbActionHost.IsVisible = false;
+            return;
+        }
+
+        var command = _chrome.TargetActionCommand;
+        _tbActionHost.Content = ShellUi.IconButton(icon, _chrome.TargetActionTip, () => command?.Execute(null));
+        _tbActionHost.IsVisible = true;
+    }
+
+    private void RebuildAccentDots()
     {
         var palette = Ui.P;
-        foreach (var (page, entry) in _nav)
+        _accentRow.Children.Clear();
+        foreach (var dot in _chrome.AccentDots)
         {
-            var on = page == _shell.Page;
-            entry.Root.Background = on ? palette.Selected : palette.Transparent;
-            entry.Label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
-            entry.Indicator.IsVisible = on;
+            var captured = dot;
+            var swatch = new Border
+            {
+                Width = 18,
+                Height = 18,
+                CornerRadius = new CornerRadius(9),
+                BorderBrush = dot.Selected ? palette.Text : palette.Transparent,
+                BorderThickness = new Thickness(2),
+                Padding = new Thickness(2),
+                Cursor = new Cursor(StandardCursorType.Hand),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new Border
+                {
+                    CornerRadius = new CornerRadius(5),
+                    Background = new SolidColorBrush(Color.Parse(dot.Hex)),
+                },
+            };
+            swatch.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(swatch).Properties.IsLeftButtonPressed)
+                {
+                    return;
+                }
+
+                captured.SelectCommand.Execute(null);
+                e.Handled = true;
+            };
+            ToolTip.SetTip(swatch, dot.Tooltip);
+            _accentRow.Children.Add(swatch);
         }
     }
 
-    private void UpdateTargetBar()
+    private void ApplyDock()
     {
-        var page = _shell.Page;
-        _nicBar.IsVisible = page == ShellPage.Nic;
-        _appBar.IsVisible = page == ShellPage.App;
-        _webBar.IsVisible = page == ShellPage.Web;
-        switch (page)
+        _dockHost.IsVisible = _chrome.DockOpen;
+        if (_chrome.DockOpen)
         {
-            case ShellPage.Nic:
-                _nicBar.Child = BuildNicBar();
-                break;
-            case ShellPage.App:
-                _appBar.Child = BuildAppBar();
-                break;
-            case ShellPage.Web:
-                _webBar.Child = BuildWebBar();
-                break;
-            default:
-                break;
+            RebuildDock();
         }
     }
 
-    private Grid BuildNicBar()
+    private void RebuildDock()
     {
         var palette = Ui.P;
-        var chips = Ui.HStack(6);
-        foreach (var iface in _shell.Capture.Interfaces)
+        var chrome = _chrome;
+
+        var tabs = Ui.HStack(2);
+        tabs.Margin = new Thickness(4, 4, 4, 2);
+        foreach (var item in chrome.DockTabs)
         {
-            var on = _shell.Capture.SelectedInterface?.Id == iface.Id;
-            var content = Ui.HStack(5);
-            content.Children.Add(Ui.Icon(iface.IsUp ? "pulse" : "stop", 11, on ? palette.AccentText : palette.Muted));
-            content.Children.Add(Ui.Text(iface.Name, 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
-            var captured = iface;
-            chips.Children.Add(MakeChip(content, on, () => _shell.Capture.SelectedInterface = captured));
+            var captured = item;
+            var tab = new Border
+            {
+                Width = 26,
+                Height = 26,
+                CornerRadius = new CornerRadius(4),
+                Background = item.IsActive ? palette.AccentSoft : palette.Transparent,
+                Cursor = new Cursor(StandardCursorType.Hand),
+                Child = Ui.Icon(item.Icon, 13, item.IsActive ? palette.AccentText : palette.Muted),
+            };
+            tab.PointerEntered += (_, _) =>
+            {
+                if (!captured.IsActive)
+                {
+                    tab.Background = palette.Hover;
+                }
+            };
+            tab.PointerExited += (_, _) => tab.Background = captured.IsActive ? palette.AccentSoft : palette.Transparent;
+            tab.PointerPressed += (_, e) =>
+            {
+                if (e.GetCurrentPoint(tab).Properties.IsLeftButtonPressed)
+                {
+                    captured.SelectCommand.Execute(null);
+                    e.Handled = true;
+                }
+            };
+            ToolTip.SetTip(tab, item.Tooltip);
+            tabs.Children.Add(tab);
         }
 
-        if (_shell.Capture.Interfaces.Count == 0)
+        var tabsScroll = new ScrollViewer
         {
-            chips.Children.Add(Ui.Text("未发现可抓包接口", 11, palette.Muted));
-        }
-
-        var selected = _shell.Capture.SelectedInterface;
-        var addressText = selected is null
-            ? "—"
-            : (selected.Addresses.Count == 0 ? selected.Id : string.Join(" · ", selected.Addresses.Take(2)));
-        var bpf = Ui.Input(text: _shell.Capture.BpfFilter, watermark: "BPF 过滤（如 tcp port 80）", mono: true, height: 24);
-        bpf.Width = 180;
-        bpf.Bind(TextBox.TextProperty, new Binding(nameof(CaptureViewModel.BpfFilter)) { Source = _shell.Capture, Mode = BindingMode.TwoWay });
-        var proxyPort = Ui.Input(text: _shell.Capture.ProxyPortText, watermark: "代理端口", mono: true, height: 24);
-        proxyPort.Width = 66;
-        proxyPort.Bind(TextBox.TextProperty, new Binding(nameof(CaptureViewModel.ProxyPortText)) { Source = _shell.Capture, Mode = BindingMode.TwoWay });
-        var driverOk = !_shell.Capture.DriverText.StartsWith("抓包驱动不可用", StringComparison.Ordinal);
-        var driverTag = Ui.Tag(driverOk ? "驱动可用" : "驱动不可用", driverOk ? palette.OkBg : palette.BadBg, driverOk ? palette.OkFg : palette.BadFg, 9.5, 17, 3);
-
-        var right = Ui.HStack(8);
-        right.Children.Add(Ui.Text(addressText, 11, palette.Muted, mono: true, ellipsis: true));
-        right.Children.Add(proxyPort);
-        right.Children.Add(bpf);
-        right.Children.Add(driverTag);
-
-        var label = Ui.Text("网卡", 11.5, palette.Muted);
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-            ColumnSpacing = 8,
-            Margin = new Thickness(12, 0, 12, 0),
-        };
-        var chipScroll = new ScrollViewer
-        {
-            Content = chips,
+            Content = tabs,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        Grid.SetColumn(label, 0);
-        Grid.SetColumn(chipScroll, 1);
-        Grid.SetColumn(right, 2);
-        grid.Children.Add(label);
-        grid.Children.Add(chipScroll);
-        grid.Children.Add(right);
-        return grid;
+        // 页签行窄时用滚轮横向滚动（原型 .dock-tabs 横向滑动）
+        tabsScroll.PointerWheelChanged += (_, e) =>
+        {
+            var max = Math.Max(0, tabs.Bounds.Width - tabsScroll.Bounds.Width);
+            var x = Math.Clamp(tabsScroll.Offset.X + (e.Delta.Y * 28), 0, max);
+            tabsScroll.Offset = new Vector(x, 0);
+            e.Handled = true;
+        };
+
+        var head = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*,Auto"),
+            ColumnSpacing = 6,
+            Margin = new Thickness(10, 4, 6, 8),
+        };
+        var headIcon = Ui.Icon(chrome.DockIcon, 13, palette.Text);
+        var title = Ui.Text(chrome.DockTitle, 12, palette.Text, FontWeight.SemiBold);
+        var groupTag = ShellUi.Pill(chrome.DockGroupLabel);
+        var close = ShellUi.IconButton("x", "收起功能坞", () => chrome.CloseDockCommand.Execute(null), size: 12);
+        close.Width = 24;
+        close.Height = 24;
+        Grid.SetColumn(headIcon, 0);
+        Grid.SetColumn(title, 1);
+        Grid.SetColumn(groupTag, 2);
+        Grid.SetColumn(close, 4);
+        head.Children.Add(headIcon);
+        head.Children.Add(title);
+        head.Children.Add(groupTag);
+        head.Children.Add(close);
+
+        var body = new StackPanel { Spacing = 8, Margin = new Thickness(12, 2, 12, 8) };
+        body.Children.Add(new TextBlock
+        {
+            Text = chrome.DockDescription,
+            FontSize = 11,
+            Foreground = palette.Muted,
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,
+        });
+        var kv = chrome.DockKv;
+        var info = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            RowDefinitions = new RowDefinitions(string.Join(',', Enumerable.Repeat("Auto", Math.Max(1, kv.Count)))),
+            RowSpacing = 5,
+            ColumnSpacing = 8,
+        };
+        for (var row = 0; row < kv.Count; row++)
+        {
+            var keyText = Ui.Text(kv[row].Key, 10.5, palette.Muted);
+            var valueText = Ui.Text(kv[row].Value, 10.5, palette.Text, ellipsis: true);
+            Grid.SetRow(keyText, row);
+            Grid.SetRow(valueText, row);
+            Grid.SetColumn(valueText, 1);
+            info.Children.Add(keyText);
+            info.Children.Add(valueText);
+        }
+
+        body.Children.Add(info);
+        body.Children.Add(Ui.Clickable(
+            Ui.Text("在面板工作台中打开 →", 11, palette.AccentText, FontWeight.SemiBold),
+            () => chrome.OpenInWorkbenchCommand.Execute(null),
+            bg: palette.AccentSoft,
+            radius: 4,
+            padding: new Thickness(10, 6, 10, 6)));
+        var bodyScroll = new ScrollViewer
+        {
+            Content = body,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+
+        var footGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnSpacing = 5,
+        };
+        var footIcon = Ui.Icon("cube", 11, palette.Muted);
+        var footLeft = Ui.Text(chrome.DockFooterLeft, 10, palette.Muted, ellipsis: true);
+        var footRight = Ui.Text(chrome.DockFooterRight, 10, palette.Muted);
+        Grid.SetColumn(footLeft, 1);
+        Grid.SetColumn(footRight, 2);
+        footGrid.Children.Add(footIcon);
+        footGrid.Children.Add(footLeft);
+        footGrid.Children.Add(footRight);
+        var foot = new Border
+        {
+            BorderBrush = palette.Divider,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(10, 6, 10, 6),
+            Child = footGrid,
+        };
+
+        _dockHost.Child = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"),
+            Children = { tabsScroll, head, bodyScroll, foot },
+        };
+        Grid.SetRow(head, 1);
+        Grid.SetRow(bodyScroll, 2);
+        Grid.SetRow(foot, 3);
     }
 
-    private Grid BuildAppBar()
+    private void ApplyPickerLayout()
     {
-        var palette = Ui.P;
-        var bar = _shell.TargetsBar;
-        var chips = Ui.HStack(6);
-        if (bar.IsActive)
-        {
-            // 抓包中：目标条展示当前生效范围（按 AppId 聚合的 chips）；点击 × 移除即热更新后续判定范围。
-            foreach (var chip in bar.Chips)
-            {
-                var content = Ui.HStack(5);
-                var label = chip.IsPinned
-                    ? (chip.InstanceCount > 1
-                        ? $"{chip.Name} ×{chip.InstanceCount.ToString(CultureInfo.InvariantCulture)}"
-                        : chip.Name)
-                    : $"{chip.Name} · 含未来实例";
-                content.Children.Add(Ui.Text(label, 11.5, palette.AccentText, FontWeight.SemiBold, ellipsis: true));
-                content.Children.Add(Ui.Icon("x", 9, palette.AccentText));
-                var capturedChip = chip;
-                chips.Children.Add(MakeChip(content, selected: true, () => _ = RunSafeAsync(() => bar.RemoveAppAsync(capturedChip.AppId))));
-            }
-
-            // 运行中但尚未纳入目标的应用：虚线 chip，点击追加为固定实例目标（同样只热更新，不中断抓包）。
-            foreach (var app in _shell.Capture.RunningApps)
-            {
-                if (bar.Chips.Any(chip => chip.Pids.Contains(app.Pid)))
-                {
-                    continue;
-                }
-
-                var capturedApp = app;
-                var content = Ui.HStack(4);
-                content.Children.Add(Ui.Text($"+ {app.Name}", 11, palette.Muted, ellipsis: true));
-                chips.Children.Add(MakeChip(content, selected: false, () => _ = RunSafeAsync(() => bar.AddAppAsync(capturedApp.Pid)), dashed: true));
-            }
-
-            if (bar.Chips.Count == 0)
-            {
-                chips.Children.Add(Ui.Text("等待首个目标…", 11, palette.Muted));
-            }
-        }
-        else
-        {
-            // 未抓包：沿用运行中应用 chips 选择启动目标（选中即固定到该 PID 实例）。
-            foreach (var app in _shell.Capture.RunningApps)
-            {
-                var on = _shell.Capture.SelectedApp?.Pid == app.Pid;
-                var content = Ui.HStack(5);
-                content.Children.Add(Ui.Text(app.Name, 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
-                if (on)
-                {
-                    content.Children.Add(Ui.Icon("x", 9, palette.AccentText));
-                }
-
-                var captured = app;
-                chips.Children.Add(MakeChip(content, on, () => _shell.Capture.SelectedApp = on ? null : captured));
-            }
-
-            if (_shell.Capture.RunningApps.Count == 0)
-            {
-                chips.Children.Add(Ui.Text("未发现运行中应用（可在「配置中心」刷新环境）", 11, palette.Muted));
-            }
-        }
-
-        var right = Ui.HStack(8);
-        if (bar.IsActive)
-        {
-            var pickContent = Ui.HStack(4);
-            pickContent.Children.Add(Ui.Text("选择应用…", 10.5, palette.AccentText));
-            right.Children.Add(MakeChip(pickContent, selected: false, () => _ = RunSafeAsync(() => bar.PickAppsAsync())));
-
-            var childrenOn = bar.IncludeChildren;
-            var toggleContent = Ui.HStack(4);
-            toggleContent.Children.Add(Ui.Text($"含子进程：{(childrenOn ? "开" : "关")}", 10.5, childrenOn ? palette.AccentText : palette.Muted));
-            right.Children.Add(MakeChip(toggleContent, selected: childrenOn, () => _ = RunSafeAsync(() => bar.ToggleChildrenAsync())));
-
-            // 独立「含未来实例」开关：关闭固定为当前运行实例，开启还原为应用身份（会话中热更新）。
-            var futureOn = bar.IncludeFutureInstances;
-            var futureContent = Ui.HStack(4);
-            futureContent.Children.Add(Ui.Text(bar.FutureInstancesToggleText, 10.5, futureOn ? palette.AccentText : palette.Muted));
-            right.Children.Add(MakeChip(futureContent, selected: futureOn, () => _ = RunSafeAsync(() => bar.ToggleFutureInstancesAsync())));
-
-            var summary = bar.StatusText.StartsWith("失败：", StringComparison.Ordinal)
-                ? bar.StatusText
-                : bar.IsUpdating ? "目标更新中…" : bar.AttributionSummaryText;
-            right.Children.Add(Ui.Text(summary, 11, palette.Muted, ellipsis: true));
-            if (bar.Warning is { Length: > 0 } warning)
-            {
-                var warningText = Ui.Text($"警告：{warning}", 10.5, palette.InfFg, ellipsis: true);
-                warningText.MaxWidth = 280;
-                right.Children.Add(warningText);
-            }
-
-            right.Children.Add(DiagnosticsChip(bar));
-        }
-        else
-        {
-            // 未抓包：可打开应用选择器预先挑选多目标 / 排除项 / 含子进程（确认后应用到待启动范围）。
-            var pickContent = Ui.HStack(4);
-            pickContent.Children.Add(Ui.Text("选择应用…", 10.5, palette.AccentText));
-            right.Children.Add(MakeChip(pickContent, selected: false, () => _ = RunSafeAsync(PickStartupAppsAsync)));
-            right.Children.Add(DiagnosticsChip(bar));
-
-            var selected = _shell.Capture.SelectedApp;
-            var stat = _shell.Capture.HasAppSelection
-                ? $"{_shell.Capture.AppSelectionText} · 归属 推断（按目标应用）"
-                : selected is null
-                    ? "未选择目标应用：点击应用后启动抓包"
-                    : $"已选 {selected.Name}（PID {selected.Pid.ToString(CultureInfo.InvariantCulture)}）· 归属 推断（按目标应用）";
-            right.Children.Add(Ui.Text($"运行中应用 {_shell.Capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个", 11, palette.Muted));
-            right.Children.Add(Ui.Text(stat, 11, palette.Muted, ellipsis: true));
-        }
-
-        return BuildTargetRow("目标应用", chips, right);
-    }
-
-    /// <summary>启动前选择应用：确认后切到按应用模式并保存完整待启动范围，供「开始抓包」直接使用。</summary>
-    private async Task PickStartupAppsAsync()
-    {
-        var selection = await PickAppsAsync(CancellationToken.None).ConfigureAwait(true);
-        if (selection is null)
+        var picker = _chrome.Picker;
+        UpdatePickerWidth();
+        _pickerHost.Child = picker.Collapsed ? _pickerRail : _pickerGrid;
+        _pickerTitle.Text = picker.Title;
+        _pickerCount.Text = picker.CountText;
+        _pickerPickAppsBtn.IsVisible = picker.Kind == "app";
+        _pickerSearchField.IsVisible = picker.ShowSearch;
+        _pickerRailCount.Text = picker.RailCount;
+        ToolTip.SetTip(_pickerRailCount, picker.RailTip);
+        ToolTip.SetTip(_pickerExpandBtn, picker.ExpandTip);
+        if (picker.Collapsed)
         {
             return;
         }
 
-        // 应用选择器属「应用抓包」页：切页后 ApplyPage 会在未抓包时把模式设为「应用」，再保存待启动范围。
-        _shell.Navigate(ShellPage.App);
-        _shell.Capture.SelectedMode = "应用";
-        _shell.Capture.ApplyAppSelection(selection);
-    }
-
-    /// <summary>打开应用选择器对话框（组合根单例视图模型；取消返回 <c>null</c>，确认返回生成的选择）。</summary>
-    private async Task<AppCaptureSelection?> PickAppsAsync(CancellationToken ct)
-    {
-        if (_shell.Picker is not { } picker)
+        if (!string.Equals(_pickerSearch.Text ?? string.Empty, picker.AppFilter, StringComparison.Ordinal))
         {
-            return null;
+            _pickerSyncing = true;
+            try
+            {
+                _pickerSearch.Text = picker.AppFilter;
+            }
+            finally
+            {
+                _pickerSyncing = false;
+            }
         }
 
-        picker.Reset();
-        var dialog = new AppPickerDialog(picker);
-        return await dialog.ShowDialog<AppCaptureSelection?>(this).ConfigureAwait(true);
+        RefreshPickerRows();
     }
 
-    /// <summary>目标条上的「归属诊断」chip（走目标条命令，未注入打开委托时只写可读提示）。</summary>
-    private static Border DiagnosticsChip(CaptureTargetsBarViewModel bar)
+    /// <summary>按视图模型行投影刷新左侧列表（保留搜索框与焦点，仅重建行）。</summary>
+    private void RefreshPickerRows()
     {
         var palette = Ui.P;
-        var content = Ui.HStack(4);
-        content.Children.Add(Ui.Text("归属诊断", 10.5, palette.AccentText));
-        return MakeChip(content, selected: false, bar.OpenAttributionDiagnostics);
-    }
-
-    /// <summary>打开归属诊断页（目标条「归属诊断」）：未在当前页时导航触发刷新；已在该页则直接刷新诊断。</summary>
-    private void OpenAttributionDiagnostics()
-    {
-        if (_shell.Page == ShellPage.Diag)
+        var picker = _chrome.Picker;
+        _pickerList.Children.Clear();
+        if (!picker.HasRows)
         {
-            if (_shell.AttributionDiagnostics is { } same)
-            {
-                _ = RunSafeAsync(() => same.RefreshAsync());
-            }
-
+            _pickerList.Children.Add(PickerEmpty(picker.EmptyText));
             return;
         }
 
-        _shell.Navigate(ShellPage.Diag);
-    }
-
-    /// <summary>选择归属诊断包导出路径（默认 JSON；取消返回 <c>null</c>）。</summary>
-    private async Task<string?> PickDiagnosticsPathAsync()
-    {
-        var path = await _ui.Files.PickSaveAsync(new UiFilePickerOptions("导出诊断包（.json）", ["*.json"])).ConfigureAwait(true);
-        return string.IsNullOrWhiteSpace(path) ? null : path;
-    }
-
-    private Grid BuildWebBar()
-    {
-        var palette = Ui.P;
-        var chips = Ui.HStack(6);
-        foreach (var session in _shell.Library.SessionItems)
+        foreach (var row in picker.Rows)
         {
-            var on = _shell.Library.SelectedSession?.Id == session.Id;
-            var content = Ui.HStack(5);
-            content.Children.Add(Ui.Text($"#{session.Id.ToString(CultureInfo.InvariantCulture)} {session.Name}", 11.5, on ? palette.AccentText : palette.Text, on ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
-            var captured = session;
-            chips.Children.Add(MakeChip(content, on, () => _ = RunSafeAsync(() => _shell.Library.OpenSessionAsync(captured.Id))));
-        }
-
-        if (_shell.Library.SessionItems.Count == 0)
-        {
-            chips.Children.Add(Ui.Text("还没有会话：请到「会话管理」导入抓包文件", 11, palette.Muted));
-        }
-
-        var right = Ui.HStack(8);
-        right.Children.Add(Ui.Text($"会话 {_shell.Library.SessionItems.Count.ToString(CultureInfo.InvariantCulture)} 个", 11, palette.Muted));
-        return BuildTargetRow("数据源", chips, right);
-    }
-
-    private static Grid BuildTargetRow(string labelText, StackPanel chips, StackPanel right)
-    {
-        var label = Ui.Text(labelText, 11.5, Ui.P.Muted);
-        var chipScroll = new ScrollViewer
-        {
-            Content = chips,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
-            ColumnSpacing = 8,
-            Margin = new Thickness(12, 0, 12, 0),
-        };
-        Grid.SetColumn(label, 0);
-        Grid.SetColumn(chipScroll, 1);
-        Grid.SetColumn(right, 2);
-        grid.Children.Add(label);
-        grid.Children.Add(chipScroll);
-        grid.Children.Add(right);
-        return grid;
-    }
-
-    private void UpdateMenuBar()
-    {
-        var palette = Ui.P;
-        var page = _shell.Page;
-        var caption = page switch
-        {
-            ShellPage.Nic => "网卡工具 · 参考 Wireshark / easytshark",
-            ShellPage.App => "应用工具 · 参考 FatbeansCreater",
-            _ => "Web 工具 · 参考 Reqable + Fatbeans",
-        };
-        var left = Ui.HStack(4);
-        left.Children.Add(Ui.Text(caption, 10, palette.Muted));
-        left.Children.Add(ToolSeparator());
-        left.Children.Add(MenuLink("会话管理", () => _ui.Navigation.Navigate(ShellPage.Sessions)));
-        left.Children.Add(MenuLink("协议工具箱", () => _ui.Navigation.Navigate(ShellPage.Toolbox)));
-        left.Children.Add(MenuLink("配置中心", () => _ui.Navigation.Navigate(ShellPage.Config)));
-        left.Children.Add(MenuLink("追踪流", OpenFollowFromCurrent));
-
-        var right = Ui.HStack(4);
-        if (page is ShellPage.Nic or ShellPage.App)
-        {
-            var proxyOn = _shell.Capture.ProxyEnabled;
-            right.Children.Add(MenuChip(proxyOn ? "代理：开" : "代理：关", proxyOn, () =>
+            var captured = row;
+            Control body;
+            if (row.Meta is not null)
             {
-                _shell.Capture.ProxyEnabled = !proxyOn;
-                UpdateMenuBar();
-            }));
-            if (proxyOn)
-            {
-                var systemOn = _shell.Capture.SystemProxyEnabled;
-                right.Children.Add(MenuChip(systemOn ? "系统代理：开" : "系统代理：关", systemOn, () =>
+                var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 6 };
+                var nameText = Ui.Text(row.Name, 11.5, row.Selected ? palette.AccentText : palette.Text, row.Selected ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true);
+                var metaText = Ui.Text(row.Meta, 9.5, palette.Muted, mono: true);
+                metaText.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(nameText, 0);
+                Grid.SetColumn(metaText, 1);
+                top.Children.Add(nameText);
+                top.Children.Add(metaText);
+                var stack = new StackPanel { Spacing = 1 };
+                stack.Children.Add(top);
+                if (!string.IsNullOrWhiteSpace(row.SubText))
                 {
-                    _shell.Capture.SystemProxyEnabled = !systemOn;
-                    UpdateMenuBar();
-                }));
+                    stack.Children.Add(Ui.Text(row.SubText, 9.5, palette.Muted, ellipsis: true));
+                }
+
+                body = stack;
+            }
+            else
+            {
+                var nameRow = Ui.HStack(4);
+                nameRow.Children.Add(Ui.Icon(row.Icon, 11, row.IconOn ? palette.OkFg : palette.Muted));
+                nameRow.Children.Add(Ui.Text(row.Name, 11.5, row.Selected ? palette.AccentText : palette.Text, row.Selected ? FontWeight.SemiBold : FontWeight.Normal, ellipsis: true));
+                var stack = new StackPanel { Spacing = 1 };
+                stack.Children.Add(nameRow);
+                stack.Children.Add(Ui.Text(row.SubText, 10, palette.Muted, ellipsis: true));
+                body = stack;
             }
 
-            right.Children.Add(MenuLink("安装根证书", () => _ = RunSafeAsync(() => _shell.Capture.InstallCertificateAsync())));
-            right.Children.Add(Ui.Text("捕获数量：", 10.5, palette.Muted));
-            foreach (var option in new[] { ("不限", string.Empty), ("500", "500"), ("1000", "1000"), ("10000", "10000") })
+            Control? trailing = null;
+            if (row.Tag is { Length: > 0 } tag)
             {
-                var on = string.Equals(_shell.Capture.MaxPacketsText, option.Item2, StringComparison.Ordinal);
-                var label = Ui.Text(option.Item1, 10.5, on ? palette.AccentText : palette.Muted, on ? FontWeight.SemiBold : FontWeight.Normal);
-                right.Children.Add(Ui.Clickable(
-                    label,
-                    () =>
-                    {
-                        _shell.Capture.MaxPacketsText = option.Item2;
-                        UpdateMenuBar();
-                    },
-                    bg: on ? palette.AccentSoft : palette.Transparent,
-                    radius: 999,
-                    padding: new Thickness(7, 2, 7, 2)));
+                trailing = PickerTag(tag, row.TagWarn);
             }
+
+            var item = PickerRow(row.Selected, () => row.Command.Execute(null), body, trailing);
+            ToolTip.SetTip(item, row.Tooltip);
+            _pickerList.Children.Add(item);
         }
-        else
+    }
+
+    private static Border PickerRow(bool selected, Action onClick, Control body, Control? trailing = null)
+    {
+        var palette = Ui.P;
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 6 };
+        var mark = Ui.Text(selected ? "☑" : "☐", 13, selected ? palette.AccentText : palette.Muted);
+        mark.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(mark, 0);
+        Grid.SetColumn(body, 1);
+        grid.Children.Add(mark);
+        grid.Children.Add(body);
+        if (trailing is not null)
         {
-            right.Children.Add(Ui.Text("Web 事务来自导入会话（pcap / pcapng / har）", 10.5, palette.Muted));
+            trailing.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(trailing, 2);
+            grid.Children.Add(trailing);
         }
+
+        return Ui.Clickable(
+            grid,
+            onClick,
+            bg: selected ? palette.AccentSoft : palette.Transparent,
+            hover: selected ? palette.AccentSoft : palette.Hover,
+            border: selected ? palette.Accent : null,
+            radius: 6,
+            padding: new Thickness(6, 5, 6, 5));
+    }
+
+    private static Border PickerTag(string text, bool off)
+    {
+        var palette = Ui.P;
+        return new Border
+        {
+            Height = 16,
+            Padding = new Thickness(5, 0, 5, 0),
+            CornerRadius = new CornerRadius(3),
+            Background = off ? palette.TagSlateBg : palette.AccentSoft,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = Ui.Text(text, 9, off ? palette.TagSlateFg : palette.AccentText, FontWeight.SemiBold),
+        };
+    }
+
+    private static TextBlock PickerEmpty(string text)
+    {
+        var block = Ui.Text(text, 11, Ui.P.Muted);
+        block.TextWrapping = TextWrapping.Wrap;
+        block.LineHeight = 16;
+        block.Margin = new Thickness(4, 8, 4, 4);
+        return block;
+    }
+
+    private static IBrush ToneBrush(string tone) => tone switch
+    {
+        "accent" => Ui.P.AccentText,
+        "bad" => Ui.P.BadFg,
+        "inf" => Ui.P.InfFg,
+        "ok" => Ui.P.OkFg,
+        _ => Ui.P.Muted,
+    };
+
+    // ───────────────────────── 控件树装配（纯视图） ─────────────────────────
+
+    private Grid BuildContent()
+    {
+        var root = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Background = Ui.P.Bg };
+
+        var body = new Grid { ColumnDefinitions = new ColumnDefinitions($"{ShellMetrics.RailWidth:0},*") };
+        body.Children.Add(_rail);
+
+        var main = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*") };
+        main.Children.Add(_topBar);
+        Grid.SetRow(_toolHost, 1);
+        main.Children.Add(_toolHost);
+
+        var pageHost = new Grid();
+        foreach (var page in _pageRoots.Values)
+        {
+            page.IsVisible = false;
+            pageHost.Children.Add(page);
+        }
+
+        var content = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+        Grid.SetColumn(_pickerHost, 0);
+        Grid.SetColumn(pageHost, 1);
+        Grid.SetColumn(_dockHost, 2);
+        content.Children.Add(_pickerHost);
+        content.Children.Add(pageHost);
+        content.Children.Add(_dockHost);
+        Grid.SetRow(content, 2);
+        main.Children.Add(content);
+
+        Grid.SetColumn(main, 1);
+        body.Children.Add(main);
+        root.Children.Add(body);
+
+        Grid.SetRow(_statusBar, 1);
+        root.Children.Add(_statusBar);
+
+        // 命令面板浮层覆盖整个窗口（含状态栏）
+        Grid.SetRowSpan(_palette.Root, 2);
+        root.Children.Add(_palette.Root);
+        return root;
+    }
+
+    // ───────────────────────── 64px 图标轨 ─────────────────────────
+
+    private Border BuildRail()
+    {
+        var palette = Ui.P;
+        var top = new StackPanel { Spacing = 2 };
+        top.Margin = new Thickness(0, 8, 0, 0);
+        var brand = new Border
+        {
+            Width = 26,
+            Height = 26,
+            CornerRadius = new CornerRadius(6),
+            Background = palette.Accent,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 8),
+            Child = new TextBlock
+            {
+                Text = "N",
+                FontSize = 12,
+                FontWeight = FontWeight.ExtraBold,
+                Foreground = palette.AccentFg,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        ToolTip.SetTip(brand, "NetLens");
+        top.Children.Add(brand);
+
+        var bottom = new StackPanel { Spacing = 2 };
+        bottom.Margin = new Thickness(0, 0, 0, 6);
+        var separatorAdded = false;
+        foreach (var item in _chrome.RailItems)
+        {
+            if (item.Page is ShellPage.Sessions or ShellPage.Config)
+            {
+                bottom.Children.Add(BuildRailItem(item));
+                continue;
+            }
+
+            if (!separatorAdded && item.Page == ShellPage.Diag)
+            {
+                top.Children.Add(new Border { Height = 1, Width = 32, Background = palette.Divider, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 6) });
+                separatorAdded = true;
+            }
+
+            top.Children.Add(BuildRailItem(item));
+        }
+
+        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
+        grid.Children.Add(top);
+        Grid.SetRow(bottom, 2);
+        grid.Children.Add(bottom);
+
+        return new Border
+        {
+            Background = palette.SurfaceAlt,
+            BorderBrush = palette.Divider,
+            BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = grid,
+        };
+    }
+
+    private Border BuildRailItem(ShellChromeViewModel.RailItem item)
+    {
+        var palette = Ui.P;
+        var iconHost = new Grid { Width = 26, Height = 20 };
+        var iconControl = Ui.Icon(item.Icon, 18, palette.Text);
+        iconControl.HorizontalAlignment = HorizontalAlignment.Center;
+        iconControl.VerticalAlignment = VerticalAlignment.Center;
+        iconHost.Children.Add(iconControl);
+
+        Border? live = null;
+        if (item.IsLive)
+        {
+            live = new Border
+            {
+                Width = 6,
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Background = palette.TagSlateFg,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 1, 0, 0),
+            };
+            iconHost.Children.Add(live);
+            var capturedLive = live;
+            _scope.Watch(item, nameof(ShellChromeViewModel.RailItem.LiveOn), () =>
+                capturedLive.Background = item.LiveOn ? palette.OkFg : palette.TagSlateFg);
+        }
+
+        if (item.HasBadge)
+        {
+            var badgeBlock = new TextBlock
+            {
+                Text = item.BadgeText,
+                FontSize = 9,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = palette.AccentFg,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var badgeHost = new Border
+            {
+                MinWidth = 15,
+                Height = 15,
+                Padding = new Thickness(3, 0, 3, 0),
+                CornerRadius = new CornerRadius(8),
+                Background = palette.Accent,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, -2, -4, 0),
+                Child = badgeBlock,
+                IsVisible = item.BadgeVisible,
+            };
+            iconHost.Children.Add(badgeHost);
+            _scope.Watch(item, nameof(ShellChromeViewModel.RailItem.BadgeText), () => badgeBlock.Text = item.BadgeText);
+            _scope.Watch(item, nameof(ShellChromeViewModel.RailItem.BadgeVisible), () => badgeHost.IsVisible = item.BadgeVisible);
+        }
+
+        var labelBlock = Ui.Text(item.Label, 10, palette.Muted, ellipsis: true);
+        labelBlock.HorizontalAlignment = HorizontalAlignment.Center;
+        labelBlock.TextAlignment = TextAlignment.Center;
+        labelBlock.Margin = new Thickness(0, 3, 0, 0);
+        labelBlock.MaxWidth = 56;
+
+        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        stack.Children.Add(iconHost);
+        stack.Children.Add(labelBlock);
+
+        var indicator = new Border
+        {
+            Width = 3,
+            Height = 22,
+            CornerRadius = new CornerRadius(2),
+            Background = palette.Accent,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsVisible = false,
+        };
+        var grid = new Grid();
+        grid.Children.Add(indicator);
+        grid.Children.Add(stack);
+
+        var root = new Border
+        {
+            Width = 54,
+            Height = 50,
+            CornerRadius = new CornerRadius(6),
+            Background = palette.Transparent,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Cursor = new Cursor(StandardCursorType.Hand),
+            Child = grid,
+        };
+        root.PointerEntered += (_, _) =>
+        {
+            if (!item.IsSelected)
+            {
+                root.Background = palette.Hover;
+            }
+        };
+        root.PointerExited += (_, _) =>
+        {
+            if (!item.IsSelected)
+            {
+                root.Background = palette.Transparent;
+            }
+        };
+        root.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(root).Properties.IsLeftButtonPressed)
+            {
+                item.SelectCommand.Execute(null);
+                e.Handled = true;
+            }
+        };
+        ToolTip.SetTip(root, item.Tooltip);
+        _scope.Watch(item, nameof(ShellChromeViewModel.RailItem.IsSelected), () =>
+        {
+            var on = item.IsSelected;
+            root.Background = on ? palette.Selected : palette.Transparent;
+            labelBlock.Foreground = on ? palette.Text : palette.Muted;
+            labelBlock.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
+            indicator.IsVisible = on;
+        });
+        return root;
+    }
+
+    // ───────────────────────── 42px 合并顶栏 ─────────────────────────
+
+    private Border BuildTopBar()
+    {
+        var palette = Ui.P;
+        _sessDot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = palette.TagSlateFg };
+        _sessName = Ui.Text("未开始会话", 11.5, palette.Text, FontWeight.SemiBold, ellipsis: true);
+        _sessName.MaxWidth = 170;
+        _sessTags = Ui.HStack(4);
+        var sessContent = Ui.HStack(6);
+        sessContent.VerticalAlignment = VerticalAlignment.Center;
+        sessContent.Children.Add(_sessDot);
+        sessContent.Children.Add(_sessName);
+        sessContent.Children.Add(_sessTags);
+        _sessButton = new Border
+        {
+            Height = 28,
+            Padding = new Thickness(8, 0, 8, 0),
+            CornerRadius = new CornerRadius(ShellMetrics.CtrlRadius),
+            Background = palette.Transparent,
+            Cursor = new Cursor(StandardCursorType.Hand),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = sessContent,
+        };
+        _sessButton.PointerEntered += (_, _) => _sessButton.Background = palette.Hover;
+        _sessButton.PointerExited += (_, _) => _sessButton.Background = palette.Transparent;
+        _sessButton.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(_sessButton).Properties.IsLeftButtonPressed)
+            {
+                _chrome.SessionClickCommand.Execute(null);
+                e.Handled = true;
+            }
+        };
+        ToolTip.SetTip(_sessButton, "会话管理：切换 / 新建 / 保存 / 导出");
+
+        _tbMain = Ui.Text(string.Empty, 11.5, palette.Text, FontWeight.SemiBold, ellipsis: true);
+        _tbSub = Ui.Text(string.Empty, 10, palette.Muted, ellipsis: true);
+        var target = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+        target.Children.Add(_tbMain);
+        target.Children.Add(_tbSub);
+
+        _tbActionHost = new ContentControl { VerticalAlignment = VerticalAlignment.Center };
+
+        var search = ShellUi.IconButton("search", "命令面板 Ctrl+K", () => _chrome.OpenPaletteCommand.Execute(null));
+        _pickerToggleBtn = ShellUi.IconButton("panel", _chrome.PickerToggleTip, () => _chrome.TogglePickerCommand.Execute(null));
+        var config = ShellUi.IconButton("gear", "配置中心 F4", () => _chrome.OpenConfigCommand.Execute(null));
+        _themeBtn = ShellUi.IconButton(_chrome.ThemeIcon, _chrome.ThemeTip, () => _chrome.CycleThemeCommand.Execute(null));
+
+        _accentRow = Ui.HStack(2);
+        _accentRow.VerticalAlignment = VerticalAlignment.Center;
+        _accentRow.Margin = new Thickness(4, 0, 0, 0);
+        RebuildAccentDots();
+
+        var right = Ui.HStack(2);
+        right.VerticalAlignment = VerticalAlignment.Center;
+        right.Children.Add(_tbActionHost);
+        right.Children.Add(search);
+        right.Children.Add(_pickerToggleBtn);
+        right.Children.Add(config);
+        right.Children.Add(_themeBtn);
+        right.Children.Add(_accentRow);
 
         var grid = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-            Margin = new Thickness(9, 0, 9, 0),
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"),
+            ColumnSpacing = 8,
+            Margin = new Thickness(10, 0, 10, 0),
         };
+        Grid.SetColumn(_sessButton, 0);
+        var sep = ShellUi.VSep(18, 0);
+        Grid.SetColumn(sep, 1);
+        Grid.SetColumn(target, 2);
+        Grid.SetColumn(right, 3);
+        grid.Children.Add(_sessButton);
+        grid.Children.Add(sep);
+        grid.Children.Add(target);
+        grid.Children.Add(right);
+
+        return new Border
+        {
+            Height = ShellMetrics.TopBarHeight,
+            Background = palette.Surface,
+            BorderBrush = palette.Divider,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = grid,
+        };
+    }
+
+    // ───────────────────────── 38px 单行工具栏 ─────────────────────────
+
+    private Grid BuildToolbars()
+    {
+        var host = new Grid();
+        foreach (var bar in _chrome.Toolbars)
+        {
+            var control = BuildToolbar(bar);
+            _scope.Watch(bar, nameof(ShellChromeViewModel.ToolbarState.IsVisible), () => control.IsVisible = bar.IsVisible);
+            host.Children.Add(control);
+        }
+
+        return host;
+    }
+
+    private Border BuildToolbar(ShellChromeViewModel.ToolbarState bar)
+    {
+        var palette = Ui.P;
+        // 窄窗口下工具按钮自动换行（工具栏高度随内容增长），不再把右侧工具裁掉
+        var left = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        left.Margin = new Thickness(8, 2, 8, 2);
+
+        foreach (var tool in bar.Tools)
+        {
+            if (tool.SeparatorBefore)
+            {
+                var separator = ShellUi.VSep(16, 4);
+                separator.Margin = new Thickness(0, 0, 4, 0);
+                left.Children.Add(separator);
+            }
+
+            var captured = tool;
+            var button = new ShellToolButton(tool.Label, tool.Icon, () => captured.Command.Execute(null), primary: tool.IsPrimary, on: tool.IsOn);
+            button.Root.Margin = new Thickness(0, 0, 4, 0);
+            ToolTip.SetTip(button.Root, tool.Tooltip);
+            left.Children.Add(button.Root);
+            _scope.Watch(tool, nameof(ShellChromeViewModel.ToolButtonState.IsEnabled), () => button.SetEnabled(tool.IsEnabled));
+            _scope.Watch(tool, nameof(ShellChromeViewModel.ToolButtonState.IsOn), () => button.SetOn(tool.IsOn));
+        }
+
+        var right = Ui.HStack(2);
+        right.VerticalAlignment = VerticalAlignment.Center;
+        right.Margin = new Thickness(0, 0, 8, 0);
+        foreach (var menu in bar.Menus)
+        {
+            var groupKey = menu.Group.ToString();
+            var capturedMenu = menu;
+            var menuButton = new ShellToolButton(menu.Label, "chevron", () => capturedMenu.ToggleCommand.Execute(null), on: menu.IsOpen);
+            menuButton.Root.Padding = new Thickness(8, 0, 6, 0);
+            ToolTip.SetTip(menuButton.Root, menu.Tooltip);
+            right.Children.Add(menuButton.Root);
+            _menuAnchors[(bar.Mode, groupKey)] = menuButton.Root;
+            _scope.Watch(menu, nameof(ShellChromeViewModel.GroupMenuState.IsOpen), () =>
+            {
+                menuButton.SetOn(menu.IsOpen);
+                SyncMenu(menu, groupKey);
+            });
+        }
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         Grid.SetColumn(left, 0);
         Grid.SetColumn(right, 1);
         grid.Children.Add(left);
         grid.Children.Add(right);
-        _menuBar.Child = grid;
-    }
 
-    private static Border MenuLink(string text, Action onClick)
-    {
-        var palette = Ui.P;
-        return Ui.Clickable(
-            Ui.Text(text, 10.5, palette.Text),
-            onClick,
-            radius: 4,
-            padding: new Thickness(7, 3, 7, 3));
-    }
-
-    private static Border MenuChip(string text, bool on, Action onClick)
-    {
-        var palette = Ui.P;
-        return Ui.Clickable(
-            Ui.Text(text, 10.5, on ? palette.AccentText : palette.Muted, on ? FontWeight.SemiBold : FontWeight.Normal),
-            onClick,
-            bg: on ? palette.AccentSoft : palette.Transparent,
-            radius: 999,
-            padding: new Thickness(7, 2, 7, 2));
-    }
-
-    private void UpdateToolbar()
-    {
-        var palette = Ui.P;
-        var capturing = _shell.Capture.IsCapturing;
-        SetEnabled(_startBtn, !capturing);
-        SetEnabled(_stopBtn, capturing);
-        SetEnabled(_restartBtn, true);
-        SetEnabled(_clearBtn, _shell.Capture.Packets.Count > 0);
-        var page = _shell.Page;
-        var total = page == ShellPage.Web ? _shell.Library.PacketRows.Count : _shell.Capture.Packets.Count;
-        var displayed = page switch
+        return new Border
         {
-            ShellPage.Nic => _nicPage.DisplayedCount,
-            ShellPage.App => _appPage.DisplayedCount,
-            _ => _webPage.DisplayedCount,
+            MinHeight = ShellMetrics.ToolbarHeight,
+            Background = palette.Surface,
+            BorderBrush = palette.Divider,
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = grid,
+            IsVisible = bar.IsVisible,
         };
-        _captureCountText.Text = $"已捕获 {total.ToString(CultureInfo.InvariantCulture)} · 已显示 {displayed.ToString(CultureInfo.InvariantCulture)}";
-        _webCountText.Text = $"已捕获 {total.ToString(CultureInfo.InvariantCulture)} · 已显示 {displayed.ToString(CultureInfo.InvariantCulture)}";
     }
 
-    private static void SetEnabled(Border button, bool enabled)
+    private void SyncMenu(ShellChromeViewModel.GroupMenuState state, string groupKey)
     {
-        button.Opacity = enabled ? 1 : 0.45;
-        button.Cursor = enabled ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
+        if (state.IsOpen)
+        {
+            if (string.Equals(_menuPopupGroup, groupKey, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            OpenMenuPopup(state, groupKey);
+            return;
+        }
+
+        if (string.Equals(_menuPopupGroup, groupKey, StringComparison.Ordinal))
+        {
+            CloseMenuPopup();
+        }
     }
 
-    private void UpdateChrome()
+    private void OpenMenuPopup(ShellChromeViewModel.GroupMenuState state, string groupKey)
     {
-        if (_updating)
+        CloseMenuPopup();
+        var mode = _chrome.Toolbars.FirstOrDefault(bar => bar.IsVisible)?.Mode ?? "nic";
+        if (!_menuAnchors.TryGetValue((mode, groupKey), out var anchor))
         {
             return;
         }
 
-        _updating = true;
-        try
+        var palette = Ui.P;
+        var stack = new StackPanel { Spacing = 1, Margin = new Thickness(4) };
+        foreach (var item in state.Items)
         {
-            var palette = Ui.P;
-            var page = _shell.Page;
-            var capturing = _shell.Capture.IsCapturing;
-            var channel = page switch
+            var captured = item;
+            var row = Ui.HStack(8);
+            row.Children.Add(Ui.Icon(item.Icon, 12, palette.Text));
+            row.Children.Add(Ui.Text(item.Title, 11.5, palette.Text, ellipsis: true));
+            var entry = Ui.Clickable(row, () => captured.Command.Execute(null), radius: 4, padding: new Thickness(8, 6, 12, 6));
+            if (item.IsActive)
             {
-                ShellPage.App => "应用通道",
-                ShellPage.Web => "Web 通道",
-                _ => "网卡通道",
-            };
-
-            // 会话条
-            _sessTags.Children.Clear();
-            if (page == ShellPage.Web)
-            {
-                var session = _shell.Library.SelectedSession;
-                _sessDot.Background = session is null ? palette.TagSlateFg : palette.OkFg;
-                _sessName.Text = session?.Name ?? "未选择会话";
-                _sessTags.Children.Add(Ui.Tag("Web 通道", palette.TagSlateBg, palette.TagSlateFg, 9.5, 18, 3));
-                _sessTags.Children.Add(Ui.Tag(session is null ? "未选择" : "只读", session is null ? palette.UnkBg : palette.InfBg, session is null ? palette.UnkFg : palette.InfFg, 9.5, 18, 3));
-                _sessInfo.Text = session is null
-                    ? "在「会话管理」导入并选择会话后查看 Web 事务"
-                    : $"开始 {session.StartedAt.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)} · {session.PacketCount.ToString(CultureInfo.InvariantCulture)} 包 · {session.ByteCount.ToString(CultureInfo.InvariantCulture)} 字节";
-            }
-            else
-            {
-                _sessDot.Background = capturing ? palette.OkFg : palette.TagSlateFg;
-                _sessName.Text = _shell.Capture.SessionId is { } id ? $"抓包会话 #{id.ToString(CultureInfo.InvariantCulture)}" : "未开始会话";
-                _sessTags.Children.Add(Ui.Tag(channel, palette.TagSlateBg, palette.TagSlateFg, 9.5, 18, 3));
-                _sessTags.Children.Add(Ui.Tag(capturing ? "抓包中" : "已停止", capturing ? palette.OkBg : palette.UnkBg, capturing ? palette.OkFg : palette.UnkFg, 9.5, 18, 3));
-                _sessInfo.Text = $"已采集 {_shell.Capture.SeenCount.ToString(CultureInfo.InvariantCulture)} 包 · 表内 {_shell.Capture.Packets.Count.ToString(CultureInfo.InvariantCulture)} 行 · {(capturing ? "采集中" : "已停止")}";
+                entry.Background = palette.AccentSoft;
+                entry.PointerExited += (_, _) => entry.Background = palette.AccentSoft;
             }
 
-            // 侧栏页脚与徽标
-            _navFootDot.Background = capturing ? palette.OkFg : palette.TagSlateFg;
-            var sessionShort = page == ShellPage.Web
-                ? (_shell.Library.SelectedSession?.Name ?? "未选择会话")
-                : (_shell.Capture.SessionId is { } sid ? $"会话 #{sid.ToString(CultureInfo.InvariantCulture)}" : "未开始会话");
-            _navFootText.Text = $"{(capturing ? "抓包中" : "已停止")} · {channel} · {sessionShort}";
-            if (_nav.TryGetValue(ShellPage.Sessions, out var sessionsNav) && sessionsNav.Badge is not null)
+            stack.Children.Add(entry);
+        }
+
+        var popup = new Popup
+        {
+            PlacementTarget = anchor,
+            Placement = PlacementMode.BottomEdgeAlignedLeft,
+            IsLightDismissEnabled = true,
+            Child = new Border
             {
-                sessionsNav.Badge.Text = _shell.Library.SessionItems.Count.ToString(CultureInfo.InvariantCulture);
-            }
-
-            // 状态栏
-            _statusDot.Background = capturing ? palette.OkFg : palette.TagSlateFg;
-            _statusCapture.Text = $"{(capturing ? "抓包中" : "已停止")} · {channel}";
-            var packets = page == ShellPage.Web ? _shell.Library.PacketRows : _shell.Capture.Packets;
-            var blocked = 0;
-            var modified = 0;
-            foreach (var packet in packets)
-            {
-                if (packet.Verdict == PacketVerdict.Blocked)
-                {
-                    blocked++;
-                }
-                else if (packet.Verdict == PacketVerdict.Modified)
-                {
-                    modified++;
-                }
-            }
-
-            _statusCounts.Text = $"{packets.Count.ToString(CultureInfo.InvariantCulture)} 已捕获";
-            _statusBlocked.Text = $"拦截 {blocked.ToString(CultureInfo.InvariantCulture)}";
-            _statusModified.Text = $"修改 {modified.ToString(CultureInfo.InvariantCulture)}";
-
-            if (_shell.IsChannelPage)
-            {
-                UpdateToolbar();
-            }
-        }
-        finally
-        {
-            _updating = false;
-        }
-    }
-
-    private void UpdateStatusBar() => UpdateChrome();
-
-    private async Task ExportCurrentAsync()
-    {
-        if (_shell.Page is ShellPage.Nic or ShellPage.App && _shell.Capture.SessionId is { } id)
-        {
-            if (_shell.Library.CurrentSessionId != id)
-            {
-                await _shell.Library.RefreshAsync().ConfigureAwait(true);
-                await _shell.Library.OpenSessionAsync(id).ConfigureAwait(true);
-            }
-        }
-
-        if (_shell.Library.CurrentSessionId is null)
-        {
-            _ui.Navigation.Navigate(ShellPage.Sessions);
-            return;
-        }
-
-        await _shell.Library.ExportAsync().ConfigureAwait(true);
-    }
-
-    /// <summary>当前通道可追踪的会话：实时/应用通道取抓包会话，Web 通道取库会话。</summary>
-    private long? FollowSessionId() => _shell.Page switch
-    {
-        ShellPage.Nic or ShellPage.App => _shell.Capture.SessionId,
-        ShellPage.Web => _shell.Library.CurrentSessionId,
-        _ => null,
-    };
-
-    private void OpenFollowFromCurrent()
-    {
-        if (FollowSessionId() is { } sessionId)
-        {
-            OpenFollow(sessionId);
-        }
-    }
-
-    /// <summary>按会话打开追踪流窗口（工具栏 / 右键菜单 / 快捷键共用）。</summary>
-    internal void OpenFollow(long sessionId) =>
-        new FollowStreamWindow(_shell.Follow, sessionId, _ui.Clipboard).Show();
-
-    /// <summary>窗口级异常兜底：写回当前页的状态文本并统一呈现（§30.3 IUiErrorPresenter），不弹未处理异常。</summary>
-    internal async Task RunSafeAsync(Func<Task> action)
-    {
-        try
-        {
-            await action().ConfigureAwait(true);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            switch (_shell.Page)
-            {
-                case ShellPage.Nic or ShellPage.App or ShellPage.Config:
-                    _shell.Capture.ReportUnexpected(ex);
-                    break;
-                case ShellPage.Toolbox:
-                    _shell.Toolbox.ReportUnexpected(ex);
-                    break;
-                case ShellPage.Web or ShellPage.Diag or ShellPage.Sessions or ShellPage.Panels:
-                    _shell.Library.ReportUnexpected(ex);
-                    break;
-                default:
-                    break;
-            }
-
-            _ui.Errors.PresentFatal(ex);
-        }
-    }
-
-    /// <summary>复制文本到剪贴板（工具箱与详情坞用；失败提示而不静默，UI 规范 §30.7）。</summary>
-    internal async Task CopyAsync(string text)
-    {
-        if (!await _ui.Clipboard.SetTextAsync(text).ConfigureAwait(true))
-        {
-            _ui.Notifications.Show(UiNotificationLevel.Warning, LogEvents.UiInteractionDegraded, "复制失败：剪贴板不可用");
-        }
-    }
-
-    /// <summary>把字节保存成 .bin（详情坞字节视图「导出 .bin」用）；取消返回 <c>null</c>。</summary>
-    internal async Task<string?> SaveBytesAsync(byte[] bytes)
-    {
-        var path = await _ui.Files.PickSaveAsync(new UiFilePickerOptions("导出字节（.bin）", ["*.bin"])).ConfigureAwait(true);
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return null;
-        }
-
-        await File.WriteAllBytesAsync(path, bytes).ConfigureAwait(true);
-        return path;
-    }
-
-    /// <summary>把指定包载荷按格式导出为文本/原始字节文件（详情坞「导出包载荷」用）；取消或失败返回 <c>null</c>。</summary>
-    /// <param name="packetId">包 ID。</param>
-    /// <param name="format">载荷导出格式。</param>
-    internal async Task<string?> ExportPacketPayloadAsync(long packetId, PayloadExportFormat format)
-    {
-        var (extension, title) = format switch
-        {
-            PayloadExportFormat.Hex => (".hex", "导出载荷（Hex 文本）"),
-            PayloadExportFormat.Base64 => (".b64", "导出载荷（Base64）"),
-            PayloadExportFormat.Raw => (".bin", "导出载荷（原始字节）"),
-            _ => (".txt", "导出载荷（文本）"),
+                Margin = new Thickness(0, 2, 0, 0),
+                Padding = new Thickness(2),
+                Background = palette.Surface,
+                BorderBrush = palette.Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                MinWidth = 170,
+                BoxShadow = new BoxShadows(new BoxShadow { Blur = 16, OffsetY = 6, Color = Color.FromArgb(0x30, 0, 0, 0) }),
+                Child = stack,
+            },
         };
-        var path = await _ui.Files.PickSaveAsync(new UiFilePickerOptions(title, ["*" + extension])).ConfigureAwait(true);
-        if (string.IsNullOrWhiteSpace(path))
+        popup.Closed += (_, _) =>
         {
-            return null;
-        }
-
-        return await _shell.Library.ExportPacketPayloadAsync(packetId, path, format).ConfigureAwait(true) ? path : null;
+            if (ReferenceEquals(_menuPopup, popup))
+            {
+                _menuPopup = null;
+                _menuPopupGroup = null;
+                _chrome.CloseMenuCommand.Execute(null);
+            }
+        };
+        _menuPopup = popup;
+        _menuPopupGroup = groupKey;
+        popup.Open();
     }
 
-    /// <summary>导出当前会话的手势（注册与提示共用同一常量，避免文案漂移）。</summary>
-    private const string GestureExport = "Ctrl+E";
+    private void CloseMenuPopup()
+    {
+        if (_menuPopup is { } popup)
+        {
+            _menuPopup = null;
+            _menuPopupGroup = null;
+            popup.Close();
+        }
+    }
 
-    /// <summary>追踪流手势。</summary>
-    private const string GestureFollow = "Ctrl+Shift+F";
+    // ───────────────────────── 28px 状态栏 ─────────────────────────
+
+    private Border BuildStatusBar()
+    {
+        var palette = Ui.P;
+        _statusDot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = palette.TagSlateFg, VerticalAlignment = VerticalAlignment.Center };
+        _statusCapture = Ui.Text("已停止", 10.5, palette.Muted);
+        _statusCounts = Ui.Text("数据包总数：0 个", 10.5, palette.Muted);
+        _statusDisplay = Ui.Text("显示 0", 10.5, palette.Muted);
+        _statusBlocked = Ui.Text("已拦截 0", 10.5, palette.Muted);
+        _statusModified = Ui.Text("已修改 0", 10.5, palette.Muted);
+        _statusSent = Ui.Text("已发送 0", 10.5, palette.Muted);
+        _statusRight = Ui.Text("NetLens 桌面 · 本地处理", 10, palette.Muted, ellipsis: true);
+        _statusRight.MaxWidth = 260;
+
+        var left = Ui.HStack(12);
+        left.VerticalAlignment = VerticalAlignment.Center;
+        left.Margin = new Thickness(10, 0, 0, 0);
+        left.Children.Add(_statusDot);
+        left.Children.Add(_statusCapture);
+        left.Children.Add(_statusCounts);
+        left.Children.Add(_statusDisplay);
+        left.Children.Add(_statusBlocked);
+        left.Children.Add(_statusModified);
+        left.Children.Add(_statusSent);
+        left.Children.Add(_statusRight);
+
+        var services = Ui.HStack(4);
+        services.VerticalAlignment = VerticalAlignment.Center;
+        services.Margin = new Thickness(0, 0, 10, 0);
+        foreach (var toggle in _chrome.ServiceToggles)
+        {
+            services.Children.Add(BuildServiceToggle(toggle));
+        }
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        Grid.SetColumn(left, 0);
+        Grid.SetColumn(services, 1);
+        grid.Children.Add(left);
+        grid.Children.Add(services);
+
+        return new Border
+        {
+            Height = ShellMetrics.StatusHeight,
+            Background = palette.SurfaceAlt,
+            BorderBrush = palette.Border,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Child = grid,
+        };
+    }
+
+    private Border BuildServiceToggle(ShellChromeViewModel.ServiceToggleState toggle)
+    {
+        var palette = Ui.P;
+        var dot = new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), VerticalAlignment = VerticalAlignment.Center };
+        var text = Ui.Text(toggle.Label, 10, palette.Muted);
+        var content = Ui.HStack(4);
+        content.VerticalAlignment = VerticalAlignment.Center;
+        content.Children.Add(dot);
+        content.Children.Add(text);
+        var button = new Border
+        {
+            Height = 22,
+            Padding = new Thickness(7, 0, 7, 0),
+            CornerRadius = new CornerRadius(4),
+            Background = palette.Transparent,
+            Cursor = new Cursor(StandardCursorType.Hand),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = content,
+        };
+        button.PointerEntered += (_, _) => button.Background = palette.Hover;
+        button.PointerExited += (_, _) => button.Background = palette.Transparent;
+        button.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(button).Properties.IsLeftButtonPressed)
+            {
+                toggle.ToggleCommand.Execute(null);
+                e.Handled = true;
+            }
+        };
+        ToolTip.SetTip(button, toggle.Tooltip);
+        _scope.Watch(toggle, nameof(ShellChromeViewModel.ServiceToggleState.IsOn), () =>
+        {
+            dot.Background = toggle.IsOn ? palette.OkFg : palette.TagSlateFg;
+            text.Foreground = toggle.IsOn ? palette.AccentText : palette.Muted;
+        });
+        return button;
+    }
+
+    // ───────────────────────── 左侧选择列表（网卡 / 应用） ─────────────────────────
+
+    private void BuildPicker()
+    {
+        var palette = Ui.P;
+        var picker = _chrome.Picker;
+
+        _pickerTitle = Ui.Text(picker.Title, 11.5, palette.Text, FontWeight.SemiBold);
+        _pickerCount = Ui.Text(picker.CountText, 10, palette.Muted);
+        _pickerPickAppsBtn = ShellUi.IconButton("plus", "获取系统进程：选择更多程序", () => picker.PickAppsCommand.Execute(null), size: 13);
+        _pickerPickAppsBtn.Width = 24;
+        _pickerPickAppsBtn.Height = 24;
+        var refresh = ShellUi.IconButton("refresh", "刷新列表", () => picker.RefreshCommand.Execute(null), size: 13);
+        refresh.Width = 24;
+        refresh.Height = 24;
+        var hide = ShellUi.IconButton("panel", "隐藏列表（收起左侧栏）", () => picker.ToggleCollapsedCommand.Execute(null), size: 13);
+        hide.Width = 24;
+        hide.Height = 24;
+        var acts = Ui.HStack(1);
+        acts.Children.Add(_pickerPickAppsBtn);
+        acts.Children.Add(refresh);
+        acts.Children.Add(hide);
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), ColumnSpacing = 5, Height = 36, Margin = new Thickness(8, 0, 4, 0) };
+        Grid.SetColumn(_pickerTitle, 0);
+        Grid.SetColumn(_pickerCount, 1);
+        Grid.SetColumn(acts, 3);
+        header.Children.Add(_pickerTitle);
+        header.Children.Add(_pickerCount);
+        header.Children.Add(acts);
+
+        _pickerSearch = new TextBox
+        {
+            Text = picker.AppFilter,
+            PlaceholderText = "搜索应用名 / PID / 路径",
+            FontSize = 11,
+            Background = palette.Transparent,
+            Foreground = palette.Text,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            MinHeight = 0,
+            Height = 24,
+            VerticalContentAlignment = VerticalAlignment.Center,
+        };
+        _pickerSearch.TextChanged += (_, _) =>
+        {
+            if (_pickerSyncing)
+            {
+                return;
+            }
+
+            _chrome.Picker.AppFilter = _pickerSearch.Text ?? string.Empty;
+        };
+        var searchRow = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            ColumnSpacing = 5,
+            Height = 28,
+            Margin = new Thickness(8, 4, 8, 4),
+        };
+        var searchIcon = Ui.Icon("search", 13, palette.Muted);
+        Grid.SetColumn(searchIcon, 0);
+        Grid.SetColumn(_pickerSearch, 1);
+        searchRow.Children.Add(searchIcon);
+        searchRow.Children.Add(_pickerSearch);
+        _pickerSearchField = new Border
+        {
+            Background = palette.SurfaceAlt,
+            BorderBrush = palette.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(ShellMetrics.CtrlRadius),
+            Margin = new Thickness(8, 4, 8, 4),
+            Child = searchRow,
+            IsVisible = picker.ShowSearch,
+        };
+
+        _pickerList = new StackPanel { Spacing = 2, Margin = new Thickness(6, 0, 6, 6) };
+        var scroll = new ScrollViewer
+        {
+            Content = _pickerList,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+
+        _pickerGrid = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto,*"),
+            RowSpacing = 2,
+        };
+        Grid.SetRow(header, 0);
+        Grid.SetRow(_pickerSearchField, 1);
+        Grid.SetRow(scroll, 2);
+        _pickerGrid.Children.Add(header);
+        _pickerGrid.Children.Add(_pickerSearchField);
+        _pickerGrid.Children.Add(scroll);
+
+        _pickerExpandBtn = ShellUi.IconButton("panel", picker.ExpandTip, () => picker.ToggleCollapsedCommand.Execute(null), size: 15);
+        _pickerRailCount = Ui.Text(picker.RailCount, 10, palette.Muted, mono: true);
+        _pickerRail = new StackPanel { Spacing = 8, Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
+        _pickerRail.Children.Add(_pickerExpandBtn);
+        _pickerRail.Children.Add(_pickerRailCount);
+    }
+
+    // ───────────────────────── 快捷键与键盘 ─────────────────────────
 
     /// <summary>注册快捷键（§30.3 IShortcutService）：注册表用于展示与冲突检查，行为由同一张表分发。</summary>
     private void RegisterShortcuts()
     {
-        AddShortcut(Key.O, KeyModifiers.Control, "Ctrl+O", "会话管理·导入", () => _ui.Navigation.Navigate(ShellPage.Sessions));
-        AddShortcut(Key.E, KeyModifiers.Control, GestureExport, "会话·导出", () => _ = RunSafeAsync(ExportCurrentAsync));
-        AddShortcut(Key.F5, KeyModifiers.None, "F5", "当前页刷新", () => _ = RunSafeAsync(RefreshCurrentAsync));
-        AddShortcut(Key.F, KeyModifiers.Control | KeyModifiers.Shift, GestureFollow, "追踪流", OpenFollowFromCurrent);
+        AddShortcut(Key.O, KeyModifiers.Control, "Ctrl+O", "会话管理·导入", () => _chrome.Navigate(ShellPage.Sessions));
+        AddShortcut(Key.E, KeyModifiers.Control, GestureExport, "会话·导出", () => _chrome.ExportCommand.Execute(null));
+        AddShortcut(Key.F5, KeyModifiers.None, "F5", "当前页刷新", () => _chrome.RefreshCommand.Execute(null));
+        AddShortcut(Key.F, KeyModifiers.Control | KeyModifiers.Shift, GestureFollow, "追踪流", _chrome.OpenFollowFromCurrent);
+        AddShortcut(Key.K, KeyModifiers.Control, "Ctrl+K", "命令面板", () => _chrome.TogglePaletteCommand.Execute(null));
+        // 缩放只登记主键盘 = / -（小键盘 +/- 留给数字输入场景）
+        AddShortcut(Key.OemPlus, KeyModifiers.Control, "Ctrl+=", "界面·放大", () => ApplyZoom(UiZoom.Next(_zoom)));
+        AddShortcut(Key.OemMinus, KeyModifiers.Control, "Ctrl+-", "界面·缩小", () => ApplyZoom(UiZoom.Prev(_zoom)));
+        AddShortcut(Key.D0, KeyModifiers.Control, "Ctrl+0", "界面·复位缩放", () => ApplyZoom(1.0));
 
         // 冲突在启动时暴露，避免重复手势静默失效（§30.3 IShortcutService.Validate）。
         var conflicts = _ui.Shortcuts.Validate();
@@ -1402,6 +1587,18 @@ public sealed class MainWindow : Window
     /// <inheritdoc />
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (_palette.HandleKey(e))
+        {
+            return;
+        }
+
+        if (e.Key == Key.Escape && _menuPopup is not null)
+        {
+            _chrome.CloseMenuCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
         foreach (var (key, modifiers, invoke) in _shortcuts)
         {
             if (e.Key == key && e.KeyModifiers == modifiers && invoke())
@@ -1414,206 +1611,5 @@ public sealed class MainWindow : Window
         base.OnKeyDown(e);
     }
 
-    private async Task RefreshCurrentAsync()
-    {
-        if (_shell.Page == ShellPage.Panels)
-        {
-            await _panelsPage.RefreshAsync().ConfigureAwait(true);
-            return;
-        }
-
-        if (_shell.Page == ShellPage.WeChat)
-        {
-            await _shell.WeChat.RefreshAsync().ConfigureAwait(true);
-            return;
-        }
-
-        if (_shell.Page == ShellPage.Diag)
-        {
-            if (_shell.AttributionDiagnostics is { } diagnostics)
-            {
-                await diagnostics.RefreshAsync().ConfigureAwait(true);
-            }
-
-            await _shell.Library.RefreshAsync().ConfigureAwait(true);
-            return;
-        }
-
-        if (_shell.Page is ShellPage.Web or ShellPage.Sessions)
-        {
-            await _shell.Library.RefreshAsync().ConfigureAwait(true);
-            return;
-        }
-
-        await _shell.Capture.LoadAsync().ConfigureAwait(true);
-    }
-
-    /// <summary>清空包表：抓包中清空会丢掉表格已采集的行（会话库不受影响），只在不可恢复时确认（§30.3 IDialogService）。</summary>
-    private async Task ClearPacketsAsync()
-    {
-        if (_shell.Capture.IsCapturing
-            && !await _ui.Dialogs.ConfirmAsync(
-                "清空包表",
-                "抓包进行中：表格里已采集的行清空后不会自动恢复（会话库中的包不受影响）。继续吗？",
-                _ui.Localization["action.confirm"],
-                _ui.Localization["action.cancel"]).ConfigureAwait(true))
-        {
-            return;
-        }
-
-        _shell.Capture.ClearPackets();
-    }
-
-    /// <summary>状态栏右侧：忙碌优先，其次最近通知（6 秒后回落到默认文案）。</summary>
-    private void UpdateStatusRight()
-    {
-        var palette = Ui.P;
-        if (_ui.Busy.IsBusy)
-        {
-            _statusRight.Text = $"{_ui.Busy.Title} · {_ui.Busy.Percent}%";
-            _statusRight.Foreground = palette.AccentText;
-        }
-        else if (_noticeText is not null)
-        {
-            _statusRight.Text = _noticeText;
-            _statusRight.Foreground = _noticeBrush ?? palette.Muted;
-        }
-        else
-        {
-            _statusRight.Text = "NetLens 桌面 · 本地处理";
-            _statusRight.Foreground = palette.Muted;
-        }
-    }
-
-    private void OnBusyChanged(object? sender, EventArgs e) => _ui.Dispatcher.Post(UpdateStatusRight);
-
-    private void OnNotified(object? sender, UiNotification notification)
-    {
-        var palette = Ui.P;
-        _noticeText = $"{LevelLabel(notification.Level)} · {notification.Code} · {notification.Message}";
-        _noticeBrush = notification.Level switch
-        {
-            UiNotificationLevel.Error => palette.BadFg,
-            UiNotificationLevel.Warning => palette.InfFg,
-            UiNotificationLevel.Success => palette.OkFg,
-            _ => palette.Muted,
-        };
-        _noticeTimer.Stop();
-        _noticeTimer.Start();
-        UpdateStatusRight();
-    }
-
-    private static string LevelLabel(UiNotificationLevel level) => level switch
-    {
-        UiNotificationLevel.Success => "成功",
-        UiNotificationLevel.Warning => "警告",
-        UiNotificationLevel.Error => "错误",
-        _ => "信息",
-    };
-
-    /// <summary>
-    /// 外观切换后重建控件树：颜色令牌在构建期取快照，只改 <see cref="Application.RequestedThemeVariant"/> 不会重绘手写控件。
-    /// 先显示新窗再关旧窗，避免「最后窗口关闭」触发应用退出。
-    /// </summary>
-    internal void Recreate()
-    {
-        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop)
-        {
-            return;
-        }
-
-        var next = new MainWindow(_shell, _ui);
-        desktop.MainWindow = next;
-        next.Show();
-        Close();
-    }
-
-    private void OnShellChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(ShellViewModel.Page))
-        {
-            ApplyPage();
-        }
-    }
-
-    private void OnTargetsBarChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (_shell.Page != ShellPage.App)
-        {
-            return;
-        }
-
-        // 范围事件可能来自抓包线程、统计刷新来自 UI 轮询：统一投递到 UI 线程重建目标条。
-        _ui.Dispatcher.Post(UpdateTargetBar);
-    }
-
-    private void OnCaptureChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(CaptureViewModel.IsCapturing) or nameof(CaptureViewModel.SessionId) or nameof(CaptureViewModel.StatisticsText))
-        {
-            UpdateChrome();
-            return;
-        }
-
-        if (e.PropertyName is nameof(CaptureViewModel.SelectedInterface) or nameof(CaptureViewModel.SelectedApp) or nameof(CaptureViewModel.SelectedMode) or nameof(CaptureViewModel.DriverText) or nameof(CaptureViewModel.HasAppSelection))
-        {
-            if (_shell.IsChannelPage)
-            {
-                UpdateTargetBar();
-            }
-
-            UpdateChrome();
-        }
-    }
-
-    private void OnLibraryChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(MainViewModel.SelectedSession) or nameof(MainViewModel.CurrentSessionId) or nameof(MainViewModel.StatusText))
-        {
-            if (_shell.IsChannelPage)
-            {
-                UpdateTargetBar();
-            }
-
-            UpdateChrome();
-        }
-    }
-
-    private void OnSessionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_shell.IsChannelPage)
-        {
-            UpdateTargetBar();
-        }
-
-        UpdateChrome();
-    }
-
-    private void OnInterfacesChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_shell.Page == ShellPage.Nic)
-        {
-            UpdateTargetBar();
-        }
-    }
-
-    private void OnAppsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (_shell.Page == ShellPage.App)
-        {
-            UpdateTargetBar();
-        }
-    }
-
-    private async Task RunPollAsync()
-    {
-        if (_shell.Capture.IsCapturing)
-        {
-            await RunSafeAsync(() => _shell.Capture.PollAsync());
-            // 目标条归属统计随轮询刷新（未归属率过高时给出警告）；失败只写 Warning，不影响抓包。
-            await RunSafeAsync(() => _shell.TargetsBar.RefreshStatsAsync());
-        }
-    }
-
-    private sealed record NavEntry(Border Root, Border Indicator, TextBlock Label, TextBlock? Badge);
+    private void OnRecreateRequested(object? sender, EventArgs e) => Recreate();
 }
