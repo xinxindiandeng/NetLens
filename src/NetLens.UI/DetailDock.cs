@@ -40,7 +40,8 @@ internal sealed class DetailDock
     private readonly TextBlock _experts;
     private readonly SelectableTextBlock _detail;
     private readonly ProtocolTreeView _tree = new();
-    private readonly WrapPanel _treeTools;
+    private readonly StackPanel _treeTools;
+    private readonly TextBlock _treeStats;
     private readonly WrapPanel _binvTools;
     private readonly HexTextView _hex;
     private readonly ScrollViewer _detailScroll;
@@ -49,8 +50,12 @@ internal sealed class DetailDock
     private readonly Grid _hexView;
     private readonly TextBlock _tabTreeLabel;
     private readonly TextBlock _tabHexLabel;
+    private readonly Border _tabTreeChip;
+    private readonly Border _tabHexChip;
     private readonly TextBlock _binvTabTreeLabel;
     private readonly TextBlock _binvTabHexLabel;
+    private readonly Border _binvTabTreeChip;
+    private readonly Border _binvTabHexChip;
     private readonly TextBlock _binvTitle;
     private readonly TextBlock _binvSub;
     private readonly TextBlock _hexInfo;
@@ -143,8 +148,8 @@ internal sealed class DetailDock
         _removeNote = removeNote;
         var palette = Ui.P;
 
-        // ── 协议树视图（标题 + 标签 + 键值 + 可折叠协议树）────────────────────────────────────────────
-        _title = Ui.Text("包详情", 13, palette.Text, FontWeight.SemiBold);
+        // ── 协议树视图（头部卡片：图标 + 包号 + 标签 + 复制；键值卡；胶囊页签 + 协议树面板）──────────────
+        _title = Ui.Text("包详情", 14.5, palette.Text, FontWeight.SemiBold);
         _tags = new WrapPanel { Orientation = Orientation.Horizontal };
         _time = ValueText();
         _flow = ValueText();
@@ -152,14 +157,21 @@ internal sealed class DetailDock
         _direction = ValueText();
         _verdict = ValueText();
         _experts = ValueText();
+        // 时间 / 流 / 长度是结构化数值（等宽更易读），方向 / 结论 / 专家按语义着色（见 ShowPacket）
+        _time.FontFamily = Ui.MonoFont;
+        _flow.FontFamily = Ui.MonoFont;
+        _length.FontFamily = Ui.MonoFont;
+        _time.FontSize = 10.5;
+        _flow.FontSize = 10.5;
+        _length.FontSize = 10.5;
 
-        // 键值两两并排（3 行 × 2 组）：紧凑坞与独立窗口共用同一密度，避免大窗口右侧大片空白
+        // 键值两两并排（3 行 × 2 组）+ 列间 1px 分隔线：左组 时间 / 长度 / 结论，右组 流 / 方向 / 专家
         var kv = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,*"),
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,1,Auto,*"),
             RowDefinitions = new RowDefinitions("Auto,Auto,Auto"),
-            RowSpacing = 4,
-            ColumnSpacing = 10,
+            RowSpacing = 5,
+            ColumnSpacing = 8,
         };
         var kvCells = new (string Label, Control Value)[]
         {
@@ -168,19 +180,41 @@ internal sealed class DetailDock
         };
         for (var i = 0; i < kvCells.Length; i++)
         {
-            AddKv(kv, i / 2, kvCells[i].Label, kvCells[i].Value, (i % 2) * 2);
+            // 奇数列（空列 2）留给竖分隔线：左组 0/1 列，右组 3/4 列
+            AddKv(kv, i / 2, kvCells[i].Label, kvCells[i].Value, (i % 2) * 3);
         }
+
+        var kvDivider = new Border
+        {
+            Background = palette.Divider,
+            Width = 1,
+            Margin = new Thickness(4, 0, 4, 0),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        Grid.SetColumn(kvDivider, 2);
+        Grid.SetRowSpan(kvDivider, 3);
+        kv.Children.Add(kvDivider);
+        var kvCard = new Border
+        {
+            Background = palette.SurfaceAlt,
+            BorderBrush = palette.Divider,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 9, 12, 9),
+            Child = kv,
+        };
 
         _detail = new SelectableTextBlock
         {
             Text = string.Empty,
             FontFamily = Ui.MonoFont,
             FontSize = 11,
-            Foreground = palette.Text,
+            Foreground = palette.Muted,
             TextWrapping = TextWrapping.NoWrap,
+            Margin = new Thickness(10, 8, 10, 10),
         };
         // 树与纯文本共用同一个滚动区：有结构化详情时显示可折叠树，否则回落到文本
-        var detailBody = new StackPanel { Spacing = 2 };
+        var detailBody = new StackPanel { Spacing = 2, Margin = new Thickness(6, 6, 6, 8) };
         detailBody.Children.Add(_tree);
         detailBody.Children.Add(_detail);
         _detailScroll = new ScrollViewer
@@ -190,76 +224,105 @@ internal sealed class DetailDock
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
 
-        // 页签（协议树 / 字节）：树视图与字节视图各放一组（原型二进制查看器自带头部）
-        _tabTreeLabel = Ui.Text("协议树", 10.5, palette.Text, FontWeight.SemiBold);
+        // 页签（协议树 / 字节）：胶囊页签，激活态 AccentSoft 底 + AccentText 字；树视图与字节视图各放一组
+        _tabTreeLabel = Ui.Text("协议树", 10.5, palette.Muted);
         _tabHexLabel = Ui.Text("字节", 10.5, palette.Muted);
-        var treeTab = Ui.Clickable(_tabTreeLabel, () => SetHexMode(false), radius: 4, padding: new Thickness(6, 2, 6, 2));
-        var hexTab = Ui.Clickable(_tabHexLabel, () => SetHexMode(true), radius: 4, padding: new Thickness(6, 2, 6, 2));
+        _tabTreeChip = TabChip(_tabTreeLabel, () => SetHexMode(false));
+        _tabHexChip = TabChip(_tabHexLabel, () => SetHexMode(true));
         _binvTabTreeLabel = Ui.Text("协议树", 10, palette.Muted);
-        _binvTabHexLabel = Ui.Text("字节", 10, palette.Text, FontWeight.SemiBold);
-        var binvTreeTab = Ui.Clickable(_binvTabTreeLabel, () => SetHexMode(false), radius: 4, padding: new Thickness(6, 2, 6, 2));
-        var binvHexTab = Ui.Clickable(_binvTabHexLabel, () => SetHexMode(true), radius: 4, padding: new Thickness(6, 2, 6, 2));
+        _binvTabHexLabel = Ui.Text("字节", 10, palette.Muted);
+        _binvTabTreeChip = TabChip(_binvTabTreeLabel, () => SetHexMode(false));
+        _binvTabHexChip = TabChip(_binvTabHexLabel, () => SetHexMode(true));
 
-        // 协议树模式下的操作条（全展开 / 全折叠），仅树视图可见
-        _treeTools = ChipRow();
+        // 协议树模式下的操作条（统计 + 全展开 / 全折叠），仅树视图可见
+        _treeStats = Ui.Text(string.Empty, 9.5, palette.Muted, mono: true);
+        _treeStats.VerticalAlignment = VerticalAlignment.Center;
+        _treeStats.Margin = new Thickness(0, 0, 4, 0);
+        _treeTools = Ui.HStack(4);
         _treeTools.IsVisible = false;
         _treeTools.HorizontalAlignment = HorizontalAlignment.Right;
         _treeTools.VerticalAlignment = VerticalAlignment.Center;
-        _treeTools.Children.Add(Ui.Clickable(
-            Ui.Text("全展开", 9.5, palette.Muted),
-            () => _tree.ExpandAll(),
-            radius: 999,
-            padding: new Thickness(5, 1, 5, 1)));
-        _treeTools.Children.Add(Ui.Clickable(
-            Ui.Text("全折叠", 9.5, palette.Muted),
-            () => _tree.CollapseAll(),
-            radius: 999,
-            padding: new Thickness(5, 1, 5, 1)));
+        _treeTools.Children.Add(_treeStats);
+        _treeTools.Children.Add(TreeToolButton("全展开", "expand", () => _tree.ExpandAll()));
+        _treeTools.Children.Add(TreeToolButton("全折叠", "collapse", () => _tree.CollapseAll()));
 
-        var treeHeadRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 6 };
+        // 树面板头部带：浅底 + 底部分隔线，左侧页签、右侧统计与操作
         var treeTabs = Ui.HStack(2);
-        treeTabs.Children.Add(treeTab);
-        treeTabs.Children.Add(hexTab);
+        treeTabs.VerticalAlignment = VerticalAlignment.Center;
+        treeTabs.Children.Add(_tabTreeChip);
+        treeTabs.Children.Add(_tabHexChip);
+        var treeHeadRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
         treeHeadRow.Children.Add(treeTabs);
-        Grid.SetColumn(_treeTools, 1);
+        Grid.SetColumn(_treeTools, 2);
         treeHeadRow.Children.Add(_treeTools);
-        treeHeadRow.Margin = new Thickness(0, 0, 0, 2);
-
-        var treePanel = new Border
+        var treeHeadBand = new Border
         {
             Background = palette.SurfaceAlt,
-            CornerRadius = new CornerRadius(6),
+            BorderBrush = palette.Divider,
+            BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(8, 6, 8, 6),
+            Child = treeHeadRow,
+        };
+
+        // 树面板：白底卡片 + 1px 描边 + 8px 圆角，头部带吸顶在滚动区之上
+        var treePanel = new Border
+        {
+            Background = palette.Surface,
+            BorderBrush = palette.Divider,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
             ClipToBounds = true,
             Child = new Grid
             {
                 RowDefinitions = new RowDefinitions("Auto,*"),
-                Children = { treeHeadRow, _detailScroll },
+                Children = { treeHeadBand, _detailScroll },
             },
         };
         Grid.SetRow(_detailScroll, 1);
 
+        // 头部卡片：左侧 30px 主色浅底图标 + 包号标题 + 标签，右侧描边胶囊「复制详情」
+        var copyLabel = Ui.HStack(4);
+        copyLabel.VerticalAlignment = VerticalAlignment.Center;
+        copyLabel.Children.Add(Ui.Icon("copy", 11, palette.Muted));
+        copyLabel.Children.Add(Ui.Text("复制详情", 10.5, palette.Muted));
         var copyTree = Ui.Clickable(
-            Ui.Text("复制详情", 10.5, palette.Muted),
+            copyLabel,
             () => _ = _host.RunSafeAsync(CopyAsync),
+            bg: palette.Surface,
+            hover: palette.Selected,
             border: palette.Border,
             radius: 999,
-            padding: new Thickness(8, 3, 8, 3));
-        var titleRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
-        titleRow.Children.Add(_title);
-        Grid.SetColumn(copyTree, 1);
-        copyTree.VerticalAlignment = VerticalAlignment.Center;
+            padding: new Thickness(9, 4, 10, 4));
+        copyTree.VerticalAlignment = VerticalAlignment.Top;
+        var pktIcon = new Border
+        {
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(8),
+            Background = palette.AccentSoft,
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = new Viewbox { Width = 16, Height = 16, Child = Ui.Icon("pulse", 16, palette.AccentText) },
+        };
+        var headText = new StackPanel { Spacing = 5 };
+        headText.Children.Add(_title);
+        headText.Children.Add(_tags);
+        var titleRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10 };
+        titleRow.Children.Add(pktIcon);
+        Grid.SetColumn(headText, 1);
+        titleRow.Children.Add(headText);
+        Grid.SetColumn(copyTree, 2);
         titleRow.Children.Add(copyTree);
 
         _treeView = new Grid
         {
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"),
-            RowSpacing = 6,
-            Children = { titleRow, _tags, kv, treePanel },
+            RowDefinitions = new RowDefinitions("Auto,Auto,*"),
+            RowSpacing = 10,
+            Children = { titleRow, kvCard, treePanel },
         };
-        Grid.SetRow(_tags, 1);
-        Grid.SetRow(kv, 2);
-        Grid.SetRow(treePanel, 3);
+        Grid.SetRow(kvCard, 1);
+        Grid.SetRow(treePanel, 2);
+        // 窄坞（嵌入面板 / 小窗）下树头部带放不下统计文字时自动隐藏，保证页签与两个按钮不被挤出右缘
+        _treeView.SizeChanged += (_, _) => _treeStats.IsVisible = _treeView.Bounds.Width >= 430;
 
         // ── 二进制与文本视图（原型 .binv：头部两行标题 + 工具栏 + 查找条 + 表 + 底栏）────────────────────
         _binvTitle = Ui.Text("包 #—", 12.5, palette.Text, FontWeight.SemiBold, ellipsis: true);
@@ -283,8 +346,8 @@ internal sealed class DetailDock
         binvTitles.Children.Add(_binvSub);
         var binvTabs = Ui.HStack(2);
         binvTabs.VerticalAlignment = VerticalAlignment.Center;
-        binvTabs.Children.Add(binvTreeTab);
-        binvTabs.Children.Add(binvHexTab);
+        binvTabs.Children.Add(_binvTabTreeChip);
+        binvTabs.Children.Add(_binvTabHexChip);
         var binvHead = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10 };
         binvHead.Children.Add(binvIcon);
         Grid.SetColumn(binvTitles, 1);
@@ -758,6 +821,67 @@ internal sealed class DetailDock
         return border;
     }
 
+    /// <summary>
+    /// 胶囊页签（协议树 / 字节）：激活态由 <see cref="StyleTab"/> 刷成 AccentSoft 底 + AccentText 字并记在底板的 <c>Tag</c>（激活标记）里；
+    /// 悬停只对非激活页签叠中性底色，避免把激活底色冲掉（与 <see cref="InteractiveChip"/> 同一思路）。
+    /// </summary>
+    /// <param name="label">页签文字。</param>
+    /// <param name="onClick">点击切换动作。</param>
+    private static Border TabChip(TextBlock label, Action onClick)
+    {
+        label.VerticalAlignment = VerticalAlignment.Center;
+        var chip = new Border
+        {
+            Child = label,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 4, 10, 4),
+            Background = Ui.P.Transparent,
+            Cursor = new Cursor(StandardCursorType.Hand),
+            VerticalAlignment = VerticalAlignment.Center,
+            Tag = false,
+        };
+        chip.PointerEntered += (_, _) =>
+        {
+            if (chip.Tag is false)
+            {
+                chip.Background = Ui.P.Hover;
+            }
+        };
+        chip.PointerExited += (_, _) =>
+        {
+            if (chip.Tag is false)
+            {
+                chip.Background = Ui.P.Transparent;
+            }
+        };
+        chip.PointerPressed += (_, e) =>
+        {
+            if (e.Handled || !e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed)
+            {
+                return;
+            }
+
+            onClick();
+            e.Handled = true;
+        };
+        return chip;
+    }
+
+    /// <summary>协议树工具按钮（矢量图标 + 文案的描边小胶囊：全展开 / 全折叠）。</summary>
+    /// <param name="text">按钮文案。</param>
+    /// <param name="icon">图标名（<see cref="Ui.Icon"/> 表）。</param>
+    /// <param name="onClick">点击动作。</param>
+    private static Border TreeToolButton(string text, string icon, Action onClick)
+    {
+        var row = Ui.HStack(4);
+        row.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(Ui.Icon(icon, 11, Ui.P.Muted));
+        row.Children.Add(Ui.Text(text, 9.5, Ui.P.Muted));
+        var button = Ui.Clickable(row, onClick, bg: Ui.P.Surface, hover: Ui.P.Selected, border: Ui.P.Border, radius: 5, padding: new Thickness(6, 2, 7, 2));
+        button.VerticalAlignment = VerticalAlignment.Center;
+        return button;
+    }
+
     /// <summary>工具栏切换按钮（原型 .bin-tgl）：内部文本与底色由 <see cref="StyleToggle"/> 按状态刷新。</summary>
     private Border ToolbarToggle(TextBlock label, Action onClick)
     {
@@ -905,16 +1029,25 @@ internal sealed class DetailDock
         _content.IsVisible = true;
         _title.Text = $"包 #{packet.Sequence}";
 
+        // 标签：协议 / 处理结论 / 方向三枚胶囊，间距用外边距（WrapPanel 自身无间距属性），换行时上下也留白
         var label = TrafficAnalysis.ProtoLabel(packet);
+        var verdictKey = TrafficAnalysis.VerdictKey(packet.Verdict);
         _tags.Children.Clear();
-        _tags.Children.Add(Ui.ProtoTag(label, TrafficAnalysis.ProtoKeyOf(label)));
-        _tags.Children.Add(Ui.ProtoTag(TrafficAnalysis.VerdictLabel(packet.Verdict), TrafficAnalysis.VerdictTagKey(TrafficAnalysis.VerdictKey(packet.Verdict))));
-        _tags.Children.Add(Ui.Tag(packet.Direction switch
+        foreach (var tag in (Border[])
+                 [
+                     Ui.ProtoTag(label, TrafficAnalysis.ProtoKeyOf(label)),
+                     Ui.ProtoTag(TrafficAnalysis.VerdictLabel(packet.Verdict), TrafficAnalysis.VerdictTagKey(verdictKey)),
+                     Ui.Tag(packet.Direction switch
+                     {
+                         PacketDirection.Outbound => "发送",
+                         PacketDirection.Inbound => "接收",
+                         _ => "方向未知",
+                     }, palette.TagSlateBg, palette.TagSlateFg, 9.5, 17, 3),
+                 ])
         {
-            PacketDirection.Outbound => "发送",
-            PacketDirection.Inbound => "接收",
-            _ => "方向未知",
-        }, palette.TagSlateBg, palette.TagSlateFg, 9.5, 17, 3));
+            tag.Margin = new Thickness(0, 0, 6, 0);
+            _tags.Children.Add(tag);
+        }
 
         _time.Text = packet.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff");
         _flow.Text = packet.Flow ?? "—";
@@ -926,7 +1059,19 @@ internal sealed class DetailDock
             _ => "未知",
         };
         _verdict.Text = $"{TrafficAnalysis.VerdictLabel(packet.Verdict)}（{packet.Verdict}）";
+        // 结论按语义着色（放行绿 / 改包琥珀 / 拦截·丢弃红），专家条数非零时高亮提示
+        _verdict.Foreground = packet.Verdict switch
+        {
+            PacketVerdict.Pass => palette.OkFg,
+            PacketVerdict.Modified => palette.InfFg,
+            PacketVerdict.Blocked or PacketVerdict.Dropped => palette.BadFg,
+            _ => palette.Text,
+        };
+        _verdict.FontWeight = packet.Verdict == PacketVerdict.None ? FontWeight.Normal : FontWeight.SemiBold;
         _experts.Text = packet.ExpertCount == 0 ? "无" : $"{packet.ExpertCount} 条";
+        _experts.Foreground = packet.ExpertCount == 0 ? palette.Muted : palette.InfFg;
+        _experts.FontWeight = packet.ExpertCount == 0 ? FontWeight.Normal : FontWeight.SemiBold;
+        _treeStats.Text = string.Empty;
         ShowFallback("正在读取协议树…");
         UpdateBinvHeader();
         ApplyMode();
@@ -958,6 +1103,10 @@ internal sealed class DetailDock
         _tree.IsVisible = true;
         _detail.IsVisible = false;
         _treeHasNodes = true;
+        var counts = ProtocolTreeView.Count(detail.Root);
+        _treeStats.Text = counts.Experts > 0
+            ? $"{counts.Nodes} 个协议 · {counts.Fields} 个字段 · {counts.Experts} 条专家"
+            : $"{counts.Nodes} 个协议 · {counts.Fields} 个字段";
         _treeTools.IsVisible = !_hexMode;
     }
 
@@ -971,6 +1120,7 @@ internal sealed class DetailDock
         _tree.IsVisible = false;
         _detail.IsVisible = true;
         _treeHasNodes = false;
+        _treeStats.Text = string.Empty;
         _treeTools.IsVisible = false;
     }
 
@@ -1008,18 +1158,25 @@ internal sealed class DetailDock
         _hexScroll.IsVisible = _hexMode;
         _treeTools.IsVisible = !_hexMode && _treeHasNodes;
         _footerRow.IsVisible = !_hexMode;
-        StyleTab(_tabTreeLabel, !_hexMode);
-        StyleTab(_tabHexLabel, _hexMode);
-        StyleTab(_binvTabTreeLabel, false);
-        StyleTab(_binvTabHexLabel, true);
+        StyleTab(_tabTreeLabel, _tabTreeChip, !_hexMode);
+        StyleTab(_tabHexLabel, _tabHexChip, _hexMode);
+        StyleTab(_binvTabTreeLabel, _binvTabTreeChip, false);
+        StyleTab(_binvTabHexLabel, _binvTabHexChip, true);
         ApplyFindVisibility();
         UpdateBinvHeader();
     }
 
-    private static void StyleTab(TextBlock label, bool active)
+    /// <summary>刷新页签激活态：激活页签 AccentSoft 底 + AccentText 半粗字，未激活透明底 + Muted；底板 <c>Tag</c> 记录激活标记供悬停处理判断。</summary>
+    /// <param name="label">页签文字。</param>
+    /// <param name="chip">页签底板（<see cref="TabChip"/> 创建）。</param>
+    /// <param name="active">是否当前页签。</param>
+    private static void StyleTab(TextBlock label, Border chip, bool active)
     {
-        label.Foreground = active ? Ui.P.Text : Ui.P.Muted;
+        var palette = Ui.P;
+        label.Foreground = active ? palette.AccentText : palette.Muted;
         label.FontWeight = active ? FontWeight.SemiBold : FontWeight.Normal;
+        chip.Background = active ? palette.AccentSoft : palette.Transparent;
+        chip.Tag = active;
     }
 
     /// <summary>刷新二进制查看器头部两行标题（原型 .binv-head：包号 · 协议 · 长度 / 应用 · 源 → 目的 · 来源 · 总长）。</summary>
@@ -1594,11 +1751,6 @@ internal sealed class DetailDock
             border.BorderThickness = new Thickness(1);
         }
     }
-
-    /// <summary>
-    /// 芯片行容器：WrapPanel 在坞宽不足时自动换行（原单行 StackPanel 只横向溢出，被父级裁掉后看着像重叠）。
-    /// </summary>
-    private static WrapPanel ChipRow() => Ui.WrapStack();
 
     private void ResetFind()
     {
@@ -2193,13 +2345,15 @@ internal sealed class DetailDock
         FontSize = 11,
         Foreground = Ui.P.Text,
         TextWrapping = TextWrapping.Wrap,
-        TextAlignment = TextAlignment.Right,
-        HorizontalAlignment = HorizontalAlignment.Right,
+        TextAlignment = TextAlignment.Left,
+        HorizontalAlignment = HorizontalAlignment.Left,
+        VerticalAlignment = VerticalAlignment.Center,
     };
 
     private static void AddKv(Grid grid, int row, string label, Control value, int column = 0)
     {
-        var key = Ui.Text(label, 11, Ui.P.Muted);
+        var key = Ui.Text(label, 10.5, Ui.P.Muted);
+        key.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetRow(key, row);
         Grid.SetColumn(key, column);
         Grid.SetRow(value, row);

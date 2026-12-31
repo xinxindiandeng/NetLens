@@ -54,6 +54,9 @@ internal static class Ui
     private static readonly (string Path, bool Filled)[] SunIcon = [("M8 5.4 A2.6 2.6 0 1 0 8 10.6 A2.6 2.6 0 1 0 8 5.4 Z M8 1.8 V3.1 M8 12.9 V14.2 M1.8 8 H3.1 M12.9 8 H14.2 M3.6 3.6 L4.5 4.5 M11.5 11.5 L12.4 12.4 M12.4 3.6 L11.5 4.5 M4.5 11.5 L3.6 12.4", false)];
     private static readonly (string Path, bool Filled)[] MoonIcon = [("M12.9 9.6 A5.2 5.2 0 0 1 6.4 3.1 A5.4 5.4 0 1 0 12.9 9.6 Z", false)];
     private static readonly (string Path, bool Filled)[] MonitorIcon = [("M2.2 3 H13.8 V10.6 H2.2 Z M5.4 13.2 H10.6 M8 10.6 V13.2", false)];
+    private static readonly (string Path, bool Filled)[] CopyIcon = [("M5.6 5.6 H12.8 V13 H5.6 Z M3.2 10.4 V3 H10.4 V5.6", false)];
+    private static readonly (string Path, bool Filled)[] ExpandAllIcon = [("M3.4 3.6 L8 7.6 L12.6 3.6 M3.4 8.4 L8 12.4 L12.6 8.4", false)];
+    private static readonly (string Path, bool Filled)[] CollapseAllIcon = [("M3.4 12.4 L8 8.4 L12.6 12.4 M3.4 7.6 L8 3.6 L12.6 7.6", false)];
 
     private static readonly Dictionary<string, (string Path, bool Filled)[]> Icons = new(StringComparer.Ordinal)
     {
@@ -80,6 +83,9 @@ internal static class Ui
         ["sun"] = SunIcon,
         ["moon"] = MoonIcon,
         ["monitor"] = MonitorIcon,
+        ["copy"] = CopyIcon,
+        ["expand"] = ExpandAllIcon,
+        ["collapse"] = CollapseAllIcon,
     };
 
     /// <summary>当前调色板。</summary>
