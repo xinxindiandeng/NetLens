@@ -142,6 +142,27 @@ public static class AppIdentityFactory
         return normalized.ToLowerInvariant();
     }
 
+    /// <summary>
+    /// Windows 系统目录的规范化路径（<c>win:path:</c> 小写完整路径；用于判定进程是否位于系统目录）。
+    /// 非 Windows 宿主（如 CI 的 Linux 运行器）没有系统目录时回退到默认安装目录 <c>C:\Windows</c>，
+    /// 保证分析 Windows 进程快照时系统应用判定与 Windows 一致；无法规范化时返回 <c>null</c>。
+    /// </summary>
+    public static string? ResolveWindowsDirectory()
+    {
+        var directory = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            directory = Environment.GetEnvironmentVariable("SystemRoot") ?? Environment.GetEnvironmentVariable("windir") ?? string.Empty;
+        }
+
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            directory = @"C:\Windows";
+        }
+
+        return TryNormalizePath(directory);
+    }
+
     /// <summary>把 64 位文件时间（FILETIME，UTC）转换为 <see cref="DateTimeOffset"/>；非法值返回 <c>null</c>。</summary>
     public static DateTimeOffset? FromFileTimeUtc(long fileTime)
     {

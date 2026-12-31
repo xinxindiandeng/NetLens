@@ -623,14 +623,14 @@ public sealed class AppPickerViewModel : ObservableObject
             return false;
         }
 
-        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var windows = AppIdentityFactory.ResolveWindowsDirectory();
         if (string.IsNullOrWhiteSpace(windows))
         {
             return false;
         }
 
         var normalized = path!.Replace('/', '\\');
-        var prefix = windows.TrimEnd('\\') + "\\";
+        var prefix = windows + "\\";
         return normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 

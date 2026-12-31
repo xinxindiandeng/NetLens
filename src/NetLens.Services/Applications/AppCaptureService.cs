@@ -65,7 +65,7 @@ public sealed class AppCaptureService
         _events = events;
         _activeFilters = activeFilters;
         _probe = probe ?? new DefaultAttributionEnvironmentProbe(catalog, connectionOwners, etwOwners);
-        _windowsDirectory = ResolveWindowsDirectory();
+        _windowsDirectory = AppIdentityFactory.ResolveWindowsDirectory();
     }
 
     /// <summary>
@@ -766,23 +766,6 @@ public sealed class AppCaptureService
 
         return path.Equals(windows, StringComparison.OrdinalIgnoreCase) ||
                path.StartsWith(windows + "\\", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string? ResolveWindowsDirectory()
-    {
-        var directory = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        if (string.IsNullOrWhiteSpace(directory))
-        {
-            directory = Environment.GetEnvironmentVariable("SystemRoot") ?? Environment.GetEnvironmentVariable("windir") ?? string.Empty;
-        }
-
-        if (string.IsNullOrWhiteSpace(directory))
-        {
-            // 非 Windows 宿主（如 CI 的 Linux 运行器）分析 Windows 进程路径时，按默认安装目录判定系统应用。
-            directory = @"C:\Windows";
-        }
-
-        return AppIdentityFactory.TryNormalizePath(directory);
     }
 
     private static void AddTargets(IReadOnlyList<AppCaptureTarget> source, List<AppCaptureTarget> destination, HashSet<string> keys)
