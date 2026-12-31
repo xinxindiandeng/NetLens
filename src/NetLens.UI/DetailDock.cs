@@ -933,7 +933,7 @@ internal sealed class DetailDock
         _ = _host.RunSafeAsync(() => LoadNotesAsync(packet));
         if (_hexMode)
         {
-            _ = _host.RunSafeAsync(() => LoadHexAsync(packet));
+            _ = _host.RunSafeAsync(() => LoadHexAsync(packet, applyFocus: true));
         }
     }
 
@@ -995,7 +995,7 @@ internal sealed class DetailDock
         UpdateNotes();
         if (hex && Current is { } packet && _hexLoadedId != packet.Id)
         {
-            _ = _host.RunSafeAsync(() => LoadHexAsync(packet));
+            _ = _host.RunSafeAsync(() => LoadHexAsync(packet, applyFocus: true));
         }
     }
 
@@ -1051,8 +1051,7 @@ internal sealed class DetailDock
         {
             var (enabled, reason) = SourceAt(i) switch
             {
-                ByteViewSource.RawFrame or ByteViewSource.TransportPayload => (true, (string?)null),
-                ByteViewSource.ReassembledStream => (false, "尚未接入"),
+                ByteViewSource.RawFrame or ByteViewSource.TransportPayload or ByteViewSource.ReassembledStream => (true, (string?)null),
                 ByteViewSource.DecryptedAppLayer => _reveal ? (true, null) : (false, "需开启明文显示"),
                 _ => (false, "仅改包预览可用"),
             };
@@ -1080,7 +1079,9 @@ internal sealed class DetailDock
         _syncingUi = false;
     }
 
-    private async Task LoadHexAsync(PacketRowDto packet)
+    /// <param name="packet">当前包。</param>
+    /// <param name="applyFocus">是否应用来源给出的聚焦偏移（换包 / 换来源 / 首次进字节页时为真；手动翻窗与备注跳转时为假，避免把用户拉回聚焦窗）。</param>
+    private async Task LoadHexAsync(PacketRowDto packet, bool applyFocus = false)
     {
         var generation = ++_hexGeneration;
         _hexInfo.Text = "读取字节…";
@@ -1143,6 +1144,31 @@ internal sealed class DetailDock
         RunFind(reset: false);
         UpdateHexStatus();
         AutoFitHex();
+        if (applyFocus && dto.FocusOffset is { } focus && focus >= 0)
+        {
+            // 来源给出聚焦偏移（如重组流中本包贡献起点）：不在当前窗口时翻到包含它的那一窗，否则滚到其所在行。
+            var loadedBytes = dto.Hex.Length == 0 ? 0 : (dto.Hex.Length + 1) / 3;
+            var relative = focus - _windowOffset;
+            if (relative < 0 || relative >= loadedBytes)
+            {
+                var target = WindowStartFor(focus);
+                if (target != _windowOffset)
+                {
+                    // 递归时仍带 applyFocus：新窗口读回后 relative 落入窗口内，由下一层负责滚动到本包所在行。
+                    _windowOffset = target;
+                    await LoadHexAsync(packet, applyFocus: true).ConfigureAwait(true);
+                    return;
+                }
+            }
+            else
+            {
+                // 新转储写入后 ScrollViewer 的 Extent 要到下一轮布局才更新，立即设偏移会被钳到旧范围。
+                Avalonia.Threading.Dispatcher.UIThread.Post(
+                    () => ScrollToRow(relative / _bytesPerRow),
+                    Avalonia.Threading.DispatcherPriority.Background);
+            }
+        }
+
         CompletePendingPacketNote();
     }
 
@@ -1186,7 +1212,7 @@ internal sealed class DetailDock
             _ = _host.RunSafeAsync(() => LoadNotesAsync(packet));
             if (_hexMode)
             {
-                _ = _host.RunSafeAsync(() => LoadHexAsync(packet));
+                _ = _host.RunSafeAsync(() => LoadHexAsync(packet, applyFocus: true));
             }
         }
     }
@@ -1500,6 +1526,7 @@ internal sealed class DetailDock
         ByteRegionKind.Network => "网络",
         ByteRegionKind.Transport => "传输",
         ByteRegionKind.App => "应用",
+        ByteRegionKind.PacketContribution => "本包",
         _ => "填充",
     };
 
@@ -1511,6 +1538,7 @@ internal sealed class DetailDock
         ByteRegionKind.Network => Ui.P.TagBlueBg,
         ByteRegionKind.Transport => Ui.P.TagAmberBg,
         ByteRegionKind.App => Ui.P.TagGreenBg,
+        ByteRegionKind.PacketContribution => Ui.P.AccentSoft,
         _ => Ui.P.TagPurpleBg,
     };
 

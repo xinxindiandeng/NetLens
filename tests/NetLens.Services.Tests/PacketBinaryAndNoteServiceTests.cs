@@ -85,18 +85,184 @@ public sealed class PacketBinaryViewServiceTests : IDisposable
         Assert.Equal(HttpPayload, System.Text.Encoding.ASCII.GetString(payload.Value.Bytes));
         Assert.Contains("载荷起点", payload.Value.SourceNote, StringComparison.Ordinal);
 
-        var stream = await service.GetWindowAsync(record.Id, ByteViewSource.ReassembledStream, 0, 64, ct);
+        // 单包 TCP 流：重组流就是该方向唯一一段载荷（0 = 流起点），并标出本包贡献区间。
+        var stream = await service.GetWindowAsync(record.Id, ByteViewSource.ReassembledStream, 0, 4096, ct);
         Assert.True(stream.IsSuccess);
-        Assert.True(stream.Value!.Unavailable);
-        Assert.Empty(stream.Value.Bytes);
-        Assert.False(string.IsNullOrWhiteSpace(stream.Value.SourceNote));
+        Assert.False(stream.Value!.Unavailable);
+        Assert.Equal(HttpPayload.Length, stream.Value.TotalBytes);
+        Assert.Equal(HttpPayload, System.Text.Encoding.ASCII.GetString(stream.Value.Bytes));
+        Assert.Contains("流内偏移", stream.Value.SourceNote, StringComparison.Ordinal);
+        Assert.Contains("正向", stream.Value.SourceNote, StringComparison.Ordinal);
+        Assert.Contains("流总长", stream.Value.SourceNote, StringComparison.Ordinal);
+        Assert.Equal(0, stream.Value.FocusOffset);
+        var contribution = Assert.Single(stream.Value.Regions);
+        Assert.Equal(ByteRegionKind.PacketContribution, contribution.Kind);
+        Assert.Equal(0, contribution.Offset);
+        Assert.Equal(HttpPayload.Length, contribution.Length);
 
         var sources = await service.GetSourcesAsync(record.Id, ct);
         Assert.True(sources.IsSuccess);
         Assert.Equal(Enum.GetValues<ByteViewSource>().Length, sources.Value!.Count);
         Assert.True(sources.Value.Single(item => item.Source == ByteViewSource.RawFrame).Available);
         Assert.True(sources.Value.Single(item => item.Source == ByteViewSource.TransportPayload).Available);
+        Assert.True(sources.Value.Single(item => item.Source == ByteViewSource.ReassembledStream).Available);
+        Assert.Equal(HttpPayload.Length, sources.Value.Single(item => item.Source == ByteViewSource.ReassembledStream).TotalBytes);
         Assert.False(sources.Value.Single(item => item.Source == ByteViewSource.ModifiedPreview).Available);
+    }
+
+    [Fact]
+    public async Task ReassembledStream_ReplaysOutOfOrderAndRetransmittedSegments_MarksContributionAndNotes()
+    {
+        var request = System.Text.Encoding.ASCII.GetBytes("GET /hello HTTP/1.1\r\nHost: example.com\r\n\r\n");
+        var response = System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK");
+        var part1 = request[..10];
+        var part2 = request[10..25];
+        var part3 = request[25..];
+        byte[] clientIp = [10, 0, 0, 1];
+        byte[] serverIp = [10, 0, 0, 2];
+        var start = new DateTimeOffset(2026, 6, 10, 9, 0, 0, TimeSpan.Zero);
+        var path = Path.Combine(_workspace, "reassemble.pcap");
+        File.WriteAllBytes(path, PcapFixture.BuildPcap(
+        [
+            (start, PcapFixture.TcpFrame(clientIp, serverIp, 12345, 80, 1000, 0, 0x18, part1)),
+            (start.AddMilliseconds(10), PcapFixture.TcpFrame(clientIp, serverIp, 12345, 80, 1025, 0, 0x18, part3)),
+            (start.AddMilliseconds(20), PcapFixture.TcpFrame(clientIp, serverIp, 12345, 80, 1010, 0, 0x18, part2)),
+            (start.AddMilliseconds(30), PcapFixture.TcpFrame(clientIp, serverIp, 12345, 80, 1000, 0, 0x18, part1)),
+            (start.AddMilliseconds(40), PcapFixture.TcpFrame(serverIp, clientIp, 80, 12345, 5000, 1025, 0x18, response)),
+        ]));
+        using var host = new TestHost();
+        var ct = TestContext.Current.CancellationToken;
+        var imported = await host.Sessions.ImportAsync(path, "reassemble", ct);
+        var packets = new List<PacketRecord>();
+        await foreach (var record in host.Query.QueryPacketsAsync(new PacketQuery(imported.SessionId), ct))
+        {
+            packets.Add(record);
+        }
+
+        Assert.Equal(5, packets.Count);
+        var service = new PacketBinaryViewService(host.Inspection);
+
+        // 第 1 包（首段）：方向流 = 完整请求（乱序段随后补齐），本包贡献 [0, 10)。
+        var first = await service.GetWindowAsync(packets[0].Id, ByteViewSource.ReassembledStream, 0, 4096, ct);
+        Assert.True(first.IsSuccess);
+        Assert.False(first.Value!.Unavailable);
+        Assert.Equal(request.Length, first.Value.TotalBytes);
+        Assert.Equal(request, first.Value.Bytes);
+        Assert.Contains("正向", first.Value.SourceNote, StringComparison.Ordinal);
+        Assert.DoesNotContain("乱序段", first.Value.SourceNote, StringComparison.Ordinal);
+        var firstRegion = Assert.Single(first.Value.Regions);
+        Assert.Equal(ByteRegionKind.PacketContribution, firstRegion.Kind);
+        Assert.Equal(0, firstRegion.Offset);
+        Assert.Equal(part1.Length, firstRegion.Length);
+
+        // 第 2 包（乱序到达的尾段）：按序号归位到流内偏移 25，来源说明标注乱序段。
+        var outOfOrder = await service.GetWindowAsync(packets[1].Id, ByteViewSource.ReassembledStream, 0, 4096, ct);
+        Assert.True(outOfOrder.IsSuccess);
+        Assert.False(outOfOrder.Value!.Unavailable);
+        Assert.Equal(request, outOfOrder.Value.Bytes);
+        Assert.Contains("流内偏移 0x0019", outOfOrder.Value.SourceNote, StringComparison.Ordinal);
+        Assert.Contains("乱序段", outOfOrder.Value.SourceNote, StringComparison.Ordinal);
+        Assert.Equal(25, outOfOrder.Value.FocusOffset);
+        var outOfOrderRegion = Assert.Single(outOfOrder.Value.Regions);
+        Assert.Equal(25, outOfOrderRegion.Offset);
+        Assert.Equal(part3.Length, outOfOrderRegion.Length);
+
+        // 第 3 包（补洞段）：贡献 [10, 25)。
+        var middle = await service.GetWindowAsync(packets[2].Id, ByteViewSource.ReassembledStream, 0, 4096, ct);
+        Assert.True(middle.IsSuccess);
+        Assert.False(middle.Value!.Unavailable);
+        Assert.Equal(request, middle.Value.Bytes);
+        var middleRegion = Assert.Single(middle.Value.Regions);
+        Assert.Equal(10, middleRegion.Offset);
+        Assert.Equal(part2.Length, middleRegion.Length);
+
+        // 第 4 包（重传首段）：流完整但来源说明标注重传，贡献区间仍在 [0, 10)。
+        var retransmission = await service.GetWindowAsync(packets[3].Id, ByteViewSource.ReassembledStream, 0, 4096, ct);
+        Assert.True(retransmission.IsSuccess);
+        Assert.False(retransmission.Value!.Unavailable);
+        Assert.Equal(request, retransmission.Value.Bytes);
+        Assert.Contains("重传", retransmission.Value.SourceNote, StringComparison.Ordinal);
+        var retransmissionRegion = Assert.Single(retransmission.Value.Regions);
+        Assert.Equal(0, retransmissionRegion.Offset);
+        Assert.Equal(part1.Length, retransmissionRegion.Length);
+
+        // 第 5 包（反向响应）：0 = 反向流起点，流内只有响应字节。
+        var reverse = await service.GetWindowAsync(packets[4].Id, ByteViewSource.ReassembledStream, 0, 4096, ct);
+        Assert.True(reverse.IsSuccess);
+        Assert.False(reverse.Value!.Unavailable);
+        Assert.Equal(response.Length, reverse.Value.TotalBytes);
+        Assert.Equal(response, reverse.Value.Bytes);
+        Assert.Contains("反向", reverse.Value.SourceNote, StringComparison.Ordinal);
+        var reverseRegion = Assert.Single(reverse.Value.Regions);
+        Assert.Equal(0, reverseRegion.Offset);
+        Assert.Equal(response.Length, reverseRegion.Length);
+
+        // 分窗：贡献区间裁剪到当前窗口；窗口与本包区间无交集时不产生分区。
+        var clipped = await service.GetWindowAsync(packets[0].Id, ByteViewSource.ReassembledStream, 5, 8, ct);
+        Assert.True(clipped.IsSuccess);
+        Assert.True(clipped.Value!.Truncated);
+        Assert.Equal(5, clipped.Value.Offset);
+        Assert.Equal(request[5..13], clipped.Value.Bytes);
+        var clippedRegion = Assert.Single(clipped.Value.Regions);
+        Assert.Equal(ByteRegionKind.PacketContribution, clippedRegion.Kind);
+        Assert.Equal(0, clippedRegion.Offset);
+        Assert.Equal(5, clippedRegion.Length);
+        // 聚焦偏移是来源内绝对偏移（不随窗口变化），供界面翻到本包所在窗。
+        Assert.Equal(0, clipped.Value.FocusOffset);
+
+        var outside = await service.GetWindowAsync(packets[0].Id, ByteViewSource.ReassembledStream, 40, 8, ct);
+        Assert.True(outside.IsSuccess);
+        Assert.Equal(request[40..], outside.Value!.Bytes);
+        Assert.Empty(outside.Value.Regions);
+    }
+
+    [Fact]
+    public async Task ReassembledStream_NonTcpAndControlSegments_ReturnReasonWithoutBytes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var udpPath = Path.Combine(_workspace, "dns.pcap");
+        File.WriteAllBytes(udpPath, PcapFixture.BuildPcap([(new DateTimeOffset(2026, 6, 10, 9, 0, 0, TimeSpan.Zero), PcapFixture.DnsQueryFrame())]));
+        using (var host = new TestHost())
+        {
+            var imported = await host.Sessions.ImportAsync(udpPath, "udp-stream", ct);
+            PacketRecord? record = null;
+            await foreach (var item in host.Query.QueryPacketsAsync(new PacketQuery(imported.SessionId), ct))
+            {
+                record = item;
+            }
+
+            Assert.NotNull(record);
+            var service = new PacketBinaryViewService(host.Inspection);
+            var window = await service.GetWindowAsync(record!.Id, ByteViewSource.ReassembledStream, 0, 64, ct);
+            Assert.True(window.IsSuccess);
+            Assert.True(window.Value!.Unavailable);
+            Assert.Empty(window.Value.Bytes);
+            Assert.Contains("仅 TCP", window.Value.SourceNote, StringComparison.Ordinal);
+        }
+
+        // 纯 ACK（无 TCP 载荷）：没有可定位的字节区间，返回原因而不是空流。
+        var ackPath = Path.Combine(_workspace, "ack.pcap");
+        File.WriteAllBytes(ackPath, PcapFixture.BuildPcap(
+        [
+            (new DateTimeOffset(2026, 6, 10, 9, 0, 0, TimeSpan.Zero), PcapFixture.TcpFrame([10, 0, 0, 1], [10, 0, 0, 2], 12345, 80, 1000, 0, 0x10, [])),
+        ]));
+        using (var host = new TestHost())
+        {
+            var imported = await host.Sessions.ImportAsync(ackPath, "ack-stream", ct);
+            PacketRecord? record = null;
+            await foreach (var item in host.Query.QueryPacketsAsync(new PacketQuery(imported.SessionId), ct))
+            {
+                record = item;
+            }
+
+            Assert.NotNull(record);
+            var service = new PacketBinaryViewService(host.Inspection);
+            var window = await service.GetWindowAsync(record!.Id, ByteViewSource.ReassembledStream, 0, 64, ct);
+            Assert.True(window.IsSuccess);
+            Assert.True(window.Value!.Unavailable);
+            Assert.Empty(window.Value.Bytes);
+            Assert.Contains("没有 TCP 载荷", window.Value.SourceNote, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -166,7 +332,7 @@ public sealed class PacketBinaryViewServiceTests : IDisposable
         Assert.False(badPattern.IsSuccess);
         Assert.Equal("binary.find.invalid_pattern", badPattern.Error!.Code);
 
-        var unavailable = await service.FindAsync(record.Id, ByteViewSource.ReassembledStream, "GET", hexPattern: false, 0, 4096, 10, ct);
+        var unavailable = await service.FindAsync(record.Id, ByteViewSource.DecryptedAppLayer, "GET", hexPattern: false, 0, 4096, 10, ct);
         Assert.False(unavailable.IsSuccess);
         Assert.Equal(ErrorKind.Unsupported, unavailable.Error!.Kind);
     }
