@@ -270,11 +270,15 @@ public sealed class CaptureViewModelTests
             Assert.Contains("更新目标", vm.StatusText, StringComparison.Ordinal);
             Assert.False(vm.IsCapturing);
 
-            // 组合根已注册更新用例：无活动会话返回结构化“未在抓包”错误（不是未注册/空引用）。
+            // 组合根已注册更新用例：无活动会话返回结构化错误（不是未注册/空引用）。
+            // Windows 宿主先解析选择器再校验会话 → session_not_active；
+            // 非 Windows 宿主真实应用目录不可用，范围解析先返回 catalog_unavailable。
             var useCase = graph.Get<UpdateCaptureTargetsUseCase>();
             var result = await useCase.ExecuteAsync(new UpdateCaptureTargetsCommand(1, Selectors: ["chrome"]), ct);
             Assert.False(result.IsSuccess);
-            Assert.Equal("capture.app.session_not_active", result.Error!.Code);
+            Assert.Equal(
+                OperatingSystem.IsWindows() ? "capture.app.session_not_active" : "capture.app.catalog_unavailable",
+                result.Error!.Code);
         }
         finally
         {

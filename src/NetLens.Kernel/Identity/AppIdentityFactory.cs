@@ -43,6 +43,12 @@ public static class AppIdentityFactory
     }
 
     /// <summary>把路径规范化为小写完整路径（非法路径返回 <c>null</c>，不抛异常）。</summary>
+    /// <remarks>
+    /// Windows 绝对路径（盘符 <c>X:\</c> 或 UNC <c>\\server\share</c>）按 Windows 词法规则规范化
+    /// （统一反斜杠、折叠 <c>.</c>/<c>..</c>、去尾部分隔符并转小写），结果不依赖宿主操作系统——
+    /// 在非 Windows 宿主上分析 Windows 进程路径时仍得到与 Windows 一致的 <c>win:path:</c> 身份；
+    /// 其余路径交给 <see cref="Path.GetFullPath(string)"/> 规范化。
+    /// </remarks>
     public static string? TryNormalizePath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
@@ -56,6 +62,11 @@ public static class AppIdentityFactory
             return null;
         }
 
+        if (IsWindowsAbsolutePath(text))
+        {
+            return NormalizeWindowsPath(text);
+        }
+
         try
         {
             text = Path.GetFullPath(text);
@@ -67,6 +78,68 @@ public static class AppIdentityFactory
         }
 
         return text.ToLowerInvariant();
+    }
+
+    private static bool IsWindowsAbsolutePath(string text)
+    {
+        if (text.Length >= 3 && char.IsAsciiLetter(text[0]) && text[1] == ':' && (text[2] == '\\' || text[2] == '/'))
+        {
+            return true;
+        }
+
+        return text.Length >= 2 && ((text[0] == '\\' && text[1] == '\\') || (text[0] == '/' && text[1] == '/'));
+    }
+
+    private static string NormalizeWindowsPath(string text)
+    {
+        var unified = text.Replace('/', '\\');
+        string root;
+        string remainder;
+        if (unified.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            var parts = unified[2..].Split('\\', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2)
+            {
+                root = @"\\" + parts[0] + "\\" + parts[1];
+                remainder = string.Join('\\', parts.Skip(2));
+            }
+            else
+            {
+                root = @"\\" + string.Join('\\', parts);
+                remainder = string.Empty;
+            }
+        }
+        else
+        {
+            root = unified[0] + ":";
+            remainder = unified.Length > 2 ? unified[2..] : string.Empty;
+        }
+
+        var segments = new List<string>();
+        foreach (var segment in remainder.Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (segment == ".")
+            {
+                continue;
+            }
+
+            if (segment == "..")
+            {
+                if (segments.Count > 0)
+                {
+                    segments.RemoveAt(segments.Count - 1);
+                }
+
+                continue;
+            }
+
+            segments.Add(segment);
+        }
+
+        var normalized = segments.Count == 0
+            ? root + "\\"
+            : root + "\\" + string.Join('\\', segments);
+        return normalized.ToLowerInvariant();
     }
 
     /// <summary>把 64 位文件时间（FILETIME，UTC）转换为 <see cref="DateTimeOffset"/>；非法值返回 <c>null</c>。</summary>

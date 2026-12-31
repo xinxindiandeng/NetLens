@@ -292,15 +292,13 @@ public sealed class SchedulingPrimitivesTests
     {
         var ct = TestContext.Current.CancellationToken;
         using var supervisor = new ProcessSupervisor();
-        var cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-        var ping = Path.Combine(Environment.SystemDirectory, "ping.exe");
-        Assert.True(File.Exists(cmd), "未能定位 cmd.exe。");
+        var (fileName, arguments) = EchoCommand();
         var handle = await supervisor.StartAsync(
             new ProcessSpec
             {
                 SlotKey = "echo-test",
-                FileName = cmd,
-                Arguments = ["/c", $"echo netlens-hello & {ping} -n 2 127.0.0.1 >nul"],
+                FileName = fileName,
+                Arguments = arguments,
             },
             ct);
         Assert.True(handle.Pid > 0);
@@ -324,12 +322,12 @@ public sealed class SchedulingPrimitivesTests
     {
         var ct = TestContext.Current.CancellationToken;
         using var supervisor = new ProcessSupervisor(slotLimits: new Dictionary<string, int> { ["ping-slot"] = 1 });
-        var cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        var (fileName, arguments) = LongRunningCommand();
         var spec = new ProcessSpec
         {
             SlotKey = "ping-slot",
-            FileName = cmd,
-            Arguments = ["/c", "ping -n 20 127.0.0.1 >nul"],
+            FileName = fileName,
+            Arguments = arguments,
             RedirectStdIn = false,
         };
         var first = await supervisor.StartAsync(spec, ct);
@@ -341,6 +339,36 @@ public sealed class SchedulingPrimitivesTests
         await supervisor.ShutdownAllAsync(TimeSpan.FromMilliseconds(50), ct);
         await first.Exited.WaitAsync(TimeSpan.FromSeconds(10), ct);
         Assert.Equal(0, supervisor.Snapshot().Single().Active);
+    }
+
+    // 跨平台测试命令：Windows 用 cmd.exe + ping，类 Unix 用 /bin/sh + sleep，避免测试依赖 Windows 专有可执行文件。
+    private static (string FileName, string[] Arguments) EchoCommand()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            var ping = Path.Combine(Environment.SystemDirectory, "ping.exe");
+            Assert.True(File.Exists(cmd), "未能定位 cmd.exe。");
+            return (cmd, ["/c", $"echo netlens-hello & {ping} -n 2 127.0.0.1 >nul"]);
+        }
+
+        const string shell = "/bin/sh";
+        Assert.True(File.Exists(shell), "未能定位 /bin/sh。");
+        return (shell, ["-c", "echo netlens-hello; sleep 1"]);
+    }
+
+    private static (string FileName, string[] Arguments) LongRunningCommand()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var cmd = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            Assert.True(File.Exists(cmd), "未能定位 cmd.exe。");
+            return (cmd, ["/c", "ping -n 20 127.0.0.1 >nul"]);
+        }
+
+        const string shell = "/bin/sh";
+        Assert.True(File.Exists(shell), "未能定位 /bin/sh。");
+        return (shell, ["-c", "sleep 20"]);
     }
 
     [Fact]

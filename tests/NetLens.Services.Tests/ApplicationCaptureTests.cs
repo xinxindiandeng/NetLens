@@ -50,6 +50,11 @@ public sealed class ApplicationCaptureTests
         var normalized = AppIdentityFactory.TryNormalizePath(@"C:\Program Files\App\app.exe");
         Assert.Equal(normalized, AppIdentityFactory.TryNormalizePath(@"C:\Program Files\App\app.exe"));
         Assert.EndsWith(@"c:\program files\app\app.exe", normalized);
+        // Windows 绝对路径的词法规范化与宿主系统无关：统一分隔符、折叠 ./..、去尾部分隔符、转小写。
+        Assert.Equal(@"c:\program files\app\app.exe", normalized);
+        Assert.Equal(normalized, AppIdentityFactory.TryNormalizePath("C:/Program Files/./App/../App/app.exe"));
+        Assert.Equal(@"c:\apps\worker.exe", AppIdentityFactory.TryNormalizePath(@"C:\Apps\worker.exe\"));
+        Assert.Equal(@"\\server\share\app.exe", AppIdentityFactory.TryNormalizePath(@"\\SERVER\Share\App.exe"));
         Assert.Null(AppIdentityFactory.TryNormalizePath(null));
         Assert.Null(AppIdentityFactory.FromFileTimeUtc(0));
         Assert.NotNull(AppIdentityFactory.FromFileTimeUtc(T0.UtcTicks));
