@@ -27,9 +27,6 @@ internal static class ShellMetrics
     /// <summary>选择列表折叠后的细轨宽度（34px）。</summary>
     public const double PickerRailWidth = 34;
 
-    /// <summary>右侧功能坞宽度（256px）。</summary>
-    public const double DockWidth = 256;
-
     /// <summary>卡片圆角（8px）。</summary>
     public const double CardRadius = 8;
 

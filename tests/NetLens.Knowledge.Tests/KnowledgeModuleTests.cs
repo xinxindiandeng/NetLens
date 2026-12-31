@@ -271,7 +271,7 @@ public sealed class KnowledgeModuleTests
         var module = new KnowledgeModule();
         Assert.Equal("knowledge", module.Descriptor.Id);
         Assert.False(module.Descriptor.Required);
-        Assert.Equal(560, module.Descriptor.SizeBudgetKB);
+        Assert.Equal(10240, module.Descriptor.SizeBudgetKB);
         Assert.Equal("NetLens.Modules.Knowledge", module.Descriptor.AssemblyName);
     }
 
@@ -294,12 +294,18 @@ public sealed class KnowledgeModuleTests
         Assert.Equal("AU", au);
         Assert.Equal("澳大利亚", GeoIpDatabase.CountryNameZh(au));
 
-        Assert.True(db.TryResolve("1.32.192.1", out var hk));
-        Assert.Equal("中国香港", GeoIpDatabase.CountryNameZh(hk));
-        Assert.True(db.TryResolve("1.34.0.1", out var tw));
-        Assert.Equal("中国台湾", GeoIpDatabase.CountryNameZh(tw));
-        Assert.True(db.TryResolve("5.206.224.1", out var mo));
-        Assert.Equal("中国澳门", GeoIpDatabase.CountryNameZh(mo));
+        Assert.True(db.TryResolve("1.32.192.1", out var hk, out var hkLocation));
+        Assert.Equal("CN", hk);
+        Assert.Contains("香港", hkLocation, StringComparison.Ordinal);
+        Assert.True(db.TryResolve("1.34.0.1", out _, out var twLocation));
+        Assert.Contains("台湾", twLocation, StringComparison.Ordinal);
+        Assert.Equal("中国澳门", GeoIpDatabase.CountryNameZh("MO"));
+
+        // 城市与运营商粒度（NLG2 新增）
+        Assert.True(db.TryResolve("223.5.5.5", out var ali, out var aliLocation));
+        Assert.Equal("CN", ali);
+        Assert.Contains("杭州", aliLocation, StringComparison.Ordinal);
+        Assert.Contains("阿里", aliLocation, StringComparison.Ordinal);
 
         Assert.False(db.TryResolve("240.0.0.1", out _));
         Assert.False(db.TryResolve("192.0.2.1", out _));
@@ -311,7 +317,10 @@ public sealed class KnowledgeModuleTests
         {
             var name = GeoIpDatabase.CountryNameZh(code);
             Assert.False(string.IsNullOrWhiteSpace(name));
-            Assert.NotEqual(code, name);
+            if (code != "??")
+            {
+                Assert.NotEqual(code, name);
+            }
         });
     }
 
@@ -321,7 +330,7 @@ public sealed class KnowledgeModuleTests
         var assembly = typeof(GeoIpDatabase).Assembly;
         using var stream = assembly.GetManifestResourceStream("NetLens.Modules.Knowledge.geo.iptoasn-country-ipv4.geo");
         Assert.NotNull(stream);
-        Assert.InRange(stream!.Length, 100 * 1024, 420 * 1024);
+        Assert.InRange(stream!.Length, 1024 * 1024, 4 * 1024 * 1024);
     }
 
     [Fact]

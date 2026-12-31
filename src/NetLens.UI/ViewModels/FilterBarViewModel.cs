@@ -10,6 +10,7 @@ internal sealed class FilterBarViewModel : ObservableObject
 {
     private readonly Func<string, Task> _apply;
     private string _expression = string.Empty;
+    private string _error = string.Empty;
     private int _count;
 
     /// <summary>构造查询行视图模型。</summary>
@@ -70,8 +71,26 @@ internal sealed class FilterBarViewModel : ObservableObject
         }
     }
 
-    /// <summary>计数文本（「共 N 条」）。</summary>
-    public string CountText => $"共 {_count.ToString(CultureInfo.InvariantCulture)} 条";
+    /// <summary>最近一次提交表达式的错误提示（成功或清空后为空）。</summary>
+    public string Error => _error;
+
+    /// <summary>计数文本（「共 N 条」；表达式应用失败时显示错误提示）。</summary>
+    public string CountText => _error.Length > 0 ? _error : $"共 {_count.ToString(CultureInfo.InvariantCulture)} 条";
+
+    /// <summary>回写最近一次提交表达式的错误提示（<c>null</c> 或空串表示清除）。</summary>
+    /// <param name="error">错误提示文本。</param>
+    public void SetError(string? error)
+    {
+        var next = error ?? string.Empty;
+        if (string.Equals(_error, next, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _error = next;
+        OnPropertyChanged(nameof(Error));
+        OnPropertyChanged(nameof(CountText));
+    }
 
     /// <summary>更新计数文本（由工作台在每次刷新末尾调用）。</summary>
     /// <param name="count">条数。</param>

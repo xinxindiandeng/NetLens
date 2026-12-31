@@ -19,12 +19,20 @@ internal sealed class HexTextView : Control, ICustomHitTest
     private const double DefaultFontSize = 10.5;
     private const char WideCharThreshold = '\u2E7F';
     private const double MaxTextWidth = 100000;
+    /// <summary>字号缩放下限：再小就看不清字节，宁可保留横向滚动。</summary>
+    private const double MinScale = 0.72;
 
     private readonly Typeface _typeface;
-    private readonly double _charWidth;
-    private readonly double _lineHeight;
-    private readonly double _textOffsetY;
-    private readonly double _underlineY;
+    private readonly double _baseCharWidth;
+    private readonly double _baseLineHeight;
+    private readonly double _baseTextOffsetY;
+    private readonly double _baseUnderlineY;
+    private double _charWidth;
+    private double _lineHeight;
+    private double _textOffsetY;
+    private double _underlineY;
+    private double _scale = 1;
+    private double _fitWidth;
     private HexDump? _dump;
     private string _message = string.Empty;
     private IReadOnlyList<HexSegment> _bands = [];
@@ -55,10 +63,12 @@ internal sealed class HexTextView : Control, ICustomHitTest
             ? sample.WidthIncludingTrailingWhitespace / 16
             : 6.3;
         var measuredHeight = sample.Height > 0 ? sample.Height : DefaultFontSize * 1.35;
-        _lineHeight = Math.Ceiling(measuredHeight);
-        _textOffsetY = Math.Max(0, (_lineHeight - measuredHeight) / 2);
+        _baseCharWidth = _charWidth;
+        _baseLineHeight = Math.Ceiling(measuredHeight);
+        _baseTextOffsetY = Math.Max(0, (_baseLineHeight - measuredHeight) / 2);
         var baseline = sample.Baseline > 0 ? sample.Baseline : measuredHeight * 0.8;
-        _underlineY = _textOffsetY + baseline + 1;
+        _baseUnderlineY = _baseTextOffsetY + baseline + 1;
+        ApplyScale();
         EffectiveViewportChanged += OnEffectiveViewportChanged;
     }
 
@@ -94,6 +104,44 @@ internal sealed class HexTextView : Control, ICustomHitTest
     /// <summary>单行高度（像素），滚动到行时用于换算偏移。</summary>
     public double LineHeight => _lineHeight;
 
+    /// <summary>基准字符宽（未缩放的 10.5 号等宽字宽），供宿主按宽度挑选每行字节数。</summary>
+    public double CharWidth => _baseCharWidth;
+
+    /// <summary>
+    /// 按可用宽度缩放字号：内容（整行）比容器宽时按比例缩小（下限 <see cref="MinScale"/>），
+    /// 让字节区跟随面板容器而不是横向溢出一屏；宽裕时不放大（保持 100%）。
+    /// </summary>
+    /// <param name="availableWidth">可用宽度（像素，已扣除纵向滚动条）。</param>
+    public void FitWidth(double availableWidth)
+    {
+        _fitWidth = availableWidth;
+        var content = HexViewLayout.ContentWidth(_dump, _message, _baseCharWidth);
+        if (availableWidth <= 0 || content <= 0)
+        {
+            return;
+        }
+
+        var scale = Math.Clamp(availableWidth / content, MinScale, 1.0);
+        if (Math.Abs(scale - _scale) < 0.01)
+        {
+            return;
+        }
+
+        _scale = scale;
+        ApplyScale();
+    }
+
+    /// <summary>按当前适配比例重算字符宽 / 行高 / 下划线位置（绘制与命中测试共用这些度量）。</summary>
+    private void ApplyScale()
+    {
+        _charWidth = _baseCharWidth * _scale;
+        _lineHeight = Math.Max(1, Math.Round(_baseLineHeight * _scale));
+        _textOffsetY = _baseTextOffsetY * _scale;
+        _underlineY = _baseUnderlineY * _scale;
+        InvalidateMeasure();
+        InvalidateVisual();
+    }
+
     /// <summary>设置转储与叠加样式（色带 / 备注标记），并按新转储夹取旧选区。</summary>
     /// <param name="dump">转储（<c>null</c> 表示只显示消息）。</param>
     /// <param name="bands">协议分区色带片段（Hex 列 + 文本列，按起点升序）。</param>
@@ -108,6 +156,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
         _selectionEnd = ClampChar(_selectionEnd);
         InvalidateMeasure();
         InvalidateVisual();
+        FitWidth(_fitWidth);
     }
 
     /// <summary>清空转储并显示纯文本消息（空串即空白）。</summary>
@@ -124,6 +173,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
         _message = message ?? string.Empty;
         InvalidateMeasure();
         InvalidateVisual();
+        FitWidth(_fitWidth);
     }
 
     /// <summary>清空内容（空态）。</summary>
@@ -473,7 +523,7 @@ internal sealed class HexTextView : Control, ICustomHitTest
             CultureInfo.InvariantCulture,
             Avalonia.Media.FlowDirection.LeftToRight,
             _typeface,
-            DefaultFontSize,
+            DefaultFontSize * _scale,
             foreground)
         {
             MaxTextWidth = MaxTextWidth,

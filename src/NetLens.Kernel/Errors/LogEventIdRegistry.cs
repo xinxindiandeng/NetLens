@@ -59,6 +59,8 @@ public static class LogEventIdRegistry
         new(LogEvents.ProxyUpstreamConnectFailed, "PRX", LogLevel.Warn, "上游连接失败：{Target} {Reason}", true, "Modules.Proxy"),
         new(LogEvents.ProxyProtocolError, "PRX", LogLevel.Debug, "代理协议错误：{Reason}", true, "Modules.Proxy"),
         new(LogEvents.ProxyConnectionAborted, "PRX", LogLevel.Warn, "代理连接异常断开：{Reason}", false, "Modules.Proxy"),
+        new(LogEvents.ProxyRuleRedirectApplied, "PRX", LogLevel.Info, "连接目标改写：{From} → {To}", true, "Modules.Proxy"),
+        new(LogEvents.ProxyBreakpointPaused, "PRX", LogLevel.Info, "断点暂停/决议：{Summary}", true, "Modules.Proxy"),
         new(LogEvents.RuleHit, "RUL", LogLevel.Debug, "规则命中：{RuleId} {RuleName}", true, "Modules.Rules"),
         new(LogEvents.RuleActionFailed, "RUL", LogLevel.Error, "重写动作异常：{RuleId} {Reason}", true, "Modules.Rules"),
         new(LogEvents.RuleScriptFailed, "RUL", LogLevel.Warn, "脚本执行失败：{RuleId} {Reason}", true, "Modules.Rules"),

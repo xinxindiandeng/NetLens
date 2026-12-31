@@ -227,7 +227,9 @@ public static class AppComposition
             ctx.Get<IRewriteEngine>(),
             ctx.Get<IRequestBlocker>(),
             ctx.Get<IWebHookDispatcher>(),
-            ctx.Get<IAutomationGate>()));
+            ctx.Get<IAutomationGate>(),
+            ctx.Get<IProxyRuleGate>(),
+            ctx.Get<IBreakpointController>()));
         registry.AddSingleton<ProxySessionRecorder>(ctx => new ProxySessionRecorder(
             ctx.Get<ISessionStore>(),
             ctx.Get<PacketBufferPool>(),
@@ -247,6 +249,8 @@ public static class AppComposition
         registry.AddSingleton<IRewriteEngine>(ctx => new RewriteEngine(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
         registry.AddSingleton<IRequestBlocker>(ctx => new RuleRequestBlocker(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
         registry.AddSingleton<IBreakpointController>(ctx => new BreakpointManager(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
+        // F251 / F252：转发侧规则闸——规则面板的「拦截器」（breakpoint）与「重定向」（redirect）动作在代理转发前生效。
+        registry.AddSingleton<IProxyRuleGate>(ctx => new ProxyRuleGate(ctx.Get<IRuleStore>()));
         registry.AddSingleton<IPacketSender>(ctx => new PacketSender(ctx.Get<IClock>()));
         // 本地服务面板（UI 规范 §26.4.15 / §26.4.18）：回环 HTTP API 与 MCP JSON-RPC 服务（仅本地、不联网）
         registry.AddSingleton<LocalApiService>(ctx => new LocalApiService(ctx.Get<IClock>()));
@@ -833,7 +837,8 @@ public static class AppComposition
             ctx.Get<ILocalizationService>(),
             ctx.Get<IOverlayService>(),
             ctx.Get<IUiErrorPresenter>(),
-            ctx.Get<PacketModifyService>()));
+            ctx.Get<PacketModifyService>(),
+            ctx.Get<ShowContextMenuUseCase>()));
         // 外壳 MVVM（UI 规范 §30.9）：命令服务 / 窗口级服务 / 视图模型，视图只负责绑定
         registry.AddSingleton<IAppPickerDialogService>(ctx => new AppPickerDialogService(ctx.Get<ShellViewModel>()));
         registry.AddSingleton<IShellWindowService>(ctx => new ShellWindowService(
@@ -856,15 +861,13 @@ public static class AppComposition
                 ctx.Get<CaptureViewModel>(),
                 ctx.Get<MainViewModel>(),
                 ctx.Get<IUiDispatcher>(),
-                ctx.Get<IPanelService>(),
-                ctx.Get<ShellCommandService>()),
+                ctx.Get<IPanelService>()),
             new TxnWorkbenchViewModel(
                 "web",
                 ctx.Get<CaptureViewModel>(),
                 ctx.Get<MainViewModel>(),
                 ctx.Get<IUiDispatcher>(),
-                ctx.Get<IPanelService>(),
-                ctx.Get<ShellCommandService>())));
+                ctx.Get<IPanelService>())));
         registry.AddSingleton<ShellChromeViewModel>(ctx => new ShellChromeViewModel(
             ctx.Get<ShellViewModel>(),
             ctx.Get<UiServices>(),

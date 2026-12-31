@@ -7,4 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="..\NetLens.Kernel\NetLens.Kernel.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="NetLens.Services.Tests" />
+  </ItemGroup>
 </Project>

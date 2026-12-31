@@ -107,8 +107,10 @@ internal sealed class TxnWorkbenchViewModel : ObservableObject, IDisposable
     private readonly MainViewModel _library;
     private readonly IUiDispatcher _dispatcher;
     private readonly IPanelService _panels;
-    private readonly ShellCommandService _commands;
     private readonly PacketFilter _filter = new();
+    private TxnFilter _txnFilter = TxnFilter.Empty;
+    private bool _captureFilterApplied;
+    private bool _libraryFilterApplied;
     private readonly BatchObservableCollection<TxnRow> _reqRows = [];
     private readonly BatchObservableCollection<TxnGroupRow> _groupRows = [];
     private readonly BatchObservableCollection<StatRow> _statRows = [];
@@ -135,27 +137,23 @@ internal sealed class TxnWorkbenchViewModel : ObservableObject, IDisposable
     /// <param name="library">会话与包视图模型（Web 通道数据源）。</param>
     /// <param name="dispatcher">UI 线程调度（服务契约，§30.3）。</param>
     /// <param name="panels">面板注册与显隐（§26.3 工作台面板框架）。</param>
-    /// <param name="commands">外壳命令服务（复制 / 改包 / 追踪流）。</param>
     public TxnWorkbenchViewModel(
         string mode,
         CaptureViewModel capture,
         MainViewModel library,
         IUiDispatcher dispatcher,
-        IPanelService panels,
-        ShellCommandService commands)
+        IPanelService panels)
     {
         ArgumentException.ThrowIfNullOrEmpty(mode);
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(library);
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(panels);
-        ArgumentNullException.ThrowIfNull(commands);
         _mode = mode;
         _capture = capture;
         _library = library;
         _dispatcher = dispatcher;
         _panels = panels;
-        _commands = commands;
         var app = IsApp;
         FilterBar = new FilterBarViewModel(
             app
@@ -298,6 +296,9 @@ internal sealed class TxnWorkbenchViewModel : ObservableObject, IDisposable
     /// <summary>当前选中包的协议树文本（详情面板展示）。</summary>
     public string DetailText => IsApp ? _capture.DetailText : _library.DetailText;
 
+    /// <summary>当前选中包的结构化详情（详情面板折叠树用）。</summary>
+    public PacketDetailDto? DetailDto => IsApp ? _capture.DetailDto : _library.LastInspectedDetail;
+
     /// <summary>选中包（视图请求在详情面板展示该包）。</summary>
     public event Action<PacketRowDto>? PacketSelected;
 
@@ -433,26 +434,8 @@ internal sealed class TxnWorkbenchViewModel : ObservableObject, IDisposable
         _ = RunSelectionAsync(packet);
     }
 
-    /// <summary>请求行右键菜单（§24）：复制 URL / 包号 / 查看详情 / 追踪流（有会话时）。</summary>
-    /// <param name="row">请求行。</param>
-    public IReadOnlyList<(string Text, Action Invoke)> RequestMenu(TxnRow row)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        var items = new List<(string Text, Action Invoke)>
-        {
-            ("复制 URL", () => { _ = _commands.CopyAsync(string.Concat(row.Host, row.Path)); }),
-            ("复制包号", () => { _ = _commands.CopyAsync(row.Packet.Sequence.ToString(CultureInfo.InvariantCulture)); }),
-            ("查看详情", () => SelectPacket(row.Packet)),
-        };
-        var sessionId = IsApp ? _capture.SessionId : _library.CurrentSessionId;
-        if (sessionId is { } id)
-        {
-            items.Add(("改包 / 封包…", () => _commands.OpenModify(row.Packet.Id, row.Packet.Sequence, id, row.Packet.Flow)));
-            items.Add(("在追踪流中查看", () => _commands.OpenFollow(id)));
-        }
-
-        return items;
-    }
+    /// <summary>当前数据源对应的会话 ID（应用通道取抓包会话，Web 通道取会话库当前会话；无会话为 <c>null</c>）。</summary>
+    public long? ActiveSessionId => IsApp ? _capture.SessionId : _library.CurrentSessionId;
 
     /// <summary>按当前数据源重算过滤、计数、四张表、分页与列表筛选条（幂等）。</summary>
     public void Refresh()
@@ -460,11 +443,16 @@ internal sealed class TxnWorkbenchViewModel : ObservableObject, IDisposable
         var previousDisplayed = _displayedCount;
         var all = SourcePackets();
         var filtered = TrafficAnalysis.ApplyFilter(all, _filter);
-        _displayedCount = filtered.Count;
-        FilterBar.SetCount(filtered.Count);
         var processName = ProcessName;
         var ownerKey = OwnerKey;
         var rows = TrafficAnalysis.TxnRows(filtered, processName, ownerKey);
+        if (!_txnFilter.IsEmpty)
+        {
+            rows = _txnFilter.Apply(rows);
+        }
+
+        _displayedCount = rows.Count;
+        FilterBar.SetCount(rows.Count);
         _groups = TrafficAnalysis.TxnGroups(_mode, rows, processName, ownerKey);
         _counts = BuildCounts(rows);
         OnPropertyChanged(nameof(Counts));
@@ -521,7 +509,7 @@ internal sealed class TxnWorkbenchViewModel : ObservableObject, IDisposable
 
     private string PanelId(string key) => $"workbench.{_mode}.{key}";
 
-    private List<PacketRowDto> SourcePackets() => IsApp ? _capture.Packets.ToList() : _library.PacketRows.ToList();
+    private BatchObservableCollection<PacketRowDto> SourcePackets() => IsApp ? _capture.Packets : _library.PacketRows;
 
     private string DefaultTab(string view) => view switch
     {
@@ -539,17 +527,52 @@ internal sealed class TxnWorkbenchViewModel : ObservableObject, IDisposable
 
     private async Task ApplyExpressionAsync(string expression)
     {
+        // 事务字段（method / host / status / pid / len / 协议关键字）在视图层按 TxnRow 过滤：
+        // 不把这类表达式交给包级显示过滤器（它不认这些字段），也不截断数据源。
+        if (TxnFilter.TryCompile(expression, out var txnFilter))
+        {
+            _txnFilter = txnFilter;
+            FilterBar.SetError(null);
+            if (IsApp)
+            {
+                if (_captureFilterApplied)
+                {
+                    _capture.DisplayFilter = string.Empty;
+                    await _capture.ApplyDisplayFilterAsync().ConfigureAwait(true);
+                    _captureFilterApplied = false;
+                }
+            }
+            else if (_libraryFilterApplied)
+            {
+                _library.FilterExpression = string.Empty;
+                await _library.ApplyFilterAsync().ConfigureAwait(true);
+                _libraryFilterApplied = false;
+            }
+
+            Refresh();
+            return;
+        }
+
+        // 包级显示过滤语法（tcp.port == 80 / ip.addr == …）仍交给显示过滤器查询层。
+        _txnFilter = TxnFilter.Empty;
+        var failed = false;
         if (IsApp)
         {
             _capture.DisplayFilter = expression;
             await _capture.ApplyDisplayFilterAsync().ConfigureAwait(true);
+            failed = _capture.StatusText.StartsWith("失败", StringComparison.Ordinal);
+            // 失败时显示过滤器仍保留表达式（表内是上一次生效结果）：标记为待清理，切回事务过滤 / 清空时统一复位
+            _captureFilterApplied = expression.Length > 0;
         }
         else
         {
             _library.FilterExpression = expression;
             await _library.ApplyFilterAsync().ConfigureAwait(true);
+            failed = _library.StatusText.StartsWith("失败", StringComparison.Ordinal);
+            _libraryFilterApplied = expression.Length > 0;
         }
 
+        FilterBar.SetError(failed ? "表达式无效" : null);
         Refresh();
     }
 
@@ -570,19 +593,34 @@ internal sealed class TxnWorkbenchViewModel : ObservableObject, IDisposable
         {
             _capture.SelectedPacket = packet;
             await _capture.InspectSelectedAsync().ConfigureAwait(true);
-            if (ReferenceEquals(_selectedPacket, packet) && _capture.StatusText.StartsWith("失败", StringComparison.Ordinal))
+            if (!ReferenceEquals(_selectedPacket, packet))
+            {
+                return;
+            }
+
+            if (_capture.StatusText.StartsWith("失败", StringComparison.Ordinal))
             {
                 DetailFailed?.Invoke(_capture.StatusText);
+                return;
             }
         }
         else
         {
             await _library.InspectPacketAsync(packet.Id).ConfigureAwait(true);
-            if (ReferenceEquals(_selectedPacket, packet) && _library.StatusText.StartsWith("失败", StringComparison.Ordinal))
+            if (!ReferenceEquals(_selectedPacket, packet))
+            {
+                return;
+            }
+
+            if (_library.StatusText.StartsWith("失败", StringComparison.Ordinal))
             {
                 DetailFailed?.Invoke(_library.StatusText);
+                return;
             }
         }
+
+        // 同一请求再次选中时 DetailText 文本未变、SetProperty 不通知；显式通知让详情坞刷出已读到的协议树。
+        OnPropertyChanged(nameof(DetailText));
     }
 
     private async Task LoadBatchAsync()
@@ -631,19 +669,67 @@ internal sealed class TxnWorkbenchViewModel : ObservableObject, IDisposable
 
     private Dictionary<string, int> BuildCounts(IReadOnlyList<TxnRow> rows)
     {
+        // 单遍统计：请求各分类计数、拦截计数、统计维度去重键数；避免每个导航项各扫一遍全表（GC/CPU 治理）。
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var dims = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var group in Navigation)
         {
             foreach (var item in group.Items)
             {
-                counts[item.Key] = item.View switch
+                if (item.View == "req")
                 {
-                    "req" => rows.Count(row => MatchesReqTab(item.Tab, row)),
-                    "group" => GroupCount(item.Tab),
-                    "stats" => TrafficAnalysis.TxnStats(item.Tab, rows).Count,
-                    "block" => TrafficAnalysis.TxnBlock(rows).Count,
-                    _ => 0,
-                };
+                    counts[item.Key] = 0;
+                }
+                else if (item.View == "stats")
+                {
+                    dims[item.Tab] = new HashSet<string>(StringComparer.Ordinal);
+                }
+            }
+        }
+
+        var blocked = 0;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            if (row.StatusKey != "pass")
+            {
+                blocked++;
+            }
+
+            foreach (var group in Navigation)
+            {
+                for (var j = 0; j < group.Items.Count; j++)
+                {
+                    var item = group.Items[j];
+                    if (item.View == "req" && MatchesReqTab(item.Tab, row))
+                    {
+                        counts[item.Key]++;
+                    }
+                }
+            }
+
+            foreach (var dim in dims)
+            {
+                dim.Value.Add(TrafficAnalysis.TxnStatKey(dim.Key, row));
+            }
+        }
+
+        foreach (var group in Navigation)
+        {
+            foreach (var item in group.Items)
+            {
+                if (item.View == "group")
+                {
+                    counts[item.Key] = GroupCount(item.Tab);
+                }
+                else if (item.View == "stats")
+                {
+                    counts[item.Key] = dims[item.Tab].Count;
+                }
+                else if (item.View == "block")
+                {
+                    counts[item.Key] = blocked;
+                }
             }
         }
 
@@ -731,10 +817,27 @@ internal sealed class TxnWorkbenchViewModel : ObservableObject, IDisposable
                 SetFootNote($"共 {block.Count.ToString(CultureInfo.InvariantCulture)} 条待处理记录 · 只列非「放行」事务");
                 break;
             default:
-                var matched = rows.Where(row => MatchesReqTab(_tab, row)).ToList();
+                // 「全部请求」分类无需先复制全表：直接按页切片投影（GC 治理）。
+                if (_tab == "all")
+                {
+                    Pager.SetTotal(rows.Count);
+                    var (allStart, allEnd) = Pager.Slice(rows.Count);
+                    SyncReqRows([.. rows.Skip(allStart).Take(allEnd - allStart)]);
+                    break;
+                }
+
+                var matched = new List<TxnRow>();
+                for (var i = 0; i < rows.Count; i++)
+                {
+                    if (MatchesReqTab(_tab, rows[i]))
+                    {
+                        matched.Add(rows[i]);
+                    }
+                }
+
                 Pager.SetTotal(matched.Count);
                 var (start, end) = Pager.Slice(matched.Count);
-                SyncReqRows(matched.Skip(start).Take(end - start).ToList());
+                SyncReqRows([.. matched.Skip(start).Take(end - start)]);
                 break;
         }
     }

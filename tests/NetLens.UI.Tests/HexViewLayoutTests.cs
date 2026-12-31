@@ -213,4 +213,21 @@ public sealed class HexViewLayoutTests
         Assert.Equal(64.0, HexViewLayout.ContentHeight(4, LineHeight));
         Assert.Equal(0.0, HexViewLayout.ContentHeight(-1, LineHeight));
     }
+
+    [Fact]
+    public void FitBytesPerRow_PicksWidestFittingColumns()
+    {
+        // 行宽与转储实际行宽一致（4 位行号 + 偏移 + Hex + 文本列 + 行尾竖线）
+        Assert.Equal(HexDumpFormatter.Build(new byte[32], 8).RowLength, HexViewLayout.RowChars(8));
+        Assert.Equal(HexDumpFormatter.Build(new byte[32], 16).RowLength, HexViewLayout.RowChars(16));
+        Assert.Equal(HexDumpFormatter.Build(new byte[32], 32).RowLength, HexViewLayout.RowChars(32));
+
+        const double charWidth = 6.0;
+        Assert.Equal(32, HexViewLayout.FitBytesPerRow(HexViewLayout.RowChars(32) * charWidth, charWidth));
+        Assert.Equal(16, HexViewLayout.FitBytesPerRow(HexViewLayout.RowChars(16) * charWidth, charWidth));
+        Assert.Equal(8, HexViewLayout.FitBytesPerRow((HexViewLayout.RowChars(16) * charWidth) - 1, charWidth));
+        Assert.Equal(8, HexViewLayout.FitBytesPerRow(200, charWidth));
+        Assert.Equal(8, HexViewLayout.FitBytesPerRow(0, charWidth));
+        Assert.Equal(8, HexViewLayout.FitBytesPerRow(500, 0));
+    }
 }

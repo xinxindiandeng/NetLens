@@ -137,6 +137,25 @@ public static class WorkspaceLayoutDefaults
     /// <summary>坞宽度记忆上限（px）：再宽主区就没法看了。</summary>
     public const double MaxDockWidth = 720;
 
+    /// <summary>坞宽随窗口增长的上限（px）：默认宽度下放大的天花板。</summary>
+    public const double ResponsiveDockWidthCap = 420;
+
+    /// <summary>
+    /// 计算坞的实际显示宽度：用户拖拽过（不等于默认值）时原样返回；
+    /// 仍是默认值时按窗口宽度的 22% 增长，夹在默认值与 <see cref="ResponsiveDockWidthCap"/> 之间。
+    /// </summary>
+    /// <param name="preferred">记忆 / 拖拽得到的坞宽（px）。</param>
+    /// <param name="windowWidth">窗口可用宽度（px）。</param>
+    public static double ResponsiveDockWidth(double preferred, double windowWidth)
+    {
+        if (Math.Abs(ClampDockWidth(preferred) - DefaultDockWidth) > 0.5)
+        {
+            return ClampDockWidth(preferred);
+        }
+
+        return ClampDockWidth(Math.Round(Math.Clamp(windowWidth * 0.22, DefaultDockWidth, ResponsiveDockWidthCap)));
+    }
+
     /// <summary>解析坞宽：空 / 非数字回默认，越界夹到 <see cref="MinDockWidth"/>–<see cref="MaxDockWidth"/> 并取整。</summary>
     /// <param name="raw">原始文本或数值的字符串形式。</param>
     public static double ParseDockWidth(string? raw) =>

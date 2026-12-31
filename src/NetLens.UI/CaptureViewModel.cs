@@ -17,6 +17,9 @@ public sealed class CaptureViewModel : ObservableObject
 {
     private const int LivePageSize = 200;
 
+    /// <summary>应用 / 清除显示过滤器时每次向查询层取的页大小（逐页拉全，避免把超过一页的结果截断）。</summary>
+    private const int FilterPageSize = 2000;
+
     private readonly ListNetworkInterfacesUseCase _interfaces;
     private readonly ListRunningAppsUseCase _apps;
     private readonly ListSessionsUseCase _listSessions;
@@ -53,6 +56,8 @@ public sealed class CaptureViewModel : ObservableObject
     private long? _sessionId;
     private long _lastSequence;
     private long _seen;
+    /// <summary>启动抓包前已有会话的最大 ID：轮询只认比它新的会话，避免启动瞬间把上一会话误当成本次抓包。</summary>
+    private long _sessionBaseline;
     private bool _isCapturing;
     private bool _interfacesAvailable;
 
@@ -358,6 +363,9 @@ public sealed class CaptureViewModel : ObservableObject
         private set => SetProperty(ref _detailText, value);
     }
 
+    /// <summary>协议树结构化详情（详情坞折叠树用）；无详情时为 <c>null</c>。</summary>
+    public PacketDetailDto? DetailDto { get; private set; }
+
     /// <summary>包表当前选中行。</summary>
     public PacketRowDto? SelectedPacket
     {
@@ -566,6 +574,10 @@ public sealed class CaptureViewModel : ObservableObject
 
         var request = BuildStartRequest(proxy, maxPackets);
 
+        // 抓包会话由后台服务在启动后创建：先记下当前最大会话 ID，轮询只认比它更新的会话，
+        // 否则启动瞬间的轮询可能锁到上一会话，把旧会话的包混进本次抓包。
+        _sessionBaseline = await ReadSessionBaselineAsync(ct).ConfigureAwait(true);
+
         // 通道在启动时定格：之后即使切到会话管理 / 配置页（或切回网卡页改了模式选择），页脚仍如实反映本次会话所属通道。
         _lastCaptureChannel = IsAppMode ? "应用通道" : "网卡通道";
         OnPropertyChanged(nameof(LastCaptureChannel));
@@ -574,6 +586,7 @@ public sealed class CaptureViewModel : ObservableObject
         SessionId = null;
         Packets.Clear();
         Packets.Flush();
+        DetailDto = null;
         DetailText = "抓包进行中，选择包表中的一行查看协议树。";
         IsCapturing = true;
         StatusText = "抓包中…点击「停止」结束";
@@ -591,7 +604,19 @@ public sealed class CaptureViewModel : ObservableObject
                 return;
             }
 
-            SessionId = result.Value.SessionId;
+            var finishedSessionId = result.Value.SessionId;
+            if (SessionId != finishedSessionId)
+            {
+                // 轮询没有锁到本次会话（或锁到了别的会话）：丢弃已有行，按本次会话整量重载
+                SessionId = finishedSessionId;
+                _lastSequence = 0;
+                await ReloadAllAsync(finishedSessionId, NormalizeFilter(_appliedFilter), CancellationToken.None).ConfigureAwait(true);
+            }
+            else
+            {
+                SessionId = finishedSessionId;
+            }
+
             StatusText = string.Create(
                 CultureInfo.InvariantCulture,
                 $"抓包结束：会话 {result.Value.SessionId}「{result.Value.Name}」{result.Value.PacketCount} 包 / {result.Value.ByteCount} 字节，用时 {result.Value.ElapsedSeconds:0.0}s");
@@ -644,8 +669,15 @@ public sealed class CaptureViewModel : ObservableObject
             _cancel = null;
         }
 
-        // 收尾：把最后一批包拉进表格
-        await PollAsync(CancellationToken.None).ConfigureAwait(true);
+        // 收尾：把最后一批包拉进表格；超出单页时继续按游标取，避免高速抓包漏掉尾部
+        do
+        {
+            if (SessionId is null && !await TryLatchSessionAsync(CancellationToken.None).ConfigureAwait(true))
+            {
+                break;
+            }
+        }
+        while (SessionId is { } tailSessionId && await PollOnceAsync(tailSessionId, CancellationToken.None).ConfigureAwait(true));
     }
 
     /// <summary>停止抓包（取消后台任务，状态由 <see cref="StartAsync"/> 收尾）。</summary>
@@ -748,6 +780,7 @@ public sealed class CaptureViewModel : ObservableObject
         Packets.Clear();
         Packets.Flush();
         SelectedPacket = null;
+        DetailDto = null;
         DetailText = "选择包表中的一行查看协议树。";
         StatusText = "已清空表格显示（会话库中的包不受影响）";
         OnPropertyChanged(nameof(SeenCount));
@@ -780,11 +813,15 @@ public sealed class CaptureViewModel : ObservableObject
             return;
         }
 
-        if (SessionId is not { } sessionId)
+        if (SessionId is { } sessionId)
         {
-            return;
+            await PollOnceAsync(sessionId, ct).ConfigureAwait(true);
         }
+    }
 
+    /// <summary>按游标取一页实时包；返回是否还有更多页。</summary>
+    private async Task<bool> PollOnceAsync(long sessionId, CancellationToken ct)
+    {
         try
         {
             var result = await _query.ExecuteAsync(
@@ -796,7 +833,7 @@ public sealed class CaptureViewModel : ObservableObject
             if (!result.IsSuccess || result.Value is null)
             {
                 StatusText = $"失败：拉取实时包：{result.Error?.Message ?? "未知错误"}";
-                return;
+                return false;
             }
 
             // F299：整批追加后再显式冲刷——一轮轮询的 N 条新包只发一条多元素 Add 通知。
@@ -812,13 +849,16 @@ public sealed class CaptureViewModel : ObservableObject
 
             OnPropertyChanged(nameof(SeenCount));
             OnPropertyChanged(nameof(StatisticsText));
+            return result.Value.HasMore && result.Value.Items.Count > 0;
         }
         catch (OperationCanceledException)
         {
+            return false;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             StatusText = $"失败：拉取实时包异常：{ex.Message}";
+            return false;
         }
     }
 
@@ -838,10 +878,12 @@ public sealed class CaptureViewModel : ObservableObject
         var expression = NormalizeFilter(DisplayFilter);
         try
         {
-            var result = await _query.ExecuteAsync(sessionId, null, LivePageSize, expression, ct).ConfigureAwait(true);
-            if (!result.IsSuccess || result.Value is null)
+            // 过滤 / 清除后要恢复「整个匹配集」，不能只取一页（LivePageSize=200）：
+            // 逐页游标拉全（每页最多 2000），否则总包数与分页在第 1 页外全部丢失。
+            var fetched = await FetchAllAsync(sessionId, expression, ct).ConfigureAwait(true);
+            if (!fetched.Ok)
             {
-                StatusText = $"失败：应用显示过滤器：{result.Error?.Message ?? "未知错误"}";
+                StatusText = $"失败：应用显示过滤器：{fetched.Error}";
                 return;
             }
 
@@ -850,9 +892,9 @@ public sealed class CaptureViewModel : ObservableObject
             _lastSequence = 0;
 
             // F299：清空 + 整批追加合并为一次刷新（Reset 语义），然后显式冲刷。
-            Packets.AddRange(result.Value.Items);
+            Packets.AddRange(fetched.Rows);
             Packets.Flush();
-            foreach (var row in result.Value.Items)
+            foreach (var row in fetched.Rows)
             {
                 if (row.Sequence > _lastSequence)
                 {
@@ -879,6 +921,76 @@ public sealed class CaptureViewModel : ObservableObject
         return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 
+    /// <summary>逐页按游标拉取某会话符合表达式的全部包（每页最多 <see cref="FilterPageSize"/>）。</summary>
+    private async Task<(bool Ok, string? Error, List<PacketRowDto> Rows)> FetchAllAsync(long sessionId, string? expression, CancellationToken ct)
+    {
+        var rows = new List<PacketRowDto>();
+        long? cursor = null;
+        while (true)
+        {
+            var result = await _query.ExecuteAsync(sessionId, cursor, FilterPageSize, expression, ct).ConfigureAwait(true);
+            if (!result.IsSuccess || result.Value is null)
+            {
+                return (false, result.Error?.Message ?? "未知错误", rows);
+            }
+
+            rows.AddRange(result.Value.Items);
+            if (!result.Value.HasMore || result.Value.Items.Count == 0)
+            {
+                return (true, null, rows);
+            }
+
+            cursor = result.Value.NextAfterSequence;
+        }
+    }
+
+    /// <summary>按整量结果替换包表（会话切换 / 收尾兜底用）：保留当前生效的显示过滤器。</summary>
+    private async Task ReloadAllAsync(long sessionId, string? expression, CancellationToken ct)
+    {
+        var fetched = await FetchAllAsync(sessionId, expression, ct).ConfigureAwait(true);
+        if (!fetched.Ok)
+        {
+            StatusText = $"失败：加载包表：{fetched.Error}";
+            return;
+        }
+
+        Packets.Clear();
+        _lastSequence = 0;
+        Packets.AddRange(fetched.Rows);
+        Packets.Flush();
+        foreach (var row in fetched.Rows)
+        {
+            if (row.Sequence > _lastSequence)
+            {
+                _lastSequence = row.Sequence;
+            }
+        }
+
+        OnPropertyChanged(nameof(SeenCount));
+        OnPropertyChanged(nameof(StatisticsText));
+    }
+
+    /// <summary>读取当前已有会话的最大 ID；读不到时返回 <see cref="long.MaxValue"/>（不抢先锁会话）。</summary>
+    private async Task<long> ReadSessionBaselineAsync(CancellationToken ct)
+    {
+        var sessions = await _listSessions.ExecuteAsync(ct).ConfigureAwait(true);
+        if (!sessions.IsSuccess || sessions.Value is not { Count: > 0 } list)
+        {
+            return long.MaxValue;
+        }
+
+        var max = 0L;
+        foreach (var session in list)
+        {
+            if (session.Id > max)
+            {
+                max = session.Id;
+            }
+        }
+
+        return max;
+    }
+
     /// <summary>读取当前选中包的协议树。</summary>
     public async Task InspectSelectedAsync(CancellationToken ct = default)
     {
@@ -894,9 +1006,11 @@ public sealed class CaptureViewModel : ObservableObject
             if (!result.IsSuccess || result.Value is null)
             {
                 StatusText = $"失败：读取包详情：{result.Error?.Message ?? "未知错误"}";
+                DetailDto = null;
                 return;
             }
 
+            DetailDto = result.Value;
             DetailText = _presentation.FormatDetail(result.Value);
             StatusText = $"包 #{result.Value.Sequence}：{result.Value.TopProtocol}/{result.Value.AppProtocol}，{result.Value.CapturedLength} 字节";
         }
@@ -1028,14 +1142,28 @@ public sealed class CaptureViewModel : ObservableObject
 
     private async Task<bool> TryLatchSessionAsync(CancellationToken ct)
     {
-        // 抓包一开始会话就已建好，但用例要到结束才返回会话 ID，所以从会话列表里取最新的一条
+        // 抓包一开始会话就已建好，但用例要到结束才返回会话 ID，所以从会话列表里取比启动基线更新的最新一条
         var sessions = await _listSessions.ExecuteAsync(ct).ConfigureAwait(true);
         if (!sessions.IsSuccess || sessions.Value is not { Count: > 0 } list)
         {
             return false;
         }
 
-        SessionId = list.Max(session => session.Id);
+        var next = 0L;
+        foreach (var session in list)
+        {
+            if (session.Id > _sessionBaseline && session.Id > next)
+            {
+                next = session.Id;
+            }
+        }
+
+        if (next <= 0)
+        {
+            return false;
+        }
+
+        SessionId = next;
         StatusText = $"抓包中…会话 {SessionId}，点击「停止」结束";
         return true;
     }

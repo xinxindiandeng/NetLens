@@ -910,6 +910,7 @@ internal sealed class PanelWorkbenchPage
             {
                 _dockPacketId = packet.Id;
                 _dock.ShowPacket(packet);
+                LoadDockDetail(packet);
             }
 
             ApplyDockMode();
@@ -919,6 +920,23 @@ internal sealed class PanelWorkbenchPage
         _dockPacketId = -1;
         _dock.ShowEmpty();
         ApplyDockMode();
+    }
+
+    /// <summary>读取当前包的协议树并写入详情坞（按包 ID 读，切包 / 换面板后到达的旧结果丢弃）。</summary>
+    private void LoadDockDetail(PacketRowDto packet)
+    {
+        _ = _host.RunSafeAsync(async () =>
+        {
+            await _shell.Library.InspectPacketAsync(packet.Id).ConfigureAwait(true);
+            if (!ReferenceEquals(_dock.Current, packet))
+            {
+                return;
+            }
+
+            _dock.SetDetail(_shell.Library.StatusText.StartsWith("失败", StringComparison.Ordinal)
+                ? _shell.Library.StatusText
+                : _shell.Library.DetailText);
+        });
     }
 
     private void ApplyDockMode()

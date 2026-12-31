@@ -168,6 +168,12 @@ public static class LogEvents
     /// <summary>PRX-2005：请求被规则直接回包（Info；命中 <c>mock-response</c>，未转发上游）。</summary>
     public const string ProxyRuleMockServed = "PRX-2005";
 
+    /// <summary>PRX-2006：连接目标改写生效（Info；命中 <c>redirect</c>，上游连接改到新 host:port，请求字节与 Host 头不变）。</summary>
+    public const string ProxyRuleRedirectApplied = "PRX-2006";
+
+    /// <summary>PRX-2007：断点暂停 / 决议（Info；命中 <c>breakpoint</c> 时暂停，放行、中止或超时后结束）。</summary>
+    public const string ProxyBreakpointPaused = "PRX-2007";
+
     /// <summary>PRX-4001：代理连接异常断开（Warn）。</summary>
     public const string ProxyConnectionAborted = "PRX-4001";
 

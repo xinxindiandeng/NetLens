@@ -35,6 +35,8 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
     private readonly IRequestBlocker? _blocker;
     private readonly IWebHookDispatcher? _webHook;
     private readonly IAutomationGate? _automationGate;
+    private readonly IProxyRuleGate? _ruleGate;
+    private readonly IBreakpointController? _breakpoints;
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<long, Task> _connections = new();
@@ -62,6 +64,8 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
     /// <param name="blocker">直接回包器（可选；非空时命中 <c>mock-response</c> 规则直接回包，不建上游连接）。</param>
     /// <param name="webHook">WebHook 分发器（可选；非空且持有请求域接管权时，明文 HTTP 转发前先调用外部决策 <c>DecideAsync</c>）。</param>
     /// <param name="automationGate">自动化互斥门（可选；与 <paramref name="webHook"/> 配对判断请求域是否已由 WebHook 接管）。</param>
+    /// <param name="ruleGate">转发侧规则闸（可选；非空时转发 / CONNECT 前评估 <c>redirect</c> 连接目标改写与 <c>breakpoint</c> 断点暂停）。</param>
+    /// <param name="breakpoints">断点控制器（可选；与 <paramref name="ruleGate"/> 配对，命中断点时暂停等待放行 / 中止 / 超时）。</param>
     public HttpProxyServer(
         ILogSink? log = null,
         IClock? clock = null,
@@ -71,7 +75,9 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         IRewriteEngine? rewrite = null,
         IRequestBlocker? blocker = null,
         IWebHookDispatcher? webHook = null,
-        IAutomationGate? automationGate = null)
+        IAutomationGate? automationGate = null,
+        IProxyRuleGate? ruleGate = null,
+        IBreakpointController? breakpoints = null)
     {
         _log = new ModuleLogContext(log ?? NullLogSink.Instance, "M04", Category);
         _clock = clock ?? SystemClock.Instance;
@@ -83,6 +89,8 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         _blocker = blocker;
         _webHook = webHook;
         _automationGate = automationGate;
+        _ruleGate = ruleGate;
+        _breakpoints = breakpoints;
     }
 
     /// <inheritdoc />
@@ -508,7 +516,19 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
             return;
         }
 
-        using var upstream = await ConnectUpstreamAsync(host, port, options, ct).ConfigureAwait(false);
+        // F252 连接目标改写：CONNECT 只评估 redirect（断点需要请求级规则，CONNECT 阶段只有主机名，不做暂停）。
+        var connectHost = host;
+        var originalPort = port > 0 ? port : 443;
+        var connectPort = originalPort;
+        var gate = await EvaluateRuleGateAsync(BuildConnectProbe(host, originalPort), ct).ConfigureAwait(false);
+        if (gate.HasRedirect)
+        {
+            connectHost = gate.RedirectHost!;
+            connectPort = gate.RedirectPort;
+            WriteLog(LogLevel.Info, LogEvents.ProxyRuleRedirectApplied, $"连接目标改写（CONNECT）：{host}:{originalPort} → {connectHost}:{connectPort}");
+        }
+
+        using var upstream = await ConnectUpstreamAsync(connectHost, connectPort, options, ct).ConfigureAwait(false);
         if (upstream is null)
         {
             await TryWriteErrorAsync(clientStream, 502, "Bad Gateway", ct).ConfigureAwait(false);
@@ -532,6 +552,104 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
         }
 
         await RelayBothAsync(client, upstream, options.IdleTimeout, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>按规则闸评估明文请求头；无规则闸、解析失败或评估异常一律返回 <see cref="ProxyInterception.None"/>（fail-open）。</summary>
+    private async ValueTask<ProxyInterception> EvaluateRuleGateAsync(ReadOnlyMemory<byte> head, CancellationToken ct)
+    {
+        if (_ruleGate is null)
+        {
+            return ProxyInterception.None;
+        }
+
+        var request = ProxyRewriteBridge.ParseRequest(head);
+        return request is null ? ProxyInterception.None : await EvaluateRuleGateAsync(request, ct).ConfigureAwait(false);
+    }
+
+    private async ValueTask<ProxyInterception> EvaluateRuleGateAsync(HttpRequestData request, CancellationToken ct)
+    {
+        if (_ruleGate is null)
+        {
+            return ProxyInterception.None;
+        }
+
+        try
+        {
+            return await _ruleGate.EvaluateAsync(new HttpExchangeContext(null, null, null, request), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            WriteLog(LogLevel.Debug, LogEvents.ProxyRuleRewriteSkipped, $"转发侧规则闸评估失败（{ex.GetType().Name}），已原样转发。");
+            return ProxyInterception.None;
+        }
+    }
+
+    /// <summary>构造 CONNECT 阶段的合成请求（scheme 固定 https，Host 带端口），供 redirect 规则匹配。</summary>
+    private HttpRequestData BuildConnectProbe(string host, int port) =>
+        new("CONNECT", "https", $"{host}:{port}", "/", string.Empty, "HTTP/1.1", new HttpHeaders(), BodyPayload.Empty, _clock.UtcNow);
+
+    /// <summary>
+    /// 命中断点时暂停等待：放行返回 <c>Aborted=false</c>（可带改写后的新请求头）；中止返回 <c>Aborted=true</c>（403 由调用方回写，
+    /// 以便分帧中继先停掉响应方向再写）；等待失败（并发上限等）按超时处理，直接放行原请求。
+    /// </summary>
+    private async ValueTask<(bool Aborted, byte[]? Head)> WaitAtBreakpointAsync(
+        BreakpointRequest pause,
+        ReadOnlyMemory<byte> head,
+        string host,
+        int port,
+        string? fallbackScheme,
+        CancellationToken ct)
+    {
+        WriteLog(LogLevel.Info, LogEvents.ProxyBreakpointPaused, $"断点暂停：{pause.Summary}");
+        BreakpointDecision decision;
+        try
+        {
+            decision = await _breakpoints!.WaitAsync(pause, ct).ConfigureAwait(false);
+        }
+        catch (NetLensException ex)
+        {
+            WriteLog(LogLevel.Warn, LogEvents.RuleBreakpointTimeout, $"断点未能暂停（{ex.Code}），已直接转发：{pause.Summary}");
+            return (false, null);
+        }
+
+        if (decision.Verdict == BreakpointVerdict.Abort)
+        {
+            WriteLog(LogLevel.Info, LogEvents.ProxyBreakpointPaused, $"断点中止：{host}:{port}");
+            return (true, null);
+        }
+
+        if (decision.TimedOut)
+        {
+            WriteLog(LogLevel.Warn, LogEvents.RuleBreakpointTimeout, $"断点等待超时，已自动放行：{pause.Summary}");
+            return (false, null);
+        }
+
+        if (decision.Edit is not { } edit)
+        {
+            WriteLog(LogLevel.Info, LogEvents.ProxyBreakpointPaused, $"断点放行（无修改）：{pause.Summary}");
+            return (false, null);
+        }
+
+        var request = ProxyRewriteBridge.ParseRequest(head, host, fallbackScheme);
+        if (request is null)
+        {
+            WriteLog(LogLevel.Info, LogEvents.ProxyBreakpointPaused, $"断点放行（请求头无法解析，按原请求转发）：{pause.Summary}");
+            return (false, null);
+        }
+
+        var edited = ProxyRewriteBridge.ApplyBreakpointEdit(
+            request,
+            ReadOnlyMemory<byte>.Empty,
+            edit,
+            reason => WriteLog(LogLevel.Debug, LogEvents.ProxyRuleRewriteSkipped, $"断点修改已忽略：{reason}"));
+        if (edited is null)
+        {
+            WriteLog(LogLevel.Info, LogEvents.ProxyBreakpointPaused, $"断点放行（修改不可应用，按原请求转发）：{pause.Summary}");
+            return (false, null);
+        }
+
+        WriteLog(LogLevel.Info, LogEvents.ProxyBreakpointPaused, $"断点放行（已应用修改）：{pause.Summary}");
+        return (false, edited);
     }
 
     /// <summary>CONNECT 的 MITM 分支：回 200 → 进入解密中继。</summary>
@@ -631,10 +749,28 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
                 return;
             }
 
+            var webHookActive = _webHook is not null && _webHook.IsRunning;
+
             // F74：HTTPS 解密（HTTP/1.1）内请求同样接入外部决策闸；WebHook 未接管时不预读、零开销。
             var prelude = await GateDecryptedRequestAsync(clientSsl, host, port, options.IdleTimeout, ct).ConfigureAwait(false);
             if (prelude is null)
             {
+                return;
+            }
+
+            // F251：有启用的断点规则时按请求分帧中继，keep-alive 上每个请求都能暂停（WebHook 接管该域时让位）。
+            var webHookOwns = webHookActive && _automationGate is { Owner: AutomationDomain.WebHook };
+            if (!webHookOwns && _breakpoints is not null && _ruleGate is not null && _ruleGate.HasBreakpointRules)
+            {
+                await RelayGatedAsync(
+                    new ProxyPlaintextConnection(connectionId, host, port, Decrypted: true, _clock.UtcNow, Http2: http2),
+                    clientSsl,
+                    upstreamTls,
+                    options,
+                    prelude,
+                    host,
+                    port,
+                    ct).ConfigureAwait(false);
                 return;
             }
 
@@ -750,22 +886,99 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
     }
 
     /// <summary>
-    /// F74：HTTPS 解密（HTTP/1.1）内首个请求接入外部决策闸——WebHook 接管请求域且运行中时预读请求头交给
+    /// F251：解密后的 HTTP/1.1 按请求分帧中继（<see cref="Http11GatedRelay"/>），每个请求写上游前都过断点闸；
+    /// 明文观测沿用同一连接编号（预读前缀作为首请求已读字节交给中继上报，会话里不丢首包）。
+    /// </summary>
+    private async Task RelayGatedAsync(
+        ProxyPlaintextConnection connection,
+        Stream clientSsl,
+        Stream upstreamTls,
+        ProxyOptions options,
+        ReadOnlyMemory<byte> prelude,
+        string host,
+        int port,
+        CancellationToken ct)
+    {
+        var observed = _plaintext is not null && await NotifyOpenedAsync(connection, ct).ConfigureAwait(false);
+        try
+        {
+            await Http11GatedRelay.RelayAsync(
+                clientSsl,
+                upstreamTls,
+                observed ? _plaintext : null,
+                connection.ConnectionId,
+                options.IdleTimeout,
+                prelude,
+                (head, token) => EvaluateDecryptedBreakpointAsync(head, host, port, token),
+                (stream, token) => TryWriteErrorAsync(stream, 403, "Forbidden", token),
+                ex => WriteLog(LogLevel.Warn, LogEvents.ProxyConnectionAborted, $"明文观测回调失败（连接 {connection.ConnectionId}）：{ex.GetType().Name}"),
+                ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (observed)
+            {
+                await NotifyClosedAsync(connection.ConnectionId).ConfigureAwait(false);
+            }
+        }
+    }
+
+    /// <summary>解密分支的逐请求断点闸：origin-form 请求行按 CONNECT 主机与 https 补全后匹配规则。</summary>
+    private async ValueTask<Http11GateOutcome> EvaluateDecryptedBreakpointAsync(
+        ReadOnlyMemory<byte> head,
+        string host,
+        int port,
+        CancellationToken ct)
+    {
+        var request = ProxyRewriteBridge.ParseRequest(head, host, Uri.UriSchemeHttps);
+        if (request is null)
+        {
+            return Http11GateOutcome.Continue;
+        }
+
+        // 连接已按 CONNECT 目标建立：解密分支只做断点暂停，重定向由 CONNECT 与明文转发分支处理。
+        var gate = await EvaluateRuleGateAsync(request, ct).ConfigureAwait(false);
+        if (!gate.HasPause)
+        {
+            return Http11GateOutcome.Continue;
+        }
+
+        var (aborted, editedHead) = await WaitAtBreakpointAsync(
+            gate.Pause!, head, host, port, Uri.UriSchemeHttps, ct).ConfigureAwait(false);
+        if (aborted)
+        {
+            return Http11GateOutcome.AbortRequest;
+        }
+
+        return editedHead is null ? Http11GateOutcome.Continue : new Http11GateOutcome(false, editedHead);
+    }
+    /// <summary>
+    /// F74：HTTPS 解密（HTTP/1.1）首个请求接入外部决策闸——WebHook 接管请求域且运行中时预读请求头交给
     /// <see cref="ProxyRewriteBridge.TryDecideWebHookAsync"/>；外部拒绝时回 403 并返回 <c>null</c>（连接结束），
-    /// 其余情况返回已预读字节（调用方原序写往上游）；未接管时返回空数组且不预读（零开销）。
+    /// 其余情况返回已预读字节（调用方原序写往上游，分帧中继把它当作首个请求的已读前缀）；未接管时返回空数组且不预读（零开销）。
+    /// 内置断点不在此处：由 <see cref="Http11GatedRelay"/> 按请求逐个暂停（keep-alive 全量覆盖）。
     /// </summary>
     private async Task<byte[]?> GateDecryptedRequestAsync(Stream client, string host, int port, TimeSpan idleTimeout, CancellationToken ct)
     {
-        if (_webHook is null || _automationGate is null
-            || _automationGate.Owner != AutomationDomain.WebHook || !_webHook.IsRunning)
+        var webHookGate = _webHook is not null
+            && _automationGate is not null
+            && _automationGate.Owner == AutomationDomain.WebHook
+            && _webHook.IsRunning;
+        // F251 断点由分帧中继逐个请求评估（见 RelayGatedAsync），本闸只负责 WebHook 决策，未接管时不预读。
+        if (!webHookGate)
         {
             return Array.Empty<byte>();
         }
 
         var head = await ReadRequestHeadAsync(client, idleTimeout, ct).ConfigureAwait(false);
+        if (head.Length == 0)
+        {
+            return head;
+        }
+
         var verdict = await ProxyRewriteBridge.TryDecideWebHookAsync(
-            _webHook,
-            _automationGate,
+            _webHook!,
+            _automationGate!,
             ToAbsoluteRequestHead(head, host, port),
             reason => WriteLog(LogLevel.Warn, LogEvents.RuleWebHookFallback, $"HTTPS 解密决策跳过：{reason}"),
             ct).ConfigureAwait(false);
@@ -922,6 +1135,41 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
             }
         }
 
+        // F251 / F252：转发侧规则闸——先定连接目标改写（redirect），再按断点规则暂停等待放行。
+        // WebHook 接管请求域时内置规则让位（F270），闸门与改写 / 直接回包保持同一让位口径。
+        var gate = webHookVerdict == WebHookGateVerdict.Allowed
+            ? ProxyInterception.None
+            : await EvaluateRuleGateAsync(buffer.AsMemory(0, headerLength), ct).ConfigureAwait(false);
+        var connectHost = gate.HasRedirect ? gate.RedirectHost! : host;
+        var connectPort = gate.HasRedirect ? gate.RedirectPort : port;
+        if (gate.HasRedirect)
+        {
+            WriteLog(LogLevel.Info, LogEvents.ProxyRuleRedirectApplied, $"连接目标改写：{host}:{port} → {connectHost}:{connectPort}");
+        }
+
+        if (gate.HasPause && _breakpoints is not null)
+        {
+            var (aborted, editedHead) = await WaitAtBreakpointAsync(
+                gate.Pause!, buffer.AsMemory(0, headerLength), host, port, fallbackScheme: null, ct).ConfigureAwait(false);
+            if (aborted)
+            {
+                await TryWriteErrorAsync(clientStream, 403, "Forbidden", ct).ConfigureAwait(false);
+                return;
+            }
+
+            if (editedHead is { } newHead)
+            {
+                // 已读到的正文前缀原样接在新请求头之后。
+                var tail = buffer.AsSpan(headerLength, totalLength - headerLength);
+                var combined = new byte[newHead.Length + tail.Length];
+                newHead.CopyTo(combined, 0);
+                tail.CopyTo(combined.AsSpan(newHead.Length));
+                buffer = combined;
+                totalLength = combined.Length;
+                headerLength = newHead.Length;
+            }
+        }
+
         // F256 回复器 / F251 拦截：命中 mock-response 规则直接回包，不建上游连接（未命中或异常照旧转发）。
         if (webHookVerdict != WebHookGateVerdict.Allowed && _blocker is not null)
         {
@@ -938,7 +1186,7 @@ public sealed class HttpProxyServer : IProxyServer, IDisposable
             }
         }
 
-        using var upstream = await ConnectUpstreamAsync(host, port, options, ct).ConfigureAwait(false);
+        using var upstream = await ConnectUpstreamAsync(connectHost, connectPort, options, ct).ConfigureAwait(false);
         if (upstream is null)
         {
             await TryWriteErrorAsync(clientStream, 502, "Bad Gateway", ct).ConfigureAwait(false);

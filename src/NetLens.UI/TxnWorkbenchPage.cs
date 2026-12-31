@@ -19,6 +19,7 @@ using NetLens.Kernel.Models;
 internal sealed class TxnWorkbenchPage : IDisposable
 {
     private readonly TxnWorkbenchViewModel _vm;
+    private readonly MainWindow _host;
     private readonly DetailDock _dock;
     private readonly FilterBar _filterBar;
     private readonly GroupNav _nav;
@@ -36,6 +37,7 @@ internal sealed class TxnWorkbenchPage : IDisposable
     private readonly Control _blockTable;
     private readonly Control _batchTable;
     private readonly BindingScope _scope = new();
+    private readonly PacketContextMenu? _packetMenu;
 
     /// <summary>构建应用 / Web 工作台页。</summary>
     /// <param name="vm">通道工作台视图模型（应用或 Web；状态与命令的唯一来源）。</param>
@@ -45,6 +47,7 @@ internal sealed class TxnWorkbenchPage : IDisposable
         ArgumentNullException.ThrowIfNull(vm);
         ArgumentNullException.ThrowIfNull(host);
         _vm = vm;
+        _host = host;
         var app = vm.IsApp;
 
         _dock = new DetailDock(
@@ -52,12 +55,15 @@ internal sealed class TxnWorkbenchPage : IDisposable
             (packetId, source, offset) => vm.LoadPacketHexAsync(packetId, source, offset),
             (packetId, source) => vm.LoadPacketNotesAsync(packetId, source),
             (anchor, text) => vm.AddPacketNoteAsync(anchor, text),
-            note => vm.RemovePacketNoteAsync(note));
+            note => vm.RemovePacketNoteAsync(note),
+            compact: true);
         // 备注在任一页面增删都发应用事件 NoteChanged：本页详情坞按「包 + 来源」增量刷新
         EventHandler<NoteChanged> notesHandler = (_, change) => _dock.RefreshNotes(change);
         vm.NotesChanged += notesHandler;
         _scope.Add(() => vm.NotesChanged -= notesHandler);
         _dock.SetChannel(app ? "应用通道" : "Web 通道");
+        _packetMenu = host.ContextMenus is { } contextMenus ? new PacketContextMenu(contextMenus, host, host.Notifications) : null;
+        Func<TxnRow, Control, Task>? packetMenu = _packetMenu is null ? null : PacketMenu;
 
         _filterBar = new FilterBar(vm.FilterBar);
         _scope.Add(() => _filterBar.Dispose());
@@ -74,7 +80,7 @@ internal sealed class TxnWorkbenchPage : IDisposable
                 ? "选择目标应用后点击工具栏「启动」开始应用抓包；若已选分类，切回「全部请求」可查看全部。"
                 : "在「会话管理」导入抓包文件（pcap / pcapng / har）并选择会话后显示；若已选分类，切回「全部请求」可查看全部。",
             30,
-            contextMenu: row => vm.RequestMenu(row));
+            contextMenu: packetMenu);
         _groupTable = Ui.TableList(
             app ? BuildAppGroupColumns() : BuildWebGroupColumns(),
             vm.GroupRows,
@@ -139,7 +145,6 @@ internal sealed class TxnWorkbenchPage : IDisposable
         {
             Child = _dock.Root,
             Margin = new Thickness(8, 4, 8, 8),
-            Height = 236,
             IsVisible = vm.ShowInspect,
         };
         _dock.Root.Margin = default;
@@ -178,6 +183,16 @@ internal sealed class TxnWorkbenchPage : IDisposable
         };
         Grid.SetColumn(_listFilterSelected, 1);
 
+        var cardBody = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto,Auto") };
+        cardBody.Children.Add(_filterBar.Root);
+        cardBody.Children.Add(tableHost);
+        cardBody.Children.Add(foot);
+        cardBody.Children.Add(_inspectHost);
+        cardBody.Children.Add(_listFilter);
+        // 详情坞高度跟随卡片高度自适应（与抓包工作台一致），避免大窗口下坞过矮、内容挤在顶部。
+        cardBody.SizeChanged += (_, e) =>
+            _inspectHost.Height = Math.Clamp(e.NewSize.Height * 0.45, 240, 520);
+
         var mainCard = new Border
         {
             Background = Ui.P.Surface,
@@ -185,11 +200,7 @@ internal sealed class TxnWorkbenchPage : IDisposable
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             ClipToBounds = true,
-            Child = new Grid
-            {
-                RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto,Auto"),
-                Children = { _filterBar.Root, tableHost, foot, _inspectHost, _listFilter },
-            },
+            Child = cardBody,
         };
         Grid.SetRow(tableHost, 1);
         Grid.SetRow(foot, 2);
@@ -243,7 +254,7 @@ internal sealed class TxnWorkbenchPage : IDisposable
         {
             if (vm.SelectedPacket is { } selected && ReferenceEquals(_dock.Current, selected))
             {
-                _dock.SetDetail(vm.DetailText);
+                _dock.SetDetail(vm.DetailDto, vm.DetailText);
             }
         });
 
@@ -272,6 +283,63 @@ internal sealed class TxnWorkbenchPage : IDisposable
 
     /// <inheritdoc />
     public void Dispose() => _scope.Dispose();
+
+    /// <summary>
+    /// 请求行右键菜单（§24.2）：分组、文案、快捷键与禁用原因来自上下文菜单用例的模型，
+    /// 本页提供详情 / 字节视图 / 追踪流 / 改包 / 协议筛选 / 导出 / 复制字节的落点。
+    /// </summary>
+    private Task PacketMenu(TxnRow row, Control anchor)
+    {
+        var packet = row.Packet;
+        var hooks = new PacketMenuHooks
+        {
+            LoadBytes = LoadPacketBytesAsync,
+            OpenDetail = () => _vm.SelectPacket(packet),
+            OpenBinary = () =>
+            {
+                _vm.SelectPacket(packet);
+                _dock.ShowHex();
+            },
+            Follow = _vm.ActiveSessionId is { } sessionId ? () => _host.OpenFollow(sessionId) : null,
+            Modify = _vm.ActiveSessionId is { } modifySession
+                ? () => _host.OpenModify(packet.Id, packet.Sequence, modifySession, packet.Flow)
+                : null,
+            FilterProtocol = expression =>
+            {
+                _vm.FilterBar.Expression = expression;
+                _vm.FilterBar.ApplyCommand.Execute(null);
+            },
+            Export = async () => { _ = await _host.ExportPacketPayloadAsync(packet.Id, PayloadExportFormat.Raw).ConfigureAwait(true); },
+        };
+        var data = new PacketMenuData(packet.Id, packet.Sequence, packet.Flow, row.ProcessName, ProtocolKeyword(row), PacketSummary(row));
+        return _packetMenu!.ShowAsync(anchor, data, hooks);
+    }
+
+    /// <summary>按协议筛选用的表达式关键字（过滤 DSL 的协议记号，如 <c>http</c> / <c>tls</c>）。</summary>
+    private static string? ProtocolKeyword(TxnRow row) =>
+        row.Packet.AppProtocol == ProtocolId.Unknown ? null : row.Packet.AppProtocol.ToString().ToLowerInvariant();
+
+    /// <summary>包摘要（复制到剪贴板的一行文本：请求行 + 状态 + 时间）。</summary>
+    private static string PacketSummary(TxnRow row)
+    {
+        var target = string.Concat(row.Host, row.Path);
+        var head = string.IsNullOrWhiteSpace(row.Method) ? target : $"{row.Method} {target}";
+        return $"{head} {row.StatusLabel} {row.Time}".Trim();
+    }
+
+    /// <summary>读取包原始字节（复制 Hex / 文本 / C 数组 / Base64 用）；不可读时返回 <c>null</c>。</summary>
+    private async Task<byte[]?> LoadPacketBytesAsync(long packetId)
+    {
+        var hex = await _vm.LoadPacketHexAsync(packetId, ByteViewSource.RawFrame, 0).ConfigureAwait(true);
+        if (hex is not { Hex.Length: > 0 })
+        {
+            return null;
+        }
+
+        // PacketHexDto.Hex 是带空格分组的十六进制文本（ToolboxFacade.ToHex），解析前先去掉空白。
+        var compact = hex.Hex.Replace(" ", string.Empty, StringComparison.Ordinal);
+        return compact.Length % 2 == 0 ? Convert.FromHexString(compact) : null;
+    }
 
     private static IReadOnlyList<UiColumn<TxnRow>> BuildAppReqColumns()
     {

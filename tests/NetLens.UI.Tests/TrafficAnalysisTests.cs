@@ -431,7 +431,7 @@ public sealed class TrafficAnalysisTests
         Assert.Equal("MC", TrafficAnalysis.GeoOf("224.0.0.251").Code);
         Assert.Equal("mc", TrafficAnalysis.GeoOf("239.255.255.250").Tone);
         Assert.Equal("US", TrafficAnalysis.GeoOf("8.8.8.8").Code);
-        Assert.Equal("美国", TrafficAnalysis.GeoOf("8.8.8.8").Region);
+        Assert.Contains("Mountain View", TrafficAnalysis.GeoOf("8.8.8.8").Region, StringComparison.Ordinal);
         Assert.Equal("geo", TrafficAnalysis.GeoOf("8.8.8.8").Tone);
         Assert.Equal("??", TrafficAnalysis.GeoOf("240.0.0.1").Code);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("::1").Code);
@@ -592,18 +592,19 @@ public sealed class TrafficAnalysisTests
         var us = TrafficAnalysis.GeoOf("8.8.8.8");
         Assert.Equal("US", us.Code);
         Assert.Equal("美国", us.Country);
-        Assert.Equal("美国", us.Region);
+        Assert.Contains("Mountain View", us.Region, StringComparison.Ordinal);
         Assert.Equal("geo", us.Tone);
         Assert.Same(us, TrafficAnalysis.GeoOf("8.8.8.8"));
 
         var cn = TrafficAnalysis.GeoOf("180.101.49.44");
         Assert.Equal("CN", cn.Code);
         Assert.Equal("中国", cn.Country);
-        Assert.Equal("中国", cn.Region);
+        Assert.Contains("南京市", cn.Region, StringComparison.Ordinal);
+        Assert.Contains("电信", cn.Region, StringComparison.Ordinal);
 
-        Assert.Equal("中国香港", TrafficAnalysis.GeoOf("1.32.192.1").Region);
-        Assert.Equal("中国台湾", TrafficAnalysis.GeoOf("1.34.0.1").Region);
-        Assert.Equal("中国澳门", TrafficAnalysis.GeoOf("5.206.224.1").Region);
+        Assert.Contains("香港", TrafficAnalysis.GeoOf("1.32.192.1").Region, StringComparison.Ordinal);
+        Assert.Contains("台湾", TrafficAnalysis.GeoOf("1.34.0.1").Region, StringComparison.Ordinal);
+        Assert.Contains("Amsterdam", TrafficAnalysis.GeoOf("5.206.224.1").Region, StringComparison.Ordinal);
 
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("192.168.1.20").Code);
         Assert.Equal("LAN", TrafficAnalysis.GeoOf("172.16.0.1").Code);
@@ -627,6 +628,39 @@ public sealed class TrafficAnalysisTests
         Assert.Contains(rows, row => row.Label == "美国（US）" && row.Count == 1);
         Assert.Contains(rows, row => row.Label == "中国（CN）" && row.Count == 1);
         Assert.Contains(rows, row => row.Label == "局域网（LAN）" && row.Count == 1);
+    }
+
+    [Fact]
+    public void PacketMetadata_IsCachedPerInstance_AndCategoryMaskMatchesSet()
+    {
+        var packet = Packet(1, flow: "tcp 10.0.2.15:50000 -> 180.101.49.44:80");
+
+        // 首次访问构建每包元数据（弱键缓存）
+        var flowKey = TrafficAnalysis.FlowKeyOf(packet);
+        Assert.Equal(flowKey, TrafficAnalysis.FlowKeyOf(packet));
+        Assert.Equal("TCP|10.0.2.15:50000|180.101.49.44:80", flowKey);
+        Assert.True(TrafficAnalysis.MatchesNicCat(packet, "tcp"));
+        Assert.True(TrafficAnalysis.MatchesNicCat(packet, "http"));
+        Assert.False(TrafficAnalysis.MatchesNicCat(packet, "dns"));
+        Assert.False(TrafficAnalysis.MatchesNicCat(packet, "ssh"));
+        Assert.True(TrafficAnalysis.MatchesNicCat(packet, "all"));
+        Assert.Contains("tcp", TrafficAnalysis.NicCatsOf(packet));
+        Assert.Contains("http", TrafficAnalysis.NicCatsOf(packet));
+
+        // 重复投影同一批包不应再分配字符串/集合（GC 治理回归）
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var consistent = true;
+        for (var i = 0; i < 1000; i++)
+        {
+            consistent &= ReferenceEquals(flowKey, TrafficAnalysis.FlowKeyOf(packet))
+                && ReferenceEquals(TrafficAnalysis.ProtoLabel(packet), TrafficAnalysis.ProtoLabel(packet))
+                && TrafficAnalysis.MatchesNicCat(packet, "http")
+                && TrafficAnalysis.NicCatMaskOf(packet) == (TrafficAnalysis.CatTcp | TrafficAnalysis.CatHttp);
+        }
+
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(consistent);
+        Assert.True(allocated < 1024, $"重复读取包元数据不应再分配（实际 {allocated} B）");
     }
 
     private static string IdsText(IReadOnlyList<PacketRowDto> packets) => string.Join(",", packets.Select(packet => packet.Id));

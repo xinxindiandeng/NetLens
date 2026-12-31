@@ -19,13 +19,33 @@ public sealed class UseCaseRunner
         _clock = clock ?? SystemClock.Instance;
     }
 
-    /// <summary>执行一个返回 <see cref="Result{T}"/> 的用例；异常转为结构化失败，取消原样抛出。</summary>
+    /// <summary>
+    /// 执行一个返回 <see cref="Result{T}"/> 的用例；异常转为结构化失败，取消原样抛出。
+    /// 用例体在线程池执行：用例内部的 SQLite 访问、DTO 映射、解析管线都是同步 CPU/IO 工作，
+    /// 若跟着调用方（UI 线程）跑，500 ms 轮询就会变成界面卡顿（编程规范 §19「UI 不做 &gt;100 ms 的同步工作」）。
+    /// 调用方 <c>await</c> 后仍回到自己的同步上下文（UI 线程）更新绑定。
+    /// </summary>
     public async Task<Result<T>> RunAsync<T>(string useCase, Func<CancellationToken, Task<Result<T>>> body, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(body);
         try
         {
-            var result = await body(ct).ConfigureAwait(false);
+            var result = await Task.Run(
+                () =>
+                {
+                    // 线程池线程可能带着调用方同步上下文（ExecutionContext 流动）：显式清空，避免用例内部意外回投 UI 线程。
+                    var previous = SynchronizationContext.Current;
+                    SynchronizationContext.SetSynchronizationContext(null);
+                    try
+                    {
+                        return body(ct);
+                    }
+                    finally
+                    {
+                        SynchronizationContext.SetSynchronizationContext(previous);
+                    }
+                },
+                ct).ConfigureAwait(false);
             if (result.IsSuccess)
             {
                 _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Info, Category, LogEvents.UseCaseCompleted, $"用例 {useCase} 完成。", UserAction: useCase));

@@ -303,6 +303,30 @@ public sealed class LoggingPipelineTests
     }
 
     [Fact]
+    public void Pipeline_Dispose_ReleasesWrappedFileSinkHandle()
+    {
+        // 回归：CompositeLogSink 未实现 IDisposable 时，LogPipeline.Dispose 不会关闭它包裹的 FileLogSink，
+        // 日志文件句柄滞留到 GC，进程内删除日志目录会偶发 IOException。
+        var dir = Path.Combine(Path.GetTempPath(), "netlens-filelog-dispose-" + Guid.NewGuid().ToString("N"));
+        var fileSink = new FileLogSink(dir, "netlens");
+        var pipeline = new LogPipeline(
+            new LogPipelineOptions(MinLevel: LogLevel.Info, Async: false, DroppedSelfLogIntervalSeconds: 0),
+            [new CompositeLogSink([new RecordingSink(), fileSink])]);
+        pipeline.Write(Info("handle-marker"));
+        pipeline.Flush();
+        Assert.True(File.Exists(Path.Combine(dir, "netlens.log")));
+
+        pipeline.Dispose();
+
+        // 句柄已释放：可独占打开并删除整个目录。
+        using (new FileStream(Path.Combine(dir, "netlens.log"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+        }
+
+        Directory.Delete(dir, recursive: true);
+    }
+
+    [Fact]
     public void ModuleLogContext_FormatsAttachesScopeAndException_AndRespectsMinLevel()
     {
         var sink = new RecordingSink();

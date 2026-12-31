@@ -17,7 +17,7 @@ public sealed class KnowledgeModule : IModule
         "NetLens.Modules.Knowledge",
         Required: false,
         ModuleLoadTrigger.OnFeatureUse,
-        SizeBudgetKB: 560);
+        SizeBudgetKB: 10240);
 
     /// <inheritdoc />
     public ValueTask InitializeAsync(ModuleContext context, CancellationToken ct) => ValueTask.CompletedTask;

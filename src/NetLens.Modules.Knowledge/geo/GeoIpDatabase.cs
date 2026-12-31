@@ -2,10 +2,11 @@ namespace NetLens.Modules.Knowledge.Geo;
 
 using System.IO.Compression;
 using System.Reflection;
+using System.Text;
 
 /// <summary>
-/// 离线 IPv4 国家归属库（嵌入资源 <c>geo/iptoasn-country-ipv4.geo</c>，数据源
-/// <c>@ip-location-db/iptoasn-country</c>，许可 PDDL-1.0）：首次访问时一次性解压为只读区间表
+/// 离线 IPv4 归属库（嵌入资源 <c>geo/iptoasn-country-ipv4.geo</c>，格式 NLG2，数据源
+/// ip2region v4（Apache-2.0）：<c>国家|省份|城市|运营商|国家码</c>）：首次访问时一次性解压为只读区间表
 /// （按起始地址升序，二分查找，查询零分配），并附两位国家码到中文名的映射。
 /// 只读实例可跨线程并发查询；IPv6 与保留地址不在库内，查询返回 <c>false</c> 由调用方按未收录降级（NIC-3001）。
 /// </summary>
@@ -14,8 +15,8 @@ public sealed class GeoIpDatabase
     /// <summary>嵌入资源名（与 csproj 的 EmbeddedResource 及工程根命名空间一致）。</summary>
     private const string ResourceName = "NetLens.Modules.Knowledge.geo.iptoasn-country-ipv4.geo";
 
-    /// <summary>解压后最大字节数（防止损坏资源导致无界分配；正常数据约 1.0 MB）。</summary>
-    private const int MaxDecompressedBytes = 4 * 1024 * 1024;
+    /// <summary>解压后最大字节数（防止损坏资源导致无界分配；NLG2 全量约 5.3 MB）。</summary>
+    private const int MaxDecompressedBytes = 16 * 1024 * 1024;
 
     private static readonly Lazy<GeoIpDatabase> LazyShared = new(Load, LazyThreadSafetyMode.ExecutionAndPublication);
 
@@ -69,19 +70,24 @@ public sealed class GeoIpDatabase
         ["WS"] = "萨摩亚", ["KI"] = "基里巴斯", ["CK"] = "库克群岛", ["GF"] = "法属圭亚那", ["BQ"] = "加勒比荷兰",
         ["AW"] = "阿鲁巴", ["CU"] = "古巴", ["GY"] = "圭亚那", ["KP"] = "朝鲜", ["VA"] = "梵蒂冈",
         ["ER"] = "厄立特里亚", ["TV"] = "图瓦卢", ["IO"] = "英属印度洋领地", ["MS"] = "蒙特塞拉特", ["AX"] = "奥兰群岛",
+        ["XK"] = "科索沃", ["SH"] = "圣赫勒拿", ["SJ"] = "斯瓦尔巴和扬马延", ["PN"] = "皮特凯恩群岛",
     };
 
     private readonly string[] _codeStrings;
+    private readonly string[] _places;
     private readonly uint[] _starts;
     private readonly uint[] _ends;
     private readonly byte[] _codes;
+    private readonly int[] _placeIndexes;
 
-    private GeoIpDatabase(string[] codeStrings, uint[] starts, uint[] ends, byte[] codes)
+    private GeoIpDatabase(string[] codeStrings, string[] places, uint[] starts, uint[] ends, byte[] codes, int[] placeIndexes)
     {
         _codeStrings = codeStrings;
+        _places = places;
         _starts = starts;
         _ends = ends;
         _codes = codes;
+        _placeIndexes = placeIndexes;
     }
 
     /// <summary>共享只读实例（首次访问解压并构建区间表；可在启动阶段用 <see cref="WarmupAsync"/> 预热）。</summary>
@@ -99,10 +105,11 @@ public sealed class GeoIpDatabase
     /// <summary>后台预热共享实例，避免首次数据包投影时同步解压。</summary>
     public static Task WarmupAsync() => Task.Run(() => _ = LazyShared.Value);
 
-    /// <summary>按 IPv4 数值查询国家码；未收录返回 <c>false</c>。</summary>
+    /// <summary>按 IPv4 数值查询国家码与地点（省 / 市 / 运营商，未知段为空串）；未收录返回 <c>false</c>。</summary>
     /// <param name="address">主机字节序的 IPv4 地址（如 <c>0x08080808</c> 表示 8.8.8.8）。</param>
     /// <param name="countryCode">命中的两位国家码（大写）。</param>
-    public bool TryResolve(uint address, out string countryCode)
+    /// <param name="location">地点串，形如 <c>省|市|运营商</c>（未知段为空）。</param>
+    public bool TryResolve(uint address, out string countryCode, out string location)
     {
         var starts = _starts;
         var low = 0;
@@ -115,6 +122,7 @@ public sealed class GeoIpDatabase
                 if (address <= _ends[mid])
                 {
                     countryCode = _codeStrings[_codes[mid]];
+                    location = _places[_placeIndexes[mid]];
                     return true;
                 }
 
@@ -127,22 +135,37 @@ public sealed class GeoIpDatabase
         }
 
         countryCode = string.Empty;
+        location = string.Empty;
+        return false;
+    }
+
+    /// <summary>按 IPv4 数值查询国家码；未收录返回 <c>false</c>。</summary>
+    /// <param name="address">主机字节序的 IPv4 地址。</param>
+    /// <param name="countryCode">命中的两位国家码（大写）。</param>
+    public bool TryResolve(uint address, out string countryCode) =>
+        TryResolve(address, out countryCode, out _);
+
+    /// <summary>按 IPv4 文本查询国家码与地点；格式非法或未收录返回 <c>false</c>。</summary>
+    /// <param name="ip">IPv4 文本。</param>
+    /// <param name="countryCode">命中的两位国家码（大写）。</param>
+    /// <param name="location">地点串，形如 <c>省|市|运营商</c>。</param>
+    public bool TryResolve(string? ip, out string countryCode, out string location)
+    {
+        if (TryParseIpv4(ip, out var address))
+        {
+            return TryResolve(address, out countryCode, out location);
+        }
+
+        countryCode = string.Empty;
+        location = string.Empty;
         return false;
     }
 
     /// <summary>按 IPv4 文本查询国家码；格式非法或未收录返回 <c>false</c>。</summary>
     /// <param name="ip">IPv4 文本。</param>
     /// <param name="countryCode">命中的两位国家码（大写）。</param>
-    public bool TryResolve(string? ip, out string countryCode)
-    {
-        if (TryParseIpv4(ip, out var address))
-        {
-            return TryResolve(address, out countryCode);
-        }
-
-        countryCode = string.Empty;
-        return false;
-    }
+    public bool TryResolve(string? ip, out string countryCode) =>
+        TryResolve(ip, out countryCode, out _);
 
     /// <summary>两位国家码 → 中文名；未登记的国家码原样返回，空值返回空串。</summary>
     /// <param name="countryCode">两位国家码。</param>
@@ -220,7 +243,7 @@ public sealed class GeoIpDatabase
         using var resource = assembly.GetManifestResourceStream(ResourceName)
             ?? throw new InvalidOperationException($"缺少离线归属地资源：{ResourceName}");
         using var gzip = new GZipStream(resource, CompressionMode.Decompress);
-        using var buffer = new MemoryStream(1024 * 1024);
+        using var buffer = new MemoryStream(8 * 1024 * 1024);
         gzip.CopyTo(buffer);
         if (buffer.Length > MaxDecompressedBytes)
         {
@@ -229,15 +252,14 @@ public sealed class GeoIpDatabase
 
         var data = buffer.GetBuffer();
         var length = (int)buffer.Length;
-        var offset = 0;
         if (length < 12
-            || data[0] != (byte)'N' || data[1] != (byte)'L' || data[2] != (byte)'G' || data[3] != (byte)'1'
-            || data[4] != 1)
+            || data[0] != (byte)'N' || data[1] != (byte)'L' || data[2] != (byte)'G' || data[3] != (byte)'2'
+            || data[4] != 2)
         {
-            throw new InvalidOperationException("离线归属地资源头部无效");
+            throw new InvalidOperationException("离线归属地资源头部无效（期望 NLG2）");
         }
 
-        offset = 6;
+        var offset = 6;
         var codeCount = ReadUInt16(data, ref offset);
         var codes = new string[codeCount];
         for (var i = 0; i < codeCount; i++)
@@ -247,10 +269,22 @@ public sealed class GeoIpDatabase
             offset += 2;
         }
 
+        var placeCount = (int)ReadUInt32(data, ref offset);
+        var places = new string[placeCount];
+        for (var i = 0; i < placeCount; i++)
+        {
+            var placeLength = (int)ReadVarInt32(data, length, ref offset);
+            EnsureAvailable(length, offset, placeLength);
+            places[i] = Encoding.UTF8.GetString(data, offset, placeLength);
+            offset += placeLength;
+        }
+
         var rangeCount = (int)ReadUInt32(data, ref offset);
-        var starts = new uint[rangeCount];
-        var ends = new uint[rangeCount];
-        var codeIndexes = new byte[rangeCount];
+        var unknownCode = Array.IndexOf(codes, "??");
+        var starts = new List<uint>(rangeCount);
+        var ends = new List<uint>(rangeCount);
+        var codeIndexes = new List<byte>(rangeCount);
+        var placeIndexes = new List<int>(rangeCount);
         uint nextStart = 0;
         for (var i = 0; i < rangeCount; i++)
         {
@@ -258,17 +292,30 @@ public sealed class GeoIpDatabase
             var lengthMinusOne = ReadVarInt32(data, length, ref offset);
             EnsureAvailable(length, offset, 1);
             var codeIndex = data[offset++];
+            var placeIndex = (int)ReadVarInt32(data, length, ref offset);
             if (codeIndex >= codeCount)
             {
                 throw new InvalidOperationException("离线归属地资源国家码索引越界");
             }
 
+            if (placeIndex >= placeCount)
+            {
+                throw new InvalidOperationException("离线归属地资源地点索引越界");
+            }
+
             var start = checked(nextStart + gap);
             var end = checked(start + lengthMinusOne);
-            starts[i] = start;
-            ends[i] = end;
-            codeIndexes[i] = codeIndex;
-            nextStart = checked(end + 1);
+            nextStart = end == uint.MaxValue ? uint.MaxValue : end + 1;
+            if (codeIndex == unknownCode)
+            {
+                // 保留段（IANA 专用地址等）不收录，查询按未命中处理，与旧库行为一致
+                continue;
+            }
+
+            starts.Add(start);
+            ends.Add(end);
+            codeIndexes.Add(codeIndex);
+            placeIndexes.Add(placeIndex);
         }
 
         if (offset != length)
@@ -276,7 +323,7 @@ public sealed class GeoIpDatabase
             throw new InvalidOperationException("离线归属地资源尾部存在多余数据");
         }
 
-        return new GeoIpDatabase(codes, starts, ends, codeIndexes);
+        return new GeoIpDatabase(codes, places, [.. starts], [.. ends], [.. codeIndexes], [.. placeIndexes]);
     }
 
     private static ushort ReadUInt16(byte[] data, ref int offset)

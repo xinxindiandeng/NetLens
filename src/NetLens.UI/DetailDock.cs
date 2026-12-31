@@ -1,17 +1,22 @@
 namespace NetLens.UI;
 
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using NetLens.Application.Dto;
 using NetLens.Application.UseCases;
 using NetLens.Kernel.Binary;
+using NetLens.Kernel.Errors;
 using NetLens.Kernel.Events;
+using NetLens.Kernel.Menus;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
+using NetLens.UI.Services;
 
 /// <summary>
 /// 右侧功能坞的「详情」面板（原型 <c>renderDetailPanel</c> §24）：包标题 + 标签 + 五元组/结论 +
@@ -34,6 +39,8 @@ internal sealed class DetailDock
     private readonly TextBlock _verdict;
     private readonly TextBlock _experts;
     private readonly SelectableTextBlock _detail;
+    private readonly ProtocolTreeView _tree = new();
+    private readonly WrapPanel _treeTools;
     private readonly HexTextView _hex;
     private readonly ScrollViewer _detailScroll;
     private readonly ScrollViewer _hexScroll;
@@ -44,10 +51,8 @@ internal sealed class DetailDock
     private readonly TextBox _findInput;
     private readonly TextBlock _findCount;
     private readonly Grid _findBar;
-    private readonly StackPanel _rowBar;
+    private readonly WrapPanel _rowBar;
     private readonly Dictionary<int, TextBlock> _rowLabels = [];
-    private readonly StackPanel _optionsBar;
-    private readonly StackPanel _sourceBar;
     private readonly WrapPanel _legend;
     private readonly TextBlock _bandLabel;
     private readonly Dictionary<ByteViewSource, TextBlock> _sourceLabels = [];
@@ -74,6 +79,8 @@ internal sealed class DetailDock
     private HexFindResult _find = new([], 0, false);
     private int _findIndex = -1;
     private int _bytesPerRow = HexDumpFormatter.DefaultBytesPerRow;
+    /// <summary>用户手动选过每行字节数后不再随面板宽度自动换档（仍会缩放字号适配宽度）。</summary>
+    private bool _bytesPerRowPinned;
     private ByteTextEncoding _encoding = ByteTextEncoding.Auto;
     private ByteViewSource _source = ByteViewSource.RawFrame;
     /// <summary>按窗口分页的窗口起点（字节，相对当前来源）；换包 / 换来源时归零。</summary>
@@ -95,12 +102,14 @@ internal sealed class DetailDock
     /// <param name="loadNotes">按包 ID 与字节来源读取选区备注（§24.2（11））。</param>
     /// <param name="addNote">保存选区备注；成功返回 <c>null</c>，失败返回原因。</param>
     /// <param name="removeNote">删除选区备注；成功返回 <c>null</c>，失败返回原因。</param>
+    /// <param name="compact">底部横置布局（元信息在左、协议树 / 字节在右），适配 236 px 高的底部面板；缺省为右侧竖置布局。</param>
     public DetailDock(
         MainWindow host,
         Func<long, ByteViewSource, int, Task<PacketHexDto?>> loadHex,
         Func<long, ByteViewSource, Task<IReadOnlyList<PacketNote>>> loadNotes,
         Func<NoteAnchor, string, Task<string?>> addNote,
-        Func<PacketNote, Task<string?>> removeNote)
+        Func<PacketNote, Task<string?>> removeNote,
+        bool compact = false)
     {
         ArgumentNullException.ThrowIfNull(host);
         ArgumentNullException.ThrowIfNull(loadHex);
@@ -123,19 +132,23 @@ internal sealed class DetailDock
         _verdict = ValueText();
         _experts = ValueText();
 
+        // 紧凑（底部）坞改上下竖排：键值两两并排，6 项压成 3 行，把高度让给下方的协议树 / 字节区
         var kv = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,Auto,Auto"),
-            RowSpacing = 6,
+            ColumnDefinitions = new ColumnDefinitions(compact ? "Auto,*,Auto,*" : "Auto,*"),
+            RowDefinitions = new RowDefinitions(compact ? "Auto,Auto,Auto" : "Auto,Auto,Auto,Auto,Auto,Auto"),
+            RowSpacing = compact ? 4 : 6,
             ColumnSpacing = 10,
         };
-        AddKv(kv, 0, "时间", _time);
-        AddKv(kv, 1, "流", _flow);
-        AddKv(kv, 2, "长度", _length);
-        AddKv(kv, 3, "方向", _direction);
-        AddKv(kv, 4, "结论", _verdict);
-        AddKv(kv, 5, "专家", _experts);
+        var kvCells = new (string Label, Control Value)[]
+        {
+            ("时间", _time), ("流", _flow), ("长度", _length),
+            ("方向", _direction), ("结论", _verdict), ("专家", _experts),
+        };
+        for (var i = 0; i < kvCells.Length; i++)
+        {
+            AddKv(kv, compact ? i / 2 : i, kvCells[i].Label, kvCells[i].Value, compact ? (i % 2) * 2 : 0);
+        }
 
         _detail = new SelectableTextBlock
         {
@@ -145,9 +158,13 @@ internal sealed class DetailDock
             Foreground = palette.Text,
             TextWrapping = TextWrapping.NoWrap,
         };
+        // 树与纯文本共用同一个滚动区：有结构化详情时显示可折叠树，否则回落到文本
+        var detailBody = new StackPanel { Spacing = 2 };
+        detailBody.Children.Add(_tree);
+        detailBody.Children.Add(_detail);
         _detailScroll = new ScrollViewer
         {
-            Content = _detail,
+            Content = detailBody,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
@@ -169,8 +186,17 @@ internal sealed class DetailDock
         _hex.CopyRequested += (_, _) => _ = _host.RunSafeAsync(CopyAsync);
         _hex.PointerMoved += OnHexPointerMoved;
         _hex.PointerExited += (_, _) => ToolTip.SetTip(_hex, null);
-        _hex.ContextMenu = BuildHexMenu();
+        // 右键菜单走上下文菜单模型（§24.1）：选区可用性、分组与文案由用例决定，见 OnHexPointerPressed。
+        _hex.AddHandler(
+            InputElement.PointerPressedEvent,
+            OnHexPointerPressed,
+            RoutingStrategies.Bubble,
+            handledEventsToo: true);
         ToolTip.SetShowDelay(_hex, 250);
+        // 字节区宽度变化时重新挑选每行字节数并缩放字号，让字节内容跟着面板容器走
+        _hexScroll.SizeChanged += (_, _) => AutoFitHex();
+        ScrollViewer.SetIsScrollChainingEnabled(_hexScroll, true);
+        ScrollViewer.SetIsScrollChainingEnabled(_detailScroll, true);
 
         // §24.2（11）选区备注：单行编辑条（Enter 保存 / Esc 取消）+ chips（点即选中对应字节）
         _noteScope = Ui.Text(string.Empty, 9.5, palette.Muted, mono: true);
@@ -219,7 +245,9 @@ internal sealed class DetailDock
         _noteArea.Children.Add(_noteChips);
         _noteArea.IsVisible = false;
 
-        var bodyHost = new Grid();
+        // 协议树 / 字节视图占满剩余高度（* 行）：不设固定高度，也不包外层 ScrollViewer，
+        // 否则 * 行会在无限高度下塌缩成固定值，看起来「没占满剩下区域」。高度不足时由 Grid 先压缩本行。
+        var bodyHost = new Grid { MinHeight = compact ? 40 : 60 };
         bodyHost.Children.Add(_detailScroll);
         bodyHost.Children.Add(_hexScroll);
 
@@ -230,10 +258,25 @@ internal sealed class DetailDock
         _hexInfo = Ui.Text(string.Empty, 9.5, palette.Muted, ellipsis: true);
         _hexInfo.HorizontalAlignment = HorizontalAlignment.Right;
 
-        _rowBar = Ui.HStack(2);
+        _rowBar = ChipRow();
         _rowBar.VerticalAlignment = VerticalAlignment.Center;
-        _rowBar.Margin = new Thickness(8, 0, 0, 0);
+        _rowBar.Margin = new Thickness(0, 0, 0, 2);
         _rowBar.IsVisible = false;
+        // 来源 / 行宽 / 窗口 / 基数 / 编码 / 大小写 / 色带全部塞进同一个换行容器：
+        // 拆成多行 StackPanel 时，窄坞下每行都可能被裁，叠在一起看起来像组件重叠。
+        foreach (var (source, label) in (ValueTuple<ByteViewSource, string>[])
+                 [
+                     (ByteViewSource.RawFrame, "原始帧"), (ByteViewSource.TransportPayload, "载荷"),
+                     (ByteViewSource.ReassembledStream, "重组流"), (ByteViewSource.DecryptedAppLayer, "明文"),
+                     (ByteViewSource.ModifiedPreview, "改包预览"),
+                 ])
+        {
+            var chipLabel = Ui.Text(label, 9.5, palette.Muted);
+            _sourceLabels[source] = chipLabel;
+            _rowBar.Children.Add(Ui.Clickable(chipLabel, () => SetSource(source), radius: 999, padding: new Thickness(5, 1, 5, 1)));
+        }
+
+        _rowBar.Children.Add(Ui.Text("·", 9.5, palette.Muted));
         foreach (var size in (int[])[8, 16, 32])
         {
             var label = Ui.Text(size.ToString(), 9.5, palette.Muted, mono: true);
@@ -257,26 +300,7 @@ internal sealed class DetailDock
         _rowBar.Children.Add(_windowPrev);
         _rowBar.Children.Add(_windowNext);
 
-        _sourceBar = Ui.HStack(2);
-        _sourceBar.VerticalAlignment = VerticalAlignment.Center;
-        _sourceBar.Margin = new Thickness(0, 0, 0, 4);
-        _sourceBar.IsVisible = false;
-        foreach (var (source, label) in (ValueTuple<ByteViewSource, string>[])
-                 [
-                     (ByteViewSource.RawFrame, "原始帧"), (ByteViewSource.TransportPayload, "载荷"),
-                     (ByteViewSource.ReassembledStream, "重组流"), (ByteViewSource.DecryptedAppLayer, "明文"),
-                     (ByteViewSource.ModifiedPreview, "改包预览"),
-                 ])
-        {
-            var chipLabel = Ui.Text(label, 9.5, palette.Muted);
-            _sourceLabels[source] = chipLabel;
-            _sourceBar.Children.Add(Ui.Clickable(chipLabel, () => SetSource(source), radius: 999, padding: new Thickness(5, 1, 5, 1)));
-        }
-
-        _optionsBar = Ui.HStack(2);
-        _optionsBar.VerticalAlignment = VerticalAlignment.Center;
-        _optionsBar.Margin = new Thickness(0, 0, 0, 4);
-        _optionsBar.IsVisible = false;
+        _rowBar.Children.Add(Ui.Text("·", 9.5, palette.Muted));
         foreach (var (encoding, label) in (ValueTuple<ByteTextEncoding, string>[])
                  [
                      (ByteTextEncoding.Auto, "Auto"), (ByteTextEncoding.Ascii, "ASCII"),
@@ -285,14 +309,14 @@ internal sealed class DetailDock
         {
             var chipLabel = Ui.Text(label, 9.5, palette.Muted, mono: true);
             _encodingLabels[encoding] = chipLabel;
-            _optionsBar.Children.Add(Ui.Clickable(chipLabel, () => SetEncoding(encoding), radius: 999, padding: new Thickness(5, 1, 5, 1)));
+            _rowBar.Children.Add(Ui.Clickable(chipLabel, () => SetEncoding(encoding), radius: 999, padding: new Thickness(5, 1, 5, 1)));
         }
 
         _caseLabel = Ui.Text("Aa", 9.5, palette.Muted, mono: true);
-        _optionsBar.Children.Add(Ui.Clickable(_caseLabel, ToggleCase, radius: 999, padding: new Thickness(5, 1, 5, 1)));
-        _optionsBar.Children.Add(Ui.Text("·", 9.5, palette.Muted));
+        _rowBar.Children.Add(Ui.Clickable(_caseLabel, ToggleCase, radius: 999, padding: new Thickness(5, 1, 5, 1)));
+        _rowBar.Children.Add(Ui.Text("·", 9.5, palette.Muted));
         _bandLabel = Ui.Text("色带", 9.5, palette.Muted);
-        _optionsBar.Children.Add(Ui.Clickable(_bandLabel, ToggleBand, radius: 999, padding: new Thickness(5, 1, 5, 1)));
+        _rowBar.Children.Add(Ui.Clickable(_bandLabel, ToggleBand, radius: 999, padding: new Thickness(5, 1, 5, 1)));
         _rowBar.Children.Add(Ui.Text("·", 9.5, palette.Muted));
         foreach (var (baseValue, label) in (ValueTuple<int, string>[])[(16, "0x"), (10, "dec")])
         {
@@ -303,21 +327,39 @@ internal sealed class DetailDock
 
         StyleRowChips();
 
-        var header = new Grid
+        // 协议树模式下的操作条（全展开 / 全折叠），仅树视图可见
+        _treeTools = ChipRow();
+        _treeTools.IsVisible = false;
+        _treeTools.Children.Add(Ui.Clickable(
+            Ui.Text("全展开", 9.5, palette.Muted),
+            () => _tree.ExpandAll(),
+            radius: 999,
+            padding: new Thickness(5, 1, 5, 1)));
+        _treeTools.Children.Add(Ui.Clickable(
+            Ui.Text("全折叠", 9.5, palette.Muted),
+            () => _tree.CollapseAll(),
+            radius: 999,
+            padding: new Thickness(5, 1, 5, 1)));
+
+        // 页签与来源说明共用一行（星号列只放会省略的文本）；行字节/基数芯片单独一行用 WrapPanel 换行。
+        // 原先是「Auto,Auto,Auto,*」四列单行：窄坞宽下 Auto 列按内容撑满、星号列被压到 0，超出 Border 的部分被裁掉后看起来像组件重叠。
+        var headRow = new Grid
         {
-            // 末列为星号宽度：来源说明较长时按剩余空间省略，不挤走行字节/基数芯片
-            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,Auto,*"),
+            ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"),
             ColumnSpacing = 2,
-            Margin = new Thickness(0, 0, 0, 4),
         };
         Grid.SetColumn(treeTab, 0);
         Grid.SetColumn(hexTab, 1);
-        Grid.SetColumn(_rowBar, 2);
-        Grid.SetColumn(_hexInfo, 3);
-        header.Children.Add(treeTab);
-        header.Children.Add(hexTab);
-        header.Children.Add(_rowBar);
-        header.Children.Add(_hexInfo);
+        Grid.SetColumn(_hexInfo, 2);
+        headRow.Children.Add(treeTab);
+        headRow.Children.Add(hexTab);
+        headRow.Children.Add(_hexInfo);
+        var header = new StackPanel
+        {
+            Spacing = 2,
+            Margin = new Thickness(0, 0, 0, 4),
+            Children = { headRow, _rowBar, _treeTools },
+        };
 
         _findInput = Ui.Input(watermark: "查找 Hex（45 00 7f）或文本…", mono: true, height: 22);
         _findInput.TextChanged += (_, _) => RunFind(reset: true);
@@ -347,22 +389,26 @@ internal sealed class DetailDock
         _legend.Margin = new Thickness(0, 3, 0, 0);
         _legend.IsVisible = false;
 
-        var noteGrid = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,Auto,*,Auto,Auto,Auto") };
+        // 底部三段（字节状态 / 选区备注 / 色带图例）合并成一个 Auto 行：
+        // 多行 Auto 在低高度容器里会把 * 行压到 0，剩余内容越界后被裁切，表现为互相压住。
+        _legend.MaxHeight = compact ? 0 : 34;
+        _legend.ClipToBounds = true;
+        var bottomBar = new StackPanel();
+        bottomBar.Children.Add(_hexStatus);
+        bottomBar.Children.Add(_noteArea);
+        if (!compact)
+        {
+            bottomBar.Children.Add(_legend);
+        }
+
+        var noteGrid = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto") };
         noteGrid.Children.Add(header);
-        Grid.SetRow(_sourceBar, 1);
-        noteGrid.Children.Add(_sourceBar);
-        Grid.SetRow(_optionsBar, 2);
-        noteGrid.Children.Add(_optionsBar);
-        Grid.SetRow(_findBar, 3);
+        Grid.SetRow(_findBar, 1);
         noteGrid.Children.Add(_findBar);
-        Grid.SetRow(bodyHost, 4);
+        Grid.SetRow(bodyHost, 2);
         noteGrid.Children.Add(bodyHost);
-        Grid.SetRow(_hexStatus, 5);
-        noteGrid.Children.Add(_hexStatus);
-        Grid.SetRow(_noteArea, 6);
-        noteGrid.Children.Add(_noteArea);
-        Grid.SetRow(_legend, 7);
-        noteGrid.Children.Add(_legend);
+        Grid.SetRow(bottomBar, 3);
+        noteGrid.Children.Add(bottomBar);
 
         // 局部手势（§24.2（13））：同手势三个页面各登记一次，由可见的那个详情坞响应
         _host.AddShortcut(Key.F, KeyModifiers.Control, "Ctrl+F", "详情·查找字节", OpenFind);
@@ -373,6 +419,7 @@ internal sealed class DetailDock
             Background = palette.SurfaceAlt,
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(8, 6, 8, 8),
+            ClipToBounds = true,
             Child = noteGrid,
         };
 
@@ -396,16 +443,42 @@ internal sealed class DetailDock
         actions.Children.Add(copy);
         actions.Children.Add(_exportButton);
 
-        _content = new Grid
+        if (compact)
         {
-            RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto"),
-            RowSpacing = 10,
-            Children = { _title, _tags, kv, note, actions },
-        };
-        Grid.SetRow(_tags, 1);
-        Grid.SetRow(kv, 2);
-        Grid.SetRow(note, 3);
-        Grid.SetRow(actions, 4);
+            // 底部坞改上下竖排：标题与动作同一行、标签一行、键值并排三行，下方协议树 / 字节占满剩余高度。
+            // （原先左列 348 元信息 + 右列视图：坞变高后左列下方大片空白，视图区也被挤在右半边。）
+            var titleRow = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+                ColumnSpacing = 8,
+            };
+            titleRow.Children.Add(_title);
+            Grid.SetColumn(actions, 1);
+            actions.VerticalAlignment = VerticalAlignment.Center;
+            titleRow.Children.Add(actions);
+            _content = new Grid
+            {
+                RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"),
+                RowSpacing = 6,
+                Children = { titleRow, _tags, kv, note },
+            };
+            Grid.SetRow(_tags, 1);
+            Grid.SetRow(kv, 2);
+            Grid.SetRow(note, 3);
+        }
+        else
+        {
+            _content = new Grid
+            {
+                RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto"),
+                RowSpacing = 10,
+                Children = { _title, _tags, kv, note, actions },
+            };
+            Grid.SetRow(_tags, 1);
+            Grid.SetRow(kv, 2);
+            Grid.SetRow(note, 3);
+            Grid.SetRow(actions, 4);
+        }
 
         var emptyIcon = new Border
         {
@@ -501,7 +574,7 @@ internal sealed class DetailDock
         _empty.IsVisible = true;
     }
 
-    /// <summary>显示指定包的基本信息（协议树文本由 <see cref="SetDetail"/> 另行更新）。</summary>
+    /// <summary>显示指定包的基本信息（协议树由 <see cref="SetDetail(string)"/> 或 <see cref="SetDetail(PacketDetailDto?, string)"/> 另行更新）。</summary>
     /// <param name="packet">包 DTO。</param>
     public void ShowPacket(PacketRowDto packet)
     {
@@ -543,8 +616,7 @@ internal sealed class DetailDock
         };
         _verdict.Text = $"{TrafficAnalysis.VerdictLabel(packet.Verdict)}（{packet.Verdict}）";
         _experts.Text = packet.ExpertCount == 0 ? "无" : $"{packet.ExpertCount} 条";
-        _detailText = "正在读取协议树…";
-        _detail.Text = _detailText;
+        ShowFallback("正在读取协议树…");
         _ = _host.RunSafeAsync(() => LoadNotesAsync(packet));
         if (_hexMode)
         {
@@ -552,12 +624,39 @@ internal sealed class DetailDock
         }
     }
 
-    /// <summary>更新协议树文本。</summary>
+    /// <summary>更新协议树文本（无结构化详情时使用）。</summary>
     /// <param name="text">协议树文本。</param>
-    public void SetDetail(string text)
+    public void SetDetail(string text) => ShowFallback(text);
+
+    /// <summary>更新协议树：有结构化详情时渲染可折叠树，否则回落到文本。</summary>
+    /// <param name="detail">包详情 DTO；为空表示只有文本。</param>
+    /// <param name="fallback">回落文本（结构化详情不可用或为纯提示时显示）。</param>
+    public void SetDetail(PacketDetailDto? detail, string fallback)
+    {
+        if (detail?.Root is null)
+        {
+            ShowFallback(fallback);
+            return;
+        }
+
+        _detailText = fallback;
+        _detail.Text = fallback;
+        _tree.Show(detail);
+        _tree.IsVisible = true;
+        _detail.IsVisible = false;
+        _treeTools.IsVisible = true;
+    }
+
+    /// <summary>回到纯文本文案（空态 / 读取中 / 失败提示）。</summary>
+    /// <param name="text">提示文本。</param>
+    private void ShowFallback(string text)
     {
         _detailText = string.IsNullOrWhiteSpace(text) ? "（无协议树）" : text;
         _detail.Text = _detailText;
+        _tree.Clear();
+        _tree.IsVisible = false;
+        _detail.IsVisible = true;
+        _treeTools.IsVisible = false;
     }
 
     /// <summary>切到协议树视图（面板工作台「详情」面板用）。</summary>
@@ -578,8 +677,6 @@ internal sealed class DetailDock
         _detailScroll.IsVisible = !hex;
         _hexScroll.IsVisible = hex;
         _rowBar.IsVisible = hex;
-        _sourceBar.IsVisible = hex;
-        _optionsBar.IsVisible = hex;
         ApplyFindVisibility();
         _tabTreeLabel.Foreground = hex ? palette.Muted : palette.Text;
         _tabTreeLabel.FontWeight = hex ? FontWeight.Normal : FontWeight.SemiBold;
@@ -654,6 +751,7 @@ internal sealed class DetailDock
         _hexInfo.Text = dto.SourceNote is { Length: > 0 } note ? $"{note} · {total}" : total;
         RunFind(reset: false);
         UpdateHexStatus();
+        AutoFitHex();
     }
 
     /// <summary>翻到上一个 / 下一个窗口（§24.2（10））：清空选区与查找后重读该窗口字节。</summary>
@@ -708,12 +806,14 @@ internal sealed class DetailDock
         _ => "改包预览",
     };
 
-    /// <summary>切换每行字节数（8 / 16 / 32）：重建转储并清空旧选区（命中按当前查询重算）。</summary>
+    /// <summary>切换每行字节数（8 / 16 / 32）：手动选择后锁定，不再随面板宽度自动换档。</summary>
     /// <param name="bytesPerRow">每行字节数。</param>
     private void SetBytesPerRow(int bytesPerRow)
     {
+        _bytesPerRowPinned = true;
         if (_bytesPerRow == bytesPerRow)
         {
+            StyleRowChips();
             return;
         }
 
@@ -769,6 +869,34 @@ internal sealed class DetailDock
         ApplyHexText();
         RunFind(reset: false);
         UpdateHexStatus();
+        AutoFitHex();
+    }
+
+    /// <summary>
+    /// 字节区宽度自适应：未手动选过档位时按可用宽度挑 32 / 16 / 8（能完整放下的最大档），
+    /// 再让字号缩放到整行落在容器内，避免放大或窄坞时字节内容横向溢出、互相压住。
+    /// </summary>
+    private void AutoFitHex()
+    {
+        var width = _hexScroll.Bounds.Width;
+        if (width <= 40)
+        {
+            return;
+        }
+
+        var usable = width - 24; // 纵向滚动条 + 内边距余量
+        if (!_bytesPerRowPinned)
+        {
+            var fit = HexViewLayout.FitBytesPerRow(usable, _hex.CharWidth);
+            if (fit != _bytesPerRow)
+            {
+                _bytesPerRow = fit;
+                StyleRowChips();
+                Rebuild();
+            }
+        }
+
+        _hex.FitWidth(usable);
     }
 
     /// <summary>开关协议分区色带（§24.2（4））：关闭即回到纯文本转储。</summary>
@@ -979,6 +1107,11 @@ internal sealed class DetailDock
         label.Foreground = on ? Ui.P.AccentText : Ui.P.Muted;
         label.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
     }
+
+    /// <summary>
+    /// 芯片行容器：WrapPanel 在坞宽不足时自动换行（原单行 StackPanel 只横向溢出，被父级裁掉后看着像重叠）。
+    /// </summary>
+    private static WrapPanel ChipRow() => Ui.WrapStack();
 
     private void ResetFind()
     {
@@ -1300,31 +1433,117 @@ internal sealed class DetailDock
         _copyLabel.Text = "复制选中字节";
     }
 
-    /// <summary>
-    /// 字节视图选区的右键入口（§24.2「未做」项之一）：复制 / 导出选中字节、加选区备注；
-    /// 三个动作都复用已有的动作方法，只是把入口从工具条挪到鼠标位置；没有选区时不弹菜单。
-    /// </summary>
-    private ContextMenu BuildHexMenu()
+    /// <summary>字节区右键：有选区时弹「载荷选区」菜单（§24.2）；无选区不弹（与工具条一致）。</summary>
+    private void OnHexPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        var menu = new ContextMenu();
-        menu.Items.Add(HexMenuItem("复制选中字节（Hex）", () => _ = _host.RunSafeAsync(CopyAsync)));
-        menu.Items.Add(HexMenuItem("导出选中字节 .bin", () => _ = _host.RunSafeAsync(ExportBytesAsync)));
-        var exportPayload = new MenuItem { Header = "导出包载荷" };
-        exportPayload.Items.Add(HexMenuItem("Hex 文本 (.hex)", () => _ = _host.RunSafeAsync(() => ExportPayloadAsync(PayloadExportFormat.Hex))));
-        exportPayload.Items.Add(HexMenuItem("Base64 (.b64)", () => _ = _host.RunSafeAsync(() => ExportPayloadAsync(PayloadExportFormat.Base64))));
-        exportPayload.Items.Add(HexMenuItem("原始字节 (.bin)", () => _ = _host.RunSafeAsync(() => ExportPayloadAsync(PayloadExportFormat.Raw))));
-        exportPayload.Items.Add(HexMenuItem("文本 (.txt)", () => _ = _host.RunSafeAsync(() => ExportPayloadAsync(PayloadExportFormat.Text))));
-        menu.Items.Add(exportPayload);
-        menu.Items.Add(HexMenuItem("＋ 选区备注", OpenNoteEditor));
-        menu.Opening += (_, e) => e.Cancel = !HasHexSelection;
-        return menu;
-
-        static MenuItem HexMenuItem(string text, Action invoke)
+        if (!_hexMode || !HasHexSelection ||
+            e.GetCurrentPoint(_hex).Properties.PointerUpdateKind != PointerUpdateKind.RightButtonPressed)
         {
-            var item = new MenuItem { Header = text };
-            item.Click += (_, _) => invoke();
-            return item;
+            return;
         }
+
+        e.Handled = true;
+        _ = _host.RunSafeAsync(ShowPayloadMenuAsync);
+    }
+
+    /// <summary>
+    /// 载荷选区菜单：目标 = 包 + 字节区间，项来自 <c>ShowContextMenuUseCase</c>，
+    /// 本坞只落地能执行的命令（打开字节视图 / 查找 / 复制各种格式 / 选区备注）。
+    /// </summary>
+    private async Task ShowPayloadMenuAsync()
+    {
+        if (_host.ContextMenus is not { } menus || Current is not { } packet || _dump is not { } dump ||
+            !HexDumpFormatter.TryMapSelection(dump, _hex.SelectionStart, _hex.SelectionEnd, out var offset, out var length))
+        {
+            return;
+        }
+
+        var selection = new ByteSelection(offset + _windowOffset, length);
+        var attributes = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["writable"] = "true",
+            ["viewerOpen"] = "true",
+        };
+        var target = new ContextMenuTarget(
+            ContextMenuTargetKind.PacketPayloadSelection,
+            PacketId: packet.Id,
+            Selection: selection,
+            Attributes: attributes);
+        var result = await menus.ExecuteAsync(new ShowContextMenuCommand(target)).ConfigureAwait(true);
+        if (!result.IsSuccess || result.Value is not { } model)
+        {
+            _host.Notifications.Show(UiNotificationLevel.Warning, LogEvents.UiInteractionDegraded, "载荷菜单不可用：" + (result.Error?.Message ?? "未返回菜单模型"));
+            return;
+        }
+
+        var items = model.Items.Where(item => PayloadSupported(item.CommandId)).ToList();
+        // 载荷导出（模型里没有对应命令）作为附加项保留，避免右键入口去掉后这段能力无处可达。
+        items.Add(new ContextMenuItem("payload.export.bin", "导出选中字节 .bin", ContextMenuSection.Export));
+        items.Add(new ContextMenuItem("payload.export.payload", "导出包载荷 .bin", ContextMenuSection.Export, 1));
+        if (await ContextMenuView.ShowAsync(_hex, items).ConfigureAwait(true) is not { } commandId)
+        {
+            return;
+        }
+
+        var bytes = dump.Bytes.AsSpan(offset, length).ToArray();
+        switch (commandId)
+        {
+            case "payload.binary.open":
+                ShowHex();
+                break;
+            case "payload.find.next":
+                _findInput.Text = HexFormat.ToHex(bytes, _upperCase);
+                RunFind(reset: true);
+                break;
+            case "viewer.find.open":
+                OpenFind();
+                break;
+            case "payload.copy.hex":
+                await _host.CopyAsync(HexFormat.ToHex(bytes, _upperCase)).ConfigureAwait(true);
+                break;
+            case "payload.copy.hex.offsets":
+                await _host.CopyAsync(HexWithOffsets(bytes, offset + _windowOffset)).ConfigureAwait(true);
+                break;
+            case "payload.copy.text":
+                await _host.CopyAsync(Encoding.UTF8.GetString(bytes)).ConfigureAwait(true);
+                break;
+            case "payload.copy.carray":
+                await _host.CopyAsync(HexFormat.ToCArray(bytes)).ConfigureAwait(true);
+                break;
+            case "payload.copy.base64":
+                await _host.CopyAsync(Convert.ToBase64String(bytes)).ConfigureAwait(true);
+                break;
+            case "payload.note.add":
+                OpenNoteEditor();
+                break;
+            case "payload.export.bin":
+                await ExportBytesAsync().ConfigureAwait(true);
+                break;
+            case "payload.export.payload":
+                await ExportPayloadAsync(PayloadExportFormat.Raw).ConfigureAwait(true);
+                break;
+        }
+    }
+
+    /// <summary>本坞能执行的载荷选区命令（字段帮助需知识面板、改包草案需规则通道，暂不呈现）。</summary>
+    private static bool PayloadSupported(string commandId) => commandId is
+        "payload.binary.open" or "payload.find.next" or "viewer.find.open" or
+        "payload.copy.hex" or "payload.copy.hex.offsets" or "payload.copy.text" or
+        "payload.copy.carray" or "payload.copy.base64" or "payload.note.add";
+
+    /// <summary>带偏移的 Hex 文本（每行 16 字节，行首绝对偏移）。</summary>
+    private string HexWithOffsets(byte[] bytes, int start)
+    {
+        var builder = new System.Text.StringBuilder(bytes.Length * 4);
+        for (var i = 0; i < bytes.Length; i += 16)
+        {
+            var line = bytes.AsSpan(i, Math.Min(16, bytes.Length - i));
+            builder.Append(Convert.ToString(start + i, 16).PadLeft(4, '0')).Append(": ");
+            builder.Append(HexFormat.ToHex(line, _upperCase));
+            builder.Append('\n');
+        }
+
+        return builder.ToString().TrimEnd('\n');
     }
 
     /// <summary>复制当前视图：字节视图下复制选区十六进制（无选区则整份转储），协议树视图复制树文本。</summary>
@@ -1388,13 +1607,13 @@ internal sealed class DetailDock
         HorizontalAlignment = HorizontalAlignment.Right,
     };
 
-    private static void AddKv(Grid grid, int row, string label, Control value)
+    private static void AddKv(Grid grid, int row, string label, Control value, int column = 0)
     {
         var key = Ui.Text(label, 11, Ui.P.Muted);
         Grid.SetRow(key, row);
-        Grid.SetColumn(key, 0);
+        Grid.SetColumn(key, column);
         Grid.SetRow(value, row);
-        Grid.SetColumn(value, 1);
+        Grid.SetColumn(value, column + 1);
         grid.Children.Add(key);
         grid.Children.Add(value);
     }

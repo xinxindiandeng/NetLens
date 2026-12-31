@@ -81,6 +81,106 @@ internal static class ProxyRewriteBridge
     }
 
     /// <summary>
+    /// 解析请求头（含结尾空行）为请求模型；无法解析返回 <c>null</c>。
+    /// 解密后的请求行是 origin-form（<c>/path</c>），此时用 <paramref name="fallbackHost"/> / <paramref name="fallbackScheme"/>
+    /// （来自 CONNECT 目标）补全主机与协议，只用于规则评估与观测，不改转发字节。
+    /// </summary>
+    /// <param name="head">请求头字节（含结尾空行）。</param>
+    /// <param name="fallbackHost">origin-form 时补全的主机（可空）。</param>
+    /// <param name="fallbackScheme">origin-form 时补全的协议（默认 https）。</param>
+    internal static HttpRequestData? ParseRequest(ReadOnlyMemory<byte> head, string? fallbackHost = null, string? fallbackScheme = null) =>
+        TryParse(head, fallbackHost, fallbackScheme);
+
+    /// <summary>
+    /// 把断点放行时提交的修改应用到请求头，返回「新请求头 + 已读正文前缀」。
+    /// 与转发侧改写同样的边界：只支持同主机、不改正文（正文流式转发），超出即忽略对应字段并告警；
+    /// 无有效修改或超过头上限返回 <c>null</c>（调用方用原请求继续转发）。
+    /// </summary>
+    /// <param name="request">已解析的请求（含主机与协议）。</param>
+    /// <param name="tail">已读到的正文前缀（原样保留）。</param>
+    /// <param name="edit">断点修改。</param>
+    /// <param name="warn">忽略原因回调（可空）。</param>
+    internal static byte[]? ApplyBreakpointEdit(
+        HttpRequestData request,
+        ReadOnlyMemory<byte> tail,
+        BreakpointEdit edit,
+        Action<string>? warn)
+    {
+        var method = string.IsNullOrWhiteSpace(edit.Method) ? request.Method : edit.Method.Trim();
+        var path = request.Path;
+        var query = request.QueryString;
+        if (!string.IsNullOrWhiteSpace(edit.Url))
+        {
+            if (!Uri.TryCreate(edit.Url.Trim(), UriKind.Absolute, out var uri)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                warn?.Invoke($"断点修改的 URL 不是 http/https 绝对地址，已忽略：{edit.Url}");
+            }
+            else if (!SameAuthority(uri, request.Host))
+            {
+                warn?.Invoke($"断点改主机未支持（连接已按 {request.Host} 建立），已忽略 URL 修改：{uri.Authority}");
+            }
+            else
+            {
+                path = uri.AbsolutePath.Length == 0 ? "/" : uri.AbsolutePath;
+                query = uri.Query;
+            }
+        }
+
+        var headers = request.Headers;
+        if (!string.IsNullOrWhiteSpace(edit.Headers))
+        {
+            var parsed = new HttpHeaders();
+            foreach (var line in edit.Headers.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+            {
+                var colon = line.IndexOf(':', StringComparison.Ordinal);
+                if (colon <= 0)
+                {
+                    continue;
+                }
+
+                parsed.Add(line[..colon].Trim(), line[(colon + 1)..].Trim());
+            }
+
+            if (parsed.Count > 0)
+            {
+                headers = parsed;
+            }
+            else
+            {
+                warn?.Invoke("断点修改的头文本无法解析（每行 Name: Value），已忽略。");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(edit.Body))
+        {
+            warn?.Invoke("断点改正文未支持（正文按流式转发），已忽略正文修改。");
+        }
+
+        // 无有效改动直接返回 null：不把绝对 URL 形式的请求行改成 origin-form（没必要动上游可接受的字节）。
+        if (string.Equals(method, request.Method, StringComparison.Ordinal)
+            && string.Equals(path, request.Path, StringComparison.Ordinal)
+            && string.Equals(query, request.QueryString, StringComparison.Ordinal)
+            && ReferenceEquals(headers, request.Headers))
+        {
+            return null;
+        }
+
+        var updated = request with { Method = method, Path = path, QueryString = query, Headers = headers };
+        var head2 = Serialize(updated);
+        if (head2.Length > MaxHeaderBytes)
+        {
+            warn?.Invoke($"断点修改后的请求头超过 {MaxHeaderBytes} 字节上限，已忽略。");
+            return null;
+        }
+
+        var result = new byte[head2.Length + tail.Length];
+        head2.CopyTo(result, 0);
+        tail.CopyTo(result.AsMemory(head2.Length));
+        return result;
+    }
+
+    /// <summary>
     /// WebHook 外部决策（F74）：WebHook 运行中且持有接管权时，把请求摘要发给外部决策端点，读回 <c>{"decision":"allow|deny"}</c>。
     /// 未接管 / 请求头无法解析 / 决策为 Fallback（超时、非 2xx、无法识别）一律返回 <see cref="WebHookGateVerdict.PassThrough"/>，
     /// 由调用方回落到内置规则（fail-open）。外发载荷只含方法、URL、主机、路径与查询串，不含请求头与正文，
@@ -394,7 +494,7 @@ internal static class ProxyRewriteBridge
         return result;
     }
 
-    private static HttpRequestData? TryParse(ReadOnlyMemory<byte> head)
+    private static HttpRequestData? TryParse(ReadOnlyMemory<byte> head, string? fallbackHost = null, string? fallbackScheme = null)
     {
         var text = Encoding.UTF8.GetString(head.Span);
         var end = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
@@ -405,9 +505,33 @@ internal static class ProxyRewriteBridge
 
         var lines = text[..end].Split("\r\n");
         var parts = lines[0].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 3
-            || !Uri.TryCreate(parts[1], UriKind.Absolute, out var uri)
-            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        if (parts.Length != 3)
+        {
+            return null;
+        }
+
+        string scheme;
+        string host;
+        string path;
+        string query;
+        if (Uri.TryCreate(parts[1], UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            scheme = uri.Scheme;
+            host = uri.Authority;
+            path = uri.AbsolutePath;
+            query = uri.Query;
+        }
+        else if (fallbackHost is not null && parts[1].StartsWith('/'))
+        {
+            // 解密后的 origin-form：主机与协议由 CONNECT 目标给出。
+            scheme = fallbackScheme ?? Uri.UriSchemeHttps;
+            host = fallbackHost;
+            var split = parts[1].IndexOf('?', StringComparison.Ordinal);
+            path = split < 0 ? parts[1] : parts[1][..split];
+            query = split < 0 ? string.Empty : parts[1][split..];
+        }
+        else
         {
             return null;
         }
@@ -426,14 +550,36 @@ internal static class ProxyRewriteBridge
 
         return new HttpRequestData(
             parts[0],
-            uri.Scheme,
-            uri.Authority,
-            uri.AbsolutePath.Length == 0 ? "/" : uri.AbsolutePath,
-            uri.Query,
+            scheme,
+            host,
+            path.Length == 0 ? "/" : path,
+            query,
             parts[2],
             headers,
             BodyPayload.Empty,
             DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>编辑 URL 的主机是否与已建立连接的主机一致（允许省略默认端口：https 443 / http 80）。</summary>
+    private static bool SameAuthority(Uri uri, string requestHost)
+    {
+        var colon = requestHost.LastIndexOf(':');
+        var host = colon > 0 ? requestHost[..colon] : requestHost;
+        var port = colon > 0 && int.TryParse(requestHost[(colon + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var parsed)
+            ? parsed
+            : 0;
+        if (!string.Equals(uri.Host, host, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (port == 0)
+        {
+            return true;
+        }
+
+        var defaultPort = string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ? 443 : 80;
+        return uri.IsDefaultPort ? port == defaultPort : uri.Port == port;
     }
 
     private static byte[] Serialize(HttpRequestData request)

@@ -61,9 +61,11 @@ internal sealed class LogPanel
         var palette = Ui.P;
 
         _summary = Ui.Text(string.Empty, 10, palette.Muted, mono: true);
+        // 换行容器里不限宽，长摘要会撑破面板；给上限后由 ellipsis 截断
+        _summary.MaxWidth = 220;
         _pauseLabel = Ui.Text("暂停刷新", 10.5, palette.Muted);
 
-        var header = Ui.HStack(6);
+        var header = Ui.WrapStack(6);
         header.Children.Add(Ui.Icon("clock", 13, palette.Text));
         header.Children.Add(Ui.Text("运行日志", 12, palette.Text, FontWeight.SemiBold));
         header.Children.Add(_summary);
@@ -75,7 +77,7 @@ internal sealed class LogPanel
         header.Children.Add(Button("复制", () => _ = _host.RunSafeAsync(CopyAsync)));
         header.Children.Add(Button("导出 .log", () => _ = _host.RunSafeAsync(ExportAsync)));
 
-        var levelRow = Ui.HStack(4);
+        var levelRow = Ui.WrapStack(4);
         levelRow.Children.Add(Ui.Text("等级", 10, palette.Muted));
         foreach (var (label, level) in Levels)
         {
@@ -91,7 +93,7 @@ internal sealed class LogPanel
             levelRow.Children.Add(chip);
         }
 
-        var sourceRow = Ui.HStack(4);
+        var sourceRow = Ui.WrapStack(4);
         sourceRow.Children.Add(Ui.Text("来源", 10, palette.Muted));
         foreach (var (label, source) in Sources)
         {

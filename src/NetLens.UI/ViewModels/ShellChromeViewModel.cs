@@ -117,7 +117,6 @@ internal sealed class ShellChromeViewModel : ObservableObject, IDisposable
 
         RailItems = BuildRailItems();
         ServiceToggles = BuildServiceToggles();
-        (Toolbars, GroupMenus) = BuildToolbars();
         _picker = new ChannelPickerViewModel(shell, commands, _dispatcher);
         RebuildAccentDots();
         RefreshThemeState();
@@ -136,6 +135,8 @@ internal sealed class ShellChromeViewModel : ObservableObject, IDisposable
         ExportCommand = new AsyncCommand(() => _commands.RunSafeAsync(_commands.ExportCurrentAsync));
         ClearCommand = new AsyncCommand(() => _commands.RunSafeAsync(_commands.ClearPacketsAsync));
         PickStartupAppsCommand = new AsyncCommand(() => _commands.RunSafeAsync(_commands.PickStartupAppsAsync));
+        // 工具栏按钮直接捕获这些命令实例：必须在命令赋值之后再装配工具栏（否则「保存 / 清空 / 获取进程」点击空引用）。
+        (Toolbars, GroupMenus) = BuildToolbars();
         _palette = new CommandPaletteViewModel(BuildPaletteItems(), recentStore);
 
         _subscriptions.Add(Watch(_shell, OnShellChanged));

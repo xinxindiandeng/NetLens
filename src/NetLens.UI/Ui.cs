@@ -335,7 +335,7 @@ internal static class Ui
     /// <param name="emptyHint">空态说明（可空）。</param>
     /// <param name="rowHeight">行高（缺省 30）。</param>
     /// <param name="hint">表格底部说明（可空）。</param>
-    /// <param name="contextMenu">行右键菜单项工厂（可空；定位与点外关闭交给平台原生 <see cref="ContextMenu"/>）。</param>
+    /// <param name="contextMenu">行右键菜单请求（可空；右键行时先选中该行再回调，参数为行与锚点控件）。</param>
     /// <param name="onSort">列头排序回调（可空；非空时带 <see cref="UiColumn{T}.SortKey"/> 的列头可点击，回调参数为当前排序键与是否降序，空键表示取消排序）。</param>
     /// <param name="sortKey">初始排序列键（缺省无排序）。</param>
     /// <param name="sortDesc">初始是否降序。</param>
@@ -348,7 +348,7 @@ internal static class Ui
         string? emptyHint = null,
         double rowHeight = 30,
         string? hint = null,
-        Func<T, IReadOnlyList<(string Text, Action Invoke)>>? contextMenu = null,
+        Func<T, Control, Task>? contextMenu = null,
         Action<string, bool>? onSort = null,
         string? sortKey = null,
         bool sortDesc = false,
@@ -531,13 +531,11 @@ internal static class Ui
     }
 
     /// <summary>行右键菜单：右键命中的行即选中行，菜单项在打开时按当前行生成（原生菜单负责定位与点外关闭）。</summary>
-    private static void AttachContextMenu<T>(ListBox list, Func<T, IReadOnlyList<(string Text, Action Invoke)>> provider)
+    private static void AttachContextMenu<T>(ListBox list, Func<T, Control, Task> provider)
         where T : class
     {
-        var menu = new ContextMenu();
-        var target = default(T);
         // 用 AddHandler + handledEventsToo 订阅：ListBoxItem 选中行时会把 PointerPressed 标为已处理，
-        // 普通 += 订阅收不到右键事件，target 恒为 null，Opening 一律取消，表现为“右键无菜单”。
+        // 普通 += 订阅收不到右键事件，表现为“右键无菜单”。
         list.AddHandler(
             InputElement.PointerPressedEvent,
             (_, e) =>
@@ -555,29 +553,13 @@ internal static class Ui
 
                 if (control is ListBoxItem { DataContext: T row })
                 {
-                    target = row;
                     list.SelectedItem = row;
+                    // 菜单模型由用例异步构建，先选中行再弹；异常交给页面自己提示（不吞）。
+                    _ = provider(row, list);
                 }
             },
             RoutingStrategies.Bubble,
             handledEventsToo: true);
-        menu.Opening += (_, e) =>
-        {
-            menu.Items.Clear();
-            if (target is null)
-            {
-                e.Cancel = true;
-                return;
-            }
-
-            foreach (var (text, invoke) in provider(target))
-            {
-                var item = new MenuItem { Header = text };
-                item.Click += (_, _) => invoke();
-                menu.Items.Add(item);
-            }
-        };
-        list.ContextMenu = menu;
     }
 
     /// <summary>构建空态提示（居中标题 + 说明）。</summary>
@@ -627,6 +609,27 @@ internal static class Ui
     /// <param name="spacing">子项间距（缺省 0）。</param>
     public static StackPanel VStack(double spacing = 0) =>
         new() { Orientation = Orientation.Vertical, Spacing = spacing };
+
+    /// <summary>
+    /// 构建可自动换行的横向栈：窄容器下折行而不是横向溢出（溢出会被父级裁掉，看起来像组件重叠）。
+    /// WrapPanel 没有 Spacing，用子项右 / 下外边距充当间距，子项集合变化后统一补一次。
+    /// </summary>
+    /// <param name="spacing">子项间距（缺省 2）。</param>
+    public static WrapPanel WrapStack(double spacing = 2)
+    {
+        var panel = new WrapPanel { Orientation = Orientation.Horizontal };
+        panel.Children.CollectionChanged += (_, _) =>
+        {
+            foreach (var child in panel.Children)
+            {
+                if (child is Control control && control.Margin == default)
+                {
+                    control.Margin = new Thickness(0, 0, spacing, 2);
+                }
+            }
+        };
+        return panel;
+    }
 
     /// <summary>构建协议 Tag（原型 <c>.ntag</c> 配色：HTTP/TLS 蓝、SSH/解密 绿、QUIC/UDP 琥珀、DNS 紫、TCP 灰蓝、ARP/ICMP 红）。</summary>
     /// <param name="text">协议名。</param>

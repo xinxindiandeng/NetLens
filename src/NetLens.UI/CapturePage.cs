@@ -11,8 +11,8 @@ using NetLens.Kernel.Models;
 
 /// <summary>
 /// 抓包工作台（网卡通道，原型 <c>renderNicWs</c> §29.12 / easytshark 布局）：
-/// 左侧 136px 分组导航卡片（数据包 / 通信会话 / 进程分析 / 统计分析）+ 主卡片（过滤表达式查询行 + 数据表 + 分页脚 +
-/// 底部协议解析与字节面板）+ 可收起右侧功能坞（由外壳承载）。
+/// 左侧 136px 分组导航卡片（数据包 / 通信会话 / 进程分析 / 统计分析）+ 主卡片（过滤表达式查询行 + 数据表 + 分页脚）+
+/// 可收起右侧功能坞（由外壳承载）；包详情（协议树 / 字节）在独立窗口打开。
 /// 纯视图（MVVM §30.1）：状态、行投影、计数、分页与显隐全部来自 <see cref="CaptureWorkbenchViewModel"/>，
 /// 视图只构建控件树、绑定属性变化并把点击转发给视图模型命令。
 /// </summary>
@@ -20,18 +20,18 @@ internal sealed class CapturePage : IDisposable
 {
     private readonly CaptureWorkbenchViewModel _vm;
     private readonly MainWindow _host;
-    private readonly DetailDock _dock;
+    private readonly PacketDetailWindow _dock;
     private readonly FilterBar _filterBar;
     private readonly GroupNav _nav;
     private readonly PagerBar _pager;
     private readonly ShellToolButton _inspectButton;
-    private readonly Border _inspectHost;
     private readonly TextBlock _footNote;
     private readonly Control _packetTable;
     private readonly Control _flowTable;
     private readonly Control _statTable;
     private readonly Control _processTable;
     private readonly BindingScope _scope = new();
+    private readonly PacketContextMenu? _packetMenu;
     private Action<NicFlowRow>? _selectFlowRow;
 
     /// <summary>构建网卡工作台页。</summary>
@@ -43,17 +43,21 @@ internal sealed class CapturePage : IDisposable
         ArgumentNullException.ThrowIfNull(host);
         _vm = vm;
         _host = host;
-        _dock = new DetailDock(
+        // 包详情改为独立窗口：主界面只留表格，详情由工具栏 / 右键菜单按需打开
+        _dock = new PacketDetailWindow(
             host,
+            "网卡通道",
             (packetId, source, offset) => vm.LoadPacketHexAsync(packetId, source, offset),
             (packetId, source) => vm.LoadPacketNotesAsync(packetId, source),
             (anchor, text) => vm.AddPacketNoteAsync(anchor, text),
-            note => vm.RemovePacketNoteAsync(note));
-        // 备注在任一页面增删都发 NoteChanged：本页详情坞按「包 + 来源」增量刷新
+            note => vm.RemovePacketNoteAsync(note),
+            () => vm.SetInspect(false));
+        // 备注在任一页面增删都发 NoteChanged：本页详情窗口按「包 + 来源」增量刷新
         EventHandler<NoteChanged> notesHandler = (_, change) => _dock.RefreshNotes(change);
         vm.NotesChanged += notesHandler;
         _scope.Add(() => vm.NotesChanged -= notesHandler);
-        _dock.SetChannel("网卡通道");
+        _packetMenu = host.ContextMenus is { } contextMenus ? new PacketContextMenu(contextMenus, host, host.Notifications) : null;
+        Func<NicPacketRow, Control, Task>? packetMenu = _packetMenu is null ? null : PacketMenu;
 
         _filterBar = new FilterBar(vm.FilterBar);
         _scope.Add(() => _filterBar.Dispose());
@@ -68,7 +72,8 @@ internal sealed class CapturePage : IDisposable
             "暂无数据包",
             "选择网卡后点击工具栏「开始抓包」；若已选分类，切回「全部数据包」可查看全部。",
             30,
-            onSort: vm.SortPackets);
+            onSort: vm.SortPackets,
+            contextMenu: packetMenu);
         _flowTable = Ui.TableList(
             BuildFlowColumns(),
             vm.FlowRows,
@@ -102,8 +107,8 @@ internal sealed class CapturePage : IDisposable
 
         _footNote = Ui.Text(vm.FootNote, 10.5, Ui.P.Muted);
         _footNote.VerticalAlignment = VerticalAlignment.Center;
-        _inspectButton = new ShellToolButton("字节面板", "cube", () => vm.ToggleInspectCommand.Execute(null), on: vm.InspectOpen);
-        ToolTip.SetTip(_inspectButton.Root, "显示 / 收起底部协议解析与字节面板");
+        _inspectButton = new ShellToolButton("包详情", "cube", () => vm.ToggleInspectCommand.Execute(null), on: vm.InspectOpen);
+        ToolTip.SetTip(_inspectButton.Root, "在独立窗口打开当前包的协议树 / 字节视图");
         var foot = new Border
         {
             BorderBrush = Ui.P.Divider,
@@ -123,14 +128,10 @@ internal sealed class CapturePage : IDisposable
         ToolTip.SetTip(toolButton.Root, "打开 / 收起右侧工具面板（功能坞）");
         _filterBar.AddRightExtra(toolButton.Root);
 
-        _inspectHost = new Border
-        {
-            Child = _dock.Root,
-            Margin = new Thickness(8, 4, 8, 8),
-            Height = 236,
-            IsVisible = vm.InspectOpen,
-        };
-        _dock.Root.Margin = default;
+        var cardBody = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
+        cardBody.Children.Add(_filterBar.Root);
+        cardBody.Children.Add(tableHost);
+        cardBody.Children.Add(foot);
 
         var mainCard = new Border
         {
@@ -139,15 +140,10 @@ internal sealed class CapturePage : IDisposable
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             ClipToBounds = true,
-            Child = new Grid
-            {
-                RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto"),
-                Children = { _filterBar.Root, tableHost, foot, _inspectHost },
-            },
+            Child = cardBody,
         };
         Grid.SetRow(tableHost, 1);
         Grid.SetRow(foot, 2);
-        Grid.SetRow(_inspectHost, 3);
 
         var root = new Grid
         {
@@ -173,14 +169,21 @@ internal sealed class CapturePage : IDisposable
         _scope.Watch(vm, nameof(CaptureWorkbenchViewModel.FootNote), () => _footNote.Text = vm.FootNote);
         _scope.Watch(vm, nameof(CaptureWorkbenchViewModel.InspectOpen), () =>
         {
-            _inspectHost.IsVisible = vm.InspectOpen;
             _inspectButton.SetOn(vm.InspectOpen);
+            if (vm.InspectOpen)
+            {
+                _dock.Open(hexMode: false);
+            }
+            else if (_dock.IsVisible)
+            {
+                _dock.Hide();
+            }
         });
         _scope.Watch(vm, nameof(CaptureWorkbenchViewModel.DetailText), () =>
         {
             if (vm.SelectedPacket is { } selected && ReferenceEquals(_dock.Current, selected))
             {
-                _dock.SetDetail(vm.DetailText);
+                _dock.SetDetail(vm.DetailDto, vm.DetailText);
             }
         });
 
@@ -218,10 +221,10 @@ internal sealed class CapturePage : IDisposable
             new UiColumn<NicPacketRow>("序号", new GridLength(46), row => Ui.Text(row.Packet.Sequence.ToString(CultureInfo.InvariantCulture), 10, palette.Muted, mono: true)),
             new UiColumn<NicPacketRow>("时间", new GridLength(74), row => Ui.Text(row.Time, 10, palette.Muted, mono: true), SortKey: "time"),
             new UiColumn<NicPacketRow>("源 IP", new GridLength(1.1, GridUnitType.Star), row => IpCell(row.Endpoints.SrcIp, row.SrcGeo), SortKey: "srcIp"),
-            new UiColumn<NicPacketRow>("源归属地", new GridLength(86), row => GeoCell(row.SrcGeo)),
+            new UiColumn<NicPacketRow>("源归属地", new GridLength(110), row => GeoCell(row.SrcGeo)),
             new UiColumn<NicPacketRow>("源端口", new GridLength(54), row => Ui.Text(row.Endpoints.SrcPort, 10, palette.Muted, mono: true), SortKey: "srcPort"),
             new UiColumn<NicPacketRow>("目的 IP", new GridLength(1.1, GridUnitType.Star), row => IpCell(row.Endpoints.DstIp, row.DstGeo), SortKey: "dstIp"),
-            new UiColumn<NicPacketRow>("目的归属地", new GridLength(86), row => GeoCell(row.DstGeo)),
+            new UiColumn<NicPacketRow>("目的归属地", new GridLength(110), row => GeoCell(row.DstGeo)),
             new UiColumn<NicPacketRow>("目的端口", new GridLength(60), row => Ui.Text(row.Endpoints.DstPort, 10, palette.Muted, mono: true), SortKey: "dstPort"),
             new UiColumn<NicPacketRow>("协议", new GridLength(70), row => Ui.ProtoTag(row.ProtoLabel, row.ProtoKey), SortKey: "protocol"),
             new UiColumn<NicPacketRow>("长度", new GridLength(52), row => Ui.Text(row.Packet.CapturedLength.ToString(CultureInfo.InvariantCulture), 10.5, palette.Text, mono: true), Right: true, SortKey: "size"),
@@ -287,16 +290,29 @@ internal sealed class CapturePage : IDisposable
         return grid;
     }
 
-    /// <summary>归属地列（原型 <c>.c-geo</c>）：显示归属地说明（缺省退回国家 / 类别名），悬停给出「国家 · 说明」。</summary>
+    /// <summary>归属地列（原型 <c>.c-geo</c>）：窄列优先显示「市 · 运营商」，悬停给出「国家 · 省 · 市 · 运营商」。</summary>
     private static TextBlock GeoCell(IpGeo geo)
     {
-        var text = string.IsNullOrEmpty(geo.Region) ? geo.Country : geo.Region;
+        var text = ShortGeo(geo);
         var block = Ui.Text(text, 10, Ui.P.Muted, ellipsis: true);
-        var tip = string.IsNullOrEmpty(geo.Country) || string.Equals(geo.Country, geo.Region, StringComparison.Ordinal)
+        var tip = string.IsNullOrEmpty(geo.Region) || string.Equals(geo.Country, geo.Region, StringComparison.Ordinal)
             ? text
             : $"{geo.Country} · {geo.Region}";
         ToolTip.SetTip(block, tip);
         return block;
+    }
+
+    /// <summary>去掉首段省份：列表列窄，城市和运营商比省份更有辨识度。</summary>
+    private static string ShortGeo(IpGeo geo)
+    {
+        var region = geo.Region;
+        if (string.IsNullOrEmpty(region) || string.Equals(region, geo.Country, StringComparison.Ordinal))
+        {
+            return geo.Country;
+        }
+
+        var parts = region.Split(" · ");
+        return parts.Length <= 1 ? region : string.Join(" · ", parts[1..]);
     }
 
     /// <summary>操作列（原型 <c>.row-act</c>）：「会话」跳到该包所属会话并高亮对应会话行。</summary>
@@ -313,6 +329,72 @@ internal sealed class CapturePage : IDisposable
         button.HorizontalAlignment = HorizontalAlignment.Left;
         button.VerticalAlignment = VerticalAlignment.Center;
         return button;
+    }
+
+    /// <summary>
+    /// 数据包行右键菜单（§24.2）：分组、文案、快捷键与禁用原因来自上下文菜单用例的模型，
+    /// 本页只提供能力落点（详情 / 字节视图 / 追踪流 / 改包 / 协议筛选 / 导出 / 复制字节）。
+    /// </summary>
+    private Task PacketMenu(NicPacketRow row, Control anchor)
+    {
+        var packet = row.Packet;
+        var hooks = new PacketMenuHooks
+        {
+            LoadBytes = LoadPacketBytesAsync,
+            OpenDetail = () =>
+            {
+                _vm.SelectPacket(packet);
+                _vm.SetInspect(true);
+            },
+            OpenBinary = () =>
+            {
+                _vm.SelectPacket(packet);
+                _vm.SetInspect(true);
+                _dock.Open(hexMode: true);
+            },
+            Follow = _vm.CurrentSessionId is { } sessionId ? () => _host.OpenFollow(sessionId) : null,
+            Modify = _vm.CurrentSessionId is { } modifySession
+                ? () => _host.OpenModify(packet.Id, packet.Sequence, modifySession, packet.Flow)
+                : null,
+            FilterProtocol = expression =>
+            {
+                _vm.FilterBar.Expression = expression;
+                _vm.FilterBar.ApplyCommand.Execute(null);
+            },
+            Export = async () => { _ = await _host.ExportPacketPayloadAsync(packet.Id, PayloadExportFormat.Raw).ConfigureAwait(true); },
+        };
+        var data = new PacketMenuData(packet.Id, packet.Sequence, packet.Flow, packet.ProcessName, ProtocolKeyword(row), PacketSummary(row));
+        return _packetMenu!.ShowAsync(anchor, data, hooks);
+    }
+
+    /// <summary>按协议筛选用的表达式关键字：取应用层协议名的小写形式（过滤 DSL 的协议记号，如 <c>http</c> / <c>tls</c>）。</summary>
+    private static string? ProtocolKeyword(NicPacketRow row)
+    {
+        var protocol = row.Packet.AppProtocol;
+        return protocol == ProtocolId.Unknown ? null : protocol.ToString().ToLowerInvariant();
+    }
+
+    /// <summary>包摘要（复制到剪贴板的一行文本：序号 + 时间 + 五元组 + 信息列）。</summary>
+    private static string PacketSummary(NicPacketRow row)
+    {
+        var packet = row.Packet;
+        var head = $"#{packet.Sequence.ToString(CultureInfo.InvariantCulture)} {row.Time}";
+        var text = string.IsNullOrWhiteSpace(packet.Flow) ? head : $"{head} {packet.Flow}";
+        return string.IsNullOrWhiteSpace(row.Info) ? text : $"{text} {row.Info}";
+    }
+
+    /// <summary>读取包原始字节（复制 Hex / 文本 / C 数组 / Base64 用）；不可读时返回 <c>null</c>。</summary>
+    private async Task<byte[]?> LoadPacketBytesAsync(long packetId)
+    {
+        var hex = await _vm.LoadPacketHexAsync(packetId, ByteViewSource.RawFrame, 0).ConfigureAwait(true);
+        if (hex is not { Hex.Length: > 0 })
+        {
+            return null;
+        }
+
+        // PacketHexDto.Hex 是带空格分组的十六进制文本（ToolboxFacade.ToHex），解析前先去掉空白。
+        var compact = hex.Hex.Replace(" ", string.Empty, StringComparison.Ordinal);
+        return compact.Length % 2 == 0 ? Convert.FromHexString(compact) : null;
     }
 
     /// <summary>跳到数据包所属会话（切换视图后由页面把会话表选中并滚动到对应行）。</summary>
@@ -335,6 +417,11 @@ internal sealed class CapturePage : IDisposable
         Grid.SetColumn(text, 1);
         grid.Children.Add(tag);
         grid.Children.Add(text);
+        if (!string.IsNullOrEmpty(geo.Region) && !string.Equals(geo.Region, geo.Country, StringComparison.Ordinal))
+        {
+            ToolTip.SetTip(grid, $"{geo.Country} · {geo.Region}");
+        }
+
         return grid;
     }
 

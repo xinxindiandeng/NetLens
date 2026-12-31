@@ -35,10 +35,10 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
     private readonly BatchObservableCollection<NicFlowRow> _flowRows = [];
     private readonly BatchObservableCollection<StatRow> _statRows = [];
     private readonly BatchObservableCollection<NicProcessRow> _processRows = [];
-    private List<NicFlowRow> _flows = [];
+    private IReadOnlyList<NicFlowRow> _flows = [];
     private string _view = "packet";
     private string _tab = "all";
-    private bool _inspectOpen = true;
+    private bool _inspectOpen;
     private bool _posted;
     private string _packetSortKey = string.Empty;
     private bool _packetSortDesc;
@@ -164,8 +164,14 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
     /// <summary>当前选中包（联动底部详情面板）。</summary>
     public PacketRowDto? SelectedPacket => _capture.SelectedPacket;
 
+    /// <summary>当前抓包会话 ID（未开始 / 无会话时为 <c>null</c>；右键改包与追踪流用）。</summary>
+    public long? CurrentSessionId => _capture.SessionId;
+
     /// <summary>当前选中包的协议树文本（详情面板展示）。</summary>
     public string DetailText => _capture.DetailText;
+
+    /// <summary>当前选中包的结构化详情（详情面板折叠树用）。</summary>
+    public PacketDetailDto? DetailDto => _capture.DetailDto;
 
     /// <summary>选中包（视图请求在详情面板展示该包）。</summary>
     public event Action<PacketRowDto>? PacketSelected;
@@ -286,14 +292,13 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
         Refresh();
     }
 
-    /// <summary>选中包：写入抓包视图模型、通知视图在详情面板展示并触发协议树读取；面板收起时自动展开。</summary>
+    /// <summary>选中包：写入抓包视图模型并通知视图在详情窗口展示并触发协议树读取（详情窗口由工具栏 / 右键菜单打开）。</summary>
     /// <param name="packet">包 DTO。</param>
     public void SelectPacket(PacketRowDto packet)
     {
         ArgumentNullException.ThrowIfNull(packet);
         _capture.SelectedPacket = packet;
         PacketSelected?.Invoke(packet);
-        SetInspect(true);
         _ = RunSelectionAsync(packet);
     }
 
@@ -301,14 +306,17 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
     public void Refresh()
     {
         var previousDisplayed = _displayedCount;
-        var all = _capture.Packets.ToList();
+
+        // 集合本身实现 IReadOnlyList：过滤为空条件时 ApplyFilter 原样返回，不复制全表（GC 治理）。
+        var all = (IReadOnlyList<PacketRowDto>)_capture.Packets;
         var filtered = TrafficAnalysis.ApplyFilter(all, _filter);
         _displayedCount = filtered.Count;
         FilterBar.SetCount(filtered.Count);
-        _flows = TrafficAnalysis.Flows(filtered, null).ToList();
-        _counts = BuildCounts(filtered);
+        _flows = TrafficAnalysis.Flows(filtered, null);
+        var processes = TrafficAnalysis.Processes(filtered, null);
+        _counts = BuildCounts(filtered, processes.Count);
         OnPropertyChanged(nameof(Counts));
-        UpdateBody(filtered);
+        UpdateBody(filtered, processes);
         // F299：一批行写入结束后显式冲刷——挂起的尾批不通知会让 ListBox 的 ItemCount 停留在旧值，
         // 点击行时 UpdateSelection 因 index >= ItemCount 被丢弃（表现为点行不选中、详情不联动）。
         _packetRows.Flush();
@@ -351,10 +359,19 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
     private async Task RunSelectionAsync(PacketRowDto packet)
     {
         await _capture.InspectSelectedAsync().ConfigureAwait(true);
-        if (ReferenceEquals(_capture.SelectedPacket, packet) && _capture.StatusText.StartsWith("失败", StringComparison.Ordinal))
+        if (!ReferenceEquals(_capture.SelectedPacket, packet))
+        {
+            return;
+        }
+
+        if (_capture.StatusText.StartsWith("失败", StringComparison.Ordinal))
         {
             DetailFailed?.Invoke(_capture.StatusText);
+            return;
         }
+
+        // 同一包再次选中时 DetailText 文本未变、SetProperty 不通知；显式通知让详情坞从「正在读取协议树…」刷成已读到的树。
+        OnPropertyChanged(nameof(DetailText));
     }
 
     private void OnPageChanged(int page)
@@ -365,8 +382,44 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
         }
     }
 
-    private Dictionary<string, int> BuildCounts(IReadOnlyList<PacketRowDto> filtered)
+    private Dictionary<string, int> BuildCounts(IReadOnlyList<PacketRowDto> filtered, int processCount)
     {
+        // 包分类单遍统计（分类掩码走每包元数据缓存，避免每个分类各扫一遍全表）。
+        var total = filtered.Count;
+        var arp = 0;
+        var icmp = 0;
+        var icmpv6 = 0;
+        for (var i = 0; i < filtered.Count; i++)
+        {
+            var mask = TrafficAnalysis.NicCatMaskOf(filtered[i]);
+            if ((mask & TrafficAnalysis.CatArp) != 0)
+            {
+                arp++;
+            }
+
+            if ((mask & TrafficAnalysis.CatIcmp) != 0)
+            {
+                icmp++;
+            }
+
+            if ((mask & TrafficAnalysis.CatIcmpv6) != 0)
+            {
+                icmpv6++;
+            }
+        }
+
+        // 会话分类单遍统计（每个会话的分类集合很小）。
+        var flowCounts = new Dictionary<string, int>(StringComparer.Ordinal) { ["all"] = _flows.Count };
+        for (var i = 0; i < _flows.Count; i++)
+        {
+            var cats = _flows[i].Cats;
+            for (var j = 0; j < cats.Count; j++)
+            {
+                flowCounts.TryGetValue(cats[j], out var current);
+                flowCounts[cats[j]] = current + 1;
+            }
+        }
+
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var group in Navigation)
         {
@@ -374,20 +427,28 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
             {
                 if (item.View == "packet")
                 {
-                    counts[item.Key] = filtered.Count(packet => TrafficAnalysis.MatchesNicCat(packet, item.Tab));
+                    counts[item.Key] = item.Tab switch
+                    {
+                        "all" => total,
+                        "arp" => arp,
+                        "icmp" => icmp,
+                        "icmpv6" => icmpv6,
+                        _ => 0,
+                    };
                 }
                 else if (item.View == "flow")
                 {
-                    counts[item.Key] = _flows.Count(flow => flow.Cats.Contains(item.Tab, StringComparer.Ordinal));
+                    flowCounts.TryGetValue(item.Tab, out var flowCount);
+                    counts[item.Key] = flowCount;
                 }
             }
         }
 
-        counts["process:all"] = TrafficAnalysis.Processes(filtered, null).Count;
+        counts["process:all"] = processCount;
         return counts;
     }
 
-    private void UpdateBody(IReadOnlyList<PacketRowDto> filtered)
+    private void UpdateBody(IReadOnlyList<PacketRowDto> filtered, IReadOnlyList<NicProcessRow> processes)
     {
         switch (_view)
         {
@@ -411,22 +472,61 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
                 SetFootNote($"共 {stats.Count.ToString(CultureInfo.InvariantCulture)} 项统计 · 占比按字节计算 · 合计恒等于全量");
                 break;
             case "process":
-                var processes = TrafficAnalysis.Processes(filtered, null);
                 ReplaceAll(_processRows, processes);
                 SetFootNote($"共 {processes.Count.ToString(CultureInfo.InvariantCulture)} 个进程 · 归属来自 PID / 套接字证据");
                 break;
             default:
-                IReadOnlyList<NicPacketRow> packetRows = TrafficAnalysis.PacketRows(filtered.Where(packet => TrafficAnalysis.MatchesNicCat(packet, _tab)).ToList());
-                if (_packetSortKey.Length > 0)
-                {
-                    packetRows = TrafficAnalysis.SortPacketRows(packetRows, _packetSortKey, _packetSortDesc);
-                }
-
-                Pager.SetTotal(packetRows.Count);
-                var (start, end) = Pager.Slice(packetRows.Count);
-                SyncPacketRows(packetRows.Skip(start).Take(end - start).ToList());
+                UpdatePacketBody(filtered);
                 break;
         }
+    }
+
+    /// <summary>数据包表只投影当前页（分页 200 行）；排序态需要全量视图行才能定序，再切页。</summary>
+    private void UpdatePacketBody(IReadOnlyList<PacketRowDto> filtered)
+    {
+        IReadOnlyList<PacketRowDto> matched = filtered;
+        if (_tab != "all")
+        {
+            var tabRows = new List<PacketRowDto>(filtered.Count);
+            for (var i = 0; i < filtered.Count; i++)
+            {
+                if (TrafficAnalysis.MatchesNicCat(filtered[i], _tab))
+                {
+                    tabRows.Add(filtered[i]);
+                }
+            }
+
+            matched = tabRows;
+        }
+
+        if (_packetSortKey.Length > 0)
+        {
+            var sorted = TrafficAnalysis.SortPacketRows(TrafficAnalysis.PacketRows(matched), _packetSortKey, _packetSortDesc);
+            Pager.SetTotal(sorted.Count);
+            var (sortStart, sortEnd) = Pager.Slice(sorted.Count);
+            SyncPacketRows(Slice(sorted, sortStart, sortEnd));
+            return;
+        }
+
+        Pager.SetTotal(matched.Count);
+        var (start, end) = Pager.Slice(matched.Count);
+        SyncPacketRows(TrafficAnalysis.PacketRows(Slice(matched, start, end)));
+    }
+
+    private static List<T> Slice<T>(IReadOnlyList<T> items, int start, int end)
+    {
+        if (start >= end)
+        {
+            return [];
+        }
+
+        var slice = new List<T>(end - start);
+        for (var i = start; i < end; i++)
+        {
+            slice.Add(items[i]);
+        }
+
+        return slice;
     }
 
     private void SetFootNote(string text)
@@ -440,7 +540,7 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(FootNote));
     }
 
-    private void SyncPacketRows(List<NicPacketRow> next)
+    private void SyncPacketRows(IReadOnlyList<NicPacketRow> next)
     {
         if (_packetSortKey.Length > 0)
         {
@@ -487,7 +587,7 @@ internal sealed class CaptureWorkbenchViewModel : ObservableObject, IDisposable
         }
     }
 
-    private static bool SamePacketRows(BatchObservableCollection<NicPacketRow> current, List<NicPacketRow> next)
+    private static bool SamePacketRows(BatchObservableCollection<NicPacketRow> current, IReadOnlyList<NicPacketRow> next)
     {
         if (current.Count != next.Count)
         {

@@ -184,6 +184,42 @@ public sealed class CaptureViewModelTests
     }
 
     [Fact]
+    public async Task Capture_DisplayFilter_ReloadsAllMatchingPacketsBeyondFirstPage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var temp = CreateTempDirectory();
+        try
+        {
+            // 260 帧 > LivePageSize 200：过滤 / 清除后必须逐页拉全，不能只留第一页
+            var frames = Enumerable.Repeat(UdpFrame(), 260).ToArray();
+            var pcapPath = Path.Combine(temp, "many.pcap");
+            File.WriteAllBytes(pcapPath, BuildPcap(frames));
+            using var graph = AppComposition.Build(Path.Combine(temp, "netlens.db"));
+            var library = graph.Get<MainViewModel>();
+            library.ImportPath = pcapPath;
+            await library.ImportAsync(ct);
+            var vm = graph.Get<CaptureViewModel>();
+            vm.SessionId = library.CurrentSessionId!.Value;
+
+            vm.DisplayFilter = string.Empty;
+            await vm.ApplyDisplayFilterAsync(ct);
+            Assert.Equal(260, vm.Packets.Count);
+
+            vm.DisplayFilter = "udp.port == 9999";
+            await vm.ApplyDisplayFilterAsync(ct);
+            Assert.Equal(260, vm.Packets.Count);
+
+            vm.DisplayFilter = string.Empty;
+            await vm.ApplyDisplayFilterAsync(ct);
+            Assert.Equal(260, vm.Packets.Count);
+        }
+        finally
+        {
+            DeleteTempDirectory(temp);
+        }
+    }
+
+    [Fact]
     public async Task Capture_Packets_IsBatchCollection_AndFilterReloadCoalescesNotifications()
     {
         var ct = TestContext.Current.CancellationToken;

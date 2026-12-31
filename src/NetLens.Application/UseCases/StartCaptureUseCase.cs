@@ -191,6 +191,20 @@ public sealed class StartCaptureUseCase
                         "排除应用需与按应用抓包一起使用（--app）。"));
                 }
 
+                // 应用定向抓包的报文常常走在环回接口上：目标进程经本机代理（如 127.0.0.1:7890）转发时，
+                // 网卡上只有代理进程的流量（归属不属于目标），目标的真实报文只出现在环回接口，
+                // 结果是“选好进程却抓到 0 包”。应用模式自动追加环回接口同采（已选环回时不重复）。
+                // ponytail: 只补环回，不做代理链归属推断；网卡上代理进程的报文仍按范围丢弃。
+                if (appScope is not null && nics.All(item => !item.IsLoopback))
+                {
+                    var loopback = _interfaces.List().Interfaces.FirstOrDefault(item => item.IsLoopback);
+                    if (loopback is not null)
+                    {
+                        nics.Add(loopback);
+                        nicFilters.Add(null);
+                    }
+                }
+
                 var mode = appScope is null ? CaptureMode.Interface : CaptureMode.Application;
                 var sessionName = string.IsNullOrWhiteSpace(request.SessionName)
                     ? $"live-{nic.Name}-{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}"

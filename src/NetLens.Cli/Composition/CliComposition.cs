@@ -198,7 +198,9 @@ public static class CliComposition
             ctx.Get<ProxySessionRecorder>(),
             ctx.Get<ExchangeBatchPump>(),
             ctx.Get<IRewriteEngine>(),
-            ctx.Get<IRequestBlocker>()));
+            ctx.Get<IRequestBlocker>(),
+            ruleGate: ctx.Get<IProxyRuleGate>(),
+            breakpoints: ctx.Get<IBreakpointController>()));
         registry.AddSingleton<ProxySessionRecorder>(ctx => new ProxySessionRecorder(
             ctx.Get<ISessionStore>(),
             ctx.Get<PacketBufferPool>(),
@@ -214,6 +216,8 @@ public static class CliComposition
         registry.AddSingleton<IRewriteEngine>(ctx => new RewriteEngine(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
         registry.AddSingleton<IRequestBlocker>(ctx => new RuleRequestBlocker(ctx.Get<IRuleStore>(), ctx.Get<IClock>()));
         registry.AddSingleton<IBreakpointController>(ctx => new BreakpointManager(log: ctx.Get<ILogSink>(), clock: ctx.Get<IClock>()));
+        // F251 / F252：转发侧规则闸（断点暂停 + 连接目标改写），与 UI 组合根同口径。
+        registry.AddSingleton<IProxyRuleGate>(ctx => new ProxyRuleGate(ctx.Get<IRuleStore>()));
         registry.AddSingleton<IPacketSender>(ctx => new PacketSender(ctx.Get<IClock>()));
         registry.AddSingleton<SequenceAdjustmentTable>(_ => new SequenceAdjustmentTable());
         registry.AddSingleton<TcpSequenceCompensator>(ctx => new TcpSequenceCompensator(ctx.Get<SequenceAdjustmentTable>(), ctx.Get<IClock>()));

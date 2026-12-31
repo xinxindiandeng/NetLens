@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Windows.Input;
 using NetLens.Application.Dto;
+using NetLens.Kernel.Models;
 using NetLens.UI.Services;
 
 /// <summary>左侧选择列表行（网卡 / 应用）：勾选态、图标、主副标题、标签或 PID、提示与点击命令。</summary>
@@ -173,11 +174,14 @@ internal sealed class ChannelPickerViewModel : ObservableObject, IDisposable
         }
         else
         {
+            // 列表只承载“进程窗口里选中的程序”，不再铺开全部运行进程（数百行里挑目标既慢又易错选）。
+            var selectedApps = ResolveSelectedApps();
+            var count = selectedApps.Count.ToString(CultureInfo.InvariantCulture);
             SetField(ref _title, "应用列表", nameof(Title));
-            SetField(ref _countText, $"运行中 {capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个", nameof(CountText));
-            SetField(ref _railCount, capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture), nameof(RailCount));
-            SetField(ref _railTip, $"应用 {capture.RunningApps.Count.ToString(CultureInfo.InvariantCulture)} 个", nameof(RailTip));
-            SetField(ref _rows, BuildAppRows(), nameof(Rows));
+            SetField(ref _countText, $"已选 {count} 个", nameof(CountText));
+            SetField(ref _railCount, count, nameof(RailCount));
+            SetField(ref _railTip, $"已选应用 {count} 个", nameof(RailTip));
+            SetField(ref _rows, BuildAppRows(selectedApps), nameof(Rows));
         }
 
         OnPropertyChanged(nameof(ShowSearch));
@@ -267,59 +271,137 @@ internal sealed class ChannelPickerViewModel : ObservableObject, IDisposable
         return rows;
     }
 
-    private List<PickerRow> BuildAppRows()
+    /// <summary>
+    /// 当前「已选程序」：抓包中取目标条 chips（固定实例按 PID、身份目标按 AppId，名称身份补名称选择器），
+    /// 未抓包取进程选择窗口的待选结果 <see cref="CaptureViewModel.AppSelection"/>。
+    /// </summary>
+    private AppCaptureSelection? CurrentAppSelection()
+    {
+        var bar = _shell.TargetsBar;
+        if (!bar.IsActive)
+        {
+            return _shell.Capture.AppSelection;
+        }
+
+        var selectors = new List<string>();
+        var appIds = new List<string>();
+        foreach (var chip in bar.Chips)
+        {
+            if (chip.IsPinned)
+            {
+                selectors.AddRange(chip.Pids.Select(pid => $"pid:{pid.ToString(CultureInfo.InvariantCulture)}"));
+            }
+            else if (chip.AppId.StartsWith("win:name:", StringComparison.Ordinal))
+            {
+                // 名称身份目标：进程带路径后派生的 AppId 会不同，补一条名称选择器兜底匹配。
+                selectors.Add(chip.Name);
+            }
+            else
+            {
+                appIds.Add(chip.AppId);
+            }
+        }
+
+        return new AppCaptureSelection(
+            Selectors: selectors.Count == 0 ? null : selectors,
+            AppIds: appIds.Count == 0 ? null : appIds);
+    }
+
+    /// <summary>已选程序在运行进程表中的实例（列表内容来源；未选择时返回空，不再回退到全部进程）。</summary>
+    private List<RunningAppDto> ResolveSelectedApps()
+    {
+        var capture = _shell.Capture;
+        if (CurrentAppSelection() is not { } selection)
+        {
+            // 兼容旧单选路径（SelectedApp）：没有选择器结果时至少展示当前单选的程序。
+            return capture.SelectedApp is { } single ? [single] : [];
+        }
+
+        return capture.RunningApps.Where(app => MatchesSelection(app, selection)).ToList();
+    }
+
+    internal static bool MatchesSelection(RunningAppDto app, AppCaptureSelection selection)
+    {
+        if (selection.Selectors is { Count: > 0 } selectors && selectors.Any(selector => MatchesSelector(selector, app)))
+        {
+            return true;
+        }
+
+        return selection.AppIds is { Count: > 0 } appIds && appIds.Any(appId => MatchesAppId(appId, app));
+    }
+
+    internal static bool MatchesAppId(string appId, RunningAppDto app) =>
+        string.Equals(appId, AppIdentityFactory.Create(app.Name, app.Path), StringComparison.Ordinal)
+        || string.Equals(appId, AppIdentityFactory.CreateForName(app.Name), StringComparison.Ordinal);
+
+    internal static bool MatchesSelector(string selector, RunningAppDto app)
+    {
+        var text = selector.Trim();
+        if (text.Length == 0)
+        {
+            return false;
+        }
+
+        if (text.StartsWith("pid:", StringComparison.OrdinalIgnoreCase))
+        {
+            return int.TryParse(text.AsSpan(4), NumberStyles.None, CultureInfo.InvariantCulture, out var pid) && pid == app.Pid;
+        }
+
+        if (text[0] == '#' || int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+        {
+            // 列表序号选择器依赖“全部运行进程”的序号，裁剪后的列表无法回推，按不匹配处理。
+            return false;
+        }
+
+        if (text.Contains('\\', StringComparison.Ordinal) || text.Contains('/', StringComparison.Ordinal))
+        {
+            return AppIdentityFactory.TryNormalizePath(text) is { } wanted
+                && string.Equals(wanted, AppIdentityFactory.TryNormalizePath(app.Path), StringComparison.Ordinal);
+        }
+
+        return string.Equals(AppIdentityFactory.NormalizeName(text), AppIdentityFactory.NormalizeName(app.Name), StringComparison.Ordinal);
+    }
+
+    private static bool MatchesKeyword(RunningAppDto app, string filter) =>
+        app.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
+        || app.Pid.ToString(CultureInfo.InvariantCulture).Contains(filter, StringComparison.Ordinal)
+        || (app.Path?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false);
+
+    private List<PickerRow> BuildAppRows(List<RunningAppDto> selectedApps)
     {
         var capture = _shell.Capture;
         var bar = _shell.TargetsBar;
         var filter = _appFilter.Trim();
-        var apps = capture.RunningApps
-            .Where(app => filter.Length == 0
-                || app.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                || app.Pid.ToString(CultureInfo.InvariantCulture).Contains(filter, StringComparison.Ordinal)
-                || (app.Path?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false))
-            .ToList();
-        if (apps.Count == 0)
+        if (selectedApps.Count == 0)
         {
-            var empty = capture.RunningApps.Count == 0
-                ? "未发现运行中应用（可点「刷新」）"
-                : $"没有匹配「{filter}」的应用";
-            SetField(ref _emptyText, empty, nameof(EmptyText));
+            SetField(ref _emptyText, "尚未选择程序：点「获取进程」在进程窗口里挑选要抓包的程序", nameof(EmptyText));
             return [];
         }
 
-        // 已选目标置顶（未选按名称 / PID 原顺序跟随），避免已选项被 200+ 行埋没。
-        var selected = apps
-            .Select(app =>
-            {
-                AppChipVm? chip = null;
-                if (bar.IsActive)
-                {
-                    chip = bar.Chips.FirstOrDefault(item => item.Pids.Contains(app.Pid)
-                        || (!item.IsPinned && string.Equals(item.Name, app.Name, StringComparison.OrdinalIgnoreCase)));
-                }
-
-                var on = bar.IsActive ? chip is not null : capture.SelectedApp?.Pid == app.Pid;
-                return (App: app, Chip: chip, Selected: on);
-            })
-            .OrderByDescending(item => item.Selected)
-            .ToList();
-
-        var rows = new List<PickerRow>(selected.Count);
-        foreach (var entry in selected)
+        var apps = filter.Length == 0
+            ? [.. selectedApps]
+            : selectedApps.Where(app => MatchesKeyword(app, filter)).ToList();
+        if (apps.Count == 0)
         {
-            var app = entry.App;
-            var on = entry.Selected;
+            SetField(ref _emptyText, $"已选程序中没有匹配「{filter}」的实例", nameof(EmptyText));
+            return [];
+        }
+
+        var rows = new List<PickerRow>(apps.Count);
+        foreach (var app in apps)
+        {
             var captured = app;
-            ICommand command;
+            AppChipVm? chip = null;
             if (bar.IsActive)
             {
-                var appId = entry.Chip?.AppId;
-                command = new AsyncCommand(() => _commands.RunSafeAsync(() => on && appId is { Length: > 0 } id ? bar.RemoveAppAsync(id) : bar.AddAppAsync(captured.Pid)));
+                chip = bar.Chips.FirstOrDefault(item => item.Pids.Contains(app.Pid)
+                    || (!item.IsPinned && string.Equals(item.Name, app.Name, StringComparison.OrdinalIgnoreCase)));
             }
-            else
-            {
-                command = new RelayCommand(() => capture.SelectedApp = on ? null : captured);
-            }
+
+            var appId = chip?.AppId;
+            ICommand command = bar.IsActive && appId is { Length: > 0 } id
+                ? new AsyncCommand(() => _commands.RunSafeAsync(() => bar.RemoveAppAsync(id)))
+                : new RelayCommand(() => RemoveSelectedApp(captured));
 
             rows.Add(new PickerRow(
                 app.Pid.ToString(CultureInfo.InvariantCulture),
@@ -327,15 +409,41 @@ internal sealed class ChannelPickerViewModel : ObservableObject, IDisposable
                 app.Path ?? string.Empty,
                 string.Empty,
                 false,
-                on,
+                true,
                 null,
                 false,
                 $"PID {app.Pid.ToString(CultureInfo.InvariantCulture)}",
-                app.Path is { Length: > 0 } path ? $"{app.Name} · PID {app.Pid.ToString(CultureInfo.InvariantCulture)} · {path}" : $"{app.Name} · PID {app.Pid.ToString(CultureInfo.InvariantCulture)}",
+                app.Path is { Length: > 0 } path
+                    ? $"{app.Name} · PID {app.Pid.ToString(CultureInfo.InvariantCulture)} · {path}（点击移出目标）"
+                    : $"{app.Name} · PID {app.Pid.ToString(CultureInfo.InvariantCulture)}（点击移出目标）",
                 command));
         }
 
         return rows;
+    }
+
+    /// <summary>未抓包时把某个实例移出待选结果（按 PID / 名称 / 路径匹配选择器与 AppId）。</summary>
+    private void RemoveSelectedApp(RunningAppDto app)
+    {
+        var capture = _shell.Capture;
+        if (capture.AppSelection is not { } selection)
+        {
+            if (capture.SelectedApp?.Pid == app.Pid)
+            {
+                capture.SelectedApp = null;
+            }
+
+            return;
+        }
+
+        var selectors = (selection.Selectors ?? []).Where(item => !MatchesSelector(item, app)).ToList();
+        var appIds = (selection.AppIds ?? []).Where(item => !MatchesAppId(item, app)).ToList();
+        var next = selection with
+        {
+            Selectors = selectors.Count == 0 ? null : selectors,
+            AppIds = appIds.Count == 0 ? null : appIds,
+        };
+        capture.ApplyAppSelection(next.Selectors is null && next.AppIds is null ? null : next);
     }
 
     private async Task RefreshAsync()

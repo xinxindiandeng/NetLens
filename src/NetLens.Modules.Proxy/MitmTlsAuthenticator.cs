@@ -117,7 +117,7 @@ public sealed class MitmTlsAuthenticator : IDisposable
         catch (Exception ex) when (ex is AuthenticationException or IOException)
         {
             ssl.Dispose();
-            WriteLog(LogLevel.Warn, LogEvents.ProxyConnectionAborted, $"客户端 TLS 握手失败（{host}）：{ex.GetType().Name}");
+            WriteLog(LogLevel.Warn, LogEvents.ProxyConnectionAborted, $"客户端 TLS 握手失败（{host}）：{ex.GetType().Name}：{ex.Message}");
             return null;
         }
     }

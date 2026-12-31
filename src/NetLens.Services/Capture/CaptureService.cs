@@ -110,7 +110,7 @@ public sealed class CaptureService
             source = WithNicAttribution(factory.Create());
         }
 
-        return StartCoreAsync(plan, source, appFilter, onPacket, ct);
+        return StartCoreAsync(plan, source, appFilter is null ? null : [appFilter], onPacket, ct);
     }
 
     /// <summary>使用调用方提供的抓包源启动一次捕获（如 HAR 回放源）：不经过源工厂注册表，源由本方法负责关闭与释放。</summary>
@@ -122,7 +122,7 @@ public sealed class CaptureService
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(source);
-        return StartCoreAsync(plan, source, appFilter: null, onPacket, ct);
+        return StartCoreAsync(plan, source, appFilters: null, onPacket, ct);
     }
 
     /// <summary>
@@ -144,7 +144,7 @@ public sealed class CaptureService
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(sources);
-        return StartCoreAsync(plan, new MergedCaptureSource(sources, watermark, _log, _clock), appFilter: null, onPacket, ct);
+        return StartCoreAsync(plan, new MergedCaptureSource(sources, watermark, _log, _clock), appFilters: null, onPacket, ct);
     }
 
     /// <summary>
@@ -183,20 +183,25 @@ public sealed class CaptureService
             throw new NetLensException(new ErrorInfo(ErrorKind.Unsupported, "capture.source.unavailable", $"抓包源不可用：{reason ?? plan.SourceKind.ToString()}"));
         }
 
-        var appFilter = plan.AppScope is { IsEmpty: false } appScope ? CreateAppFilter(appScope) : null;
+        var appScope = plan.AppScope is { IsEmpty: false } scope ? scope : null;
+        AppScopeFilter[]? filters = appScope is null ? null : new AppScopeFilter[interfaces.Count];
         var sources = new ICaptureSource[interfaces.Count];
         var sourceOptions = new CaptureOpenOptions[interfaces.Count];
         var handles = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < interfaces.Count; i++)
         {
             ICaptureSource created = factory.Create();
-            sources[i] = appFilter is null ? WithNicAttribution(created) : new AppScopeCaptureSource(created, appFilter);
+            // 每个源独占一个过滤器：AppScopeFilter 线程不安全（归属索引、重试栅栏、流归属缓存均无锁），
+            // 多源共用一个实例会在并行读取泵下互相破坏内部状态，表现为随机丢包/错判归属。
+            sources[i] = filters is null
+                ? WithNicAttribution(created)
+                : new AppScopeCaptureSource(created, filters[i] = CreateAppFilter(appScope!));
             sourceOptions[i] = perSourceOptions?[i] ?? plan.Options with { Interfaces = [interfaces[i]] };
             handles[interfaces[i].Id] = i;
         }
 
         var merged = new MergedCaptureSource(sources, watermark, _log, _clock, sourceOptions);
-        return StartCoreAsync(plan, merged, appFilter, onPacket, ct, new RunningMultiSource(factory, plan.Options, appFilter, merged, handles));
+        return StartCoreAsync(plan, merged, filters, onPacket, ct, new RunningMultiSource(factory, plan.Options, appScope, merged, handles));
     }
 
     /// <summary>
@@ -218,7 +223,19 @@ public sealed class CaptureService
         }
 
         ICaptureSource created = running.Factory.Create();
-        var source = running.AppFilter is null ? WithNicAttribution(created) : new AppScopeCaptureSource(created, running.AppFilter);
+        // 热加入的源同样独占一个过滤器（多源共享会破坏 AppScopeFilter 的无锁内部状态），
+        // 并登记到会话上，使后续目标热更新能覆盖这个新源。
+        ICaptureSource source;
+        if (running.AppScope is { } runningScope)
+        {
+            var filter = CreateAppFilter(_scopes.CurrentScope(sessionId) ?? runningScope);
+            _scopes.AddFilter(sessionId, filter);
+            source = new AppScopeCaptureSource(created, filter);
+        }
+        else
+        {
+            source = WithNicAttribution(created);
+        }
         try
         {
             var handle = await running.Merged
@@ -335,11 +352,12 @@ public sealed class CaptureService
     private async Task<CaptureSessionHandle> StartCoreAsync(
         CaptureSessionPlan plan,
         ICaptureSource source,
-        AppScopeFilter? appFilter,
+        AppScopeFilter[]? appFilters,
         Action<PacketRecord>? onPacket,
         CancellationToken ct,
         RunningMultiSource? multi = null)
     {
+        var hasAppFilters = appFilters is { Length: > 0 };
         var batchMax = Math.Clamp(plan.BatchMax, 1, 4096);
         long sessionId = 0;
         var completed = false;
@@ -353,15 +371,15 @@ public sealed class CaptureService
                 _multiSessions[sessionId] = multi;
             }
             // 会话创建即登记为“抓包中”：应用模式挂接过滤器供目标热更新原子替换，网卡模式登记空占位以区分“非应用模式”与“未在抓包”。
-            _scopes.Register(sessionId, appFilter);
+            _scopes.Register(sessionId, appFilters ?? Array.Empty<AppScopeFilter>());
             await PublishAsync(new CaptureStateChanged(sessionId, Capturing: true)).ConfigureAwait(false);
-            if (appFilter is not null && plan.AppScope is { } startedScope)
+            if (hasAppFilters && plan.AppScope is { } startedScope)
             {
                 await PublishAsync(new CaptureScopeChanged(sessionId, startedScope, _clock.UtcNow)).ConfigureAwait(false);
             }
             _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Info, "NetLens.Services.Capture.CaptureService", LogEvents.CaptureSourceOpened, $"抓包源打开成功：{plan.SourceKind}，会话 {sessionId}。", SessionId: sessionId));
             _log.Write(new LogEntry(_clock.UtcNow, LogLevel.Info, "NetLens.Services.Capture.CaptureService", LogEvents.SessionLifecycle, $"会话创建：{sessionId}", SessionId: sessionId));
-            if (appFilter is not null && plan.AppScope is { } scope)
+            if (hasAppFilters && plan.AppScope is { } scope)
             {
                 _log.Write(new LogEntry(
                     _clock.UtcNow,
@@ -372,7 +390,7 @@ public sealed class CaptureService
                     SessionId: sessionId));
             }
 
-            if (appFilter is not null && _etwOwners is not null)
+            if (hasAppFilters && _etwOwners is not null)
             {
                 etwStarted = TryStartEtw(out var etwReason);
                 _log.Write(new LogEntry(
@@ -388,14 +406,23 @@ public sealed class CaptureService
 
             var processing = new TrafficProcessingService(sessionId, _store, _pool, _pipeline, _flows, new CaptureSequencer(), _log);
             await ReadAllAsync(source, processing, batchMax, plan.FlushInterval, onPacket, ct).ConfigureAwait(false);
-            if (appFilter is not null)
+            if (hasAppFilters)
             {
+                long kept = 0, droppedScope = 0, unresolved = 0, etw = 0;
+                foreach (var filter in appFilters!)
+                {
+                    kept += filter.KeptCount;
+                    droppedScope += filter.DroppedScopeCount;
+                    unresolved += filter.UnresolvedCount;
+                    etw += filter.EtwFallbackCount;
+                }
+
                 _log.Write(new LogEntry(
                     _clock.UtcNow,
                     LogLevel.Info,
                     "NetLens.Services.Capture.CaptureService",
                     LogEvents.SessionLifecycle,
-                    $"应用过滤统计：保留 {appFilter.KeptCount}，范围外丢弃 {appFilter.DroppedScopeCount}，未解析丢弃 {appFilter.UnresolvedCount}，ETW 兜底 {appFilter.EtwFallbackCount}。",
+                    $"应用过滤统计：保留 {kept}，范围外丢弃 {droppedScope}，未解析丢弃 {unresolved}，ETW 兜底 {etw}（{appFilters!.Length} 个采集源合计）。",
                     SessionId: sessionId));
             }
 
@@ -628,11 +655,11 @@ public sealed class CaptureService
         batch.Clear();
     }
 
-    /// <summary>运行中的多网卡会话状态（F199 热更新）：热增删网卡时复用同一工厂/逐卡参数/应用过滤器。</summary>
+    /// <summary>运行中的多网卡会话状态（F199 热更新）：热增删网卡时复用同一工厂/逐卡参数/应用范围。</summary>
     private sealed class RunningMultiSource(
         ICaptureSourceFactory factory,
         CaptureOpenOptions baseOptions,
-        AppScopeFilter? appFilter,
+        AppCaptureScope? appScope,
         MergedCaptureSource merged,
         Dictionary<string, int> handles)
     {
@@ -644,7 +671,8 @@ public sealed class CaptureService
         /// <summary>会话级打开参数（热加入时按单接口覆盖 <c>Interfaces</c>，其余沿用会话配置）。</summary>
         public CaptureOpenOptions BaseOptions { get; } = baseOptions;
 
-        public AppScopeFilter? AppFilter { get; } = appFilter;
+        /// <summary>会话启动时的应用范围（<c>null</c> 表示网卡模式）；热加入的源据此新建独立过滤器。</summary>
+        public AppCaptureScope? AppScope { get; } = appScope;
 
         /// <summary>归并源（运行期增删网卡都落在它上面）。</summary>
         public MergedCaptureSource Merged { get; } = merged;

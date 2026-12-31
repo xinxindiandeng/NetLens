@@ -12,6 +12,7 @@ using Avalonia.Threading;
 using NetLens.Application.Dto;
 using NetLens.Kernel.Errors;
 using NetLens.Kernel.Models;
+using NetLens.Kernel.Workspaces;
 using NetLens.UI.Services;
 
 /// <summary>
@@ -41,6 +42,8 @@ public sealed class MainWindow : Window, IDisposable
     private readonly WeChatPage _weChatPage;
     private readonly PluginCenterPage? _pluginCenterPage;
     private readonly CommandPalette _palette;
+    private readonly LayoutTransformControl _zoomHost;
+    private double _zoom = 1.0;
     private readonly Border _rail;
     private readonly Border _topBar;
     private readonly Border _pickerHost;
@@ -149,10 +152,10 @@ public sealed class MainWindow : Window, IDisposable
             IsVisible = false,
         };
 
-        // 右侧功能坞（256px 卡片，默认收起；工具栏分组菜单 / 查询行「工具」展开）
+        // 右侧功能坞（默认收起；工具栏分组菜单 / 查询行「工具」展开）。
+        // 宽度由 UpdateDockWidth 按窗口宽度与实际坞宽记忆值计算：未拖拽时随窗口放大，拖拽后固定。
         _dockHost = new Border
         {
-            Width = ShellMetrics.DockWidth,
             Background = Ui.P.Surface,
             BorderBrush = Ui.P.Border,
             BorderThickness = new Thickness(1),
@@ -165,7 +168,13 @@ public sealed class MainWindow : Window, IDisposable
         _statusBar = BuildStatusBar();
         BuildPicker();
         _palette = new CommandPalette(chrome.Palette);
-        Content = BuildContent();
+        // 缩放包在根内容外层：整体布局随档位缩放，自绘字节视图也跟随视觉变换
+        _zoomHost = new LayoutTransformControl { Child = BuildContent() };
+        Content = _zoomHost;
+        _zoom = UiZoom.Load();
+        ApplyZoom(_zoom);
+        UpdateDockWidth();
+        SizeChanged += (_, _) => UpdateDockWidth();
 
         BindChrome();
 
@@ -178,6 +187,7 @@ public sealed class MainWindow : Window, IDisposable
         {
             _pollTimer.Start();
             await _chrome.LoadAsync();
+            await RestoreLastDetailAsync();
         };
         Closed += (_, _) =>
         {
@@ -215,6 +225,12 @@ public sealed class MainWindow : Window, IDisposable
     /// <summary>窗口级异常兜底（旧页面兼容入口，转发给外壳命令服务）：写回当前页的状态文本并统一呈现（§30.3 IUiErrorPresenter）。</summary>
     /// <param name="action">要执行的动作。</param>
     internal Task RunSafeAsync(Func<Task> action) => _chrome.Commands.RunSafeAsync(action);
+
+    /// <summary>上下文菜单用例（§24：包行 / 载荷选区右键菜单模型的构建入口；未接入时为 <c>null</c>）。</summary>
+    internal NetLens.Application.UseCases.ShowContextMenuUseCase? ContextMenus => _ui.ContextMenus;
+
+    /// <summary>通知中心（页面经宿主提示而不是自己弹窗）。</summary>
+    internal INotificationService Notifications => _ui.Notifications;
 
     /// <summary>复制文本到剪贴板（工具箱与详情坞用；失败提示而不静默，UI 规范 §30.7）。</summary>
     /// <param name="text">待复制文本。</param>
@@ -384,6 +400,34 @@ public sealed class MainWindow : Window, IDisposable
         });
     }
 
+    /// <summary>应用界面缩放：整体布局按档位缩放并记忆（0.8–1.5）。</summary>
+    /// <param name="zoom">目标缩放值（会归一到最近档位）。</param>
+    private void ApplyZoom(double zoom)
+    {
+        _zoom = UiZoom.Normalize(zoom);
+        // ponytail: 只缩放窗口内容；ToolTip / Popup / 独立窗口不套 LayoutTransform，系统 DPI 缩放仍由平台叠加
+        _zoomHost.LayoutTransform = new ScaleTransform(_zoom, _zoom);
+        UiZoom.Save(_zoom);
+    }
+
+    /// <summary>刷新右侧坞宽：未拖拽过时随窗口放大（上限 420），拖拽后固定为用户宽度。</summary>
+    private void UpdateDockWidth() =>
+        _dockHost.Width = WorkspaceLayoutDefaults.ResponsiveDockWidth(
+            _ui.Panels.DockWidth,
+            Bounds.Width > 0 ? Bounds.Width : Width);
+
+    /// <summary>启动时恢复上次的包详情：有记忆且上次窗口是打开的，就切到会话管理页并重开该包的详情窗口。</summary>
+    private async Task RestoreLastDetailAsync()
+    {
+        if (UiDetailMemory.Load() is not { Open: true } last)
+        {
+            return;
+        }
+
+        _chrome.Navigate(ShellPage.Sessions);
+        await _libraryPage.RestoreAsync(last.SessionId, last.PacketId);
+    }
+
     private void ApplyPage(ShellPage page)
     {
         foreach (var (key, control) in _pageRoots)
@@ -394,6 +438,7 @@ public sealed class MainWindow : Window, IDisposable
         _topBar.IsVisible = _chrome.IsChannelPage;
         _toolHost.IsVisible = _chrome.IsChannelPage;
         _dockHost.IsVisible = _chrome.DockOpen;
+        UpdateDockWidth();
 
         if (page == ShellPage.Sessions)
         {
@@ -1466,6 +1511,10 @@ public sealed class MainWindow : Window, IDisposable
         AddShortcut(Key.F5, KeyModifiers.None, "F5", "当前页刷新", () => _chrome.RefreshCommand.Execute(null));
         AddShortcut(Key.F, KeyModifiers.Control | KeyModifiers.Shift, GestureFollow, "追踪流", _chrome.OpenFollowFromCurrent);
         AddShortcut(Key.K, KeyModifiers.Control, "Ctrl+K", "命令面板", () => _chrome.TogglePaletteCommand.Execute(null));
+        // 缩放只登记主键盘 = / -（小键盘 +/- 留给数字输入场景）
+        AddShortcut(Key.OemPlus, KeyModifiers.Control, "Ctrl+=", "界面·放大", () => ApplyZoom(UiZoom.Next(_zoom)));
+        AddShortcut(Key.OemMinus, KeyModifiers.Control, "Ctrl+-", "界面·缩小", () => ApplyZoom(UiZoom.Prev(_zoom)));
+        AddShortcut(Key.D0, KeyModifiers.Control, "Ctrl+0", "界面·复位缩放", () => ApplyZoom(1.0));
 
         // 冲突在启动时暴露，避免重复手势静默失效（§30.3 IShortcutService.Validate）。
         var conflicts = _ui.Shortcuts.Validate();

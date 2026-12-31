@@ -4,6 +4,7 @@
 // 校验：表格列数/断表 · F 编号连续性 · § 引用有效性（跨文档合并）· 事件码登记与已用码数 · 版本记录升序 · 行尾统一
 //       跨文档重复章节号（白名单放行）· 服务 / 用例跨文档唯一性与索引一致 · 事件码「已用码数」与码段展开一致
 //       · 文档声明存在性（§5 未标「规划」的服务类、§2.1 标「已落地」的模块工程必须在 src 中存在）
+//       · F 编号引用存在性 · 文档地图版本一致性（v3.116 增；只校验头部声明了版本号的文档）
 const fs = require('fs');
 const path = require('path');
 
@@ -386,6 +387,48 @@ for (const t of tablesOf(MAIN)) {
 }
 if (!svcChecked && !modDone) fail('tools/doc-lint.js', '第 8 项未找到 §5 服务表或 §2.1 模块状态列');
 console.log(`· 声明存在性：服务 ${svcChecked}/${svcChecked + svcPlanned}（规划 ${svcPlanned}）· 模块工程 已落地 ${modDone} / 部分 ${modPartial} / 规划 ${modPlanned} · 缺失 ${missingDecl}`);
+
+// ---------- 9. F 编号引用存在性 + 文档地图版本一致性（v3.116 增强；审计 §7 第 4 条落地） ----------
+// 9.1 F 编号：功能归属总表以外出现的 `Fnn` 必须能在 F01–Fmax 定义集中找到（定义集来自第 2 项）
+const fBad = new Map();
+for (const f of DOCS) {
+  if (f === FUNC) continue;
+  linesOf(f).forEach((l, i) => {
+    for (const m of l.matchAll(/\bF(\d{2,3})\b/g)) {
+      if (!fNums.includes(+m[1])) fBad.set(`${f}:L${i + 1}`, `${m[0]} 未在《功能归属总表》定义`);
+    }
+  });
+}
+fBad.forEach((v, k) => fail(k, v));
+console.log(`· F 编号引用：${DOCS.length - 1} 份文档，未定义引用 ${fBad.size} 处（定义集 F01–F${fNums[fNums.length - 1] || 0}）`);
+
+// 9.2 文档地图版本：表中「版本」列须等于该文档头部声明的当前版本；只校验头部声明了版本号的文档
+const declaredVer = new Map([
+  [MAIN, (read(MAIN).match(/^> - \*\*v([\d.]+)（当前）\*\*/m) || [])[1]],
+  [UI, (linesOf(UI)[0].match(/规范 v([\d.]+)/) || [])[1]],
+  ['docs/架构审计报告-v3.9.md', (linesOf('docs/架构审计报告-v3.9.md')[0].match(/内容 v([\d.]+)/) || [])[1]],
+  [WX, (linesOf(WX)[0].match(/（v([\d.]+)，/) || [])[1]]
+]);
+const mapSec = sectionOf(MAIN, /^### 文档地图/, /^---$/);
+let verOk = 0, verSkip = 0;
+for (const t of tablesOf(MAIN)) {
+  if (!inSec(t, mapSec)) continue;
+  const vi = t.header.findIndex(h => h.includes('版本'));
+  if (vi < 0) continue;
+  for (const r of t.rows) {
+    const c0 = (r.cells[0] || '').trim();
+    const link = (c0.match(/\]\(\.\/([^)]+)\)/) || [])[1];
+    const target = c0 === '本文档' ? MAIN : link ? path.posix.normalize('docs/' + link) : null;
+    const want = target ? declaredVer.get(target) : null;
+    if (!want) { verSkip++; continue; }
+    const got = ((r.cells[vi] || '').match(/v(\d+\.\d+(?:\.\d+)?)/) || [])[1];
+    if (!got) { fail(MAIN, `L${r.line} 文档地图「版本」列缺少版本号（应为 v${want}）`); continue; }
+    verOk++;
+    if (got !== want) fail(MAIN, `L${r.line} 文档地图版本 v${got} ≠ ${path.basename(target)} 头部声明的 v${want}`);
+  }
+}
+if (!verOk) fail('tools/doc-lint.js', '第 9 项未匹配到「### 文档地图」版本表（或声明版本，规则失效）');
+console.log(`· 文档地图版本：一致 ${verOk} 行，跳过 ${verSkip} 行（无头部版本声明 / 已归档）`);
 
 // ---------- 汇总 ----------
 console.log(errors ? `\n✗ 共 ${errors} 个问题` : '\n✓ 文档校验通过');

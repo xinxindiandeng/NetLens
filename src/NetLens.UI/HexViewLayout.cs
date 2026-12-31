@@ -39,8 +39,32 @@ internal static class HexViewLayout
     public static double ContentHeight(int lineCount, double lineHeight) =>
         Math.Max(0, lineCount) * Math.Max(0, lineHeight);
 
-    /// <summary>内容总宽度（最宽一行 × 字符宽；表头与消息按显示宽度计，CJK 占 2 列）。</summary>
-    /// <param name="dump">转储（可为空）。</param>
+    /// <summary>指定每行字节数时的行宽（字符数，含行尾竖线；与 <see cref="HexDumpFormatter"/> 的行格式一致）。</summary>
+    /// <param name="bytesPerRow">每行字节数。</param>
+    public static int RowChars(int bytesPerRow) => 17 + (4 * bytesPerRow) + ((bytesPerRow - 1) / 8);
+
+    /// <summary>
+    /// 按可用宽度选择每行字节数：32 → 16 → 8 里能完整放下的最大档；都放不下时返回 8，
+    /// 由调用方再按比例缩放字号（<see cref="HexTextView.FitWidth"/>），避免字节区横向溢出堆叠。
+    /// </summary>
+    /// <param name="availableWidth">可用宽度（像素）。</param>
+    /// <param name="charWidth">等宽字符宽（像素）。</param>
+    public static int FitBytesPerRow(double availableWidth, double charWidth)
+    {
+        if (availableWidth <= 0 || charWidth <= 0)
+        {
+            return 8;
+        }
+
+        if (availableWidth >= RowChars(32) * charWidth)
+        {
+            return 32;
+        }
+
+        return availableWidth >= RowChars(16) * charWidth ? 16 : 8;
+    }
+
+    /// <summary>内容总宽度（最宽一行 × 字符宽；表头与消息按显示宽度计，CJK 占 2 列）。</summary>    /// <param name="dump">转储（可为空）。</param>
     /// <param name="message">纯文本消息（可为空）。</param>
     /// <param name="charWidth">等宽字符宽（像素）。</param>
     public static double ContentWidth(HexDump? dump, string? message, double charWidth)
