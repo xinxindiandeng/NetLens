@@ -55,10 +55,12 @@ public sealed class SqliteConnectionFactory
         connection.Open();
         try
         {
+            // 审计 AUD-07：busy_timeout 必须先于 journal_mode 设置——多个进程同时首次打开新库时，
+            // 切换 WAL 需要写锁，未设超时会立即 SQLITE_BUSY，导致并发首次打开随机失败。
+            Execute(connection, "PRAGMA busy_timeout=5000;");
             Execute(connection, "PRAGMA journal_mode=WAL;");
             Execute(connection, "PRAGMA synchronous=NORMAL;");
             Execute(connection, "PRAGMA foreign_keys=ON;");
-            Execute(connection, "PRAGMA busy_timeout=5000;");
             EnsureVersion(connection);
             return connection;
         }

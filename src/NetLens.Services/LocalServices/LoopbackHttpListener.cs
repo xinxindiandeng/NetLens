@@ -9,12 +9,19 @@ using NetLens.Kernel.Primitives;
 
 /// <summary>
 /// 极简本地 HTTP/1.1 监听器（仅本地服务面板使用）：单请求单响应、<c>Connection: close</c>、默认只监听回环地址。
-/// 不做 chunked / keep-alive / TLS；请求头上限 16 KB、正文上限 256 KB，超出返回 413。
+/// 不做 chunked / keep-alive / TLS；请求头上限 16 KB、正文上限 256 KB，超出返回 413；
+/// 并发连接上限 64（超出返回 503）、单连接读写超时 10 秒。
 /// </summary>
 internal sealed class LoopbackHttpListener : IDisposable
 {
     private const int MaxHeaderBytes = 16 * 1024;
     private const int MaxBodyBytes = 256 * 1024;
+
+    /// <summary>审计 AUD-03：并发连接上限，超出直接返回 503，防止本机其他进程用大量空连接耗尽线程与内存。</summary>
+    private const int MaxConcurrentConnections = 64;
+
+    /// <summary>审计 AUD-02：单连接读写超时（防慢速发送请求头长期占用连接）。</summary>
+    private static readonly TimeSpan ConnectionTimeout = TimeSpan.FromSeconds(10);
 
     private readonly Func<LoopbackHttpRequest, LoopbackHttpResponse> _handler;
     private readonly Action<LoopbackHttpRequest, LoopbackHttpResponse, double>? _onCompleted;
@@ -22,6 +29,7 @@ internal sealed class LoopbackHttpListener : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _acceptLoop;
     private int _port;
+    private int _activeConnections;
 
     /// <summary>构造监听器。</summary>
     /// <param name="handler">请求处理器（同步，返回响应）。</param>
@@ -144,19 +152,84 @@ internal sealed class LoopbackHttpListener : IDisposable
                 break;
             }
 
-            _ = Task.Run(() => HandleClientAsync(client, ct), CancellationToken.None);
+            // 审计 AUD-03：并发连接达到上限时直接回 503 并关闭，不在后台无限堆积连接任务。
+            if (Interlocked.Increment(ref _activeConnections) > MaxConcurrentConnections)
+            {
+                Interlocked.Decrement(ref _activeConnections);
+                _ = Task.Run(() => RejectBusyAsync(client, ct), CancellationToken.None);
+                continue;
+            }
+
+            _ = Task.Run(
+                async () =>
+                {
+                    try
+                    {
+                        await HandleClientAsync(client, ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref _activeConnections);
+                    }
+                },
+                CancellationToken.None);
+        }
+    }
+
+    private static CancellationTokenSource CreateConnectionTimeout(CancellationToken serverToken)
+    {
+        CancellationTokenSource timeout;
+        try
+        {
+            timeout = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
+        }
+        catch (ObjectDisposedException)
+        {
+            // 服务在连接建立后立即停止并释放了监听 CTS：退化为已取消的独立超时源。
+            timeout = new CancellationTokenSource();
+            timeout.Cancel();
+        }
+
+        timeout.CancelAfter(ConnectionTimeout);
+        return timeout;
+    }
+
+    private static async Task RejectBusyAsync(TcpClient client, CancellationToken ct)
+    {
+        using var connection = client;
+        try
+        {
+            await WriteResponseAsync(
+                connection,
+                LoopbackHttpResponse.Json("{\"error\":\"server_busy\",\"message\":\"本地服务并发连接已达上限。\"}", 503),
+                ct).ConfigureAwait(false);
+
+            // 先把客户端已发出的请求读掉再关闭：否则带未读数据的 close 会触发 RST，客户端连 503 都读不到。
+            var stream = connection.GetStream();
+            using var drain = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            drain.CancelAfter(TimeSpan.FromMilliseconds(200));
+            var buffer = new byte[4096];
+            while (await stream.ReadAsync(buffer, drain.Token).ConfigureAwait(false) > 0)
+            {
+            }
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
+        {
+            // 客户端提前断开或服务停止：忽略。
         }
     }
 
     private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
     {
         using var connection = client;
+        using var connectionTimeout = CreateConnectionTimeout(ct);
+        var timeoutToken = connectionTimeout.Token;
         var started = Stopwatch.GetTimestamp();
         LoopbackHttpRequest? request = null;
         LoopbackHttpResponse response;
         try
         {
-            request = await ReadRequestAsync(connection, ct).ConfigureAwait(false);
+            request = await ReadRequestAsync(connection, timeoutToken).ConfigureAwait(false);
             if (request is null)
             {
                 return;
@@ -168,18 +241,28 @@ internal sealed class LoopbackHttpListener : IDisposable
         {
             response = LoopbackHttpResponse.Text(ex.Message, ex.StatusCode);
         }
-        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException or InvalidOperationException or DecoderFallbackException)
+        catch (OperationCanceledException)
+        {
+            // 审计 AUD-02：连接超时（慢速请求头）或服务停止：直接关闭连接，不再回写。
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or InvalidOperationException or DecoderFallbackException)
         {
             response = LoopbackHttpResponse.Json("{\"error\":\"bad_request\",\"message\":\"请求无法解析。\"}", 400);
+        }
+        catch (Exception)
+        {
+            // 审计 AUD-04：处理器未预期异常统一转为 500，避免逃逸为未观察的任务异常。
+            response = LoopbackHttpResponse.Json("{\"error\":\"internal_error\",\"message\":\"内部错误。\"}", 500);
         }
 
         try
         {
-            await WriteResponseAsync(connection, response, ct).ConfigureAwait(false);
+            await WriteResponseAsync(connection, response, timeoutToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or OperationCanceledException)
         {
-            // 客户端提前断开：不记录、不重试。
+            // 客户端提前断开或写入超时：不记录、不重试。
         }
 
         if (request is not null)
@@ -303,7 +386,9 @@ internal sealed class LoopbackHttpListener : IDisposable
         401 => "Unauthorized",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
         413 => "Payload Too Large",
+        503 => "Service Unavailable",
         _ => "Internal Server Error",
     };
 }

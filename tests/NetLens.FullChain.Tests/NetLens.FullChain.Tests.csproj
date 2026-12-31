@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>NetLens.FullChain.Tests</RootNamespace>
+    <AssemblyName>NetLens.FullChain.Tests</AssemblyName>
+    <Description>全链路测试与性能/调度/安全/并发/GC 审计用例集。</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\NetLens.Kernel\NetLens.Kernel.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Application\NetLens.Application.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Services\NetLens.Services.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Cli\NetLens.Cli.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Capture\NetLens.Modules.Capture.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Dissection\NetLens.Modules.Dissection.csproj" />
+    <ProjectReference Include="..\..\src\NetLens.Modules.Storage\NetLens.Modules.Storage.csproj" />
+  </ItemGroup>
+</Project>

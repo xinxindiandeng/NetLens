@@ -3,6 +3,7 @@ namespace NetLens.Services.Tests;
 using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text;
 using System.Text.Json;
 using NetLens.Kernel.Boundary;
@@ -215,15 +216,23 @@ public sealed class ProxyWebHookDecisionTests
         // 上游只完成 TLS 握手：解密后的请求被决策拒绝，不应有任何请求字节到达上游。
         var upstreamTask = Task.Run(async () =>
         {
-            using var accepted = await upstream.AcceptTcpClientAsync(ct);
-            using var tls = new SslStream(accepted.GetStream());
-            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = upstreamCert }, ct);
-            var buffer = new byte[4096];
             var received = 0;
-            int read;
-            while ((read = await tls.ReadAsync(buffer, ct)) > 0)
+            try
             {
-                received += read;
+                using var accepted = await upstream.AcceptTcpClientAsync(ct);
+                using var tls = new SslStream(accepted.GetStream());
+                await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = upstreamCert }, ct);
+                var buffer = new byte[4096];
+                int read;
+                while ((read = await tls.ReadAsync(buffer, ct)) > 0)
+                {
+                    received += read;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or AuthenticationException)
+            {
+                // 审计 AUD-08：拒绝路径直接中断上游连接，若代理侧有未读入站数据（如 TLS 1.3 NewSessionTicket），
+                // 关闭会表现为 RST（IOException）。语义保证是"没有任何请求字节到达上游"，按已收字节数判定。
             }
 
             return received;
