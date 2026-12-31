@@ -16,6 +16,9 @@ permissions:
 
 jobs:
   # 各系统自包含发布：win-x64 / linux-x64 / osx-x64 / osx-arm64。
+  # 说明：macOS 目标改在 ubuntu-latest 上交叉发布（.NET 自包含发布与 Avalonia 原生资产均按 RID 取包，无需 macOS 宿主）；
+  # 原因是 macos-latest 托管运行器资源紧张时任务会排队 15 分钟后被平台自动取消（2026-12-31 实测）。
+  # 待 macOS 运行器恢复后可将 osx-* 的 os 改回 macos-latest。
   build:
     name: build (${{ matrix.rid }})
     strategy:
@@ -28,10 +31,10 @@ jobs:
           - os: ubuntu-latest
             rid: linux-x64
             archive: tar.gz
-          - os: macos-latest
+          - os: ubuntu-latest
             rid: osx-x64
             archive: tar.gz
-          - os: macos-latest
+          - os: ubuntu-latest
             rid: osx-arm64
             archive: tar.gz
     runs-on: ${{ matrix.os }}
