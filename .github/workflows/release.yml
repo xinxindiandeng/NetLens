@@ -106,7 +106,7 @@ jobs:
         run: ls -lh dist
 
       - name: 创建 / 更新 GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.event.inputs.version || github.ref_name }}
           name: NetLens ${{ github.event.inputs.version || github.ref_name }}
