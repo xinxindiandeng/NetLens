@@ -3,7 +3,7 @@ layer: description
 role: 全局壳层与交互契约（外壳、平台矩阵、主题与缩放、快捷键、命令面板、Toast、9 个固定对话框 + 面板弹窗 + 面板内容件）
 normative: true
 source_of_truth: docs/UI设计与交互规范-v3.8.md（§23 / §24 / §26.2 / §26.3 / §27 / §30）
-prototype: docs/ui-prototype/netlens-ui-platforms.html（UI 演示层，v3.24）
+prototype: docs/ui-prototype/netlens-ui-platforms.html（UI 演示层，v3.26）
 ---
 
 # 全局壳层与交互（`docs/ui-spec/global.md`）

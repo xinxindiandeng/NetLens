@@ -3,7 +3,7 @@ layer: description
 role: 页面契约（6 个界面：3 个抓包通道页 + 诊断 + 微信 + 移动端外壳）
 normative: true
 source_of_truth: docs/UI设计与交互规范-v3.8.md（§23 / §24 / §26–§29 / §32）
-prototype: docs/ui-prototype/netlens-ui-platforms.html（UI 演示层，v3.24）
+prototype: docs/ui-prototype/netlens-ui-platforms.html（UI 演示层，v3.26）
 ---
 
 # 页面契约（`docs/ui-spec/screens.md`）

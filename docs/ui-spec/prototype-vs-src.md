@@ -3,7 +3,7 @@ layer: description
 role: 反误判对照表（原型模拟 ≠ 客户端实现）
 normative: true
 read_before: 动手写 src/NetLens.UI 之前必读
-prototype: docs/ui-prototype（UI 演示层，v3.23）
+prototype: docs/ui-prototype（UI 演示层，v3.26）
 ---
 
 # 原型 vs 客户端（`docs/ui-spec/prototype-vs-src.md`）
@@ -148,7 +148,7 @@ prototype: docs/ui-prototype（UI 演示层，v3.23）
 | 客户端落点 | 面板放置走 `WorkspacePanelPlacement`（`Dock` / `Primary` / `ToolWindow` / `MobileSheet`，`src/NetLens.Kernel/Workspaces/WorkspacePanel.cs`）+ `WorkspacePanelCatalog.cs` 的 `Placement` 参数；`PanelWorkbenchPage.cs` / `PanelWorkbenchViewModel.cs` 按 `Placement` 把复杂面板路由到对话框窗口 / 工具窗宿主（窗口栈与 `IDialogService` 扩展，现仅 `ConfirmAsync` / `AlertAsync`）；关闭走窗口命令与路由返回，不手工维护 `panelDialog` 字段；移动端按 `MobileAvailable` 走全屏 Sheet |
 | 规范锚点 | §26.3.1（面板承载面：功能坞 vs 弹窗）· §26.3.2（面板内容结构：指标条 / 双栏 / 清单 / 代码块 / 校验）· §26.3（面板注册 / `WorkspacePanelPlacement`）· §30（MVVM 与界面服务） |
 
-> 内容结构（v3.24）：`kpiRow` / `dpCols` / `dpItem` 与 5 个弹窗面板（`follow` / `codegen` / `editpkt` / `replay` / `mockserver`）的「左清单 + 右主体」是表现层结构，可按 §26.3.2 组织客户端视图；其中的演示数据（`REPLAY_SCHEMES` / `MOCK_RULES` / `MOCK_CFG` / `EDIT_CFG`）与 `state.followFlow` / `codegenLang` / `codegenSeq` / `replaySel` / `replayRun` 仍属 `MOCK-01` / `MOCK-06`，以真实服务用例与可取消任务替代。
+> 内容结构与易用性（v3.24 → v3.26）：`kpiRow` / `dpCols` / `dpItem` 与 7 个双栏弹窗面板（`follow` / `codegen` / `editpkt` / `replay` / `mockserver` / `values` / `decoder`）的「左清单 + 右主体」是表现层结构，可按 §26.3.2 组织客户端视图；v3.25 补齐三通道全部面板的指标卡（2–4 个）与来源 / 说明卡 `.dp-card`；v3.26 的清单过滤（`dpFilter` / `state.dpQuery`）、空状态（`dpEmpty`）、相关面板（`PANEL_RELATED` / `relatedPanels`）、功能坞放大（`panel-expand`）与 HTTP 实时校验（`parseHttpInputs`）同样是表现层交互，客户端按 §26.3.2「易用性增强」以 ViewModel 过滤属性、空态模板、路由跳转、对话框宿主与真实校验器实现，不照抄原型 state。其中的演示数据（`REPLAY_SCHEMES` / `MOCK_RULES` / `MOCK_CFG` / `EDIT_CFG` / `PANEL_RELATED`）与 `state.followFlow` / `codegenLang` / `codegenSeq` / `replaySel` / `replayRun` / `dpQuery` 仍属 `MOCK-01` / `MOCK-06`，以真实服务用例与可取消任务替代。
 
 ---
 
