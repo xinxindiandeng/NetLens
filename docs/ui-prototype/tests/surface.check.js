@@ -143,7 +143,10 @@ state.captureMode = 'nic'; state.dockPanel = 'protocols'; state.panelDialog = nu
 const dockHtml = renderDock(true);
 ok((dockHtml.match(/class="dt /g) || []).length === dp.length, '功能坞页签数 = dockPanels 数（' + dp.length + '）');
 ok(dockHtml.indexOf('data-value="protocols"') > 0, '功能坞页签含当前轻量面板 protocols');
-ok(PANEL_SURFACE_DIALOG.every(id => dockHtml.indexOf('data-value="' + id + '"') < 0), '功能坞页签不含任何复杂面板 id');
+/* v3.26：面板底部「相关面板」快捷入口可指向复杂面板（点击按承载面分流打开弹窗），
+ * 页签本身仍只列轻量面板——只对页签行断言 */
+const dockTabsHtml = dockHtml.slice(0, dockHtml.indexOf('class="dock-head"'));
+ok(PANEL_SURFACE_DIALOG.every(id => dockTabsHtml.indexOf('data-value="' + id + '"') < 0), '功能坞页签不含任何复杂面板 id');
 /* 残留的 dockPanel 指向复杂面板时回落详情，不把复杂面板塞进 256px 功能坞 */
 state.dockPanel = 'composer';
 const dockFallback = renderDock(true);

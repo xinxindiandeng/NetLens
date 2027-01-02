@@ -444,7 +444,7 @@ document.addEventListener('wheel', e => {
 /* 搜索框 / 查看器查找框：输入时过滤或查找；输入法组合中不重渲染（避免打断中文 IME 组合） */
 let composing = false;
 document.addEventListener('compositionstart', e => {
-  if (e.target && e.target.closest && e.target.closest('[data-role="app-search"], [data-role="picker-search"], [data-role="nic-query"], [data-role="txn-query"], [data-role="proc-query"], [data-role="bin-find"], [data-role="bin-note-input"]')) composing = true;
+  if (e.target && e.target.closest && e.target.closest('[data-role="app-search"], [data-role="picker-search"], [data-role="nic-query"], [data-role="txn-query"], [data-role="proc-query"], [data-role="bin-find"], [data-role="bin-note-input"], [data-role="dp-filter"]')) composing = true;
 });
 document.addEventListener('compositionend', e => {
   const t = e.target;
@@ -468,6 +468,12 @@ document.addEventListener('compositionend', e => {
   } else if (t.closest('[data-role="proc-query"]')){
     composing = false;
     state.procQuery = t.value;
+    render();
+  } else if (t.closest('[data-role="dp-filter"]')){
+    /* v3.26：双栏左清单过滤（按面板 id 存 state.dpQuery） */
+    composing = false;
+    if (!state.dpQuery) state.dpQuery = {};
+    state.dpQuery[t.dataset.panel || ''] = t.value;
     render();
   } else if (t.closest('[data-role="bin-find"]')){
     composing = false;
@@ -520,6 +526,15 @@ document.addEventListener('input', e => {
     /* v3.17：移动端搜索词，列表与「显示 N / M」随输入即时更新 */
     if (composing) return;
     state.mQuery = mq.value;
+    render();
+    return;
+  }
+  const dpf = t.closest('[data-role="dp-filter"]');
+  if (dpf){
+    /* v3.26：面板双栏左清单过滤框（实时过滤，重渲染后经 data-focus 恢复焦点与光标） */
+    if (composing) return;
+    if (!state.dpQuery) state.dpQuery = {};
+    state.dpQuery[dpf.dataset.panel || ''] = dpf.value;
     render();
     return;
   }
@@ -594,6 +609,16 @@ document.addEventListener('keydown', e => {
       if (e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); return; }
       return;
     }
+    if (t.closest('[data-role="dp-filter"]')){
+      /* v3.26：清单过滤框 Enter 不提交（已实时过滤）；Esc 有词先清空，无词交给下方逐层关闭 */
+      if (e.key === 'Enter'){ e.preventDefault(); e.stopPropagation(); return; }
+      if (e.key === 'Escape' && t.value){
+        e.preventDefault(); e.stopPropagation();
+        if (!state.dpQuery) state.dpQuery = {};
+        state.dpQuery[t.dataset.panel || ''] = '';
+        render(); return;
+      }
+    }
   }
 
   /* v3.14：命令面板（Ctrl/⌘+K 开关已由 v3.21 全局快捷键映射分发）；打开时 ↑/↓ 选择、Enter 执行、Esc 关闭 */
@@ -652,6 +677,18 @@ document.addEventListener('keydown', e => {
       return;
     }
     if (e.key === 'Tab'){ closeMenu(); return; }
+  }
+
+  /* v3.26：双栏左清单键盘导航——焦点在清单项上时 ↑/↓ 移动并选中（Enter / 空格走按钮原生点击） */
+  if (!state.menu.open && !state.cmdOpen && !typing && (e.key === 'ArrowDown' || e.key === 'ArrowUp')){
+    const curItem = t && t.closest ? t.closest('.dp-item') : null;
+    if (curItem){
+      const all = curItem.parentElement ? Array.prototype.slice.call(curItem.parentElement.querySelectorAll('.dp-item')) : [];
+      const i = all.indexOf(curItem);
+      const nxt = all[i + (e.key === 'ArrowDown' ? 1 : -1)];
+      if (nxt){ e.preventDefault(); nxt.focus(); nxt.click(); }
+      return;
+    }
   }
 
   if (e.key === 'Escape'){

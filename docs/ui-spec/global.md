@@ -192,10 +192,11 @@ prototype: docs/ui-prototype/netlens-ui-platforms.html（UI 演示层，v3.24）
 | 客户端落点 | `WorkspacePanelCatalog.cs`（`WorkspacePanelPlacement`）→ `PanelWorkbenchPage.cs` / `PanelWorkbenchViewModel.cs` 路由；窗口宿主与 `IDialogService`（`Services/UiServiceContracts.cs`）扩展；不要照抄 `state.panelDialog` / `openPanel`（`MOCK-12`）；规范 §26.3.1 |
 
 <a id="panel-content"></a>
-### 面板内容件（指标条 / 双栏 / 清单 / 代码块 / 字段校验，§26.3.2）
+### 面板内容件（指标条 / 双栏 / 清单 / 代码块 / 字段校验 / 易用性，§26.3.2）
 
 > v3.24 起面板内容分两种形态：声明式面板（`specPanel`，只读表 + 操作）与内容型弹窗面板（`follow` / `editpkt` / `replay` / `mockserver` / `codegen`）。两者共用同一套内容件，客户端在 `PanelWorkbenchPage` 各面板视图里按同一层次组织（标题 → 指标 → 说明 → 主内容 → 操作 → 注记）。
 > v3.25 起**三通道 63 个面板（可见 71 项）标题下都有 2–4 个指标卡**（专用渲染面板也补齐：详情 / 封包 / 数据流量 / 规则四件 / 发送器 / HTTP 发送器 / 工具箱 / 日志 / 网卡 / 协议分层 / 端点 / 专家 / AI-MCP / 本地 API / WebHook / 转发器）；`dpCols` 双栏扩到 7 个弹窗面板（另加 `values` 取值器、`decoder` 解码器），并新增来源 / 说明卡 `.dp-card`。
+> v3.26 起补**易用性**：双栏左清单可过滤（`dpFilter`，`state.dpQuery`，计数「匹配 / 总数」，`Esc` 清空）；空清单 / 无匹配 / 无数据统一用空状态 `dpEmpty`（原因 + 主操作）；功能坞标题栏可「放大到弹窗」（`panel-expand`）；面板底部「相关面板」行（`PANEL_RELATED`，按通道裁剪）；HTTP 发送器表单实时校验（非法标红并禁用发送）；长表格表头吸顶；清单项 `↑` / `↓` 键盘切换。
 
 | 内容件 | 原型类 / 函数 | 用法约定 | 客户端落点 |
 |---|---|---|---|
@@ -206,6 +207,10 @@ prototype: docs/ui-prototype/netlens-ui-platforms.html（UI 演示层，v3.24）
 | 代码块 | `.code-block` / `.code-head` | 等宽、可横向滚动（`white-space: pre`）；语言切换用 `seg`（`codegen-lang`）；代码文本只含方法 / URL / 示例体，**不写 Cookie / Authorization** | 只读等宽文本区（`TextBox IsReadOnly` / `SelectableTextBlock`） |
 | 字段校验 | `.edit-table` / `.chk-val.ok｜.bad` | 输入即校验（`edit.*` 走 `data-field` 写回草稿），失败标红并在按钮上禁用提交；校验通过才允许发送，失败不改变原包 | 表单 + 校验器（与拦截器 / 发送器共用同一校验实现），错误文案放在字段旁 |
 | 状态行 | `.send-status`（`.warn` 为失败 / 警告） | 每次操作后就地说明结果（已发次数、已停止、校验失败原因），不依赖 Toast 承载关键信息 | 面板内状态文本（同时可发 Toast，但状态行必须保留） |
+| 过滤框 | `.dp-filter` / `dpFilter(pid, ph)` | 双栏左清单顶部的单行过滤（`data-role="dp-filter"` 写 `state.dpQuery[pid]`，大小写不敏感，`Esc` 清空）；有过滤词时 `.dp-count` 显示「匹配 / 总数」；无命中显示空状态 +「清除过滤」`panel-filter-clear`；5 个面板：`values` / `decoder` / `follow` / `codegen` / `replay` | 清单上方 `TextBox`（ViewModel 过滤属性 + 过滤后集合），不做服务端查询 |
+| 空状态 | `.dp-empty` / `dpEmpty(icon, title, hint, action)` | 无数据 / 无匹配 / 无该类型时给「图标 + 标题 + 原因 + 主操作」，不留空白或单句灰字；动作按场景给（添加表达式 / 清除过滤 / 开始抓包 / 去 Web 抓包） | 空态占位控件（`PanelWorkbenchPage` 各面板空集合模板） |
+| 相关面板 | `.dp-related` / `.dp-rel` / `PANEL_RELATED` / `relatedPanels(id)` | 面板底部「相关面板」快捷入口：每面板 2–3 个候选，按当前通道可见性裁剪、去自身；桌面走 `panel` 分流（复杂面板开弹窗），移动端只列 `mobile` 面板（`mobile-panel`） | 面板底部按钮行（跳转走 `WorkspacePanelPlacement` 路由，同 `openPanel` 语义） |
+| 放大查看 | `panel-expand`（功能坞标题栏 `expand` 图标） | 轻量面板可放大到弹窗（同一 `renderPanelBody`，更宽）；弹窗标识「功能坞面板 · 放大查看」；关闭（Esc / 遮罩 / 关闭）回到原功能坞面板；`dockPanel` 指向复杂面板时放大回落详情 | 功能坞标题栏「放大」命令 → 以对话框窗口 / 工具窗承载同一面板视图（`WorkspacePanelPlacement`） |
 | 指标口径 | 全部由当前数据算出（计数 / 合计 / 极值 / 状态枚举），查询无结果时显示「—」而不是 0 | 原型：`kpiRow` 的入参在渲染时即时计算；**不写装饰性趋势、不做按钮**；客户端用服务 DTO 聚合结果绑定，不在 UI 侧造数（`MOCK-01`） | 面板 ViewModel 统计属性（只读） |
 
 ## 8. 上下文菜单与字节查看器（入口索引）
@@ -237,5 +242,5 @@ prototype: docs/ui-prototype/netlens-ui-platforms.html（UI 演示层，v3.24）
 | 配置中心 / 会话 | `ConfigPage.cs`、`LibraryPage.cs` |
 | 工作台面板宿主 | `PanelWorkbenchPage.cs`、`PanelWorkbenchViewModel.cs`、`WorkspacePanelCatalog.cs` |
 | 面板承载面（功能坞 / 面板弹窗） | `WorkspacePanelCatalog.cs`（`Placement`）、`WorkspacePanelPlacement`（`src/NetLens.Kernel/Workspaces/WorkspacePanel.cs`）、`PanelWorkbenchPage.cs`、`IDialogService`（`Services/UiServiceContracts.cs`） |
-| 面板内容件（指标条 / 双栏 / 清单 / 代码块 / 校验） | `PanelWorkbenchPage.cs` 各面板视图、`WorkspacePanelCatalog.cs`；规范 §26.3.2 |
+| 面板内容件（指标条 / 双栏 / 清单 / 代码块 / 校验 / 易用性） | `PanelWorkbenchPage.cs` 各面板视图、`WorkspacePanelCatalog.cs`；规范 §26.3.2 |
 | 上下文菜单 / 字节查看器 / 追踪流 | `ContextMenuView.cs`、`PacketContextMenu.cs`、`PacketDetailWindow.cs`、`HexDumpFormatter.cs`、`HexTextView.cs`、`FollowStreamWindow.cs` |

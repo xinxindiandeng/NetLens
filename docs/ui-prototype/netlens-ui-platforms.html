@@ -3,16 +3,17 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>NetLens 跨端 UI 参考原型 · v3.25</title>
+<title>NetLens 跨端 UI 参考原型 · v3.26</title>
 <!--
-  NetLens 跨端 UI 参考原型 v3.25 —— UI 演示层（视觉与交互演示；不是客户端实现依据）
+  NetLens 跨端 UI 参考原型 v3.26 —— UI 演示层（视觉与交互演示；不是客户端实现依据）
   · 定位：只回答「界面长什么样、怎么点」。本页 JS 的 state / 演示数据 / 模拟抓包 / TCP 序列表 / localStorage / toast 均为浏览器演示，
     禁止照搬为 C# 实现；实现客户端 UI 先读描述层 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
   · 演示外壳：顶部「演示控制条」（开始/暂停 · 单步一轮 · 倍速 · 重置会话）与右侧「设计规范」面板只属于原型，不是产品 UI。
   · 面板承载面（v3.23）：内容少的留在右侧功能坞，内容多且复杂的（发送器 / 规则 / 比对 / 工具箱 / 编辑封包等）以模态弹窗打开，工具菜单标「弹窗」。
   · 面板内容增强（v3.24）：声明式面板补指标条（kpi）与操作入口；弹窗面板 追踪流 / 编辑封包 / 批量重放 / Mock 服务器 / 代码生成 改为「左清单 + 右主体」内容，可真实选流、切语言、校验、重放与增删规则。
   · 面板内容补全（v3.25）：其余专用面板（详情 / 封包 / 统计 / 规则四件 / 发送器 / HTTP 发送器 / 工具箱 / 日志 / 网卡 / 协议分层 / 端点 / 专家 / 服务类）全部补顶部指标条；取值器与解码器改为「左清单 + 右主体」，弹窗内「复制 / 导出面板文本」取弹窗自身内容。
-  · 版本变更记录（v3.10–v3.25）：docs/ui-spec/changelog.md（已从本注释迁出）。
+  · 面板易用性（v3.26）：双栏左清单加过滤框（取值器 / 解码器 / 追踪流 / 代码生成 / 批量重放，`state.dpQuery`，Esc 清空）；统一空状态（无数据 / 无匹配给原因 + 主操作）；功能坞标题栏「放大到弹窗」（`panel-expand`）；面板底部「相关面板」快捷入口（`PANEL_RELATED`）；HTTP 发送器表单实时校验（非法标红并禁用发送）；长表格表头吸顶；清单 ↑/↓ 键盘切换。
+  · 版本变更记录（v3.10–v3.26）：docs/ui-spec/changelog.md（已从本注释迁出）。
   · 目录说明与自检命令：docs/ui-prototype/README.md；零依赖、零构建，支持 file:// 直接打开。
   · 令牌唯一来源：design/tokens/platform-tokens.json（js/data/tokens.js 仅展示副本）。
   · 对应规范：《UI 设计与交互规范-v3.8.md》§23 跨端 · §24 查看器 · §26 工作台（§26.3.1 面板承载面 · §26.3.2 面板内容结构）· §27 会话/配置 · §28 抓包形态 · §29 三通道 · §32 微信。
@@ -29,7 +30,7 @@
 <body>
 <div class="shell">
   <header class="shell-bar">
-    <div class="brand"><b>NetLens 跨端 UI 参考原型</b><span title="v3.25 · 面板内容补全（全部 63 面板都有 2–4 个指标条；取值器 / 解码器改为左清单 + 右主体） · v3.24 · 面板内容增强（指标条 + 左清单右主体：追踪流 / 编辑封包 / 批量重放 / Mock 服务器 / 代码生成） · v3.23 · 面板承载面分流（内容少的留右侧功能坞 · 内容多且复杂的进弹窗，工具菜单标「弹窗」） · v3.22 演示控制条 + TCP 序列表模拟 · 快捷键改键 + Toast 浮条 + 发送器次数/停止/响应查看/方案导入导出 · 动态抓包模拟 · 按钮全部真实接线 · 主题三态 + 强调色预设 · 命令面板 Ctrl+K · 微信（?page=wechat）">v3.25 · 面板内容补全：全量面板指标条 + 取值器 / 解码器左清单右主体 · 承载面分流（轻量坞 · 复杂弹窗） · 演示控制条 + TCP 序列表 · 命令面板 Ctrl+K · 微信（?page=wechat）</span></div>
+    <div class="brand"><b>NetLens 跨端 UI 参考原型</b><span title="v3.26 · 面板易用性（双栏清单过滤 + 统一空状态 + 放大到弹窗 + 相关面板 + HTTP 实时校验） · v3.25 · 面板内容补全（全部 63 面板都有 2–4 个指标条；取值器 / 解码器改为左清单 + 右主体） · v3.24 · 面板内容增强（指标条 + 左清单右主体：追踪流 / 编辑封包 / 批量重放 / Mock 服务器 / 代码生成） · v3.23 · 面板承载面分流（内容少的留右侧功能坞 · 内容多且复杂的进弹窗，工具菜单标「弹窗」） · v3.22 演示控制条 + TCP 序列表模拟 · 快捷键改键 + Toast 浮条 + 发送器次数/停止/响应查看/方案导入导出 · 动态抓包模拟 · 按钮全部真实接线 · 主题三态 + 强调色预设 · 命令面板 Ctrl+K · 微信（?page=wechat）">v3.26 · 面板易用性：清单过滤 + 空状态 + 放大到弹窗 + 相关面板 + HTTP 实时校验 · 面板内容补全（全量指标条 · 取值器 / 解码器双栏） · 承载面分流（轻量坞 · 复杂弹窗） · 演示控制条 + TCP 序列表 · 命令面板 Ctrl+K · 微信（?page=wechat）</span></div>
     <div class="seg" id="seg-platform" role="tablist" aria-label="切换平台">
       <button data-act="platform" data-value="windows"><i class="pdot" style="background:#0067C0"></i>Windows</button>
       <button data-act="platform" data-value="linux"><i class="pdot" style="background:#3584E4"></i>Linux</button>

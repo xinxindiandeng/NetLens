@@ -74,7 +74,8 @@ function panelEndpoints(){
     + kpiRow([['端点', ENDPOINTS.length], ['远端', ENDPOINTS.filter(e => e.kind === 'ip').length],
         ['本机', ENDPOINTS.filter(e => e.kind === 'local').length], ['总字节', fmtSize(ENDPOINTS.reduce((s, e) => s + e.bytes, 0))]])
     + seg([['all', '全部'], ['ip', '远端'], ['local', '本机']], kind, 'endpoint-kind')
-    + '<table class="tiny-table"><thead><tr><th>端点</th><th style="width:44px">协议</th><th style="width:52px">包</th><th style="width:62px">字节</th><th style="width:96px">占比</th><th style="width:40px">%</th></tr></thead><tbody>' + rows + '</tbody></table>'
+    + (rows ? '<table class="tiny-table"><thead><tr><th>端点</th><th style="width:44px">协议</th><th style="width:52px">包</th><th style="width:62px">字节</th><th style="width:96px">占比</th><th style="width:40px">%</th></tr></thead><tbody>' + rows + '</tbody></table>'
+      : dpEmpty('diag', '没有该类型的端点', '切换「全部 / 远端 / 本机」查看其它端点。'))
     + '<p class="dp-hint">端点按 IP:端口 聚合（不解析域名）；点击行可在包列表按该端点筛选（原型示意）。</p>';
 }
 
@@ -93,7 +94,8 @@ function panelExpert(){
     + kpiRow([['条目', EXPERTS.length], ['错误', EXPERTS.filter(e => e.lv === 'error').length],
         ['警告', EXPERTS.filter(e => e.lv === 'warn').length], ['提示', EXPERTS.filter(e => e.lv === 'note').length]])
     + seg([['all', '全部'], ['error', '错误'], ['warn', '警告'], ['note', '提示']], lv, 'expert-level')
-    + '<table class="tiny-table expert-table"><thead><tr><th style="width:46px">级别</th><th style="width:64px">协议</th><th style="width:46px">包</th><th>说明</th></tr></thead><tbody>' + rows + '</tbody></table>'
+    + (rows ? '<table class="tiny-table expert-table"><thead><tr><th style="width:46px">级别</th><th style="width:64px">协议</th><th style="width:46px">包</th><th>说明</th></tr></thead><tbody>' + rows + '</tbody></table>'
+      : dpEmpty('stop', '没有该级别的专家条目', '切换「全部 / 错误 / 警告 / 提示」查看其它条目。'))
     + '<p class="dp-hint">专家信息由确定性规则产生（顺序/协议合规/拦截状态），不依赖 AI；点击行跳到对应包。</p>'
     + '<div class="dp-actions"><button class="btn" data-act="export-panel-text" data-file="expert-info">导出</button></div>';
 }

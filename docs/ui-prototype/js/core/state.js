@@ -62,6 +62,7 @@ const state = {
   replaySel:0,               // 批量重放：选中的方案下标
   replayRun:null,            // 批量重放：运行态 { running, sent, total, status }
   valueSel:null,             // v3.25：取值器：选中的值 id（null = 清单第一项）
+  dpQuery:{},                // v3.26：双栏左清单过滤词（按面板 id；空 = 不过滤，不跨刷新保留）
   pktTab:'bytes',
   listTab:'packets',
   filter:{ dir:'all', proto:'all', method:'all', status:'all', app:'all' },

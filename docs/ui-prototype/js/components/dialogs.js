@@ -175,14 +175,19 @@ function renderRebindDialog(){
 function renderPanelDialog(){
   const def = PANEL_BY_ID[state.panelDialog];
   if (!def) return '';
+  /* v3.26：功能坞轻量面板「放大到弹窗」与复杂面板弹窗共用同一宿主，只在标识与脚注上区分 */
+  const expanded = def.surface !== 'dialog';
   return '<div class="modal-mask" data-act="dialog-close" style="z-index:21"></div>'
     + '<section class="dlg panel-dlg" role="dialog" aria-modal="true" aria-label="' + esc(def.title) + '">'
     + '<div class="dlg-head">' + ic(def.icon, 14) + '<span class="panel-dlg-title">' + esc(def.title) + '</span>'
     + '<span class="tag">' + esc(GROUP_NAME[def.group] || def.group) + '</span>'
-    + '<span class="dlg-kind" title="按承载面规则（§26.3.1）：内容多且复杂的面板以弹窗打开">复杂面板 · 弹窗</span>'
+    + '<span class="dlg-kind" title="' + (expanded ? '由功能坞放大打开（§26.3.2）：同一份面板内容、更宽，关闭后回到功能坞原面板' : '按承载面规则（§26.3.1）：内容多且复杂的面板以弹窗打开') + '">' + (expanded ? '功能坞面板 · 放大查看' : '复杂面板 · 弹窗') + '</span>'
     + '<button class="icon-btn" data-act="dialog-close" aria-label="关闭">' + ic('x', 13) + '</button></div>'
     + '<div class="dlg-body panel-dlg-body" data-scroll="paneldlg">' + renderPanelBody(def.id) + '</div>'
-    + '<div class="dlg-foot"><span class="dlg-note panel-dlg-note">内容较多或含编辑/对照的面板以弹窗打开，宽度按屏宽自适应（上限 920 px）；内容过长在窗口内滚动。Esc、点遮罩或「关闭」返回原右侧面板。</span>'
+    + '<div class="dlg-foot"><span class="dlg-note panel-dlg-note">' + (expanded
+      ? '当前是功能坞轻量面板的放大视图（同一内容、更宽，适合长表格与清单）；Esc、点遮罩或「关闭」返回原功能坞面板。'
+      : '内容较多或含编辑/对照的面板以弹窗打开，宽度按屏宽自适应（上限 920 px）；内容过长在窗口内滚动。Esc、点遮罩或「关闭」返回原右侧面板。')
+    + '</span>'
     + '<button class="btn primary" data-act="dialog-close">关闭</button></div></section>';
 }
 

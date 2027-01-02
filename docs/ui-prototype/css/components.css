@@ -244,6 +244,25 @@ select.inp{padding:0 2px}
 .chk-val.bad{color:var(--st-bad-fg);font-weight:600}
 .tiny-table tr.off td{opacity:.55}
 .tiny-table td .row-act{margin:0 2px 0 0}
+
+/* ============ v3.26：面板易用性（清单过滤 / 空状态 / 相关面板 / 表头吸顶 / 校验行） ============ */
+.dp-filter{display:flex;align-items:center;gap:4px;min-width:0;color:var(--tk-muted)}
+.dp-filter svg{flex:0 0 auto;opacity:.7}
+.dp-filter .inp{height:22px;font-size:10px}
+.dp-empty{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;padding:12px 10px;border:1px dashed var(--tk-border);border-radius:var(--ctrl-radius);background:var(--tk-surface-alt);color:var(--tk-muted);font-size:10px;line-height:1.5;text-align:center}
+.dp-empty svg{opacity:.55}
+.dp-empty b{font-size:11px;font-weight:600;color:var(--tk-text)}
+.dp-empty span{max-width:280px}
+.dp-empty .btn{margin-top:3px;height:22px;padding:0 8px;font-size:10.5px}
+.dp-related{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;margin-top:2px;padding-top:7px;border-top:1px dashed var(--tk-divider)}
+.dp-related-cap{flex:0 0 auto;font-size:9.5px;color:var(--tk-muted)}
+.dp-rel{display:inline-flex;align-items:center;gap:3px;height:21px;padding:0 7px;border:1px solid var(--tk-border);border-radius:999px;background:var(--tk-bg);color:var(--tk-text);font:inherit;font-size:10px;white-space:nowrap}
+.dp-rel:hover{background:var(--tk-hover);border-color:var(--tk-accent)}
+.dp-rel svg{opacity:.75}
+/* 长表格滚动时表头吸顶（功能坞与面板弹窗；表头背景不透明，避免透出滚动内容） */
+.dock-body .tiny-table th,.panel-dlg-body .tiny-table th{position:sticky;top:0;z-index:1;background:var(--tk-surface)}
+.send-status.ok{color:var(--st-ok-fg)}
+.dock-head .icon-btn + .icon-btn{margin-left:0}
 @media (max-width:720px){
   .dp-cols{grid-template-columns:minmax(0,1fr)}
   .dp-col-side{padding-right:0;padding-bottom:8px;border-right:0;border-bottom:1px solid var(--tk-divider)}

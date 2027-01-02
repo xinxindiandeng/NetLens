@@ -108,7 +108,7 @@ function panelIntercept(){
     + (q.length ? q.map(x => '<div class="rule"><span class="ridx">#' + x.seq + '</span><span class="rn">' + esc(x.summary) + '</span>'
         + '<button class="icon-xs" data-act="queue-pass" data-id="' + x.id + '" title="放行">' + ic('check', 11) + '</button>'
         + '<button class="icon-xs" data-act="queue-drop" data-id="' + x.id + '" title="丢弃">' + ic('x', 11) + '</button></div>').join('')
-      : '<p class="dp-hint">队列为空。断点开启后命中的请求会出现在这里（可批量放行/丢弃/改后放行）。</p>')
+      : dpEmpty('stop', '拦截队列为空', '断点开启后命中的请求会出现在这里，可批量放行 / 丢弃 / 改后放行。'))
     + '</div>'
     + '<div class="note-strip">修复参考软件的“全局静默失效”：WebHook 接管时只按域让位，并在此显示接管状态与恢复入口（§26.4.7 / R15）。</div>';
 }
@@ -119,8 +119,10 @@ function panelRedirect(){ return rulePanel('redirect', '重定向', '原地址�
 /* —— 面板 6：发送器 —— */
 function panelComposer(){
   const s = SENDER;
-  const items = s.items.map((it, i) => '<div class="rule"><span class="ridx">' + (i + 1) + '</span><span class="rn">' + esc(it.label) + '</span>'
-    + '<button class="icon-xs" data-act="sender-del" data-id="' + it.id + '" aria-label="移除">' + ic('x', 11) + '</button></div>').join('');
+  const items = s.items.length
+    ? s.items.map((it, i) => '<div class="rule"><span class="ridx">' + (i + 1) + '</span><span class="rn">' + esc(it.label) + '</span>'
+      + '<button class="icon-xs" data-act="sender-del" data-id="' + it.id + '" aria-label="移除">' + ic('x', 11) + '</button></div>').join('')
+    : dpEmpty('send', '方案里还没有包', '点「添加当前包」把选中的包加入方案，或「添加明文包」新建一条。');
   return '<h4 class="dp-title">发送器<span class="tag">' + (s.running ? '发送中' : '就绪') + '</span></h4>'
     + kpiRow([['方案包', s.items.length], ['循环', s.count ? s.count + ' 次' : '不限'], ['已发', s.sent], ['失败', s.failed]])
     + seg([['tcp','TCP协议'],['udp','UDP协议'],['ws','WebSocket']], s.proto, 'sender-proto')
@@ -187,6 +189,13 @@ function panelHttp(){
   const host = (String(h.url || '').match(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/([^/?#]+)/) || [])[1] || '—';
   const cnt = (h.count == null || h.count === '') ? 1 : h.count;
   const gap = (h.intervalMs == null || h.intervalMs === '') ? 0 : h.intervalMs;
+  /* v3.26：表单实时校验（与 http-send 共用 parseHttpInputs 同一套规则与文案）：非法时标红并禁用发送 */
+  const chk = parseHttpInputs(h);
+  const bad = chk.error || '';
+  const checkLine = bad
+    ? '<div class="send-status warn" data-role="http-check">⚠ ' + esc(bad) + '</div>'
+    : '<div class="send-status ok" data-role="http-check">✓ 校验通过：' + esc(chk.method + ' ' + chk.url
+        + (chk.repeat > 1 ? ' · 发送 ' + chk.repeat + ' 次 · 间隔 ' + chk.intervalMs + ' ms' : '')) + '</div>';
   return '<h4 class="dp-title">HTTP 发送器<span class="tag">' + tag + '</span></h4>'
     + kpiRow([['方法', h.method], ['目标', host], ['次数', cnt], ['间隔', gap + ' ms']])
     + '<p class="dp-hint">按 ReplayService 以明文 http 新建连接发送（无 TLS 客户端、https 请走代理抓包）；可循环多次，收到回包后可「查看响应」。</p>'
@@ -197,7 +206,8 @@ function panelHttp(){
     + '<div class="dp-row"><label>间隔 ms</label><div class="grow"><input class="inp" data-field="http.intervalMs" value="' + esc(String(h.intervalMs == null ? '' : h.intervalMs)) + '" inputmode="numeric" placeholder="0–600000，缺省 0" aria-label="发送间隔（毫秒）"></div></div>'
     + sec('请求头', '<textarea class="inp" data-field="http.headers" aria-label="请求头">' + esc(h.headers) + '</textarea>')
     + sec('请求体', '<textarea class="inp" data-field="http.body" aria-label="请求体">' + esc(h.body) + '</textarea>')
-    + '<div class="dp-actions"><button class="btn primary" data-act="http-send" ' + (h.running ? 'disabled' : '') + '>发送</button>'
+    + checkLine
+    + '<div class="dp-actions"><button class="btn primary" data-act="http-send" ' + (h.running || bad ? 'disabled' : '') + '>发送</button>'
     + '<button class="btn" data-act="http-stop" ' + (h.running ? '' : 'disabled') + '>停止</button>'
     + '<button class="btn" data-act="http-response" ' + (last && !h.running ? '' : 'disabled') + ' title="' + (last ? '查看最近一次响应（状态行 / 响应头 / 正文预览）' : '还没有可查看的响应：先点「发送」并成功收到回包') + '">查看响应</button>'
     + '<button class="btn" data-act="http-clear" title="清空表单（不影响已保存的响应）">清空</button>'
@@ -225,12 +235,20 @@ function valuesSelected(){
 }
 function panelValues(){
   const cur = valuesSelected();
-  const side = '<h5 class="dp-sub">取值清单<span class="dp-count">' + VALUES.length + '</span></h5>'
+  /* v3.26：左清单支持过滤（名称 / 种类 / 类型 / 结果）；空清单与无匹配分别给空状态 */
+  const q = dpQueryOf('values');
+  const list = VALUES.filter(v => dpFilterHit('values', v.name + ' ' + valueKindLabel(v.kind) + ' ' + v.type + ' ' + v.result));
+  const side = '<h5 class="dp-sub">取值清单<span class="dp-count">' + dpCountText('values', list.length, VALUES.length) + '</span></h5>'
+    + dpFilter('values', '过滤：名称 / 类型 / 结果')
     + '<div class="dp-list" data-scroll="valueslist">'
     + (VALUES.length
-      ? VALUES.map(v => dpItem(!!(cur && v.id === cur.id), 'value-pick', v.id, v.name,
-          valueKindLabel(v.kind) + ' · ' + v.type + ' · ' + v.result)).join('')
-      : '<p class="dp-hint">还没有取值项：点「添加表达式」创建；表达式只允许数字与 + - * / 与 {引用}。</p>')
+      ? (list.length
+          ? list.map(v => dpItem(!!(cur && v.id === cur.id), 'value-pick', v.id, v.name,
+              valueKindLabel(v.kind) + ' · ' + v.type + ' · ' + v.result)).join('')
+          : dpEmpty('search', '没有匹配的取值项', '当前过滤「' + q + '」无命中；换个关键词或清除过滤。',
+              '<button class="btn" data-act="panel-filter-clear" data-panel="values">清除过滤</button>'))
+      : dpEmpty('apps', '还没有取值项', '取值项来自包字段或表达式；表达式只允许数字与 + - * / 与 {引用}。',
+          '<button class="btn primary" data-act="value-add">添加表达式</button>'))
     + '</div>'
     + '<div class="dp-actions"><button class="btn primary" data-act="value-add">添加表达式</button>'
     + '<button class="btn" data-act="value-io">导入/导出</button></div>';
@@ -447,9 +465,15 @@ function panelDecoder(){
   const d = DECODERS.find(x => x.id === DEC_TEST.id) || DECODERS[0];
   const typeN = {};
   DECODERS.forEach(x => { typeN[x.type] = 1; });
-  const side = '<h5 class="dp-sub">解码器清单<span class="dp-count">' + DECODERS.length + '</span></h5>'
-    + '<div class="dp-list" data-scroll="declist">' + DECODERS.map(x =>
-      dpItem(!!(d && x.id === d.id), 'decoder-pick', x.id, x.name, x.type + ' · v' + x.ver)).join('') + '</div>'
+  /* v3.26：左清单支持按名称 / 类型 / 描述过滤；无匹配给空状态与清除过滤 */
+  const q = dpQueryOf('decoder');
+  const list = DECODERS.filter(x => dpFilterHit('decoder', x.name + ' ' + x.type + ' ' + x.ver + ' ' + x.desc));
+  const side = '<h5 class="dp-sub">解码器清单<span class="dp-count">' + dpCountText('decoder', list.length, DECODERS.length) + '</span></h5>'
+    + dpFilter('decoder', '过滤：名称 / 类型')
+    + '<div class="dp-list" data-scroll="declist">' + (list.length
+      ? list.map(x => dpItem(!!(d && x.id === d.id), 'decoder-pick', x.id, x.name, x.type + ' · v' + x.ver)).join('')
+      : dpEmpty('search', '没有匹配的解码器', '当前过滤「' + q + '」无命中；换个关键词或清除过滤。',
+          '<button class="btn" data-act="panel-filter-clear" data-panel="decoder">清除过滤</button>')) + '</div>'
     + '<div class="note-strip">解码器只作用于显示副本，不改原包；密钥 / 模式存插件配置，不进日志。</div>';
   const main = d
     ? '<h5 class="dp-sub">测试区 · ' + esc(d.name) + '<span class="dp-count">v' + esc(d.ver) + '</span></h5>'
@@ -515,13 +539,21 @@ function followText(flow, pkts){
 function panelFollow(){
   const flows = followFlows();
   const flow = followFlowOf();
-  if (!flow) return '<h4 class="dp-title">追踪流</h4><p class="dp-hint">当前会话还没有包：先开始采集，或在列表中选择一条 TCP/UDP 会话。</p>';
+  if (!flow) return '<h4 class="dp-title">追踪流<span class="tag">只读重组</span></h4>'
+    + dpEmpty('send', '当前会话还没有包', '先开始采集，或在列表中选择一条 TCP/UDP 会话，这里按流重组展示双向消息。',
+        '<button class="btn primary" data-act="capture-start">开始抓包</button>');
   const pkts = PACKETS.filter(p => flow.seqs.indexOf(p.seq) >= 0);
   const outN = pkts.filter(p => p.dir !== 'in').length, inN = pkts.length - outN;
-  const side = '<h5 class="dp-sub">流列表<span class="dp-count">' + flows.length + '</span></h5>'
-    + '<div class="dp-list" data-scroll="followflow">' + flows.map(f =>
-      dpItem(f.key === flow.key, 'follow-pick', f.key, f.domains[0] || (f.ip1 + ' ↔ ' + f.ip2),
-        f.proto + ' · ' + f.packets + ' 包 · ' + fmtSize(f.bytes))).join('') + '</div>';
+  /* v3.26：流列表支持按域名 / IP / 协议过滤；无匹配给空状态与清除过滤 */
+  const q = dpQueryOf('follow');
+  const shown = flows.filter(f => dpFilterHit('follow', f.key + ' ' + f.proto + ' ' + f.domains.join(' ') + ' ' + f.ip1 + ' ' + f.ip2));
+  const side = '<h5 class="dp-sub">流列表<span class="dp-count">' + dpCountText('follow', shown.length, flows.length) + '</span></h5>'
+    + dpFilter('follow', '过滤：域名 / IP / 协议')
+    + '<div class="dp-list" data-scroll="followflow">' + (shown.length
+      ? shown.map(f => dpItem(f.key === flow.key, 'follow-pick', f.key, f.domains[0] || (f.ip1 + ' ↔ ' + f.ip2),
+          f.proto + ' · ' + f.packets + ' 包 · ' + fmtSize(f.bytes))).join('')
+      : dpEmpty('search', '没有匹配的流', '当前过滤「' + q + '」无命中；换个关键词或清除过滤。',
+          '<button class="btn" data-act="panel-filter-clear" data-panel="follow">清除过滤</button>')) + '</div>';
   const main = '<div class="flow-head"><b>' + esc(flow.key.split('|').slice(1).join(' ↔ ')) + '</b>'
     + '<span class="tag">' + esc(flow.proto) + '</span>'
     + (flow.domains.length ? '<span class="dp-hint">' + esc(flow.domains.join(' · ')) + '</span>' : '') + '</div>'
@@ -595,9 +627,15 @@ function panelReplay(){
   const running = !!(run && run.running);
   const total = run && run.total ? run.total : (sc.loop === '单次' ? sc.pkts.length : (sc.count || 4));
   const done = run ? Math.min(run.sent, total) : 0;
-  const side = '<h5 class="dp-sub">方案列表<span class="dp-count">' + schemes.length + '</span></h5>'
-    + '<div class="dp-list">' + schemes.map((s, i) =>
-      dpItem(i === idx, 'replay-pick', i, s.name, s.loop + ' · ' + (s.count ? s.count + ' 次' : '不限次') + ' · ' + s.pkts.length + ' 包')).join('') + '</div>'
+  /* v3.26：方案列表支持过滤（保留原下标作为 replay-pick 的 data-value）；无匹配给空状态 */
+  const q = dpQueryOf('replay');
+  const shown = schemes.map((s, i) => ({ s, i })).filter(x => dpFilterHit('replay', x.s.name + ' ' + x.s.loop + ' ' + x.s.count));
+  const side = '<h5 class="dp-sub">方案列表<span class="dp-count">' + dpCountText('replay', shown.length, schemes.length) + '</span></h5>'
+    + dpFilter('replay', '过滤：方案名 / 循环方式')
+    + '<div class="dp-list" data-scroll="replaylist">' + (shown.length
+      ? shown.map(x => dpItem(x.i === idx, 'replay-pick', x.i, x.s.name, x.s.loop + ' · ' + (x.s.count ? x.s.count + ' 次' : '不限次') + ' · ' + x.s.pkts.length + ' 包')).join('')
+      : dpEmpty('search', '没有匹配的方案', '当前过滤「' + q + '」无命中；换个关键词或清除过滤。',
+          '<button class="btn" data-act="panel-filter-clear" data-panel="replay">清除过滤</button>')) + '</div>'
     + '<div class="dp-actions"><button class="btn" data-act="toast" data-msg="原型不保存方案；正式实现由 ISenderSchemeStore 持久化（LoopMode / SendNumber / SendIntervalMin-Max）">保存方案</button></div>';
   const main = '<h5 class="dp-sub">' + esc(sc.name) + '</h5>'
     + kpiRow([['包', sc.pkts.length], ['循环', sc.loop], ['次数', sc.count ? sc.count : '不限'],
@@ -678,11 +716,19 @@ function panelCodegen(){
   const lang = state.codegenLang || 'curl';
   const pkt = reqs.find(p => p.seq === state.codegenSeq) || reqs[0];
   const langLabel = (CODEGEN_LANGS.find(l => l[0] === lang) || CODEGEN_LANGS[0])[1];
-  const side = '<h5 class="dp-sub">生成来源<span class="dp-count">' + reqs.length + '</span></h5>'
-    + '<div class="dp-list" data-scroll="codegenreq">' + (reqs.length ? reqs.map(p =>
-      dpItem(!!(pkt && p.seq === pkt.seq), 'codegen-pick', p.seq, p.method + ' ' + (p.url || ''),
-        '#' + p.seq + ' · ' + p.proto + ' · ' + p.len + ' B')).join('')
-      : '<p class="dp-hint">当前会话没有带方法与 URL 的请求：先抓一条 HTTP 请求，或切到 Web 页。</p>') + '</div>';
+  /* v3.26：来源列表支持按方法 / URL / 序号过滤；无来源与无匹配分别给空状态 */
+  const q = dpQueryOf('codegen');
+  const shown = reqs.filter(p => dpFilterHit('codegen', p.method + ' ' + (p.url || '') + ' #' + p.seq + ' ' + p.proto));
+  const side = '<h5 class="dp-sub">生成来源<span class="dp-count">' + dpCountText('codegen', shown.length, reqs.length) + '</span></h5>'
+    + (reqs.length ? dpFilter('codegen', '过滤：方法 / URL / 序号') : '')
+    + '<div class="dp-list" data-scroll="codegenreq">' + (reqs.length
+      ? (shown.length
+          ? shown.map(p => dpItem(!!(pkt && p.seq === pkt.seq), 'codegen-pick', p.seq, p.method + ' ' + (p.url || ''),
+              '#' + p.seq + ' · ' + p.proto + ' · ' + p.len + ' B')).join('')
+          : dpEmpty('search', '没有匹配的请求', '当前过滤「' + q + '」无命中；换个关键词或清除过滤。',
+              '<button class="btn" data-act="panel-filter-clear" data-panel="codegen">清除过滤</button>'))
+      : dpEmpty('cube', '当前会话没有带方法与 URL 的请求', '先抓一条 HTTP 请求，或切到 Web 页（本地代理 + HTTPS 解密）。',
+          '<button class="btn primary" data-act="page" data-value="web">去 Web 抓包</button>')) + '</div>';
   const main = '<div class="code-head">' + seg(CODEGEN_LANGS, lang, 'codegen-lang')
     + '<button class="btn primary" data-act="codegen-copy" ' + (pkt ? '' : 'disabled') + '>复制代码</button></div>'
     + (pkt ? kpiRow([['语言', langLabel], ['方法', pkt.method], ['来源', '#' + pkt.seq], ['变量', '环境 baseUrl · token']]) : '')

@@ -126,6 +126,77 @@ function channelPanels(){
 function dockPanels(){
   return channelPanels().filter(d => d.surface !== 'dialog');
 }
+/* v3.26：面板底部「相关面板」快捷跳转表（每项 2–3 个同通道或三通道共用面板，最多 7 个候选；
+ * 渲染时按当前通道可见性（桌面再按 mobile 过滤）裁剪——跨通道项自动不出现，缺省面板不显示该行） */
+const PANEL_RELATED = {
+  /* 三通道共用 */
+  detail:['packet','follow','editpkt','compare','webcompare','values','webvalues'],
+  packet:['detail','follow','editpkt','toolbox'],
+  toolbox:['values','webvalues','codec','decoder'],
+  log:['expert','appexpert','detail'],
+  /* 网卡通道 */
+  protocols:['endpoints','conv','expert'],
+  endpoints:['protocols','conv','geo'],
+  conv:['follow','endpoints','protocols'],
+  resolve:['endpoints','geo'],
+  expert:['protocols','log','follow'],
+  iograph:['expert','protodist'],
+  protodist:['protocols','iograph'],
+  follow:['conv','editpkt','detail'],
+  editpkt:['follow','detail','packet'],
+  dedup:['expert','editpkt'],
+  composer:['replay','follow'],
+  replay:['composer','follow'],
+  nic:['protocols','resolve'],
+  geo:['endpoints','resolve'],
+  nicca:['follow','pcap'],
+  pcap:['pcapfile','nic'],
+  decoder:['toolbox','lua'],
+  pcapfile:['pcap','lua'],
+  lua:['decoder','pcapfile'],
+  /* 应用通道 */
+  applist:['listfilter','appstats','intercept'],
+  listfilter:['applist','intercept'],
+  appstats:['apptime','applist'],
+  values:['compare','codec','appexpert'],
+  compare:['values','appexpert'],
+  appexpert:['log','values'],
+  apptime:['appstats','compare'],
+  intercept:['modifier','responder','redirect'],
+  modifier:['intercept','responder'],
+  responder:['intercept','modifier'],
+  redirect:['modifier','intercept'],
+  appsend:['http','scheme'],
+  http:['appsend','scheme'],
+  scheme:['appsend','http'],
+  forwarder:['webhook','proxy2'],
+  proxy2:['forwarder','webhook'],
+  webhook:['forwarder','mcp'],
+  mcp:['api','webhook'],
+  api:['mcp','webhook'],
+  codec:['values','toolbox'],
+  publish:['codec','scheme'],
+  /* Web 通道 */
+  websess:['webfilter','waterfall','webstats'],
+  webfilter:['websess','waterfall'],
+  webws:['websess','webmock'],
+  waterfall:['webstats','websess'],
+  webstats:['waterfall','websess'],
+  webcompare:['webvalues','waterfall'],
+  webvalues:['webcompare','codegen'],
+  webbreak:['webrewrite','webmock','webrdr'],
+  webrewrite:['webbreak','webmock'],
+  webmock:['webrewrite','mockserver'],
+  webrdr:['webrewrite','webbreak'],
+  webhttp:['codegen','collection','mockserver'],
+  collection:['webhttp','codegen'],
+  mockserver:['webmock','webhttp'],
+  upstream:['webca','webfilter'],
+  webca:['upstream','webhttp'],
+  webforward:['mockserver','upstream'],
+  webexport:['collection','codegen'],
+  codegen:['webhttp','collection','webvalues']
+};
 /* v3.23：打开面板的唯一入口——按承载面分流（工具二级菜单 / 命令面板 / 深链 / 右键与快捷键直达共用）：
  *   surface = dialog → 模态弹窗（state.panelDialog，由 components/dialogs.js 渲染，内容复用 renderPanelBody）
  *   surface = dock   → 右侧功能坞（state.dockPanel + 展开）

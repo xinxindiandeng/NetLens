@@ -313,9 +313,10 @@ const ACTION_SECTIONS = [
     spec: '§26.4.15 / §26.4.16 / §26.4.17 / §26.4.18'
   },
   {
-    key: 'panels-content', title: '面板内容件（指标条 / 双栏 / 清单 / 代码块 / 字段校验）',
+    key: 'panels-content', title: '面板内容件（指标条 / 双栏 / 清单 / 代码块 / 字段校验 / 易用性）',
     prefixes: ['follow', 'codegen', 'replay', 'edit', 'mock'],
-    surface: '弹窗面板的内容型交互：追踪流（选流 / 复制重组）、代码生成（语言页签 / 来源请求 / 复制）、批量重放（方案切换 / 启停）、编辑封包（字段校验 / 发送 / 恢复）、Mock 服务器（服务开关 / 规则增删启停）；以及声明式面板的指标条与操作入口（左清单选中项：`follow-pick` / `codegen-pick` / `replay-pick` / `value-pick` / `decoder-pick`）',
+    acts: ['panel-expand', 'panel-filter-clear'],
+    surface: '弹窗面板的内容型交互：追踪流（选流 / 复制重组）、代码生成（语言页签 / 来源请求 / 复制）、批量重放（方案切换 / 启停）、编辑封包（字段校验 / 发送 / 恢复）、Mock 服务器（服务开关 / 规则增删启停）；以及声明式面板的指标条与操作入口（左清单选中项：`follow-pick` / `codegen-pick` / `replay-pick` / `value-pick` / `decoder-pick`）；面板易用性：双栏左清单过滤（`data-role="dp-filter"` 写 `state.dpQuery`，空态「清除过滤」`panel-filter-clear`）、功能坞「放大到弹窗」（`panel-expand`）、相关面板快捷跳转（`PANEL_RELATED`，复用 `panel` 动作）',
     src: ['src/NetLens.UI/PanelWorkbenchPage.cs', 'src/NetLens.UI/WorkspacePanelCatalog.cs'],
     spec: '§26.3.2'
   },

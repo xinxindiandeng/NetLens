@@ -69,6 +69,21 @@ function dpItem(on, act, value, title, sub){
   return '<button class="dp-item' + (on ? ' on' : '') + '" data-act="' + act + '" data-value="' + esc(String(value)) + '">'
     + '<b>' + esc(String(title)) + '</b>' + (sub ? '<span>' + esc(String(sub)) + '</span>' : '') + '</button>';
 }
+/* v3.26：面板易用性内容件（规范 §26.3.2 易用性增强）——
+ * dpFilter(pid, ph)：双栏左清单的过滤框（data-role="dp-filter" 实时写回 state.dpQuery[pid]；重渲染经 data-focus 保持焦点）；
+ * dpFilterHit(pid, text) / dpCountText(pid, shown, total)：按查询词命中与「匹配 / 总数」计数；
+ * dpEmpty(icon, title, hint, action)：统一空状态（图标 + 标题 + 原因 + 可选主操作），替代只写一句 dp-hint 的空白。 */
+function dpQueryOf(pid){ return String((state.dpQuery && state.dpQuery[pid]) || '').trim().toLowerCase(); }
+function dpFilterHit(pid, text){ const q = dpQueryOf(pid); return !q || String(text).toLowerCase().indexOf(q) >= 0; }
+function dpCountText(pid, shown, total){ return dpQueryOf(pid) ? (shown + ' / ' + total) : String(total); }
+function dpFilter(pid, ph){
+  return '<label class="dp-filter">' + ic('search', 12)
+    + '<input class="inp" data-role="dp-filter" data-panel="' + pid + '" data-focus="dpq-' + pid + '" type="text" placeholder="' + esc(ph || '过滤清单…') + '" value="' + esc((state.dpQuery && state.dpQuery[pid]) || '') + '" autocomplete="off" spellcheck="false" aria-label="过滤清单"></label>';
+}
+function dpEmpty(icon, title, hint, action){
+  return '<div class="dp-empty">' + ic(icon || 'search', 18)
+    + '<b>' + esc(title) + '</b>' + (hint ? '<span>' + esc(hint) + '</span>' : '') + (action || '') + '</div>';
+}
 function stTag(st){
   const s = PKT_STATUS[st] || PKT_STATUS.pass;
   return '<span class="stt ' + s.cls + '">' + s.label + '</span>';

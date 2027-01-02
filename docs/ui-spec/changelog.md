@@ -7,10 +7,14 @@ normative: false
 
 # 原型 UI 变更记录（changelog）
 
-> **范围**：`docs/ui-prototype`（UI 演示层）的版本变化，v3.25 → v3.10 + 工程约定。
+> **范围**：`docs/ui-prototype`（UI 演示层）的版本变化，v3.26 → v3.10 + 工程约定。
 > **不在这里**：客户端 UI（`src/NetLens.UI`）与规范条款变化 → 见《UI 设计与交互规范-v3.8.md》的版本记录；文档地图版本见《架构设计-v2-内核模块服务应用UI.md》。
-> **当前原型版本**：v3.25（入口 `docs/ui-prototype/netlens-ui-platforms.html`）。
+> **当前原型版本**：v3.26（入口 `docs/ui-prototype/netlens-ui-platforms.html`）。
 > **用法**：查「某版原型改了什么 / 哪个版本引入了某个面板或行为」时读本文件；实现客户端请读 `README.md` 指向的契约文件。
+
+## v3.26
+
+面板易用性（双栏清单过滤 · 统一空状态 · 功能坞面板放大到弹窗 · 相关面板快捷跳转 · HTTP 表单实时校验 · 清单键盘导航）——① **清单过滤**：`js/core/helpers.js` 新增 `dpQueryOf(pid)` / `dpFilterHit(pid, text)` / `dpCountText(pid, shown, total)` / `dpFilter(pid, ph)`，`state.dpQuery` 按面板 id 存过滤词（不跨刷新）；`dpFilter` 渲染 `<input data-role="dp-filter" data-panel="<pid>" data-focus="dpq-<pid>">`（实时过滤、重渲染后经 `data-focus` 恢复焦点与光标，`Esc` 清空、IME 组合期间不重渲染）；5 个双栏面板左清单全部接入：取值器 `values`（名称 / 种类 / 类型 / 结果）、解码器 `decoder`（名称 / 类型 / 版本 / 描述）、追踪流 `follow`（域名 / IP / 协议）、代码生成 `codegen`（方法 / URL / 序号）、批量重放 `replay`（方案名 / 循环方式；保留原下标作 `data-value`，另补 `data-scroll="replaylist"`）；`dp-count` 在有过滤词时显示「匹配 / 总数」；`value-add` 自动清掉 `values` 过滤词保证新项可见。② **统一空状态**：新增 `dpEmpty(icon, title, hint, action)` 与 `.dp-empty`（图标 + 标题 + 原因 + 可选主操作）；取值器（无取值项 → 添加表达式；过滤无命中 → 清除过滤 `panel-filter-clear`）、解码器 / 追踪流 / 代码生成 / 批量重放（过滤无命中）、追踪流（无包 → 开始抓包）、代码生成（无请求 → 去 Web 抓包）、拦截队列为空、发送器方案为空、端点统计无该类型、专家信息无该级别均改用空状态。③ **放大到弹窗**：功能坞标题栏新增「放大到弹窗」按钮 `panel-expand`（图标 `expand`）——把当前轻量面板以模态弹窗打开（复用同一 `renderPanelBody`），`dockPanel` 指向复杂面板时回落为详情；弹窗标识区分「功能坞面板 · 放大查看」/「复杂面板 · 弹窗」，脚注说明关闭后返回原功能坞面板。④ **相关面板**：`js/data/panel-data.js` 新增 `PANEL_RELATED`（63 个面板各 2–3 个同通道或三通道共用候选），`workspace-chrome.js` 新增 `relatedPanels(id)` 并在 `renderPanelBody` 末尾追加 `.dp-related` 行（按当前通道可见性裁剪、去自身；桌面走 `panel` 分流、移动端只列 `mobile` 面板并走 `mobile-panel`）。⑤ **HTTP 表单实时校验**：`panelHttp` 复用 `parseHttpInputs` 渲染 `data-role="http-check"` 校验行（通过 ✓ 显示方法 / URL / 次数 / 间隔；非法 ⚠ 显示原因），非法时禁用 `http-send`（与 `http-send` 处理器同一套规则与文案）。⑥ **键盘与样式**：双栏清单项焦点下 `↑` / `↓` 切换并选中（`render()` 重渲染后焦点跟随 `.dp-item.on`）；`css/components.css` 新增 `.dp-filter` / `.dp-empty` / `.dp-related` / `.dp-rel` / `.send-status.ok`，长表格表头在 `.dock-body` / `.panel-dlg-body` 内 `position: sticky` 吸顶，`.dock-head` 双图标按钮间距收紧。⑦ **自检与描述层**：`tests/content.check.js` 新增第 13 节（过滤框与计数、5 个面板过滤与无命中空态、清除过滤、空状态、`PANEL_RELATED` 有效性与三通道全量相关行、放大到弹窗与关闭回落、HTTP 合法 / 非法 / 越界校验）；`tests/surface.check.js` 的「页签不含复杂面板」断言收紧到页签行（相关面板快捷入口可指向弹窗面板）；`tools/ui-spec.js` 在 `panels-content` 域登记 `panel-expand` / `panel-filter-clear` 并更新域说明，生成物 231 动作 / 69 字段 / 63 面板；`global.md` §7 面板内容件补过滤框 / 空状态 / 相关面板 / 放大查看四行。
 
 ## v3.25
 

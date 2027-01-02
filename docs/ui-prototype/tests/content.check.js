@@ -236,6 +236,139 @@ doPanelAction('decoder-run', { dataset:{ dir:'decode' } });
 ok(DEC_TEST.out.length > 0 && DEC_TEST.out.indexOf('失败') < 0 && DEC_TEST.out !== 'NetLens v3.0', '切换后 decoder-run 按新解码器输出');
 DEC_TEST.id = 2; DEC_TEST.out = ''; DEC_TEST.dir = 'decode';
 
+// ── 13. v3.26：面板易用性——清单过滤 / 空状态 / 相关面板 / 放大到弹窗 / HTTP 实时校验 ──
+// 13.1 内容件
+const emp = dpEmpty('search', '没有匹配', '换个关键词', '<button class="btn" data-act="panel-filter-clear" data-panel="x">清除过滤</button>');
+ok(emp.indexOf('class="dp-empty"') > 0 && emp.indexOf('<b>没有匹配</b>') > 0 && emp.indexOf('换个关键词') > 0 && emp.indexOf('data-act="panel-filter-clear"') > 0, 'dpEmpty 输出图标 + 标题 + 原因 + 可选主操作');
+ok(dpEmpty('x', '<b>t</b>').indexOf('&lt;b&gt;t&lt;/b&gt;') > 0, 'dpEmpty 标题转义');
+state.dpQuery = {};
+ok(dpFilterHit('values', '任意文本') === true && dpCountText('values', 3, 6) === '6', '无过滤词时全部命中、计数只显示总数');
+const fEl = dpFilter('values', '过滤：名称');
+ok(fEl.indexOf('data-role="dp-filter"') > 0 && fEl.indexOf('data-panel="values"') > 0 && fEl.indexOf('data-focus="dpq-values"') > 0, 'dpFilter 输出过滤框（按面板 id、带焦点键）');
+state.dpQuery.values = 'BASE';
+ok(dpFilterHit('values', 'base64 解包') === true && dpFilterHit('values', '表达式') === false && dpCountText('values', 1, 6) === '1 / 6', '过滤词大小写不敏感、计数显示 匹配 / 总数');
+state.dpQuery = {};
+
+// 13.2 取值器 / 解码器 / 追踪流 / 代码生成 / 重放：过滤后清单收敛，无匹配给空状态与清除入口
+loadChannel('app');
+const valTotal = VALUES.length;
+const valExprN = VALUES.filter(v => v.kind === 'expr').length;
+state.dpQuery.values = '表达式';
+const valF = panelValues();
+ok(valF.indexOf('data-role="dp-filter"') > 0 && valF.indexOf('data-panel="values"') > 0, '取值器左清单带过滤框');
+ok((valF.match(/data-act="value-pick"/g) || []).length === valExprN && valF.indexOf(valExprN + ' / ' + valTotal) > 0, '按「表达式」过滤只留表达式项（' + valExprN + ' / ' + valTotal + '）');
+state.dpQuery.values = 'zzz-no-hit';
+const valNone = panelValues();
+ok(valNone.indexOf('class="dp-empty"') > 0 && valNone.indexOf('data-act="panel-filter-clear" data-panel="values"') > 0 && valNone.indexOf('data-act="value-pick"') < 0, '过滤无命中显示空状态与「清除过滤」');
+doPanelAction('panel-filter-clear', { dataset:{ panel:'values' } });
+ok(state.dpQuery.values === '' && (panelValues().match(/data-act="value-pick"/g) || []).length === valTotal, 'panel-filter-clear 清空过滤词并恢复全部清单');
+state.valueSel = null;
+loadChannel('nic');
+state.dpQuery.decoder = 'base64';
+const decF = panelDecoder();
+ok((decF.match(/data-act="decoder-pick"/g) || []).length === 1 && decF.indexOf('1 / ' + DECODERS.length) > 0 && decF.indexOf('测试区 · Base64 解包') > 0, '解码器过滤只留命中项且右主体保持选中解码器');
+state.dpQuery.decoder = 'zzz-no-hit';
+ok(panelDecoder().indexOf('class="dp-empty"') > 0 && panelDecoder().indexOf('data-panel="decoder"') > 0, '解码器过滤无命中显示空状态');
+state.dpQuery = {};
+state.dpQuery.follow = 'zzz-no-hit';
+const flNone = panelFollow();
+ok(flNone.indexOf('class="dp-empty"') > 0 && flNone.indexOf('data-panel="follow"') > 0, '追踪流过滤无命中显示空状态');
+state.dpQuery.follow = followFlows()[0].proto;
+ok((panelFollow().match(/data-act="follow-pick"/g) || []).length >= 1, '追踪流按协议过滤可命中');
+state.dpQuery = {};
+loadChannel('web');
+state.dpQuery.codegen = 'zzz-no-hit';
+ok(panelCodegen().indexOf('class="dp-empty"') > 0 && panelCodegen().indexOf('data-panel="codegen"') > 0, '代码生成过滤无命中显示空状态');
+state.dpQuery.codegen = codegenReqs()[0].method;
+ok((panelCodegen().match(/data-act="codegen-pick"/g) || []).length >= 1, '代码生成按方法过滤可命中');
+state.dpQuery = {};
+state.replaySel = 0; state.replayRun = null;
+state.dpQuery.replay = '压测';
+const rpF = panelReplay();
+ok((rpF.match(/data-act="replay-pick"/g) || []).length === 1 && rpF.indexOf('data-value="1"') > 0 && rpF.indexOf('1 / ' + REPLAY_SCHEMES.length) > 0, '重放方案过滤保留原下标（压测方案 = data-value 1）');
+state.dpQuery.replay = 'zzz-no-hit';
+ok(panelReplay().indexOf('class="dp-empty"') > 0, '重放方案过滤无命中显示空状态');
+state.dpQuery = {};
+loadChannel('app');
+state.dpQuery.values = 'zzz-no-hit';
+const nVal0 = VALUES.length;
+doPanelAction('value-add', { dataset:{} });
+ok(VALUES.length === nVal0 + 1 && state.dpQuery.values === '' && panelValues().indexOf('新表达式') > 0, 'value-add 清掉过滤词，新增项立即可见');
+doPanelAction('value-del', { dataset:{ id:String(VALUES[VALUES.length - 1].id) } });
+state.valueSel = null;
+
+// 13.3 空状态：拦截队列 / 发送器方案 / 端点类型 / 专家级别
+loadChannel('app');
+const q0 = INTERCEPT_QUEUE.map(x => x.done);
+INTERCEPT_QUEUE.forEach(x => { x.done = true; });
+const icEmpty = panelIntercept();
+ok(icEmpty.indexOf('class="dp-empty"') > 0 && icEmpty.indexOf('拦截队列为空') > 0 && icEmpty.indexOf('data-act="queue-pass"') < 0, '拦截队列为空显示空状态（不放行/丢弃按钮）');
+INTERCEPT_QUEUE.forEach((x, i) => { x.done = q0[i]; });
+const sItems = SENDER.items.slice();
+SENDER.items = [];
+ok(panelComposer().indexOf('class="dp-empty"') > 0 && panelComposer().indexOf('方案里还没有包') > 0, '发送器方案为空显示空状态');
+SENDER.items = sItems;
+loadChannel('nic');
+state.endpointKind = 'none-kind';
+ok(panelEndpoints().indexOf('class="dp-empty"') > 0, '端点统计无该类型显示空状态');
+state.endpointKind = 'all';
+state.expertLevel = 'none-level';
+ok(panelExpert().indexOf('class="dp-empty"') > 0, '专家信息无该级别显示空状态');
+state.expertLevel = 'all';
+
+// 13.4 相关面板（PANEL_RELATED）：每个可见面板都有 ≥1 个同通道相关入口，且不自引用
+ok(Object.keys(PANEL_RELATED).every(id => PANEL_BY_ID[id]), 'PANEL_RELATED 的键都是有效面板 id');
+ok(Object.keys(PANEL_RELATED).every(id => PANEL_RELATED[id].every(x => PANEL_BY_ID[x] && x !== id)), 'PANEL_RELATED 的值都是有效面板且不指向自己');
+['nic', 'app', 'web'].forEach(ch => {
+  loadChannel(ch);
+  const missing = channelPanels().filter(d => renderPanelBody(d.id).indexOf('class="dp-related"') < 0).map(d => d.id);
+  ok(missing.length === 0, ch + ' 通道全部面板底部都有「相关面板」行' + (missing.length ? '：' + missing.join(',') : ''));
+});
+loadChannel('nic');
+const relDet = renderPanelBody('detail');
+ok(relDet.indexOf('class="dp-related"') > 0 && relDet.indexOf('data-act="panel" data-value="packet"') > 0 && relDet.indexOf('data-value="detail"') < 0, '详情面板相关入口含封包、不含自身');
+ok(relDet.indexOf('data-value="compare"') < 0 && relDet.indexOf('data-value="follow"') > 0, '网卡通道不出现应用通道面板（compare），保留同通道 follow');
+loadChannel('web');
+ok(renderPanelBody('detail').indexOf('data-value="webcompare"') > 0 && renderPanelBody('detail').indexOf('data-value="follow"') < 0, 'Web 通道详情只出现 Web 通道相关面板');
+state.platform = 'android';
+loadChannel('nic');
+const relM = renderPanelBody('detail');
+const relMRow = relM.slice(relM.indexOf('class="dp-related"'));
+ok(relMRow.indexOf('data-act="mobile-panel" data-value="packet"') > 0 && relMRow.indexOf('data-act="panel"') < 0 && relMRow.indexOf('data-value="follow"') < 0, '移动端相关面板只列 mobile 面板并走 mobile-panel');
+state.platform = 'windows';
+
+// 13.5 功能坞「放大到弹窗」+ 弹窗标识区分
+loadChannel('nic');
+state.dockPanel = 'detail'; state.panelDialog = null; state.dialog = null;
+const dockH = renderDock(true);
+ok(dockH.indexOf('data-act="panel-expand"') > 0, '功能坞标题栏带「放大到弹窗」按钮');
+doPanelAction('panel-expand', { dataset:{} });
+ok(state.panelDialog === 'detail' && state.dialog === null, 'panel-expand 把当前功能坞面板以弹窗打开');
+const dlgH = renderPanelDialog();
+ok(dlgH.indexOf('功能坞面板 · 放大查看') > 0 && dlgH.indexOf('返回原功能坞面板') > 0, '放大打开的弹窗标识为「功能坞面板 · 放大查看」');
+doPanelAction('dialog-close', { dataset:{} });
+ok(state.panelDialog === null && state.dockPanel === 'detail', '关闭放大弹窗后回到原功能坞面板');
+state.dockPanel = 'composer';
+doPanelAction('panel-expand', { dataset:{} });
+ok(state.panelDialog === 'detail', 'dockPanel 指向复杂面板时放大回落为详情');
+state.panelDialog = 'follow';
+ok(renderPanelDialog().indexOf('复杂面板 · 弹窗') > 0, '复杂面板弹窗仍标「复杂面板 · 弹窗」');
+state.panelDialog = null; state.dockPanel = 'detail';
+
+// 13.6 HTTP 发送器实时校验
+loadChannel('app');
+const hs = Object.assign({}, HTTP_SENDER);
+HTTP_SENDER.url = 'http://api.example.com/v1/echo'; HTTP_SENDER.count = 1; HTTP_SENDER.intervalMs = 0;
+const httpOk = panelHttp();
+ok(httpOk.indexOf('data-role="http-check"') > 0 && httpOk.indexOf('✓ 校验通过') > 0 && httpOk.indexOf('data-act="http-send" >发送') > 0, '合法输入显示「校验通过」且发送可点');
+HTTP_SENDER.url = 'ftp://x';
+const httpBad = panelHttp();
+ok(httpBad.indexOf('⚠ 仅支持明文 http') > 0 && httpBad.indexOf('data-act="http-send" disabled') > 0, '非法 URL 标红原因并禁用发送');
+HTTP_SENDER.url = 'http://api.example.com/v1/echo'; HTTP_SENDER.count = '9999';
+const httpCnt = panelHttp();
+ok(httpCnt.indexOf('次数非法') > 0 && httpCnt.indexOf('data-act="http-send" disabled') > 0, '次数越界（>1000）标红并禁用发送');
+Object.assign(HTTP_SENDER, hs);
+
 console.log('\\n面板内容增强自检通过');
 `;
 

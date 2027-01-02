@@ -5,7 +5,7 @@
   "generatedBy": "tools/ui-spec.js（自动生成，勿手改；改原型后重跑）",
   "prototype": {
     "entry": "docs/ui-prototype/netlens-ui-platforms.html",
-    "version": "3.25",
+    "version": "3.26",
     "role": "ui-demo（视觉与交互演示，非规范；模拟逻辑禁止照搬）"
   },
   "authority": [
@@ -36,7 +36,7 @@
     "panels": 63,
     "dockPanels": 34,
     "dialogPanels": 29,
-    "actions": 229,
+    "actions": 231,
     "actionSections": 17,
     "fields": 69
   },
@@ -1173,14 +1173,14 @@
     },
     {
       "key": "panels-content",
-      "title": "面板内容件（指标条 / 双栏 / 清单 / 代码块 / 字段校验）",
-      "count": 13,
+      "title": "面板内容件（指标条 / 双栏 / 清单 / 代码块 / 字段校验 / 易用性）",
+      "count": 15,
       "src": [
         "src/NetLens.UI/PanelWorkbenchPage.cs",
         "src/NetLens.UI/WorkspacePanelCatalog.cs"
       ],
       "spec": "§26.3.2",
-      "surface": "弹窗面板的内容型交互：追踪流（选流 / 复制重组）、代码生成（语言页签 / 来源请求 / 复制）、批量重放（方案切换 / 启停）、编辑封包（字段校验 / 发送 / 恢复）、Mock 服务器（服务开关 / 规则增删启停）；以及声明式面板的指标条与操作入口（左清单选中项：`follow-pick` / `codegen-pick` / `replay-pick` / `value-pick` / `decoder-pick`）",
+      "surface": "弹窗面板的内容型交互：追踪流（选流 / 复制重组）、代码生成（语言页签 / 来源请求 / 复制）、批量重放（方案切换 / 启停）、编辑封包（字段校验 / 发送 / 恢复）、Mock 服务器（服务开关 / 规则增删启停）；以及声明式面板的指标条与操作入口（左清单选中项：`follow-pick` / `codegen-pick` / `replay-pick` / `value-pick` / `decoder-pick`）；面板易用性：双栏左清单过滤（`data-role=\"dp-filter\"` 写 `state.dpQuery`，空态「清除过滤」`panel-filter-clear`）、功能坞「放大到弹窗」（`panel-expand`）、相关面板快捷跳转（`PANEL_RELATED`，复用 `panel` 动作）",
       "note": ""
     },
     {
@@ -1464,7 +1464,8 @@
       "act": "capture-start",
       "domain": "capture",
       "usedIn": [
-        "js/components/workspace-chrome.js"
+        "js/components/workspace-chrome.js",
+        "js/panels/panel-renderers.js"
       ],
       "handledIn": [
         "js/core/actions.js"
@@ -2211,6 +2212,7 @@
       "usedIn": [
         "js/pages/desktop.js",
         "js/pages/mobile.js",
+        "js/panels/panel-renderers.js",
         "js/panels/spec-panels.js",
         "netlens-ui-platforms.html"
       ],
@@ -2227,6 +2229,26 @@
         "js/panels/panel-renderers.js",
         "js/panels/protocol-panels.js",
         "js/panels/spec-panels.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "panel-expand",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/components/workspace-chrome.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "panel-filter-clear",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
       ],
       "handledIn": [
         "js/core/actions.js"

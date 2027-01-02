@@ -115,6 +115,18 @@ function doPanelAction(act, el){
       render(); return true;
     case 'dock-open': state.dockOpen = true; render(); return true;
     case 'dock-close': state.dockOpen = false; render(); return true;
+    /* v3.26：功能坞面板「放大到弹窗」——沿用同一 renderPanelBody；关闭（Esc / 遮罩 / 关闭）回到功能坞原面板 */
+    case 'panel-expand': {
+      const raw = PANEL_BY_ID[state.dockPanel];
+      const cur = raw && panelVisible(raw) && raw.surface !== 'dialog' ? raw : PANEL_BY_ID['detail'];
+      if (!cur){ toast('当前没有可放大的面板'); return true; }
+      state.dialog = null; state.panelDialog = cur.id;
+      render(); return true;
+    }
+    /* v3.26：清掉双栏左清单的过滤词（空态「清除过滤」按钮；过滤框内按 Esc 同效） */
+    case 'panel-filter-clear':
+      if (state.dpQuery) state.dpQuery[el.dataset.panel || ''] = '';
+      render(); return true;
     /* v3.14：命令面板（Ctrl/⌘+K）——键盘优先入口，参考 Linear / Raycast */
     case 'cmdk-open':
       state.cmdOpen = true; state.cmdQuery = ''; state.cmdIndex = 0; render(); return true;
@@ -563,6 +575,7 @@ function doPanelAction(act, el){
       const nid = Date.now();
       VALUES.push({ id:nid, name:'新表达式', kind:'expr', src:'{报文长度} / 2', type:'int', result:'—' });
       state.valueSel = nid;
+      if (state.dpQuery) state.dpQuery.values = '';   /* v3.26：清掉过滤词，保证新增项在清单里可见 */
       render(); toast('已添加表达式：仅允许数字与 + - * / 与 {引用}');
       return true;
     }

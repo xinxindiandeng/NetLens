@@ -1,10 +1,10 @@
 <!-- 生成文件：node tools/ui-spec.js 自动生成，请勿手改 -->
 # 面板目录（原型 PANEL_DEFS → 客户端落点）
 
-> **层级**：描述层 · 规范（`docs/ui-spec/`）｜**来源**：`docs/ui-prototype/js/data/panel-data.js` 的 `PANEL_DEFS`（原型 v3.25，UI 演示层）
+> **层级**：描述层 · 规范（`docs/ui-spec/`）｜**来源**：`docs/ui-prototype/js/data/panel-data.js` 的 `PANEL_DEFS`（原型 v3.26，UI 演示层）
 > **用途**：在原型里看到某个右侧功能坞 / 工具菜单面板，来这里查它属于哪个通道、哪个分组、以什么承载面打开（右侧功能坞还是弹窗）、移动端是否可用、客户端由谁实现。
 > **边界**：原型 63 个面板是「三通道演示目录」（Wireshark / easytshark / FatbeansCreater / Reqable 风格）；客户端 `WorkspacePanelCatalog.cs` 实际注册了 23 个面板（§26.4）。
-> **承载面（§26.3.1，原型 v3.25）**：`dock` = 右侧功能坞（内容少：只读表 / 少量开关）；`dialog` = 模态弹窗（内容多且复杂：多页签、长文本 / 大段输出、列表 + 编辑 / 发送复合、并排对照）。`dialog` 面板**不要**塞进右侧功能坞；移动端没有右侧功能坞与弹窗，一律全屏 Sheet。
+> **承载面（§26.3.1，原型 v3.26）**：`dock` = 右侧功能坞（内容少：只读表 / 少量开关）；`dialog` = 模态弹窗（内容多且复杂：多页签、长文本 / 大段输出、列表 + 编辑 / 发送复合、并排对照）。`dialog` 面板**不要**塞进右侧功能坞；移动端没有右侧功能坞与弹窗，一律全屏 Sheet。
 > 「客户端对应」列只是映射提示，**冲突时以 `src/NetLens.UI/WorkspacePanelCatalog.cs` 为准**；「—」= 原型演示面板，客户端当前没有同名注册面板。
 
 ## 统计

@@ -3,12 +3,12 @@ layer: ui-demo
 role: UI 演示层入口（视觉与交互演示；不是实现依据）
 normative: false
 is_implementation_source: false
-version: 3.25
+version: 3.26
 read_for_implementation: docs/ui-spec/README.md
 changelog: docs/ui-spec/changelog.md
 ---
 
-# NetLens 跨端 UI 参考原型（UI 演示层 · v3.25）
+# NetLens 跨端 UI 参考原型（UI 演示层 · v3.26）
 
 > **这是 UI 层：只回答「长什么样、点起来什么感觉」。**
 > **实现客户端 UI 前请读描述层入口 → [`docs/ui-spec/README.md`](../ui-spec/README.md)**（页面 / 面板 / 动作 / 字段契约 + 反误判对照）。
@@ -30,9 +30,9 @@ changelog: docs/ui-spec/changelog.md
 |---|---|---|
 | `netlens-ui-platforms.html` | 入口薄壳 | 只做 `<link>` / `<script>` 顺序加载 + 外壳栏骨架 |
 | `css/`（8 个） | 样式 | 令牌展示变量 + 六端风格 + 布局 / 组件 / 对话框 / 移动 / 查看器 / 抓包 / 微信 |
-| `js/data/` | 演示数据与平台元信息 | `packets`（演示包生成，含服务端回程包）、`capture`（通道定义）、`panel-data`（`PANEL_DEFS` 63 面板 + 承载面名单 `PANEL_SURFACE_DIALOG` + 规则 / 发送 / 配置演示值）、`wechat`、`protocols`、`tcp-seq`（TCP 序列表模拟：相对序号 / 重传 / 乱序 / 零窗口）、`shortcuts`、`tokens`（令牌副本）、`platforms`（`META`）、`nic-analysis` / `txn-analysis` |
-| `js/core/` | 状态与交互骨架 | `state`、`actions`（`data-act` 分发）、`events`（事件委托 / 键盘）、`navigation`、`helpers`（过滤 / 导出纯函数）、`capture-engine`（模拟抓包）、`render`（全量重绘 / Toast）、`ui-kit`（图标 / 令牌）、`context-menu`、`bin-viewer`、`packet-bytes` |
-| `js/panels/` | 面板体（右侧功能坞与面板弹窗共用） | `panel-renderers`（含 v3.24 的 5 个内容型弹窗：追踪流 / 编辑封包 / 批量重放 / Mock 服务器 / 代码生成；v3.25 取值器 / 解码器改为左清单 + 右主体，其余专用面板补指标条）、`protocol-panels`、`spec-panels`（声明式面板 + 指标条 `kpis` + 操作 `acts`） |
+| `js/data/` | 演示数据与平台元信息 | `packets`（演示包生成，含服务端回程包）、`capture`（通道定义）、`panel-data`（`PANEL_DEFS` 63 面板 + 承载面名单 `PANEL_SURFACE_DIALOG` + 相关面板表 `PANEL_RELATED` + 规则 / 发送 / 配置演示值）、`wechat`、`protocols`、`tcp-seq`（TCP 序列表模拟：相对序号 / 重传 / 乱序 / 零窗口）、`shortcuts`、`tokens`（令牌副本）、`platforms`（`META`）、`nic-analysis` / `txn-analysis` |
+| `js/core/` | 状态与交互骨架 | `state`、`actions`（`data-act` 分发）、`events`（事件委托 / 键盘）、`navigation`、`helpers`（过滤 / 导出纯函数 + 面板内容件 `kpiRow` / `dpCols` / `dpItem` / `dpFilter` / `dpEmpty`）、`capture-engine`（模拟抓包）、`render`（全量重绘 / Toast）、`ui-kit`（图标 / 令牌）、`context-menu`、`bin-viewer`、`packet-bytes` |
+| `js/panels/` | 面板体（右侧功能坞与面板弹窗共用） | `panel-renderers`（含 v3.24 的 5 个内容型弹窗：追踪流 / 编辑封包 / 批量重放 / Mock 服务器 / 代码生成；v3.25 取值器 / 解码器改为左清单 + 右主体，其余专用面板补指标条；v3.26 双栏左清单加过滤、空状态、HTTP 实时校验）、`protocol-panels`、`spec-panels`（声明式面板 + 指标条 `kpis` + 操作 `acts`） |
 | `js/components/` | 工作台骨架与对话框 | `workspace-chrome`（功能坞 / 工具栏 / 命令面板）、`dialogs`（9 个固定对话框 + 改键弹窗 + 面板弹窗） |
 | `js/pages/` | 页面 | `desktop`、`mobile`、`wechat`、`spec`（右侧「设计规范」演示面板） |
 | `tests/`（8 个） | 原型自检 | 见下 |
@@ -50,10 +50,22 @@ node tests/wechat.check.js             # 微信与小程序工作台（门控 / 
 node tests/contrast.check.js           # 令牌副本与 design/tokens 一致 + 对比度 AA
 node tests/seq.check.js                # TCP 序列表模拟（确定性 / 标记规则 / 渲染）+ 演示控制条引擎行为
 node tests/surface.check.js            # 面板承载面分流（dock / dialog、弹窗互斥与逐层关闭、工具菜单徽标）
-node tests/content.check.js            # 面板内容（指标卡 / 双栏 / 5 个内容型弹窗 + 取值器 / 解码器双栏 / 全量 63 面板指标条）
+node tests/content.check.js            # 面板内容（指标卡 / 双栏 / 5 个内容型弹窗 + 取值器 / 解码器双栏 / 全量 63 面板指标条 / 过滤 + 空状态 + 相关面板 + 放大 + HTTP 校验）
 ```
 
 描述层（`docs/ui-spec/`）由仓库根的 `node tools/ui-spec.js` 从本目录**自动抽取**生成；改动了 `data-act` / `data-field` / `PANEL_DEFS` / 对话框 / 页面后要重跑它并 `node tools/ui-spec.js --check`。
+
+## 面板易用性（v3.26，非产品 UI）
+
+让面板「找得到、筛得动、点得顺」（规范 §26.3.2 易用性增强）：
+
+- **双栏清单过滤**：`values` 取值器 / `decoder` 解码器 / `follow` 追踪流 / `codegen` 代码生成 / `replay` 批量重放 的左清单顶部加过滤框（`dpFilter(pid, ph)`，`data-role="dp-filter"` 实时写 `state.dpQuery[pid]`，`Esc` 清空，重渲染经 `data-focus` 保持焦点）；`dp-count` 在有过滤词时显示「匹配 / 总数」；无命中给空状态 +「清除过滤」（`panel-filter-clear`）；`value-add` 自动清掉 `values` 过滤词。
+- **统一空状态**：`dpEmpty(icon, title, hint, action)` / `.dp-empty`——取值器无取值项（添加表达式）、过滤无命中（清除过滤）、追踪流无包（开始抓包）、代码生成无请求（去 Web 抓包）、拦截队列为空、发送器方案为空、端点统计无该类型、专家信息无该级别，都不再留空白或单句灰字。
+- **放大到弹窗**：功能坞标题栏加「放大到弹窗」按钮（`panel-expand`，`expand` 图标），把当前轻量面板以模态弹窗打开（同一 `renderPanelBody`，更宽）；弹窗标识区分「功能坞面板 · 放大查看」/「复杂面板 · 弹窗」，关闭后回到原功能坞面板。
+- **相关面板**：面板底部 `.dp-related` 行（`PANEL_RELATED` + `relatedPanels(id)`，每面板 2–3 个候选，按当前通道可见性裁剪、去自身；桌面走 `panel` 分流，移动端只列 `mobile` 面板并走 `mobile-panel`）。
+- **HTTP 发送器实时校验**：`panelHttp` 复用 `parseHttpInputs` 渲染 `data-role="http-check"` 校验行（✓ 通过显示方法 / URL / 次数 / 间隔；⚠ 非法显示原因并禁用 `http-send`）。
+- **键盘与细节**：双栏清单项焦点下 `↑` / `↓` 切换并选中；长表格表头在功能坞 / 面板弹窗内吸顶（`position: sticky`）；`.send-status.ok` 通过色。
+- 自检见 `tests/content.check.js` 第 13 节；描述层同步见 `docs/ui-spec/global.md` §7「面板内容件」。
 
 ## 面板内容补全（v3.25，非产品 UI）
 
@@ -112,4 +124,4 @@ node tests/content.check.js            # 面板内容（指标卡 / 双栏 / 5 �
 - 交互统一 `data-act` 委托 + 全量重渲染；新增动作必须同时改 `js/core/actions.js` 的 `switch` 与自检。
 - 通道差异通过 `CHANNELS` / `PAGE_CHANNEL` 与 `state.captureMode` 表达，不在页面里散落 `if (page === 'apps')`。
 - 禁止在原型里写真实抓包 / 网络请求 / 文件写入；所有数据都是演示值。
-- 版本变更记录见 [`docs/ui-spec/changelog.md`](../ui-spec/changelog.md)（v3.10–v3.25）。
+- 版本变更记录见 [`docs/ui-spec/changelog.md`](../ui-spec/changelog.md)（v3.10–v3.26）。

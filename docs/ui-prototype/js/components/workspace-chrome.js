@@ -12,9 +12,21 @@ function renderPanelBody(id){
     return '<h4 class="dp-title">' + esc(def.title) + '</h4><div class="note-strip">该面板在移动端不可用（无本机发送/代理通道）：显示原因而不是空白，桌面端可完整使用（W5）。</div>';
   }
   const fn = PANEL_BODY[def.body || def.id];
-  if (fn) return fn();
-  if (PANEL_SPECS[id]) return specPanel(def);       /* v3.6：声明式面板 */
+  if (fn) return fn() + relatedPanels(id);
+  if (PANEL_SPECS[id]) return specPanel(def) + relatedPanels(id);       /* v3.6：声明式面板 */
   return '<p class="dp-hint">面板未实现（WKS-2002）。</p>';
+}
+/* v3.26：面板底部「相关面板」快捷跳转（同通道或三通道共用；桌面按承载面走 panel 分流，移动端只列 mobile 面板） */
+function relatedPanels(id){
+  const ids = (typeof PANEL_RELATED !== 'undefined' && PANEL_RELATED[id]) || [];
+  const desk = META[state.platform].desktop;
+  const list = ids.filter(x => x !== id && PANEL_BY_ID[x] && panelVisible(PANEL_BY_ID[x]) && (desk || PANEL_BY_ID[x].mobile));
+  if (!list.length) return '';
+  const act = desk ? 'panel' : 'mobile-panel';
+  return '<div class="dp-related"><span class="dp-related-cap">相关面板</span>'
+    + list.map(x => { const d = PANEL_BY_ID[x];
+      return '<button class="dp-rel" data-act="' + act + '" data-value="' + x + '" title="' + esc(GROUP_NAME[d.group] || d.group) + (desk && d.surface === 'dialog' ? ' · 弹窗' : '') + '">' + ic(d.icon, 11) + esc(d.title) + '</button>'; }).join('')
+    + '</div>';
 }
 function renderDock(drawer){
   /* v3.23：右侧功能坞只承载轻量面板（surface = dock）；当前指向复杂面板时不渲染在坞里，回落到详情 */
@@ -32,6 +44,8 @@ function renderDock(drawer){
     + tabs
     + '<div class="dock-head">' + ic(def.icon, 13) + '<b>' + esc(def.title) + '</b>'
     + '<span class="tag">' + esc(GROUP_NAME[def.group] || def.group) + '</span>'
+    /* v3.26：轻量面板也可放大到弹窗（同一 renderPanelBody，更宽；关闭后回到功能坞原面板） */
+    + '<button class="icon-btn" data-act="panel-expand" title="放大到弹窗（同一内容、更宽，适合长清单与表格；关闭后回到功能坞）" aria-label="放大到弹窗">' + ic('expand', 12) + '</button>'
     + (drawer ? '<button class="icon-btn" data-act="dock-close" aria-label="收起功能坞" title="收起功能坞">' + ic('x', 13) + '</button>' : '')
     + '</div>'
     + '<div class="dock-body" data-scroll="dock">' + renderPanelBody(active) + '</div>'

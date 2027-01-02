@@ -118,6 +118,8 @@ function render(){
   stage.querySelectorAll('[data-scroll]').forEach(el => { scroll[el.dataset.scroll] = { top: el.scrollTop, left: el.scrollLeft }; });
   const af = document.activeElement;
   const focusKey = af && af.dataset ? af.dataset.focus : null;
+  /* v3.26：焦点原在双栏清单项上时，重渲染后把焦点交回新的选中项（↑/↓ 连续切换不丢焦点） */
+  const focusItem = !!(af && af.classList && af.classList.contains('dp-item'));
   let focusSel = null;
   if (focusKey && typeof af.setSelectionRange === 'function'){
     try { focusSel = [af.selectionStart, af.selectionEnd]; } catch (e) {}
@@ -140,6 +142,9 @@ function render(){
         try { el.setSelectionRange(a, b); } catch (e) {}
       }
     }
+  } else if (focusItem){
+    const it = stage.querySelector('.dp-item.on');
+    if (it) it.focus();
   }
   markOverflowScroll(stage);
   positionToolMenus(stage);

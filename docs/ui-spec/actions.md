@@ -2,7 +2,7 @@
 # 动作字典（`data-act` → 界面域 → 客户端落点）
 
 > **层级**：描述层 · 规范（`docs/ui-spec/`）｜**来源**：`docs/ui-prototype/js/**` 与入口 HTML 里的 `data-act="…"`
-> **统计**：229 个动作 · 17 个域 · 全部有原型处理器（`case` 分支 / `wxAction`）。
+> **统计**：231 个动作 · 17 个域 · 全部有原型处理器（`case` 分支 / `wxAction`）。
 > **用法**：原型里看到一个按钮带 `data-act="xxx"` → 在下表按域定位 → 读域头「客户端落点 / 规范锚点」→ 到对应 `src/NetLens.UI/*.cs` 实现。
 > **禁止**：把原型的 `case` 分支（改 `state`、`toast`、`render()`）照搬成 C#；真实行为见《UI 设计与交互规范》对应章节与 `src/NetLens.UI`。
 
@@ -23,7 +23,7 @@
 | `toolbox` | 工具箱与协议工具 | 19 | 协议工具箱（按协议自适应工具）、编解码 / 提取 / 正则 / 进制 / 密码 / 时间戳 / 查找 | `NetLens.UI/ToolboxPage.cs`<br>`NetLens.UI/HexDumpFormatter.cs` | §26.4.13 / §28.2 |
 | `panels-analyze` | 分析类面板（解码 / 比对 / 取值 / 统计 / 日志） | 14 | 解码器、封包比对、取值器、流量统计、运行日志 | `NetLens.UI/DecoderPanel.cs`<br>`NetLens.UI/ComparePanel.cs`<br>`NetLens.UI/ValuesPanel.cs`<br>`NetLens.UI/LogPanel.cs`<br>`NetLens.UI/PanelWorkbenchPage.cs` | §26.4.8 / §26.4.10 / §26.4.11 / §26.4.12 / §26.4.14 |
 | `services` | 本地服务与自动化（API / MCP / WebHook / 转发器） | 5 | API 与中控、MCP、WebHook、转发器面板 | `NetLens.UI/ApiPanel.cs`<br>`NetLens.UI/McpPanel.cs`<br>`NetLens.UI/WebHookPanel.cs`<br>`NetLens.UI/ForwarderPanel.cs` | §26.4.15 / §26.4.16 / §26.4.17 / §26.4.18 |
-| `panels-content` | 面板内容件（指标条 / 双栏 / 清单 / 代码块 / 字段校验） | 13 | 弹窗面板的内容型交互：追踪流（选流 / 复制重组）、代码生成（语言页签 / 来源请求 / 复制）、批量重放（方案切换 / 启停）、编辑封包（字段校验 / 发送 / 恢复）、Mock 服务器（服务开关 / 规则增删启停）；以及声明式面板的指标条与操作入口（左清单选中项：`follow-pick` / `codegen-pick` / `replay-pick` / `value-pick` / `decoder-pick`） | `NetLens.UI/PanelWorkbenchPage.cs`<br>`NetLens.UI/WorkspacePanelCatalog.cs` | §26.3.2 |
+| `panels-content` | 面板内容件（指标条 / 双栏 / 清单 / 代码块 / 字段校验 / 易用性） | 15 | 弹窗面板的内容型交互：追踪流（选流 / 复制重组）、代码生成（语言页签 / 来源请求 / 复制）、批量重放（方案切换 / 启停）、编辑封包（字段校验 / 发送 / 恢复）、Mock 服务器（服务开关 / 规则增删启停）；以及声明式面板的指标条与操作入口（左清单选中项：`follow-pick` / `codegen-pick` / `replay-pick` / `value-pick` / `decoder-pick`）；面板易用性：双栏左清单过滤（`data-role="dp-filter"` 写 `state.dpQuery`，空态「清除过滤」`panel-filter-clear`）、功能坞「放大到弹窗」（`panel-expand`）、相关面板快捷跳转（`PANEL_RELATED`，复用 `panel` 动作） | `NetLens.UI/PanelWorkbenchPage.cs`<br>`NetLens.UI/WorkspacePanelCatalog.cs` | §26.3.2 |
 | `wechat` | 微信与小程序工作台 | 43 | 环境条、四页签（流量 / 小程序包 / 源码 / 关联）、解码侧栏、存储面板、画像对话框、合规门控 | `NetLens.UI/WeChatPage.cs` | §32（§32.1 门控 / §32.9 状态机） |
 | `mobile` | 移动端原型（只读子集） | 6 | 移动端顶栏 / 搜索 / 分段筛选 / 更多动作表 / 底部 TabBar / 面板 Sheet | —（客户端无桌面端对应） | §23.1 / §23.5 / §29.7 |
 | `sim` | 原型演示控制条（演示外壳，非产品 UI） | 4 | 浏览器外壳顶部「演示控制 · 非产品 UI」条：暂停 / 继续模拟、单步一轮、倍速、重置会话 | —（客户端无桌面端对应） | —（演示约定见 prototype-vs-src.md MOCK-11） |
@@ -43,7 +43,7 @@
 | `dock-close` | `js/components/workspace-chrome.js` | `js/core/actions.js` |
 | `dock-open` | `js/pages/desktop.js` | `js/core/actions.js` |
 | `goto-panel` | `js/components/dialogs.js` | `js/core/actions.js` |
-| `page` | `js/pages/desktop.js`、`js/pages/mobile.js`、`js/panels/spec-panels.js`、`netlens-ui-platforms.html` | `js/core/events.js` |
+| `page` | `js/pages/desktop.js`、`js/pages/mobile.js`、`js/panels/panel-renderers.js`、`js/panels/spec-panels.js`、`netlens-ui-platforms.html` | `js/core/events.js` |
 | `panel` | `js/components/workspace-chrome.js`、`js/core/ui-kit.js`、`js/panels/panel-renderers.js`、`js/panels/protocol-panels.js`、`js/panels/spec-panels.js` | `js/core/actions.js` |
 | `picker-refresh` | `js/pages/desktop.js` | `js/core/actions.js` |
 | `platform` | `netlens-ui-platforms.html` | `js/core/events.js` |
@@ -69,7 +69,7 @@
 | `capture-clear` | `js/components/workspace-chrome.js`、`js/pages/mobile.js` | `js/core/actions.js` |
 | `capture-pause` | `js/components/workspace-chrome.js` | `js/core/actions.js` |
 | `capture-restart` | `js/components/workspace-chrome.js`、`js/panels/protocol-panels.js` | `js/core/actions.js` |
-| `capture-start` | `js/components/workspace-chrome.js` | `js/core/actions.js` |
+| `capture-start` | `js/components/workspace-chrome.js`、`js/panels/panel-renderers.js` | `js/core/actions.js` |
 | `capture-stop` | `js/components/workspace-chrome.js` | `js/core/actions.js` |
 | `import-file` | `js/panels/panel-renderers.js` | `js/core/actions.js` |
 | `svc-toggle` | `js/pages/desktop.js`、`js/panels/panel-renderers.js` | `js/core/actions.js` |
@@ -308,9 +308,9 @@
 | `webhook-restore` | `js/panels/panel-renderers.js` | `js/core/actions.js` |
 | `webhook-test` | `js/panels/panel-renderers.js` | `js/core/actions.js` |
 
-## 14. 面板内容件（指标条 / 双栏 / 清单 / 代码块 / 字段校验）（`panels-content`，13 个）
+## 14. 面板内容件（指标条 / 双栏 / 清单 / 代码块 / 字段校验 / 易用性）（`panels-content`，15 个）
 
-- **承载界面**：弹窗面板的内容型交互：追踪流（选流 / 复制重组）、代码生成（语言页签 / 来源请求 / 复制）、批量重放（方案切换 / 启停）、编辑封包（字段校验 / 发送 / 恢复）、Mock 服务器（服务开关 / 规则增删启停）；以及声明式面板的指标条与操作入口（左清单选中项：`follow-pick` / `codegen-pick` / `replay-pick` / `value-pick` / `decoder-pick`）
+- **承载界面**：弹窗面板的内容型交互：追踪流（选流 / 复制重组）、代码生成（语言页签 / 来源请求 / 复制）、批量重放（方案切换 / 启停）、编辑封包（字段校验 / 发送 / 恢复）、Mock 服务器（服务开关 / 规则增删启停）；以及声明式面板的指标条与操作入口（左清单选中项：`follow-pick` / `codegen-pick` / `replay-pick` / `value-pick` / `decoder-pick`）；面板易用性：双栏左清单过滤（`data-role="dp-filter"` 写 `state.dpQuery`，空态「清除过滤」`panel-filter-clear`）、功能坞「放大到弹窗」（`panel-expand`）、相关面板快捷跳转（`PANEL_RELATED`，复用 `panel` 动作）
 - **客户端落点**：`src/NetLens.UI/PanelWorkbenchPage.cs` · `src/NetLens.UI/WorkspacePanelCatalog.cs`
 - **规范锚点**：《UI 设计与交互规范》§26.3.2
 
@@ -326,6 +326,8 @@
 | `mock-del` | `js/panels/panel-renderers.js` | `js/core/actions.js` |
 | `mock-svc` | `js/panels/panel-renderers.js` | `js/core/actions.js` |
 | `mock-toggle` | `js/panels/panel-renderers.js` | `js/core/actions.js` |
+| `panel-expand` | `js/components/workspace-chrome.js` | `js/core/actions.js` |
+| `panel-filter-clear` | `js/panels/panel-renderers.js` | `js/core/actions.js` |
 | `replay-pick` | `js/panels/panel-renderers.js` | `js/core/actions.js` |
 | `replay-run` | `js/panels/panel-renderers.js` | `js/core/actions.js` |
 | `replay-stop` | `js/panels/panel-renderers.js` | `js/core/actions.js` |
