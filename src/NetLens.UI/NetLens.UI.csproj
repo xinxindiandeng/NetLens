@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
 
@@ -44,6 +44,8 @@
 
     <PackageReference Include="TKCode.Arc" />
 
+    <PackageReference Include="QRCoder" />
+
   </ItemGroup>
 
   <ItemGroup>
@@ -79,6 +81,7 @@
     <ProjectReference Include="..\NetLens.Modules.Plugins\NetLens.Modules.Plugins.csproj" />
     <ProjectReference Include="..\NetLens.Modules.Codecs\NetLens.Modules.Codecs.csproj" />
     <ProjectReference Include="..\NetLens.Modules.Toolbox\NetLens.Modules.Toolbox.csproj" />
+    <ProjectReference Include="..\NetLens.Modules.DeviceBridge\NetLens.Modules.DeviceBridge.csproj" />
 
   </ItemGroup>
 

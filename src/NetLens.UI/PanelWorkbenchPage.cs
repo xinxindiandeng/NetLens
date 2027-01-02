@@ -855,7 +855,7 @@ internal sealed class PanelWorkbenchPage
             return existing;
         }
 
-        var panel = new ComposerPanel(ComposerSpec.For(panelId)!, _vm.Composer, _vm.Replay, _vm.Schemes);
+        var panel = new ComposerPanel(_host, _ui, ComposerSpec.For(panelId)!, _vm.Composer, _vm.Replay, _vm.Schemes);
         _composerPanels[panelId] = panel;
         _contentHost.Children.Add(panel.Root);
         return panel;

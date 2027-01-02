@@ -26,9 +26,6 @@ using NetLens.UI.Services;
 /// </summary>
 public sealed class MainWindow : Window, IDisposable
 {
-    private const string GestureExport = "Ctrl+E";
-    private const string GestureFollow = "Ctrl+Shift+F";
-
     private readonly ShellChromeViewModel _chrome;
     private readonly ShellViewModel _shell;
     private readonly UiServices _ui;
@@ -53,7 +50,7 @@ public sealed class MainWindow : Window, IDisposable
     private readonly Grid _toolHost;
     private readonly Border _statusBar;
     private readonly Dictionary<(string Mode, string Group), Border> _menuAnchors = [];
-    private readonly List<(Key Key, KeyModifiers Modifiers, Func<bool> Invoke)> _shortcuts = [];
+    private readonly List<ShortcutEntry> _shortcuts = [];
 
     // 顶栏
     private Border _sessButton = null!;
@@ -201,7 +198,17 @@ public sealed class MainWindow : Window, IDisposable
         };
 
         RegisterShortcuts();
+        _ui.Notifications.Notified += OnNotified;
     }
+
+    private readonly StackPanel _toastHost = new()
+    {
+        Spacing = 6,
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Bottom,
+        Margin = new Thickness(0, 0, 16, 34),
+        IsHitTestVisible = false,
+    };
 
     /// <summary>释放窗口持有的绑定作用域与页面订阅（窗口重建后旧窗必须断开，否则会留住已关闭窗口的控件树）。</summary>
     public void Dispose()
@@ -212,6 +219,7 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         _disposed = true;
+        _ui.Notifications.Notified -= OnNotified;
         _scope.Dispose();
         _palette.Dispose();
         _nicPage.Dispose();
@@ -914,7 +922,49 @@ public sealed class MainWindow : Window, IDisposable
         // 命令面板浮层覆盖整个窗口（含状态栏）
         Grid.SetRowSpan(_palette.Root, 2);
         root.Children.Add(_palette.Root);
+
+        // Toast 浮条：右下角、不拦截点击，4 秒后自动移除（历史仍由通知中心承载）
+        Grid.SetRowSpan(_toastHost, 2);
+        root.Children.Add(_toastHost);
         return root;
+    }
+
+    /// <summary>Toast：通知以右下角浮条短暂出现（最多同屏 3 条、4 秒后移除），不取代通知历史。</summary>
+    private void OnNotified(object? sender, UiNotification notification)
+    {
+        var palette = Ui.P;
+        var (bg, fg) = notification.Level switch
+        {
+            UiNotificationLevel.Error => (palette.BadBg, palette.BadFg),
+            UiNotificationLevel.Warning => (palette.TagAmberBg, palette.TagAmberFg),
+            UiNotificationLevel.Success => (palette.OkBg, palette.OkFg),
+            _ => (palette.SurfaceAlt, palette.Text),
+        };
+        var text = Ui.Text($"{notification.Code} · {notification.Message}", 10.5, fg, ellipsis: true);
+        text.MaxWidth = 420;
+        var card = new Border
+        {
+            Background = bg,
+            BorderBrush = palette.Border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(12, 7, 12, 7),
+            Child = text,
+        };
+
+        _toastHost.Children.Add(card);
+        while (_toastHost.Children.Count > 3)
+        {
+            _toastHost.Children.RemoveAt(0);
+        }
+
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            _toastHost.Children.Remove(card);
+        };
+        timer.Start();
     }
 
     // ───────────────────────── 64px 图标轨 ─────────────────────────
@@ -1550,20 +1600,34 @@ public sealed class MainWindow : Window, IDisposable
 
     // ───────────────────────── 快捷键与键盘 ─────────────────────────
 
-    /// <summary>注册快捷键（§30.3 IShortcutService）：注册表用于展示与冲突检查，行为由同一张表分发。</summary>
+    /// <summary>
+    /// 注册快捷键（§30.3 IShortcutService）：全局命令按 Id 登记，按键在每次按键时按 <see cref="UiShortcutMap"/>
+    /// 当前映射解析（改键即时生效）；页内局部手势仍按固定组合登记。
+    /// </summary>
     private void RegisterShortcuts()
     {
-        AddShortcut(Key.O, KeyModifiers.Control, "Ctrl+O", "会话管理·导入", () => _chrome.Navigate(ShellPage.Sessions));
-        AddShortcut(Key.E, KeyModifiers.Control, GestureExport, "会话·导出", () => _chrome.ExportCommand.Execute(null));
-        AddShortcut(Key.F5, KeyModifiers.None, "F5", "当前页刷新", () => _chrome.RefreshCommand.Execute(null));
-        AddShortcut(Key.F, KeyModifiers.Control | KeyModifiers.Shift, GestureFollow, "追踪流", _chrome.OpenFollowFromCurrent);
-        AddShortcut(Key.K, KeyModifiers.Control, "Ctrl+K", "命令面板", () => _chrome.TogglePaletteCommand.Execute(null));
+        AddShortcut("sessions.import", () => _chrome.Navigate(ShellPage.Sessions));
+        AddShortcut("sessions.export", () => _chrome.ExportCommand.Execute(null));
+        AddShortcut("page.refresh", () => _chrome.RefreshCommand.Execute(null));
+        AddShortcut("flow.follow", _chrome.OpenFollowFromCurrent);
+        AddShortcut("command.palette", () => _chrome.TogglePaletteCommand.Execute(null));
         // 缩放只登记主键盘 = / -（小键盘 +/- 留给数字输入场景）
-        AddShortcut(Key.OemPlus, KeyModifiers.Control, "Ctrl+=", "界面·放大", () => ApplyZoom(UiZoom.Next(_zoom)));
-        AddShortcut(Key.OemMinus, KeyModifiers.Control, "Ctrl+-", "界面·缩小", () => ApplyZoom(UiZoom.Prev(_zoom)));
-        AddShortcut(Key.D0, KeyModifiers.Control, "Ctrl+0", "界面·复位缩放", () => ApplyZoom(1.0));
+        AddShortcut("zoom.in", () => ApplyZoom(UiZoom.Next(_zoom)));
+        AddShortcut("zoom.out", () => ApplyZoom(UiZoom.Prev(_zoom)));
+        AddShortcut("zoom.reset", () => ApplyZoom(1.0));
+        RefreshShortcutRegistry();
+    }
 
-        // 冲突在启动时暴露，避免重复手势静默失效（§30.3 IShortcutService.Validate）。
+    /// <summary>按当前映射重建注册表并检查冲突（改键后调用，避免旧手势残留导致假冲突）。</summary>
+    internal void RefreshShortcutRegistry()
+    {
+        _ui.Shortcuts.Reset();
+        foreach (var entry in _shortcuts)
+        {
+            _ui.Shortcuts.Register(new UiShortcutBinding(entry.Gesture, entry.Command));
+        }
+
+        // 冲突在启动与改键后暴露，避免重复手势静默失效（§30.3 IShortcutService.Validate）。
         var conflicts = _ui.Shortcuts.Validate();
         if (conflicts.Count > 0)
         {
@@ -1574,16 +1638,25 @@ public sealed class MainWindow : Window, IDisposable
         }
     }
 
-    private void AddShortcut(Key key, KeyModifiers modifiers, string gesture, string command, Action invoke) =>
-        AddShortcut(key, modifiers, gesture, command, () => { invoke(); return true; });
+    /// <summary>登记一条可改键的全局命令（按键取 <see cref="UiShortcutMap"/> 当前映射）。</summary>
+    /// <param name="id">命令标识（<see cref="UiShortcutMap.Defaults"/> 中的 Id）。</param>
+    /// <param name="invoke">行为；返回 <c>false</c> 表示不适用，交给后续处理器。</param>
+    private void AddShortcut(string id, Action invoke) =>
+        AddShortcut(id, () => { invoke(); return true; });
+
+    private void AddShortcut(string id, Func<bool> invoke)
+    {
+        var definition = UiShortcutMap.Defaults.First(item => string.Equals(item.Id, id, StringComparison.Ordinal));
+        _shortcuts.Add(new ShortcutEntry(definition.Id, string.Empty, definition.Label, invoke));
+    }
 
     /// <summary>
-    /// 登记手势与行为；返回 <c>false</c> 表示该处理器当前不适用（如所在页未显示），由后续处理器接手。
-    /// 页内组件（详情坞）用此重载登记局部手势，同一手势多页各登记一次不会报冲突。
+    /// 登记页内局部手势（详情坞等，不参与改键）；返回 <c>false</c> 表示该处理器当前不适用（如所在页未显示），
+    /// 由后续处理器接手。同一手势多页各登记一次不会报冲突。
     /// </summary>
     internal void AddShortcut(Key key, KeyModifiers modifiers, string gesture, string command, Func<bool> invoke)
     {
-        _shortcuts.Add((key, modifiers, invoke));
+        _shortcuts.Add(new ShortcutEntry(null, gesture, command, invoke, key, modifiers));
         _ui.Shortcuts.Register(new UiShortcutBinding(gesture, command));
     }
 
@@ -1602,9 +1675,10 @@ public sealed class MainWindow : Window, IDisposable
             return;
         }
 
-        foreach (var (key, modifiers, invoke) in _shortcuts)
+        foreach (var entry in _shortcuts)
         {
-            if (e.Key == key && e.KeyModifiers == modifiers && invoke())
+            var (key, modifiers) = entry.Keys();
+            if (e.Key == key && e.KeyModifiers == modifiers && entry.Invoke())
             {
                 e.Handled = true;
                 return;
@@ -1612,6 +1686,37 @@ public sealed class MainWindow : Window, IDisposable
         }
 
         base.OnKeyDown(e);
+    }
+
+    /// <summary>一条快捷键登记：全局命令按 Id 取当前映射，局部手势固定组合。</summary>
+    /// <param name="Id">全局命令标识（局部手势为 <c>null</c>）。</param>
+    /// <param name="Text">局部手势文本（全局为空，手势由映射生成）。</param>
+    /// <param name="Command">展示名。</param>
+    /// <param name="Invoke">行为。</param>
+    /// <param name="Key">局部手势按键（全局由映射解析）。</param>
+    /// <param name="Modifiers">局部手势修饰键（全局由映射解析）。</param>
+    private sealed record ShortcutEntry(
+        string? Id,
+        string Text,
+        string Command,
+        Func<bool> Invoke,
+        Key Key = Key.None,
+        KeyModifiers Modifiers = KeyModifiers.None)
+    {
+        /// <summary>登记到注册表的手势文本（全局命令随改键变化）。</summary>
+        public string Gesture => Id is null ? Text : UiShortcutMap.GestureOf(Id);
+
+        /// <summary>当前生效的按键：全局命令读改键映射，局部手势用固定组合。</summary>
+        public (Key Key, KeyModifiers Modifiers) Keys()
+        {
+            if (Id is null)
+            {
+                return (Key, Modifiers);
+            }
+
+            var definition = UiShortcutMap.Defaults.First(item => string.Equals(item.Id, Id, StringComparison.Ordinal));
+            return UiShortcutMap.Resolve(definition);
+        }
     }
 
     private void OnRecreateRequested(object? sender, EventArgs e) => Recreate();

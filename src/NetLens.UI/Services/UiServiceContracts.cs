@@ -231,6 +231,9 @@ public interface IShortcutService
 
     /// <summary>检测冲突（同一手势多个命令）。</summary>
     IReadOnlyList<UiShortcutConflict> Validate();
+
+    /// <summary>清空注册表（改键后重新登记，避免旧手势残留导致假冲突）。</summary>
+    void Reset();
 }
 
 /// <summary>本地化（缺键回退为键名，便于发现漏翻译）。</summary>

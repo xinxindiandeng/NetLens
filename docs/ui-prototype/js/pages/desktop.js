@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.22）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* 桌面四屏渲染：标题栏、左栏、目标条、工作台、批量解码、详情、归属诊断、应用选择器
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化）；按加载顺序共享全局作用域 */
 /* =========================================================================
@@ -10,24 +15,24 @@ function renderTitlebar(){
     return '<div class="titlebar">'
       + '<div class="tb-left"><span class="app-mark">N</span><span>NetLens</span><span class="tb-sub">' + esc(curSession().name) + ' · ' + capText + '</span></div>'
       + '<div class="tb-controls">'
-      + '<button class="wc" data-act="toast" data-msg="原型示意：最小化窗口" aria-label="最小化">' + wcIcon('min') + '</button>'
-      + '<button class="wc" data-act="toast" data-msg="原型示意：最大化窗口" aria-label="最大化">' + wcIcon('max') + '</button>'
-      + '<button class="wc close" data-act="toast" data-msg="原型示意：关闭窗口" aria-label="关闭">' + wcIcon('x') + '</button>'
+      + '<button class="wc" data-act="win-min" aria-label="最小化">' + wcIcon('min') + '</button>'
+      + '<button class="wc" data-act="win-max" aria-label="最大化" title="最大化 / 还原（原型内真实生效）">' + wcIcon('max') + '</button>'
+      + '<button class="wc close" data-act="win-close" aria-label="关闭">' + wcIcon('x') + '</button>'
       + '</div></div>';
   }
   if (p === 'linux'){
     return '<div class="titlebar">'
-      + '<div class="hb-left"><button class="icon-btn" data-act="toast" data-msg="原型示意：主菜单">' + ic('menu', 15) + '</button></div>'
+      + '<div class="hb-left"><button class="icon-btn" data-act="cmdk-open" title="主菜单（等价于 Ctrl+K 命令面板）">' + ic('menu', 15) + '</button></div>'
       + '<div class="hb-title">' + esc(PAGE_NAME[state.page]) + ' — NetLens</div>'
-      + '<div class="hb-right"><button class="hb-close" data-act="toast" data-msg="原型示意：关闭窗口" aria-label="关闭">' + ic('x', 11) + '</button></div>'
+      + '<div class="hb-right"><button class="hb-close" data-act="win-close" aria-label="关闭">' + ic('x', 11) + '</button></div>'
       + '</div>';
   }
   return '<div class="titlebar">'
     + '<div class="traffic"><span class="tl red"></span><span class="tl yellow"></span><span class="tl green"></span></div>'
     + '<div class="mac-title">NetLens — ' + esc(PAGE_NAME[state.page]) + '</div>'
     + '<div class="mac-right">'
-    + '<button class="icon-btn" data-act="toast" data-msg="原型示意：搜索（Cmd+K）" aria-label="搜索">' + ic('search', 14) + '</button>'
-    + '<button class="icon-btn" data-act="toast" data-msg="原型示意：分享 / 导出" aria-label="导出">' + ic('share', 14) + '</button>'
+    + '<button class="icon-btn" data-act="cmdk-open" aria-label="搜索">' + ic('search', 14) + '</button>'
+    + '<button class="icon-btn" data-act="export-har" aria-label="导出" title="导出当前过滤为 HAR（仅元数据）">' + ic('share', 14) + '</button>'
     + '</div></div>';
 }
 
@@ -239,7 +244,7 @@ function nicPacketTable(list){
     const on = state.detailOpen && state.detailId === p.seq;
     const info = nicInfo(p);
     return '<tr class="pkt-row ' + (on ? 'on ' : '') + (p.late ? 'late ' : '') + (p.status === 'blocked' ? 'bad' : '') + '" data-act="select-packet" data-id="' + p.seq + '" tabindex="0">'
-      + '<td class="c-seq">' + p.seq + '</td>'
+      + '<td class="c-seq">' + p.seq + (p.bookmark ? ' <span class="bm-tag" title="已加书签">★</span>' : '') + '</td>'
       + '<td class="c-time">' + esc(p.time) + '</td>'
       + '<td class="c-ip">' + ccTag(ga.cc) + esc(a.ip) + '</td>'
       + '<td class="c-geo" title="' + esc(ga.region) + '">' + esc(ga.region) + '</td>'
@@ -370,7 +375,19 @@ function nicProtoTree(pkt){
   const app = pkt.app ? (APP_BY_ID[pkt.app] || UNKNOWN_APP) : UNKNOWN_APP;
   let html = node('帧信息', [['接口', curNic().name], ['帧长度', pkt.len + ' B'], ['到达时间', pkt.time + (pkt.late ? '（迟到 +' + pkt.lateMs + 'ms）' : '')]]);
   html += node('互联网协议版本 4（IPv4）', [['源地址', a.ip + ' · ' + ga.region], ['目的地址', b.ip + ' · ' + gb.region], ['承载协议', nicTransport(pkt) === 'OTHER' ? pkt.proto : nicTransport(pkt)]]);
-  if (layers.indexOf('TCP') >= 0) html += node('TCP 传输控制协议', [['源端口', a.port], ['目的端口', b.port], ['标志', 'PSH, ACK'], ['载荷长度', Math.max(0, pkt.len - 40) + ' B']]);
+  if (layers.indexOf('TCP') >= 0){
+    const sr = typeof tcpSeqRowOf === 'function' ? tcpSeqRowOf(pkt) : null;
+    const tcpFields = [['源端口', a.port], ['目的端口', b.port]];
+    if (sr){
+      /* v3.22：TCP 节点补相对序号 / 确认号 / 窗口 / 序列标记，与右侧 TCP 序列表同源 */
+      tcpFields.push(['相对序号', String(sr.relSeq)], ['相对确认号', String(sr.relAck)], ['标志', sr.flags]);
+      tcpFields.push(['窗口', sr.win + (sr.marks.some(m => m.k === 'zero') ? '（零窗口）' : '')]);
+      tcpFields.push(['载荷长度', sr.payload + ' B'], ['序列标记', sr.markText]);
+    } else {
+      tcpFields.push(['标志', 'PSH, ACK'], ['载荷长度', Math.max(0, pkt.len - 40) + ' B']);
+    }
+    html += node('TCP 传输控制协议', tcpFields);
+  }
   else if (layers.indexOf('UDP') >= 0) html += node('UDP 用户数据报协议', [['源端口', a.port], ['目的端口', b.port], ['长度', Math.max(0, pkt.len - 28) + ' B']]);
   else html += node(pkt.proto + ' 协议', [['摘要', nicInfo(pkt)]]);
   const appLabel = pkt.proto === 'TLS 1.3' ? '传输层安全（TLS 1.3）' : pkt.proto === 'TLS 1.2' ? '传输层安全（TLS 1.2）' : pkt.proto + ' 应用层';
@@ -386,13 +403,21 @@ function renderNicInspect(){
       + '<div class="eth-empty">未选择数据包</div></div>';
   }
   const view = nicInspectView(pkt);
+  /* v3.22：底部面板右侧可在「字节」与「TCP 序列表」之间切换（默认字节，保持原布局） */
+  const pane = state.nicInspectPane === 'seq' ? 'seq' : 'hex';
+  const panes = '<span class="ei-panes" role="group" aria-label="底部面板右侧内容">'
+    + '<button class="ei-mini ' + (pane === 'hex' ? 'on' : '') + '" data-act="nic-inspect-pane" data-value="hex" title="右侧显示原始帧十六进制与文本">字节</button>'
+    + '<button class="ei-mini ' + (pane === 'seq' ? 'on' : '') + '" data-act="nic-inspect-pane" data-value="seq" title="右侧显示当前包所在流的 TCP 序列表（相对序号 / 重传 / 乱序 / 零窗口）">序列表</button></span>';
   return '<div class="et-inspect">'
     + '<div class="et-inspect-head"><b>协议解析 · 包 #' + pkt.seq + '</b>' + ntag(nicMainProto(pkt))
     + '<span class="ei-hint">' + esc(pkt.src) + ' → ' + esc(pkt.dst) + ' · ' + pkt.len + ' B · 原始帧前 ' + Math.min(view.data.length, 128) + ' 字节</span>'
+    + panes
     + '<button class="ei-toggle" data-act="nic-inspect-toggle" title="收起协议解析面板">▾ 收起</button></div>'
     + '<div class="et-inspect-body">'
     + '<div class="pt-tree" data-scroll="ptree">' + nicProtoTree(pkt) + '</div>'
-    + '<div class="eth-pane" data-scroll="hexmini">' + nicHexRows(view, 128) + '</div>'
+    + (pane === 'seq'
+        ? '<div class="eth-pane seq-pane" data-scroll="seqpane">' + tcpSeqTable(pkt) + '</div>'
+        : '<div class="eth-pane" data-scroll="hexmini">' + nicHexRows(view, 128) + '</div>')
     + '</div></div>';
 }
 /* v3.13：应用 / Web 底部请求详情面板（对齐网卡底部协议解析面板）——
@@ -541,7 +566,7 @@ function txnReqTable(mode, list){
     const note = txnNote(p);
     const app = appOf(p);
     return '<tr class="pkt-row ' + (on ? 'on ' : '') + (p.late ? 'late ' : '') + (p.status === 'blocked' ? 'bad' : '') + '" data-act="select-packet" data-id="' + p.seq + '" tabindex="0">'
-      + '<td class="c-seq">' + p.seq + '</td>'
+      + '<td class="c-seq">' + p.seq + (p.bookmark ? ' <span class="bm-tag" title="已加书签">★</span>' : '') + '</td>'
       + '<td class="c-time">' + esc(p.time) + '</td>'
       + (appMode
         ? '<td class="c-app" title="' + esc(app.name + (app.pid ? ' · PID ' + app.pid : '') + (app.path ? ' · ' + app.path : '')) + '">' + appIco(app, 'sm') + '<span class="c-app-name">' + esc(app.name) + '</span></td>'
@@ -742,6 +767,7 @@ function renderDetailPanel(){
     + detailTags(pkt)
     + detailKv(pkt)
     + detailNote(pkt)
+    + tcpSeqTable(pkt)
     + detailActions(pkt)
     + '</aside>';
 }
@@ -877,18 +903,32 @@ function renderDesktop(){
       + '<span>已选中：<b>' + (selPkt ? selPkt.len : 0) + '</b> 字节</span>'
       + '<span class="sb-r">' + svc('proxy','代理') + svc('api','API') + svc('webhook','WebHook') + svc('mcp','MCP') + '</span>'
       + '</div>';
-  return '<div class="deck deck-desktop">'
-    + '<div class="win win-' + state.platform + '">'
+  if (state.winClosed){
+    /* v3.17：关闭态占位（数据仍在本地），点按钮即可重新打开 */
+    return '<div class="deck deck-desktop"><div class="win-closed">'
+      + '<span class="app-mark">N</span>'
+      + '<b>NetLens 已关闭</b>'
+      + '<p>关闭只影响这一屏的演示窗口：会话、包与配置仍在本地库，重新打开即可继续。</p>'
+      + '<button class="btn primary" data-act="win-restore">重新打开 NetLens</button>'
+      + '</div></div>';
+  }
+  const winCls = 'win win-' + state.platform + (state.winMax ? ' win-max' : '') + (state.winMin ? ' win-min' : '');
+  const body = state.winMin
+    ? '<div class="win-min-hint"><span>已最小化 · 采集' + (state.capturing ? '继续中' : '已停止') + '</span>'
+      + '<button class="btn" data-act="win-restore">还原窗口</button></div>'
+    : '<div class="win-body">' + renderSide()
+      + '<section class="main">' + chrome
+      + '<div class="main-content">' + pageContent + '</div></section></div>'
+      + sb
+      + overlay
+      + renderCmdk()
+      + renderDialogs()
+      + renderBinaryViewerDesktop()
+      + renderContextMenuDesktop();
+  return '<div class="deck deck-desktop' + (state.winMax ? ' deck-max' : '') + '">'
+    + '<div class="' + winCls + '">'
     + renderTitlebar()
-    + '<div class="win-body">' + renderSide()
-    + '<section class="main">' + chrome
-    + '<div class="main-content">' + pageContent + '</div></section></div>'
-    + sb
-    + overlay
-    + renderCmdk()
-    + renderDialogs()
-    + renderBinaryViewerDesktop()
-    + renderContextMenuDesktop()
+    + body
     + '</div></div>';
 }
 /* v3.0 对话框：捕获配置 / 代理服务器 / 二级代理 / 关于 */

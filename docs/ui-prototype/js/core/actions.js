@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.24）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* 动作路由：doPanelAction（面板内全部按钮/表格/对话框动作）
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化）；按加载顺序共享全局作用域 */
 function addRule(kind){
@@ -20,7 +25,7 @@ function runCmdk(id){
   saveCmdRecent();
   if (id.indexOf('page:') === 0){ setPage(id.slice(5)); return; }
   if (id.indexOf('panel:') === 0){
-    state.dockPanel = id.slice(6); state.menuGroup = null; state.dockOpen = true; render(); return;
+    openPanel(id.slice(6)); return;                       /* v3.23：按承载面分流（轻量 → 功能坞；复杂 → 弹窗） */
   }
   if (id.indexOf('dialog:') === 0){
     const d = id.slice(7);
@@ -63,10 +68,8 @@ function doPanelAction(act, el){
   if (act.indexOf('wx-') === 0) return wxAction(act, el);
   switch (act){
     case 'panel':
-      state.dockPanel = v;
-      state.menuGroup = null;                                /* v3.5：选完即收起二级菜单 */
-      state.dockOpen = true;                                 /* v3.12：网卡页功能坞为抽屉，选面板即展开 */
-      render(); return true;
+      /* v3.23：统一走 openPanel（§26.3.1 承载面分流）：内容少的进右侧功能坞，内容多且复杂的开模态弹窗 */
+      return openPanel(v);
     /* v3.5：工具菜单开关（同时只展开一个分组） */
     case 'pmenu':
       state.menuGroup = state.menuGroup === v ? null : v;
@@ -106,6 +109,10 @@ function doPanelAction(act, el){
       state.nicPage = 1; render(); return true;
     case 'nic-page': state.nicPage = Math.max(1, Number(v) || 1); render(); return true;
     case 'nic-inspect-toggle': state.nicInspect = !state.nicInspect; render(); return true;
+    /* v3.22：底部面板右侧在「字节」与「TCP 序列表」之间切换（仅显示，不改数据） */
+    case 'nic-inspect-pane':
+      state.nicInspectPane = v === 'seq' ? 'seq' : 'hex';
+      render(); return true;
     case 'dock-open': state.dockOpen = true; render(); return true;
     case 'dock-close': state.dockOpen = false; render(); return true;
     /* v3.14：命令面板（Ctrl/⌘+K）——键盘优先入口，参考 Linear / Raycast */
@@ -115,6 +122,42 @@ function doPanelAction(act, el){
       state.cmdOpen = false; state.cmdQuery = ''; render(); return true;
     case 'cmdk-run':
       runCmdk(v); return true;
+    /* v3.17：标题栏窗口控件——最小化收成标题条 / 最大化铺满舞台 / 关闭后可从占位重新打开 */
+    case 'win-min': state.winMin = true; render(); return true;
+    case 'win-max': state.winMax = !state.winMax; render(); toast(state.winMax ? '窗口已最大化（再点一次还原）' : '窗口已还原'); return true;
+    case 'win-close': state.winClosed = true; state.winMin = false; render(); return true;
+    case 'win-restore': state.winClosed = false; state.winMin = false; render(); return true;
+    /* v3.17：分享 / 导出当前过滤为 HAR（本地生成，仅元数据） */
+    case 'export-har': {
+      const list = workPkts();
+      if (!list.length){ toast('当前过滤没有可导出的包'); return true; }
+      downloadText('netlens-' + state.captureMode + '-' + Date.now() + '.har', harOf(list), 'application/json');
+      return true;
+    }
+    /* v3.17：进入某个功能坞面板（先关对话框，供证书管理等等价入口复用） */
+    case 'goto-panel':
+      state.dialog = null; state.panelDialog = null;
+      openPanel(v); return true;
+    /* v3.17：移动端搜索条 / 归属筛选 / 更多操作动作表 */
+    case 'm-search': state.mSearch = !state.mSearch; if (!state.mSearch) state.mQuery = ''; render(); return true;
+    case 'm-owner': state.mOwner = v || 'all'; render(); return true;
+    case 'm-more': state.mMore = !state.mMore; render(); return true;
+    case 'm-more-close': state.mMore = false; render(); return true;
+    case 'export-diag': state.mMore = false; downloadText('netlens-diag-' + Date.now() + '.json', diagSnapshot(), 'application/json'); return true;
+    /* v3.17：把功能坞当前面板的表格转成纯文本复制 / 导出（不含载荷与 token）
+     * v3.25：弹窗面板（.panel-dlg-body）里点同一按钮时取弹窗自身内容，不再回落到底下的功能坞 */
+    case 'copy-panel-text': {
+      const body = el.closest('.dock-body') || el.closest('.panel-dlg-body') || el.closest('.dlg-body') || document.querySelector('.dock-body');
+      if (!body){ toast('当前面板没有可复制的内容'); return true; }
+      copyText(tidyText(body), '已复制' + (el.dataset.name || '面板') + '表格（纯文本，不含载荷与 token）');
+      return true;
+    }
+    case 'export-panel-text': {
+      const body = el.closest('.dock-body') || el.closest('.panel-dlg-body') || el.closest('.dlg-body') || document.querySelector('.dock-body');
+      if (!body){ toast('当前面板没有可导出的内容'); return true; }
+      downloadText((el.dataset.file || 'netlens-panel') + '-' + Date.now() + '.txt', tidyText(body), 'text/plain');
+      return true;
+    }
     /* v3.13：应用 / Web 工作台对齐网卡——左侧分类导航 / 过滤表达式 / 分页 / 详情面板 / 批量解码 */
     case 'txn-nav': {
       const m = state.captureMode;
@@ -199,14 +242,46 @@ function doPanelAction(act, el){
     case 'capture-start':
       if (readonlySession()){ toast('「' + curSession().name + '」是历史会话（只读）：请先新建会话再采集'); return true; }
       state.capturing = true; CHANNELS[state.captureMode].capturing = true;
-      render(); toast('已开始' + MODE_LABEL[state.captureMode] + '通道采集（F5），其他通道状态不变'); return true;
+      render(); toast('已开始' + MODE_LABEL[state.captureMode] + '通道采集，其他通道状态不变'); return true;
+    /* v3.22：原型外壳「演示控制条」（非产品 UI；仅演示模拟，不对应客户端动作）。
+     * 开始 / 暂停、单步一轮、倍速循环、重置当前会话为初始演示数据；均只作用于当前通道当前会话。 */
+    case 'sim-toggle': {
+      if (readonlySession()){ toast('历史会话只读：请先切回活动会话再模拟采集'); return true; }
+      state.capturing = !state.capturing;
+      CHANNELS[state.captureMode].capturing = state.capturing;
+      render();
+      toast(state.capturing
+        ? '演示模拟已继续：' + MODE_LABEL[state.captureMode] + '通道每 ' + CAP_ENGINE.intervalMs + ' ms 出一批包'
+        : '演示模拟已暂停：点「单步一轮」仍可手动推进（其他通道不受影响）');
+      return true;
+    }
+    case 'sim-step': {
+      if (readonlySession()){ toast('历史会话只读：请先切回活动会话再单步'); return true; }
+      const n = engineStep(true);
+      render();
+      if (n >= 0) toast('单步一轮：新增 ' + n + ' 个演示包（' + MODE_LABEL[state.captureMode] + '通道，序号延续）', n > 0 ? 'success' : 'info');
+      return true;
+    }
+    case 'sim-speed': {
+      const s = engineCycleSpeed();
+      render();
+      toast('演示模拟倍速：' + s + '×（每批间隔 ' + CAP_ENGINE.intervalMs + ' ms）');
+      return true;
+    }
+    case 'sim-reset': {
+      const r = engineResetSession();
+      render();
+      if (!r.ok) toast(r.reason === 'readonly' ? '历史会话只读：不能重置为初始演示数据' : '当前会话没有可重置的初始快照');
+      else toast('已重置「' + curSession().name + '」为初始演示数据：' + r.count + ' 包' + (r.removed ? '（清除模拟新增 ' + r.removed + ' 包）' : ''), 'success');
+      return true;
+    }
     case 'capture-stop':
       state.capturing = false; CHANNELS[state.captureMode].capturing = false;
       render(); toast('已停止' + MODE_LABEL[state.captureMode] + '通道采集（F6），在途包仍按序提交'); return true;
     /* v3.12：挂机（Fatbeans 主工具栏）——暂停采集，会话与已捕获包保持，启动 / F5 继续 */
     case 'capture-pause':
       state.capturing = false; CHANNELS[state.captureMode].capturing = false;
-      render(); toast('已挂机（暂停采集，会话与已捕获包保持；点「启动 / F5」继续）'); return true;
+      render(); toast('已挂机（暂停采集，会话与已捕获包保持；点「启动」继续）'); return true;
     case 'capture-restart': restartCapture(); return true;
     /* Web 通道：HTTPS 解密开关（只影响 Web 通道，网卡/应用不受影响） */
     case 'web-toggle':
@@ -285,10 +360,15 @@ function doPanelAction(act, el){
     case 'open-dialog': {
       const d = el.dataset.dialog || 'capture';
       state.dialog = d;
+      if (d === 'config'){ state.shortcutStatus = ''; state.rebind = null; }
       if (d === 'procs' && !state.procFetched) state.procFetched = clockNow();
       render(); return true;
     }
-    case 'dialog-close': state.dialog = null; render(); return true;
+    case 'dialog-close':
+      /* v3.23：逐层关闭——先关最上层对话框（普通对话框 / 改键），没有时才关复杂面板弹窗 */
+      if (state.dialog || state.rebind){ state.dialog = null; state.rebind = null; state.shortcutStatus = ''; }
+      else if (state.panelDialog){ state.panelDialog = null; }
+      render(); return true;
     case 'dialog-save':
       toast(state.dialog === 'capture' ? '捕获配置已保存：下次启动生效（协议解析 + 范围）' : '代理配置已保存：立即生效，端口冲突会明确报错');
       state.dialog = null; render(); return true;
@@ -332,50 +412,244 @@ function doPanelAction(act, el){
       SENDER.items.push({ id:Date.now(), label:'明文包 · ' + SENDER.proto.toUpperCase() + ' 0x' + Math.floor(Math.random() * 65535).toString(16).toUpperCase() });
       render(); return true;
     case 'sender-del': SENDER.items = SENDER.items.filter(x => x.id !== id); render(); return true;
-    case 'sender-clear': SENDER.items = []; render(); toast('方案已清空（默认方案不可删，仅清空封包）'); return true;
+    case 'sender-clear': SENDER.items = []; SENDER.status = '方案已清空（默认方案不可删，仅清空封包）'; render(); toast(SENDER.status); return true;
+    /* v3.21：发送方案导入 / 导出（对齐 src ManageSenderSchemesUseCase.ImportJsonAsync / ExportJsonAsync） */
+    case 'sender-scheme-export': {
+      const payload = JSON.stringify({
+        name:SENDER.scheme || '默认方案', proto:SENDER.proto, loop:SENDER.loop, count:SENDER.count,
+        intervalMs:[SENDER.iMin, SENDER.iMax],
+        items:SENDER.items.map(it => ({ label:it.label }))
+      }, null, 2);
+      downloadText('netlens-sender-scheme-' + Date.now() + '.json', payload, 'application/json');
+      return true;
+    }
+    case 'sender-scheme-import':
+      pickTextFile('.json,application/json', text => {
+        let parsed;
+        try { parsed = JSON.parse(text); }
+        catch (e) { toast('导入发送方案失败：方案文件不是合法 JSON（' + e.message + '）', 'error'); return; }
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        if (!list.length){ toast('导入发送方案失败：方案文件里没有可导入的方案。', 'error'); return; }
+        for (const it of list){
+          if (!it || typeof it !== 'object'){ toast('导入发送方案失败：方案文件含空条目。', 'error'); return; }
+          if (!String(it.name || '').trim()){ toast('导入发送方案失败：方案名称不能为空。', 'error'); return; }
+          if (it.items != null && !Array.isArray(it.items)){ toast('导入发送方案失败：「' + it.name + '」的封包列表非法。', 'error'); return; }
+        }
+        /* 整批校验通过后才写入当前表单（与 src「整批校验失败不写入任何方案」一致） */
+        const first = list[0];
+        SENDER.scheme = String(first.name).trim();
+        if (first.proto === 'tcp' || first.proto === 'udp' || first.proto === 'ws') SENDER.proto = first.proto;
+        if (first.loop === 'list' || first.loop === 'one') SENDER.loop = first.loop;
+        if (first.count != null && !isNaN(Number(first.count))) SENDER.count = Number(first.count);
+        if (Array.isArray(first.intervalMs) && first.intervalMs.length === 2){
+          SENDER.iMin = Number(first.intervalMs[0]) || 0;
+          SENDER.iMax = Number(first.intervalMs[1]) || 0;
+        }
+        SENDER.items = (first.items || []).map((x, i) => ({ id:Date.now() + i, label:String((x && x.label) || ('明文包 #' + (i + 1))) }));
+        SENDER.status = '已导入 ' + list.length + ' 个发送方案（当前表单应用「' + SENDER.scheme + '」，' + SENDER.items.length + ' 个封包）。';
+        render();
+        toast('已导入 ' + list.length + ' 个发送方案', 'success');
+      });
+      return true;
     case 'sender-start': {
       if (!SENDER.items.length){ toast('方案为空：先添加封包'); return true; }
-      SENDER.running = true; SENDER.sent = 0; SENDER.failed = 0; render();
+      /* v3.21：发送前校验循环次数 / 间隔（与 src TryParseRepeatAndInterval 同口径，0 = 无限制仅原型保留） */
+      const cnt = Number(SENDER.count), imin = Number(SENDER.iMin), imax = Number(SENDER.iMax);
+      if (!isFinite(cnt) || cnt < 0 || cnt > 1000 || Math.floor(cnt) !== cnt){
+        SENDER.status = '⚠ 次数非法：' + SENDER.count + '（应在 0–1000，0 = 无限制；正式实现 1–1000）。'; render(); toast(SENDER.status, 'warning'); return true;
+      }
+      if (!isFinite(imin) || !isFinite(imax) || imin < 0 || imax < 0 || imin > 600000 || imax > 600000 || Math.floor(imin) !== imin || Math.floor(imax) !== imax){
+        SENDER.status = '⚠ 间隔非法：' + SENDER.iMin + '–' + SENDER.iMax + '（应在 0–600000 毫秒）。'; render(); toast(SENDER.status, 'warning'); return true;
+      }
+      if (imax < imin){ SENDER.status = '⚠ 间隔非法：最大间隔 ' + imax + ' 小于最小间隔 ' + imin + '。'; render(); toast(SENDER.status, 'warning'); return true; }
+      SENDER.running = true; SENDER.sent = 0; SENDER.failed = 0; SENDER.status = '发送中：' + SENDER.proto.toUpperCase() + ' · ' + (SENDER.loop === 'list' ? '列表循环' : '逐个循环'); render();
       toast('开始发送：' + SENDER.proto.toUpperCase() + ' · ' + (SENDER.loop === 'list' ? '列表循环' : '逐个循环') + ' · 间隔 ' + SENDER.iMin + '–' + SENDER.iMax + 'ms');
       setTimeout(() => {
         if (!SENDER.running) return;
         SENDER.sent++; SENDER.running = false;
-        PACKETS.push(newPacket({ proto:SENDER.proto === 'udp' ? 'UDP' : 'TLS 1.3', method:'POST', url:'echo.example.com/send', status:'sent' }));
+        appendSentPacket({ proto:SENDER.proto === 'udp' ? 'UDP' : 'TLS 1.3', method:'POST', url:'echo.example.com/send', status:'sent' });
+        SENDER.status = '已发送 ' + SENDER.sent + ' 次 / 0 字节 → echo.example.com（发送包追加尾部并标记 ModificationStage）。';
         render();
-        toast('发送完成 1 条：已追加列表尾部（序号递增，标记 ModificationStage）');
+        toast('发送完成 1 条：已追加列表尾部（序号递增，标记 ModificationStage）', 'success');
       }, 700);
       return true;
     }
-    case 'sender-stop': SENDER.running = false; render(); toast('已停止发送（已发出的包不回滚）'); return true;
+    case 'sender-stop':
+      if (!SENDER.running){ SENDER.status = '当前没有正在进行的发送。'; render(); return true; }
+      SENDER.running = false; SENDER.status = '已停止发送：已请求中断，已发出的包不回滚。'; render(); toast('已停止发送（已发出的包不回滚）', 'warning'); return true;
+    /* —— v3.21：HTTP 发送器（对齐 src ComposerPanel.SendHttpAsync / StopSend / ShowResponse） —— */
     case 'http-send': {
-      if (!/^https?:\/\//.test(HTTP_SENDER.url)){ toast('URL 非法：必须以 http:// 或 https:// 开头'); return true; }
-      HTTP_SENDER.running = true; render();
-      setTimeout(() => {
-        HTTP_SENDER.running = false; HTTP_SENDER.sent++;
-        HTTP_SENDER.resp = HTTP_SENDER.method + ' ' + HTTP_SENDER.url + '\n← 200 OK · 34ms · 128 B\n{"ok":true,"echo":true}';
-        PACKETS.push(newPacket({ proto:'TLS 1.3', method:HTTP_SENDER.method, url:HTTP_SENDER.url.replace(/^https?:\/\//, ''), status:'sent' }));
-        render(); toast('HTTP 请求已发送：响应摘要可回抓关联');
-      }, 700);
+      if (HTTP_SENDER.running) return true;
+      const parsed = parseHttpInputs(HTTP_SENDER);
+      if (parsed.error){ HTTP_SENDER.status = '⚠ ' + parsed.error; render(); toast(parsed.error, 'warning'); return true; }
+      HTTP_SENDER.running = true; HTTP_SENDER.stopping = false; HTTP_SENDER.sent = 0;
+      HTTP_SENDER.last = null; HTTP_SENDER.resp = '';
+      HTTP_SENDER.progress = { i:1, n:parsed.repeat };
+      HTTP_SENDER.status = '正在发送 1/' + parsed.repeat + ' …';
+      const startedAt = Date.now();
+      let sent = 0, bytes = 0, aborted = '';
+      const finish = () => {
+        HTTP_SENDER.running = false; HTTP_SENDER.stopping = false; HTTP_SENDER.progress = null; HTTP_SENDER.timer = null;
+        const elapsed = Date.now() - startedAt;
+        let text = '已发送 ' + sent + '/' + parsed.repeat + ' 次 / ' + bytes + ' 字节 / ' + elapsed + ' ms → ' + parsed.host;
+        if (HTTP_SENDER.last) text += '；最后响应 200 OK（34 字节）：{"ok":true,"echo":true}';
+        else if (sent > 0) text += '（对端未回包或响应无法解析）';
+        if (aborted) text += '；中止原因：' + aborted;
+        HTTP_SENDER.status = aborted ? '⚠ ' + text : text;
+        if (sent > 0) appendSentPacket({ proto:'HTTP/1.1', stack:'TCP → HTTP/1.1', method:parsed.method, url:parsed.url.replace(/^https?:\/\//, ''), dst:parsed.host + ':80', status:'sent' });
+        render();
+        toast(aborted ? text : ('HTTP 发送完成：' + text), aborted ? 'warning' : 'success');
+      };
+      const step = () => {
+        HTTP_SENDER.timer = null;
+        if (HTTP_SENDER.stopping){ aborted = '已停止发送。'; finish(); return; }
+        sent++;
+        HTTP_SENDER.sent = sent;
+        HTTP_SENDER.progress = { i:sent, n:parsed.repeat };
+        bytes += new TextEncoder().encode(String(HTTP_SENDER.body || '')).length;
+        HTTP_SENDER.last = {
+          target:parsed.url, status:200, reason:'OK', bytes:34, truncated:false,
+          headers:[['Content-Type','application/json'], ['Content-Length','34'], ['Date', new Date().toUTCString()]],
+          preview:'{"ok":true,"echo":true,"method":"' + parsed.method + '"}'
+        };
+        HTTP_SENDER.resp = parsed.method + ' ' + parsed.url + '\n← 200 OK · 34ms · 34 B\n' + HTTP_SENDER.last.preview;
+        HTTP_SENDER.status = sent < parsed.repeat ? '正在发送 ' + (sent + 1) + '/' + parsed.repeat + ' …' : '正在收取响应 …';
+        render();
+        if (sent < parsed.repeat){
+          const wait = parsed.intervalMs > 0 ? Math.min(parsed.intervalMs, 800) : 220;
+          HTTP_SENDER.timer = setTimeout(step, wait);
+          return;
+        }
+        finish();
+      };
+      HTTP_SENDER.timer = setTimeout(step, 220);
+      render();
       return true;
     }
-    case 'http-stop': HTTP_SENDER.running = false; render(); return true;
+    case 'http-stop': {
+      if (!HTTP_SENDER.running){ HTTP_SENDER.status = '当前没有正在进行的发送。'; render(); return true; }
+      HTTP_SENDER.stopping = true;
+      HTTP_SENDER.status = '已请求停止：正在中断当前发送…';
+      render();
+      return true;
+    }
+    case 'http-response':
+      if (!HTTP_SENDER.last){ toast('还没有可查看的响应：先点「发送」并成功收到回包。', 'warning'); return true; }
+      state.dialog = 'http-response'; render(); return true;
+    case 'http-resp-copy':
+      if (!HTTP_SENDER.last){ toast('还没有可复制的响应', 'warning'); return true; }
+      copyText(httpResponseText(HTTP_SENDER.last), '已复制响应文本（状态行 / 响应头 / 正文预览）');
+      return true;
+    case 'http-clear':
+      HTTP_SENDER.url = ''; HTTP_SENDER.headers = ''; HTTP_SENDER.body = '';
+      HTTP_SENDER.count = 1; HTTP_SENDER.intervalMs = 0;
+      HTTP_SENDER.status = '已清空表单。';
+      render(); return true;
     case 'http-add': toast('已加入 HTTP 方案（方法 ' + HTTP_SENDER.method + ' · 非幂等不自动重试）'); return true;
     case 'value-eval': {
       const it = VALUES.find(x => x.id === id);
       if (it){ it.result = it.kind === 'expr' ? evalValue(it) : it.result; render(); toast(it.name + ' = ' + it.result); }
       return true;
     }
+    case 'value-pick':
+      state.valueSel = id || null; render(); return true;
     case 'value-del': {
       const i = VALUES.findIndex(x => x.id === id);
       if (i >= 0) VALUES.splice(i, 1);
+      if (state.valueSel === id) state.valueSel = VALUES.length ? VALUES[0].id : null;
       render(); return true;
     }
     case 'value-add': {
-      VALUES.push({ id:Date.now(), name:'新表达式', kind:'expr', src:'{报文长度} / 2', type:'int', result:'—' });
+      const nid = Date.now();
+      VALUES.push({ id:nid, name:'新表达式', kind:'expr', src:'{报文长度} / 2', type:'int', result:'—' });
+      state.valueSel = nid;
       render(); toast('已添加表达式：仅允许数字与 + - * / 与 {引用}');
       return true;
     }
     case 'value-io': toast('取值方案导入/导出（JSON · 版本校验 · 不含抓包内容）'); return true;
+    /* —— v3.24：面板内容增强——弹窗面板的选中 / 生成 / 校验 / 重放 / Mock 动作（规范 §26.3.2） —— */
+    case 'follow-pick':
+      state.followFlow = v || null; render(); return true;
+    case 'follow-copy': {
+      const flow = followFlowOf();
+      if (!flow){ toast('当前会话还没有可复制的流'); return true; }
+      const pkts = PACKETS.filter(p => flow.seqs.indexOf(p.seq) >= 0);
+      copyText(followText(flow, pkts), '已复制追踪流 ' + flow.key + ' 重组文本（只读元数据，不含载荷明文）');
+      return true;
+    }
+    case 'codegen-pick':
+      state.codegenSeq = Number(v) || null; render(); return true;
+    case 'codegen-lang':
+      state.codegenLang = v || 'curl'; render(); return true;
+    case 'codegen-copy': {
+      const reqs = codegenReqs();
+      const pkt = reqs.find(p => p.seq === state.codegenSeq) || reqs[0];
+      if (!pkt){ toast('没有可生成的请求'); return true; }
+      copyText(codegenSnippet(state.codegenLang || 'curl', pkt), '已复制 ' + (state.codegenLang || 'curl') + ' 代码（来源 #' + pkt.seq + '，不含凭据）');
+      return true;
+    }
+    case 'replay-pick':
+      state.replaySel = Math.max(0, Number(v) || 0); state.replayRun = null; render(); return true;
+    case 'replay-run': {
+      const sc = REPLAY_SCHEMES[Math.min(Math.max(0, state.replaySel || 0), REPLAY_SCHEMES.length - 1)];
+      const total = sc.loop === '单次' ? sc.pkts.length : (sc.count || 4);
+      const run = { running:true, sent:0, total:total,
+        status:'发送中 0/' + total + ' · 间隔 ' + (sc.iMin === sc.iMax ? sc.iMin : sc.iMin + '–' + sc.iMax) + ' ms …' };
+      state.replayRun = run; render();
+      const step = () => {
+        if (!run.running || state.replayRun !== run) return;
+        run.sent++;
+        if (run.sent >= total){
+          run.running = false;
+          run.status = '已完成 ' + total + ' 次 / ' + sc.pkts.length + ' 包方案（' + sc.name + '）→ 已追加列表尾部并标记 ModificationStage。';
+          appendSentPacket({ proto:'TLS 1.3', method:'POST', url:'replay.example.com/send', status:'sent' });
+          render(); toast('批量重放完成：' + sc.name + ' · ' + total + ' 次', 'success');
+          return;
+        }
+        run.status = '发送中 ' + run.sent + '/' + total + ' …';
+        render(); setTimeout(step, 300);
+      };
+      setTimeout(step, 300);
+      return true;
+    }
+    case 'replay-stop':
+      if (state.replayRun && state.replayRun.running){
+        state.replayRun.running = false;
+        state.replayRun.status = '已停止：已发出的包不回滚（已发 ' + state.replayRun.sent + ' / ' + state.replayRun.total + '）。';
+        render(); toast('已停止批量重放（已发出的包不回滚）', 'warning');
+      }
+      return true;
+    case 'edit-send': {
+      const ck = editChecks();
+      const bad = ck.filter(c => !c.ok)[0];
+      if (bad){ EDIT_CFG.status = '⚠ 校验失败，未发送：' + bad.text; render(); toast(EDIT_CFG.status, 'warning'); return true; }
+      appendSentPacket({ proto:'HTTP/1.1', stack:'TCP → HTTP/1.1', method:'POST', url:'edit.example.com/send', status:'sent' });
+      EDIT_CFG.status = '已发送：TTL=' + EDIT_CFG.ttl + ' · Window=' + EDIT_CFG.win + ' · Payload ' + String(EDIT_CFG.payload).length + ' B（已重算校验和，原包保留在会话中）。';
+      render(); toast('校验通过，已发送 1 条（原包保留，副本追加尾部）', 'success');
+      return true;
+    }
+    case 'edit-reset':
+      EDIT_CFG.ttl = '64'; EDIT_CFG.win = '64240'; EDIT_CFG.payload = 'hello netlens'; EDIT_CFG.status = '';
+      render(); toast('已恢复默认字段值（原包未改动）'); return true;
+    case 'mock-svc':
+      MOCK_CFG.on = !MOCK_CFG.on;
+      render(); toast(MOCK_CFG.on ? ('Mock 服务已启动：仅回环 127.0.0.1:' + MOCK_CFG.port) : 'Mock 服务已停止（在途请求排空 ≤2s）');
+      return true;
+    case 'mock-toggle': {
+      const r = MOCK_RULES.filter(x => x.id === id)[0];
+      if (r){ r.on = !r.on; render(); toast('Mock 规则已' + (r.on ? '启用' : '停用') + '：' + r.name + '（' + r.method + ' ' + r.path + '）'); }
+      return true;
+    }
+    case 'mock-add': {
+      const n = MOCK_RULES.length + 1;
+      MOCK_RULES.push({ id:Date.now(), name:'规则 ' + n, method:'GET', path:'/api/mock' + n, status:200, type:'application/json', delay:0, on:false, hits:0, body:'{"ok":true}' });
+      render(); toast('已新增 Mock 规则（默认停用，启用后随服务生效）'); return true;
+    }
+    case 'mock-del': {
+      const i = MOCK_RULES.findIndex(x => x.id === id);
+      if (i >= 0){ MOCK_RULES.splice(i, 1); render(); toast('Mock 规则已删除'); }
+      return true;
+    }
     case 'compare-run': {
       const a = COMPARE.left.trim().split(/\s+/), b = COMPARE.right.trim().split(/\s+/);
       const n = Math.max(a.length, b.length);
@@ -481,6 +755,8 @@ function doPanelAction(act, el){
     case 'decoder-pick': DEC_TEST.id = id; DEC_TEST.out = ''; render(); return true;
     case 'decoder-run': {
       const d = DECODERS.find(x => x.id === DEC_TEST.id);
+      /* v3.25：方向取自按钮的 data-dir（解码 >> / 编码 <<），原先恒用 DEC_TEST.dir 导致「编码」按钮与解码等效 */
+      if (el.dataset && el.dataset.dir) DEC_TEST.dir = el.dataset.dir === 'encode' ? 'encode' : 'decode';
       try {
         if (!d) throw new Error('未选择解码器');
         if (d.id === 2) DEC_TEST.out = DEC_TEST.dir === 'decode' ? decodeURIComponent(escape(atob(DEC_TEST.input))) : btoa(String.fromCharCode.apply(null, new TextEncoder().encode(DEC_TEST.input)));
@@ -559,7 +835,7 @@ function doPanelAction(act, el){
       toast('导入会话：pcap / pcapng / HAR / SAZ（版本校验失败拒绝并保留原数据 · STO-2003）');
       return true;
     /* —— v3.1 配置中心（§27.3 SettingsService） —— */
-    case 'cfg-tab': state.cfgTab = v; render(); return true;
+    case 'cfg-tab': state.cfgTab = v; state.shortcutStatus = ''; render(); return true;
     case 'cfg-save':
       state.cfgDirty = false;
       render();
@@ -574,6 +850,31 @@ function doPanelAction(act, el){
       state.cfgDirty = true;
       render();
       toast('已恢复默认值：点「保存」后生效');
+      return true;
+    /* —— v3.21 快捷键改键（F284 · 对齐 src UiShortcutMap / ConfigPage 快捷键卡片） —— */
+    case 'shortcut-rebind': {
+      const sid = el.dataset.id || '';
+      const def = shortcutDefault(sid);
+      if (!def) return true;
+      state.rebind = { id:def.id, label:def.label };
+      state.shortcutStatus = '';
+      render();
+      return true;
+    }
+    case 'shortcut-reset': {
+      const sid = el.dataset.id || '';
+      const def = shortcutDefault(sid);
+      if (!def) return true;
+      shortcutReset(sid);
+      state.shortcutStatus = '已恢复默认：' + def.label + ' → ' + shortcutGestureOf(sid) + '。';
+      render();
+      toast(state.shortcutStatus, 'success');
+      return true;
+    }
+    case 'shortcut-cancel':
+      state.rebind = null;
+      state.shortcutStatus = '';
+      render();
       return true;
     case 'mobile-panel': state.mobilePanel = v; render(); return true;
     case 'mobile-panel-close': state.mobilePanel = null; render(); return true;

@@ -23,6 +23,7 @@ internal sealed class WeChatPage
     private readonly UiServices _ui;
     private readonly TextBlock _consentTag;
     private readonly TextBlock _packageSummary = Ui.Text(string.Empty, 10.5, Ui.P.Muted);
+    private readonly List<(Border Chip, TextBlock Label, Control Content)> _tabChips = [];
 
     /// <summary>构建微信与小程序工作台页。</summary>
     /// <param name="vm">微信工作台视图模型。</param>
@@ -68,10 +69,7 @@ internal sealed class WeChatPage
         stack.Children.Add(envBar);
 
         stack.Children.Add(BuildConsentCard());
-        stack.Children.Add(BuildWorkspace());
-        stack.Children.Add(BuildSourcesCard());
-        stack.Children.Add(BuildRisksCard());
-        stack.Children.Add(BuildTrafficCard());
+        stack.Children.Add(BuildTabbed());
 
         var status = Ui.Text(string.Empty, 10.5, palette.Muted, ellipsis: true);
         status.Bind(TextBlock.TextProperty, new Binding(nameof(WeChatViewModel.StatusText)) { Source = _vm });
@@ -143,6 +141,56 @@ internal sealed class WeChatPage
         var card = Ui.Card(body);
         card.Bind(Visual.IsVisibleProperty, new Binding(nameof(WeChatViewModel.NeedsConsent)) { Source = _vm });
         return card;
+    }
+
+    /// <summary>§32 页签容器：包与产物 / 本机发现 / 静态风险 / 关联流量，切换只改显隐、不重载数据。</summary>
+    private StackPanel BuildTabbed()
+    {
+        var pages = new (string Title, Control Content)[]
+        {
+            ("包与产物", BuildWorkspace()),
+            ("本机发现", BuildSourcesCard()),
+            ("静态风险", BuildRisksCard()),
+            ("关联流量", BuildTrafficCard()),
+        };
+
+        var stack = Ui.VStack(10);
+        var bar = Ui.HStack(6);
+        for (var index = 0; index < pages.Length; index++)
+        {
+            var target = index;
+            var label = Ui.Text(pages[index].Title, 10.5, Ui.P.Muted);
+            var chip = Ui.Clickable(label, () => SelectTab(target), radius: 4, padding: new Thickness(12, 4, 12, 4));
+            bar.Children.Add(chip);
+            _tabChips.Add((chip, label, pages[index].Content));
+        }
+
+        stack.Children.Add(bar);
+        foreach (var (_, _, content) in _tabChips)
+        {
+            stack.Children.Add(content);
+        }
+
+        SelectTab(0);
+        return stack;
+    }
+
+    /// <summary>切换页签：只显隐对应内容，并把当前页签文字高亮。</summary>
+    private void SelectTab(int index)
+    {
+        if (index < 0 || index >= _tabChips.Count)
+        {
+            return;
+        }
+
+        for (var current = 0; current < _tabChips.Count; current++)
+        {
+            var active = current == index;
+            var (_, label, content) = _tabChips[current];
+            content.IsVisible = active;
+            label.Foreground = active ? Ui.P.AccentText : Ui.P.Muted;
+            label.FontWeight = active ? FontWeight.SemiBold : FontWeight.Normal;
+        }
     }
 
     private Grid BuildWorkspace()
@@ -346,9 +394,7 @@ internal sealed class WeChatPage
         ];
         body.Children.Add(Ui.TableList(columns, _vm.Risks, null, "未发现风险条目", "点击工具条「风险扫描」对当前包做静态检查。", 28));
 
-        var card = Ui.Card(body);
-        card.Bind(Visual.IsVisibleProperty, new Binding(nameof(WeChatViewModel.HasRisks)) { Source = _vm });
-        return card;
+        return Ui.Card(body);
     }
 
     /// <summary>本机发现卡片（F318）：只读扫描常见位置，点一行即导入。</summary>
@@ -381,9 +427,7 @@ internal sealed class WeChatPage
             "点击工具条「扫描本机」在常见位置查找 .wxapkg。",
             28));
 
-        var card = Ui.Card(body);
-        card.Bind(Visual.IsVisibleProperty, new Binding(nameof(WeChatViewModel.HasSources)) { Source = _vm });
-        return card;
+        return Ui.Card(body);
     }
 
     private Border BuildTrafficCard()
@@ -415,9 +459,7 @@ internal sealed class WeChatPage
             "确认授权后点击工具条「关联流量」，按当前 appid 扫描最近会话。",
             28));
 
-        var card = Ui.Card(body);
-        card.Bind(Visual.IsVisibleProperty, new Binding(nameof(WeChatViewModel.HasTraffic)) { Source = _vm });
-        return card;
+        return Ui.Card(body);
     }
 
     private static Border RiskLevelTag(string level)

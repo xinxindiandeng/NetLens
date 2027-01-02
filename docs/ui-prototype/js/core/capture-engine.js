@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.22）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* 抓包核心逻辑（原型内存版，v3.4）：把「实时采集」做成可复现的最小引擎
  * 正式实现对应 CaptureService + AppScopeFilter + CaptureSequencer（§21）：
  *  - 序号单调：新包 seq = 当前最大 seq + 1；迟到包只追加到尾部并打 late 标记，不重排
@@ -5,27 +10,27 @@
  *  - 网卡通道按 BPF 预设做入口过滤；应用通道只收所选进程；Web 通道只出代理可见的协议
  * 引擎只负责「采什么、怎么入队、何时停」，渲染仍走 core/render.js 的统一入口。 */
 const CAP_ENGINE = {
+  baseIntervalMs: 800,        // v3.22：1× 时的出包间隔；倍速 = base / speed
   intervalMs: 800,
+  speed: 1,                   // v3.22：演示倍速（0.5 / 1 / 2 / 4），由演示控制条循环切换
   timer: null,
   warned: false,
   seqFloor: 0,
   stats: { nic:{ packets:0, bytes:0, filtered:0 }, app:{ packets:0, bytes:0, filtered:0 }, web:{ packets:0, bytes:0, filtered:0 } }
 };
 
-/* 采集模板：host / port / 协议 / 栈 / 方法 / 路径（不含通道差异，通道差异在 enginePacket() 里拼） */
-const ENGINE_TEMPLATES = [
-  { host:'142.250.72.14',  port:443,  proto:'TLS 1.3',  stack:'TCP → TLS 1.3', method:'GET',  path:'/search?q=netlens' },
-  { host:'101.91.37.22',   port:443,  proto:'TLS 1.3',  stack:'TCP → TLS 1.3', method:'POST', path:'/v1/sync' },
-  { host:'203.119.130.6',  port:443,  proto:'QUIC',     stack:'UDP → QUIC',    method:'—',    path:'/rpc/msg' },
-  { host:'224.0.0.251',    port:5353, proto:'mDNS',     stack:'UDP → mDNS',    method:'—',    path:'/lan-discovery' },
-  { host:'10.0.2.20',      port:22,   proto:'SSH',      stack:'TCP → SSH',     method:'—',    path:'/session' },
-  { host:'52.112.0.18',    port:443,  proto:'TLS 1.2',  stack:'TCP → TLS 1.2', method:'POST', path:'/v2/manifest' },
-  /* 默认 BPF 预设是「仅 HTTP」（tcp port 80）：模板里必须有 80 端口流量，否则一打开就“0 包” */
-  { host:'93.184.216.34',  port:80,   proto:'HTTP/1.1', stack:'TCP → HTTP/1.1', method:'GET', path:'/index.html' },
-  { host:'10.0.2.30',      port:80,   proto:'HTTP/1.1', stack:'TCP → HTTP/1.1', method:'POST', path:'/api/login' }
-];
-/* Web 通道只会看到代理解出来的应用层协议（网卡看到的是 TLS 壳） */
-const ENGINE_WEB_PROTOS = ['HTTP/1.1', 'HTTP/2', 'WebSocket', 'TLS 1.3'];
+/* 采集模板直接取 data 层的流模板（与种子同源）：新包和历史包看起来是同一批流量
+ *  - 网卡：NIC_FLOW_TPL 全量（含 mDNS / DNS / ARP / ICMPv6 等无主流量，owner 天然 unknown）
+ *  - 应用：只取属于已勾选应用的流（没有勾选就退化为全部有主流量），归属恒为 exact
+ *  - Web：WEB_FLOW_TPL（HTTP/2 · WebSocket · 明文 HTTP/1.1 · CONNECT 隧道） */
+function engineTemplates(){
+  if (state.captureMode === 'web') return WEB_FLOW_TPL;
+  if (state.captureMode === 'app'){
+    const picked = NIC_FLOW_TPL.filter(t => t.app && state.selectedApps.indexOf(t.app) >= 0);
+    return picked.length ? picked : NIC_FLOW_TPL.filter(t => !!t.app);
+  }
+  return NIC_FLOW_TPL;
+}
 
 function engineReset(){
   CAP_ENGINE.seqFloor = PACKETS.reduce((m, p) => Math.max(m, p.seq || 0), 0);
@@ -39,6 +44,18 @@ function engineClock(){
   const d = new Date();
   const p = (n, w) => String(n).padStart(w || 2, '0');
   return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds()) + '.' + p(d.getMilliseconds(), 3);
+}
+/* 新包时间接在「已捕获的最后一个包」之后递增：种子固定在 21:04 / 21:10，
+ * 若直接用系统时钟会出现「新包时间早于历史包」的倒流，看起来不像同一次采集。
+ * ponytail: 只在当前通道数组内接续（跨通道各走各的钟），不做全局时间轴对齐。 */
+function engineNextTime(){
+  const last = PACKETS.length ? String(PACKETS[PACKETS.length - 1].time || '') : '';
+  const m = last.match(/^(\d{2}):(\d{2}):(\d{2})\.(\d{3})$/);
+  if (!m) return engineClock();
+  const ms = ((+m[1] * 60 + +m[2]) * 60 + +m[3]) * 1000 + (+m[4]) + 12 + Math.floor(Math.random() * 700);
+  const p = (n, w) => String(n).padStart(w || 2, '0');
+  const s = Math.floor(ms / 1000);
+  return p(Math.floor(s / 3600) % 24) + ':' + p(Math.floor(s / 60) % 60) + ':' + p(s % 60) + '.' + p(ms % 1000, 3);
 }
 function engineAppPool(){
   const pool = state.selectedApps.map(id => APP_BY_ID[id]).filter(a => a && a.running);
@@ -83,41 +100,43 @@ function engineBpfTerm(term, p){
   return ok;
 }
 
-/* 造一个包：通道决定源地址、URL 形态、是否可能出现「未归属」 */
+/* 造一个包：模板决定 host / 协议栈 / 方法 / 路径，通道决定源地址、URL 形态与归属质量 */
 function enginePacket(){
   const mode = state.captureMode;
-  const t = ENGINE_TEMPLATES[Math.floor(Math.random() * ENGINE_TEMPLATES.length)];
-  const pool = engineAppPool();
-  const appDef = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
-  const ephemeral = 49000 + Math.floor(Math.random() * 16000);
+  const tpl = engineTemplates();
+  const t = tpl[Math.floor(Math.random() * tpl.length)];
+  const path = t.paths[Math.floor(Math.random() * t.paths.length)];
   const isWeb = mode === 'web';
-  const proto = isWeb ? ENGINE_WEB_PROTOS[Math.floor(Math.random() * ENGINE_WEB_PROTOS.length)] : t.proto;
-  const stack = isWeb ? 'TCP → TLS → ' + proto : t.stack;
   const seq = engineNextSeq();
-  const late = Math.random() < 0.1;
+  const late = Math.random() < 0.08;
   const pkt = {
     seq: late ? Math.max(1, seq - 1) : seq,
-    time: engineClock(),
-    app: appDef ? appDef.id : null,
-    proto: proto,
-    stack: stack,
-    src: (isWeb ? '127.0.0.1' : curNic().ipv4) + ':' + ephemeral,
-    dst: t.host + ':' + t.port,
+    time: engineNextTime(),
+    app: t.app || null,
+    proto: t.proto,
+    stack: t.stack,
+    src: (isWeb ? '127.0.0.1' : curNic().ipv4) + ':' + (isWeb ? 51440 + Math.floor(Math.random() * 900) : 42000 + Math.floor(Math.random() * 2400)),
+    dst: t.host ? t.dst : (isWeb ? 'example.org:443' : t.dst),
     len: 60 + Math.floor(Math.random() * 1400),
-    owner: appDef ? (mode === 'app' ? 'exact' : ['exact', 'high', 'inferred'][Math.floor(Math.random() * 3)]) : 'unknown',
+    owner: t.owner || (mode === 'app' ? 'exact'
+      : mode === 'web' ? ['exact', 'exact', 'high'][Math.floor(Math.random() * 3)]
+      : ['exact', 'exact', 'high', 'inferred'][Math.floor(Math.random() * 4)]),
     late: late,
     method: t.method,
-    url: (isWeb ? (/HTTP\/1\.1/.test(proto) ? 'http://' : 'https://') + t.host + t.path : t.host + ':' + t.port + t.path),
-    dir: Math.random() < 0.5 ? 'out' : 'in',
-    status: 'pass'
+    /* 无主机名的流（SSH / QUIC / ARP …）URL 就是地址本身；Web 侧 CONNECT 隧道同理 */
+    url: isWeb ? (t.scheme ? t.scheme + '://' + t.host + path : path) : (t.host ? t.host + path : path),
+    dir: Math.random() < 0.55 ? 'out' : 'in',
+    /* 动态模拟也要有拦截 / 改写样本，否则「拦截改写队列」抓包时永远是空的 */
+    status: Math.random() < 0.05 ? 'blocked' : Math.random() < 0.12 ? 'modified' : 'pass'
   };
   if (late) pkt.lateMs = 5 + Math.floor(Math.random() * 30);
   return pkt;
 }
 
-/* 一次采集体：返回本次入队条数；采集关闭/只读会话时返回 -1（调用方据此决定是否继续） */
-function engineStep(){
-  if (!state.capturing || readonlySession()) return -1;
+/* 一次采集体：返回本次入队条数；采集关闭 / 只读会话时返回 -1（调用方据此决定是否继续）
+ * v3.22：force = true 时忽略「已暂停」手动推进一轮（演示控制条「单步一轮」），不改变采集开关 */
+function engineStep(force){
+  if ((!state.capturing && !force) || readonlySession()) return -1;
   const mode = state.captureMode;
   const sess = curSession();
   /* 历史会话或会话切换后 PACKETS 可能已换指向：始终写当前视图数组 */
@@ -127,12 +146,17 @@ function engineStep(){
   if (mode === 'app' && !state.selectedApps.length){
     state.capturing = false;
     CHANNELS[mode].capturing = false;
-    if (!CAP_ENGINE.warned){ CAP_ENGINE.warned = true; toast('应用通道没有选中任何应用：采集已暂停（回到应用页勾选进程后再开始）'); }
+    if (!CAP_ENGINE.warned){
+      CAP_ENGINE.warned = true;
+      toast('应用通道没有选中任何应用：采集已暂停（回到应用页勾选进程后再开始）', 'warning');
+      if (typeof render === 'function' && typeof document !== 'undefined') render();
+    }
     return -1;
   }
 
   let added = 0;
-  const batch = 1 + Math.floor(Math.random() * 3);
+  /* 每轮条数按通道区分：网卡是内核态全量（1–3），应用 / Web 走进程与代理侧（1–2），量级更像真实抓包 */
+  const batch = 1 + Math.floor(Math.random() * (mode === 'nic' ? 3 : 2));
   for (let i = 0; i < batch; i++){
     const p = enginePacket();
     if (mode === 'nic' && !engineBpfMatch(NIC_CFG.bpf, p)){ stat.filtered++; continue; }
@@ -162,6 +186,63 @@ function engineStop(){
   if (!CAP_ENGINE.timer) return;
   clearInterval(CAP_ENGINE.timer);
   CAP_ENGINE.timer = null;
+}
+/* v3.22：演示倍速（0.5× / 1× / 2× / 4× 循环）——只改演示定时器的间隔，不改任何契约与采集语义 */
+function engineSetSpeed(s){
+  const v = Math.max(0.25, Math.min(8, Number(s) || 1));
+  CAP_ENGINE.speed = v;
+  CAP_ENGINE.intervalMs = Math.max(50, Math.round(CAP_ENGINE.baseIntervalMs / v));
+  if (CAP_ENGINE.timer){
+    clearInterval(CAP_ENGINE.timer);
+    CAP_ENGINE.timer = null;
+    engineStart();
+  }
+  return v;
+}
+function engineCycleSpeed(){
+  const order = [1, 2, 4, 0.5];
+  const i = order.indexOf(CAP_ENGINE.speed);
+  return engineSetSpeed(order[(i < 0 ? 0 : i + 1) % order.length]);
+}
+/* v3.22：重置当前通道当前会话为初始演示数据（演示控制条「重置会话」）——
+ * 只恢复本会话种子（SESSION_BASE，panel-data.js 启动快照），其他通道与历史会话不受影响；历史会话只读。 */
+function engineResetSession(){
+  if (readonlySession()) return { ok:false, reason:'readonly' };
+  const s = curSession();
+  const base = typeof SESSION_BASE !== 'undefined' ? SESSION_BASE[s.id] : null;
+  if (!base) return { ok:false, reason:'no-base' };
+  const removed = Math.max(0, s.packs.length - base.packs.length);
+  const st = CAP_ENGINE.stats[state.captureMode];
+  if (st){ st.packets = 0; st.bytes = 0; st.filtered = 0; }
+  s.packs = clonePacks(base.packs);
+  s.size = base.size;
+  PACKETS = s.packs;
+  state.batchSel = [];
+  state.menu.open = false;
+  state.binv.open = false;
+  state.detailId = s.packs.length ? s.packs[0].seq : null;
+  state.detailOpen = META[state.platform].desktop && s.packs.length > 0;
+  engineReset();                     /* 重新以种子最大序号为下限、清掉无应用告警标记 */
+  return { ok:true, count:s.packs.length, removed:removed };
+}
+/* v3.22：补上缺失的「重新开始」（主工具栏「重开」/ F7 / 配置中心「应用并重新开始」共用）：
+ * 清空本通道当前会话的包并继续采集；序号不回收（沿用 CAP_ENGINE.seqFloor 下限）。历史会话只读。 */
+function restartCapture(){
+  if (readonlySession()){ toast('「' + curSession().name + '」是历史会话（只读）：请先新建会话再重新开始'); return false; }
+  const s = curSession();
+  s.packs.length = 0;
+  s.size = 0;
+  PACKETS = s.packs;
+  state.batchSel = [];
+  state.detailId = null;
+  state.detailOpen = false;
+  const st = CAP_ENGINE.stats[state.captureMode];
+  if (st){ st.packets = 0; st.bytes = 0; st.filtered = 0; }
+  state.capturing = true;
+  CHANNELS[state.captureMode].capturing = true;
+  render();
+  toast('已重新开始：清空' + MODE_LABEL[state.captureMode] + '通道当前会话并继续采集（其他通道不受影响）');
+  return true;
 }
 /* 状态栏/目标条用的实时摘要：采集中才有内容 */
 function engineLiveText(){

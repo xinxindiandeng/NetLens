@@ -208,6 +208,50 @@ public sealed class ComposerAndCompareTests
         Assert.Equal("composer.invalid_port", badPort.Error!.Code);
     }
 
+    [Fact]
+    public async Task SenderSchemes_ImportExport_RoundTripsAndRejectsInvalidBatches()
+    {
+        using var dir = new TempDirectory();
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 26, 9, 0, 0, TimeSpan.Zero));
+        var source = new ComposerService(new RecordingSender(clock), clock, Path.Combine(dir.Path, "a.json"));
+        source.SaveScheme(new SenderScheme("", "回显", SendTransport.Udp, "127.0.0.1", 9000, "48 65 6c", 2, 5));
+        source.SaveScheme(new SenderScheme("", "DNS", SendTransport.Udp, "127.0.0.1", 53, "0000"));
+
+        var json = source.ExportSchemesJson();
+        Assert.StartsWith("[", json.TrimStart(), StringComparison.Ordinal);
+        Assert.Contains("\"payloadHex\"", json, StringComparison.Ordinal);
+
+        var target = new ComposerService(new RecordingSender(clock), clock, Path.Combine(dir.Path, "b.json"));
+        var schemes = new ManageSenderSchemesUseCase(target, new UseCaseRunner(null, clock));
+        var imported = await schemes.ImportJsonAsync(new ImportSenderSchemesCommand(json), Ct);
+        Assert.True(imported.IsSuccess, imported.Error?.Message);
+        Assert.Equal(2, imported.Value);
+        Assert.Equal(2, (await schemes.ListAsync(Ct)).Value!.Count);
+
+        // 导出再导入等价：Id 保持不变（同 Id 覆盖而非重复追加）。
+        var again = await schemes.ImportJsonAsync(new ImportSenderSchemesCommand((await schemes.ExportJsonAsync(Ct)).Value!), Ct);
+        Assert.Equal(2, again.Value);
+        Assert.Equal(2, (await schemes.ListAsync(Ct)).Value!.Count);
+
+        var badJson = await schemes.ImportJsonAsync(new ImportSenderSchemesCommand("{ not json"), Ct);
+        Assert.False(badJson.IsSuccess);
+        Assert.Equal("composer.invalid_scheme_file", badJson.Error!.Code);
+        var empty = await schemes.ImportJsonAsync(new ImportSenderSchemesCommand("[]"), Ct);
+        Assert.Equal("composer.empty_scheme_file", empty.Error!.Code);
+
+        // 任一条目非法 → 整批拒绝，已有方案不受影响。
+        const string mixed = """
+            [
+              { "id": "", "name": "新增", "transport": "Tcp", "host": "127.0.0.1", "port": 80, "payloadHex": "00", "repeatCount": 1, "intervalMs": 0 },
+              { "id": "", "name": " ", "transport": "Tcp", "host": "127.0.0.1", "port": 80, "payloadHex": "00", "repeatCount": 1, "intervalMs": 0 }
+            ]
+            """;
+        var rejected = await schemes.ImportJsonAsync(new ImportSenderSchemesCommand(mixed), Ct);
+        Assert.False(rejected.IsSuccess);
+        Assert.Equal("composer.invalid_name", rejected.Error!.Code);
+        Assert.Equal(2, (await schemes.ListAsync(Ct)).Value!.Count);
+    }
+
     private sealed class RecordingSender(IClock clock) : IPacketSender
     {
         public SendPlan? Last { get; private set; }

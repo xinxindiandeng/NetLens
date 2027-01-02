@@ -1,3 +1,4 @@
+/* [原型样式 · 仅演示] 令牌唯一来源 design/tokens/platform-tokens.json；客户端实现见 docs/ui-spec/README.md */
 /* v3.9 微信与小程序工作台（§32）：全部颜色走令牌，不硬编码主题色 */
 .wx{position:relative;height:100%;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
 .wx-env{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--tk-border);border-radius:var(--card-radius);background:var(--tk-surface)}

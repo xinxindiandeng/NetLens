@@ -201,6 +201,64 @@ public sealed class ComposerService
         }
     }
 
+    /// <summary>导出全部发送方案的 JSON（与 <c>config/composer-schemes.json</c> 同格式，可直接回灌导入）。</summary>
+    public string ExportSchemesJson()
+    {
+        lock (_sync)
+        {
+            EnsureLoaded();
+            return JsonSerializer.Serialize(_schemes, FileJsonOptions);
+        }
+    }
+
+    /// <summary>
+    /// 从 JSON 导入发送方案（与方案文件同格式）：先整批校验，全部合法才逐条保存，避免导入一半留下残缺列表；
+    /// 同 Id 覆盖、无 Id 分配新 Id。返回导入条数。
+    /// </summary>
+    /// <param name="json">方案 JSON 文本。</param>
+    public int ImportSchemes(string json)
+    {
+        List<SenderScheme>? parsed;
+        try
+        {
+            parsed = JsonSerializer.Deserialize<List<SenderScheme>>(json ?? string.Empty, FileJsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            throw Invalid("composer.invalid_scheme_file", $"方案文件不是合法 JSON：{ex.Message}");
+        }
+
+        if (parsed is null || parsed.Count == 0)
+        {
+            throw Invalid("composer.empty_scheme_file", "方案文件里没有可导入的方案。");
+        }
+
+        foreach (var scheme in parsed)
+        {
+            if (scheme is null)
+            {
+                throw Invalid("composer.invalid_scheme_file", "方案文件含空条目。");
+            }
+
+            if (string.IsNullOrWhiteSpace(scheme.Name))
+            {
+                throw Invalid("composer.invalid_name", "方案名称不能为空。");
+            }
+
+            if (Validate(new ComposerSendRequest(scheme.Transport, scheme.Host, scheme.Port, scheme.PayloadHex, scheme.RepeatCount, scheme.IntervalMs)) is { } error)
+            {
+                throw new NetLensException(error);
+            }
+        }
+
+        foreach (var scheme in parsed)
+        {
+            SaveScheme(scheme);
+        }
+
+        return parsed.Count;
+    }
+
     /// <summary>校验发送请求；合法返回 <c>null</c>，非法返回 <see cref="ErrorInfo"/>。</summary>
     /// <param name="request">发送请求。</param>
     public static ErrorInfo? Validate(ComposerSendRequest request)

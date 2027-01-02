@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.22）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* 协议族与协议自适应能力：协议上下文、按协议的工具集、分层统计、端点、专家信息
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化）；按加载顺序共享全局作用域 */
 
@@ -123,7 +128,26 @@ const ENDPOINTS = [
   { addr:'fe80::1c2:9dff',    proto:'—',   pkts:38,  bytes:9400,   pct:0.5, kind:'local' }
 ];
 
-/* 专家信息（Expert Info）：级别 / 协议 / 说明 / 包号 */
+/* 专家信息（Expert Info）：级别 / 协议 / 说明 / 包号
+ * v3.18：包号全部指向真实存在的包（v3.18 扩量后网卡 seq 1088~1235 + 3 条迟到包），点击行才能跳到包 */
+/* v3.18：从扩量后的种子包中挑几条真实异常，补齐专家信息（避免只覆盖前 12 条种子） */
+function buildExtraExperts(){
+  const pick = (fn) => (SEED_PACKETS.find(fn) || {}).seq;
+  const out = [];
+  const blocked = pick(p => p.status === 'blocked' && p.proto === 'TLS 1.3');
+  if (blocked) out.push({ lv:'error', proto:'TLS 1.3', seq:blocked, text:'拦截规则命中（blocked）：请求未发出，规则见功能坞「拦截器」' });
+  const modified = pick(p => p.status === 'modified');
+  if (modified) out.push({ lv:'warn', proto:'TLS', seq:modified, text:'请求头被改写（modified）：已重算长度并保留原始包' });
+  const late = pick(p => p.late);
+  if (late) out.push({ lv:'warn', proto:'TCP', seq:late, text:'迟到包：水位归并后追加尾部，序号未重排（A9）' });
+  const ssh = pick(p => p.proto === 'SSH');
+  if (ssh) out.push({ lv:'note', proto:'SSH', seq:ssh, text:'SSH 仅显示元数据：密钥交换后为密文，不做解密' });
+  const icmp = pick(p => p.proto === 'ICMPv6');
+  if (icmp) out.push({ lv:'note', proto:'ICMPv6', seq:icmp, text:'NDP 邻居请求：IPv6 局域网发现，可忽略' });
+  return out;
+}
+const arpSeq = (SEED_PACKETS.find(p => p.proto === 'ARP') || {}).seq || 0;
+const extraExperts = buildExtraExperts();
 const EXPERTS = [
   { lv:'error', proto:'TCP',     seq:1038, text:'乱序到达：序号 1038 晚于 1042 交付，已按序号提交（A9）' },
   { lv:'warn',  proto:'TLS 1.2', seq:1037, text:'使用 TLS 1.2 与 RSA 密钥交换，建议升级 TLS 1.3' },
@@ -131,7 +155,8 @@ const EXPERTS = [
   { lv:'note',  proto:'DNS',     seq:1044, text:'mDNS 组播查询：常见于局域网设备发现' },
   { lv:'note',  proto:'HTTP/2',  seq:1042, text:'响应头缺少 content-encoding，可能为明文压缩' },
   { lv:'error', proto:'TCP',     seq:1043, text:'请求被拦截规则命中（blocked），未发送至目标' },
-  { lv:'warn',  proto:'ARP',     seq:1284, text:'ARP 应答未经请求（gratuitous），建议核对网关 MAC' }
+  { lv:'warn',  proto:'ARP',     seq:arpSeq, text:'ARP 应答未经请求（gratuitous），建议核对网关 MAC' },
+  ...extraExperts
 ];
 const EXPERT_LABEL = { error:{ label:'错误', cls:'stt-blocked' }, warn:{ label:'警告', cls:'stt-mod' }, note:{ label:'提示', cls:'stt-sent' } };
 
@@ -145,6 +170,14 @@ const QUIC_VERSIONS = { '0x00000001':"QUIC v1（RFC 9000）", '0x6b3343cf':'QUIC
 
 /* 工具共用的 Hex 字节切分（去空白与非十六进制字符，按 2 位一组） */
 function toolHexBytes(q){ return (String(q).replace(/[^0-9a-fA-F]/g, '').match(/../g) || []).map(function (x) { return x.toLowerCase(); }); }
+
+/* v3.17：curl 生成器抽成公共函数，工具箱与右键「复制为 curl」共用（授权头脱敏、不发起请求） */
+function curlCommand(p){
+  if (!p) return '';
+  const url = /^https?:\/\//.test(p.url) ? p.url : 'https://' + p.url;
+  const method = (p.method && p.method !== '—') ? p.method.toUpperCase() : 'GET';
+  return 'curl -X ' + method + " '" + url + "' \\\n  -H 'User-Agent: NetLens' \\\n  -H 'Authorization: ***（脱敏）'（由当前包 #" + p.seq + ' 生成，不发起请求）';
+}
 
 /* 「带入当前包」的取值：优先取选中包的真实字段；包体 Hex 取前 64 字节，取不到给可运行的最小样例 */
 function protoToolSample(id){
@@ -173,7 +206,13 @@ function protoToolSample(id){
     case 'quicver': return '0x00000001';
     case 'jwt': return 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln';
     case 'frag': return '0';
-    case 'seq': return '1200 65535';
+    case 'seq': {
+      /* v3.22：优先取当前选中包在其流中的相对序号与通告窗口（与 TCP 序列表同源），取不到回退样例 */
+      const p = curPkt();
+      const v = (p && typeof tcpSeqViewOf === 'function') ? tcpSeqViewOf(p) : null;
+      if (v && v.cur >= 0 && v.rows[v.cur]) return v.rows[v.cur].relSeq + ' ' + v.rows[v.cur].win;
+      return '1200 65535';
+    }
     case 'rtt': return '12 34';
     case 'dnsflag': return '0x8180';
     case 'cert': return '-----BEGIN CERTIFICATE-----\nTmV0TGVuc0NlcnQ=\n-----END CERTIFICATE-----';
@@ -275,7 +314,16 @@ function runProtoTool(id){
       const verdict = win === 0 ? '零窗口：对端缓冲满，等 Window Update'
         : rel < 0 ? '重复段（已收过）：按重传处理，不重复交付'
         : rel === 0 ? '恰好衔接：正常按序交付' : '跳跃 ' + rel + ' B：疑似丢包，等重传补齐';
-      return verdict + '（相对序号 ' + rel + '，窗口 ' + win + '）';
+      /* v3.22：附带当前选中包所在流的序列表摘要（与详情 / 协议树同一份模拟数据） */
+      let flowNote = '';
+      const p = curPkt();
+      const view = (p && typeof tcpSeqViewOf === 'function') ? tcpSeqViewOf(p) : null;
+      if (view && view.rows.length){
+        const s = view.summary;
+        flowNote = '\n当前流 ' + view.key + '：' + view.rows.length + ' 个 TCP 包（重传 ' + s.retrans + ' · 乱序 ' + s.ooo
+          + ' · 零窗口 ' + s.zero + ' · 窗口更新 ' + s.winupd + '）';
+      }
+      return verdict + '（相对序号 ' + rel + '，窗口 ' + win + '）' + flowNote;
     }
     if (id === 'rtt'){
       need();
@@ -349,9 +397,7 @@ function runProtoTool(id){
     if (id === 'curl'){
       const p = curPkt();
       if (!p) throw new Error('当前没有选中包');
-      const url = /^https?:\/\//.test(p.url) ? p.url : 'https://' + p.url;
-      const method = (p.method && p.method !== '—') ? p.method.toUpperCase() : 'GET';
-      return 'curl -X ' + method + " '" + url + "' \\\n  -H 'User-Agent: NetLens' \\\n  -H 'Authorization: ***（脱敏）'（由当前包 #' + p.seq + ' 生成，不发起请求）";
+      return curlCommand(p);
     }
     if (id === 'h2'){
       need();

@@ -1,3 +1,4 @@
+/* [原型样式 · 仅演示] 令牌唯一来源 design/tokens/platform-tokens.json；客户端实现见 docs/ui-spec/README.md */
 /* 基础：重置、壳布局、右侧设计规范面板
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
 /* v3.11：移除拆分时残留的 <style> 标签——它让 *{box-sizing:border-box} 失效，导致 textarea / 输入框撑出容器 */
@@ -95,13 +96,20 @@ kbd{font-family:"Cascadia Mono","Consolas",monospace;font-size:9.5px;border:1px 
 .ct-bad{background:rgba(220,38,38,.18);color:#FF8A80}
 .ct-note{margin:7px 0 0;font-size:10px;line-height:1.5;color:#7C8595}
 
+/* v3.21：Toast 浮条（对齐 src MainWindow.OnNotified）——右下角堆叠、最多同屏 3 条、4 秒后自动移除 */
 .toast{
-  position:fixed;left:50%;bottom:26px;transform:translate(-50%,12px);z-index:200;
-  background:#F3F6FB;color:#0B0E14;padding:9px 16px;border-radius:999px;font-size:12.5px;font-weight:600;
-  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:82vw;text-align:center;
-  box-shadow:0 12px 34px rgba(0,0,0,.4);
+  position:fixed;right:16px;bottom:18px;z-index:200;display:flex;flex-direction:column;align-items:flex-end;gap:6px;
+  pointer-events:none;max-width:min(460px,80vw);
 }
-.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast-card{
+  background:var(--tk-surface-alt);color:var(--tk-text);border:1px solid var(--tk-border);
+  padding:7px 12px;border-radius:6px;font-size:11px;line-height:1.45;max-width:100%;
+  box-shadow:0 10px 28px rgba(0,0,0,.22);word-break:break-word;animation:toastIn .18s ease-out;
+}
+.toast-card.success{background:var(--st-ok-bg);color:var(--st-ok-fg);border-color:var(--st-ok-fg)}
+.toast-card.warning{background:var(--st-late-bg);color:var(--st-late-fg);border-color:var(--st-late-fg)}
+.toast-card.error{background:var(--st-bad-bg);color:var(--st-bad-fg);border-color:var(--st-bad-fg)}
+@keyframes toastIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
 
 @media (max-width:1480px){
   /* v3.14：窄一档时只留标题，外壳栏保持单行不折成三行 */
@@ -124,4 +132,30 @@ kbd{font-family:"Cascadia Mono","Consolas",monospace;font-size:9.5px;border:1px 
 @keyframes cmdkIn{from{opacity:0;transform:translate(-50%,-6px)}to{opacity:1;transform:translate(-50%,0)}}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.001ms !important;animation-iteration-count:1 !important;transition-duration:.001ms !important;scroll-behavior:auto !important}
+}
+/* ============ v3.22：演示控制条（外壳，非产品 UI） ============ */
+.sim-bar{
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;
+  padding:8px 22px;background:#0E1013;border-bottom:1px solid rgba(255,255,255,.05);
+  font-size:11.5px;color:#A7AEBB;
+}
+.sim-cap{
+  font-size:10.5px;letter-spacing:.3px;color:#7C8492;padding:2px 7px;border-radius:999px;
+  border:1px dashed rgba(255,255,255,.14);white-space:nowrap;
+}
+.sim-btn{
+  border:1px solid rgba(255,255,255,.1);background:#171A1F;color:#D3D7DE;
+  font-size:11.5px;padding:4px 10px;border-radius:7px;white-space:nowrap;
+  transition:background .15s,color .15s,border-color .15s;
+}
+.sim-btn:hover{background:#1F232A;color:#fff}
+.sim-btn.on{background:#1D2A1F;border-color:rgba(45,164,78,.45);color:#8FE0A6}
+.sim-btn:focus-visible{outline:2px solid #6EA8FF;outline-offset:2px}
+.sim-stat{
+  margin-left:auto;font-family:var(--font-mono);font-size:10.5px;color:#8B93A1;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;
+}
+@media (max-width:720px){
+  .sim-bar{padding:7px 14px}
+  .sim-stat{margin-left:0;flex-basis:100%}
 }

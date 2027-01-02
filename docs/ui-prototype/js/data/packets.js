@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.22）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* 示例应用、封包、指标与页面名
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化）；按加载顺序共享全局作用域 */
 /* =========================================================================
@@ -79,6 +84,134 @@ const WEB_SEED = [
   { seq:2045, time:'21:10:02.515', app:'chrome',   proto:'TLS 1.3',   stack:'TCP → TLS 1.3',      src:'127.0.0.1:51432', dst:'example.org:443',         len:312,  owner:'exact', late:false, method:'—',    url:'CONNECT example.org:443（未解密）',            dir:'out', status:'pass' },
   { seq:2046, time:'21:10:02.601', app:'wechat',   proto:'HTTP/2',    stack:'TCP → TLS → HTTP/2', src:'127.0.0.1:51423', dst:'api.weixin.qq.com:443',   len:640,  owner:'exact', late:false, method:'GET',  url:'https://api.weixin.qq.com/v1/profile',        dir:'in',  status:'pass' }
 ];
+
+/* =========================================================================
+ * 3.2 v3.18 演示数据扩量（确定性生成，不用随机数：刷新后数据完全一致）
+ * 口径与上面的种子包完全一致：序号单调、时间递增、迟到包复用序号且只追加尾部、
+ * 归属质量按 Exact / High / Inferred / Unknown 分布、状态含 pass / blocked / modified / sent。
+ * 目的：让列表分页、横向滚动、列宽、统计与会话聚合在「几百条」规模下也能被真实检验。
+ * ========================================================================= */
+const NIC_FLOW_TPL = [
+  { app:'chrome',    proto:'TLS 1.3',  stack:'TCP → TLS 1.3',     host:'www.google.com',  dst:'142.250.72.14:443',  method:'GET',  paths:['/search?q=netlens','/gen_204','/complete/search?q=tls','/preferences'] },
+  { app:'chrome',    proto:'HTTP/2',   stack:'TCP → TLS → HTTP/2', host:'cdn.jsdelivr.net', dst:'151.101.1.69:443',  method:'GET',  paths:['/npm/marked@12/lib/marked.js','/npm/dayjs@1/dayjs.min.js','/npm/monaco-editor/min/vs/loader.js'] },
+  { app:'wechat',    proto:'TLS 1.3',  stack:'TCP → TLS 1.3',     host:'api.weixin.qq.com', dst:'101.91.37.22:443', method:'POST', paths:['/v1/sync','/v1/upload','/v1/profile','/v1/msg/push'] },
+  { app:'wechat',    proto:'TLS 1.3',  stack:'TCP → TLS 1.3',     host:'long.weixin.qq.com', dst:'101.91.37.30:443', method:'POST', paths:['/cgi-bin/micromsg-bin/push','/cgi-bin/micromsg-bin/heartbeat'] },
+  { app:'dingtalk',  proto:'TLS 1.3',  stack:'TCP → TLS 1.3',     host:'api.dingtalk.com', dst:'203.119.130.6:443',  method:'POST', paths:['/rpc/msg','/rpc/ack','/rpc/contact','/rpc/file/upload'] },
+  { app:'dingtalk',  proto:'QUIC',     stack:'UDP → QUIC',        host:'',                dst:'203.119.130.6:443',  method:'—',    paths:['203.119.130.6:443'] },
+  { app:'msedge',    proto:'TLS 1.2',  stack:'TCP → TLS 1.2',     host:'edge.microsoft.com', dst:'13.107.42.14:443', method:'GET',  paths:['/config/v1/edge','/update/v1/manifest','/config/v1/experiments'] },
+  { app:'code',      proto:'TLS 1.3',  stack:'TCP → TLS 1.3',     host:'marketplace.visualstudio.com', dst:'13.107.6.175:443', method:'POST', paths:['/_apis/extensionquery','/_apis/gallery/publishers','/_apis/gallery/extensions'] },
+  { app:'terminal',  proto:'SSH',      stack:'TCP → SSH',         host:'',                dst:'10.0.2.20:22',       method:'—',    paths:['10.0.2.20:22'] },
+  { app:'updater',   proto:'TLS 1.2',  stack:'TCP → TLS 1.2',     host:'updates.example.com', dst:'52.112.0.18:443', method:'GET',  paths:['/v2/manifest','/v2/latest','/v2/delta/patches'] },
+  { app:'onedrive',  proto:'TLS 1.3',  stack:'TCP → TLS 1.3',     host:'storage.live.com', dst:'13.107.140.6:443',  method:'PUT',  paths:['/upload/chunk','/sync/changes'] },
+  { app:null,        proto:'mDNS',     stack:'UDP → mDNS',        host:'',                dst:'224.0.0.251:5353',   method:'—',    paths:['224.0.0.251:5353'],           owner:'unknown' },
+  { app:null,        proto:'DNS',      stack:'UDP → DNS',         host:'',                dst:'192.168.1.1:53',     method:'—',    paths:['192.168.1.1:53'],             owner:'unknown' },
+  { app:null,        proto:'ARP',      stack:'链路 → ARP',         host:'',                dst:'192.168.1.1:0',      method:'—',    paths:['gateway 192.168.1.1'],         owner:'unknown' },
+  { app:null,        proto:'ICMPv6',   stack:'ICMPv6 → NDP',      host:'',                dst:'ff02::1:ff00:1',     method:'—',    paths:['ff02::1:ff00:1'],              owner:'unknown' },
+  /* v3.19：默认 BPF 预设是「仅 HTTP」（tcp port 80），模板里必须留明文 HTTP 流量，
+   * 否则网卡通道一点「启动」就被自己的过滤器筛成 0 包（真实网卡上明文 HTTP 也确实常见） */
+  { app:'chrome',    proto:'HTTP/1.1', stack:'TCP → HTTP/1.1',     host:'neverssl.com',    dst:'93.184.216.34:80',   method:'GET',  paths:['/','/index.html','/favicon.ico'] },
+  { app:'updater',   proto:'HTTP/1.1', stack:'TCP → HTTP/1.1',     host:'updates.example.com', dst:'52.112.0.18:80', method:'GET',  paths:['/v2/latest','/v2/manifest'] }
+];
+/* 时间戳：全部落在 21:04:SS.mmm（秒数由序号推出来，保证单调递增） */
+function demoNicTime(sec){
+  const s = Math.floor(sec), ms = Math.round((sec - s) * 1000);
+  return '21:04:' + (s < 10 ? '0' : '') + s + '.' + (ms < 10 ? '00' + ms : ms < 100 ? '0' + ms : '' + ms);
+}
+function genNicSeed(count){
+  const out = [];
+  for (let i = 0; i < count; i++){
+    const t = NIC_FLOW_TPL[i % NIC_FLOW_TPL.length];
+    const path = t.paths[i % t.paths.length];
+    out.push({
+      seq: 1048 + i,
+      time: demoNicTime(13.02 + i * (0.011 + ((i * 13) % 97) / 8000)),
+      app: t.app,
+      proto: t.proto,
+      stack: t.stack,
+      src: '10.0.2.15:' + (42000 + (i * 17) % 2000),
+      dst: t.dst,
+      len: 180 + (i * 137) % 1400,
+      owner: t.owner || (i % 10 < 6 ? 'exact' : i % 10 < 9 ? 'high' : 'inferred'),
+      late: false,
+      method: t.method,
+      url: t.host ? t.host + path : path,
+      dir: i % 5 === 3 ? 'in' : 'out',
+      status: i % 17 === 0 ? 'blocked' : i % 17 === 5 ? 'modified' : i % 17 === 11 ? 'sent' : 'pass'
+    });
+  }
+  /* 迟到包：复用较早序号、只追加到尾部（与种子里 1038 late 同一口径），用来验证「保序提交」 */
+  [3, 41, 118].forEach((k, n) => {
+    const base = out[k];
+    out.push(Object.assign({}, base, { time: demoNicTime(24.31 + n * 0.42), late: true, lateMs: 12 + n * 9 }));
+  });
+  return out;
+}
+SEED_PACKETS.push.apply(SEED_PACKETS, genNicSeed(188));
+
+/* v3.22：服务端回程包（source = 远端服务，direction = 入站）——TCP 序列表要能演示「相对 Ack 随反方向推进」
+ * 与入站方向的乱序 / 重传 / 零窗口，种子必须同时含客户端 → 服务端与服务端 → 客户端两侧数据。
+ * 只给 3 条已存在的流各补 4 个回程包（SSH / 明文 HTTP / TLS），不改动原有 203 包的序号与统计口径。 */
+function genNicReplies(){
+  const base = [
+    { app:'terminal', proto:'SSH',      stack:'TCP → SSH',      src:'10.0.2.20:22',         dst:'10.0.2.15:51722', url:'10.0.2.20:22' },
+    { app:'chrome',   proto:'HTTP/1.1', stack:'TCP → HTTP/1.1', src:'93.184.216.34:80',     dst:'10.0.2.15:42618', url:'neverssl.com/' },
+    { app:'chrome',   proto:'TLS 1.3',  stack:'TCP → TLS 1.3',  src:'142.250.72.14:443',    dst:'10.0.2.15:52344', url:'www.google.com/search?q=netlens' }
+  ];
+  const lens = [54, 890, 1400, 298];   /* 54 = 纯 ACK（无载荷，用来演示 ACK 行与窗口更新） */
+  const out = [];
+  base.forEach((b, bi) => {
+    lens.forEach((len, li) => {
+      out.push({
+        seq: 1240 + bi * 4 + li,
+        time: demoNicTime(26.04 + bi * 0.41 + li * 0.037),
+        app: b.app, proto: b.proto, stack: b.stack,
+        src: b.src, dst: b.dst,
+        len: len,
+        owner: 'exact', late: false, method: '—', url: b.url,
+        dir: 'in', status: 'pass'
+      });
+    });
+  });
+  return out;
+}
+SEED_PACKETS.push.apply(SEED_PACKETS, genNicReplies());
+
+const WEB_FLOW_TPL = [
+  { app:'chrome',   proto:'HTTP/2',    stack:'TCP → TLS → HTTP/2', host:'api.weixin.qq.com',         scheme:'https', method:'GET',  paths:['/v1/sync?scene=web','/v1/profile','/v1/feed','/v1/settings'] },
+  { app:'wechat',   proto:'HTTP/2',    stack:'TCP → TLS → HTTP/2', host:'api.weixin.qq.com',         scheme:'https', method:'POST', paths:['/v1/upload','/v1/msg/send','/v1/report'] },
+  { app:'dingtalk', proto:'WebSocket', stack:'TCP → TLS → WS',     host:'stream.dingtalk.com',       scheme:'wss',   method:'GET',  paths:['/rpc?upgrade=1','/rpc?upgrade=1&seq=2'] },
+  { app:'chrome',   proto:'HTTP/1.1',  stack:'TCP → HTTP/1.1',     host:'neverssl.com',              scheme:'http',  method:'GET',  paths:['/','/index.html'] },
+  { app:'msedge',   proto:'HTTP/1.1',  stack:'TCP → HTTP/1.1',     host:'edge.microsoft.com',        scheme:'http',  method:'GET',  paths:['/config/v1/edge','/favicon.ico'] },
+  { app:'code',     proto:'HTTP/2',    stack:'TCP → TLS → HTTP/2', host:'marketplace.visualstudio.com', scheme:'https', method:'POST', paths:['/_apis/extensionquery','/_apis/gallery/extensions'] },
+  { app:'chrome',   proto:'TLS 1.3',   stack:'TCP → TLS 1.3',      host:'',                          scheme:'',      method:'—',    paths:['CONNECT example.org:443（未解密）','CONNECT github.com:443（未解密）'] }
+];
+function genWebSeed(count){
+  const out = [];
+  let seed = 2051;
+  for (let i = 0; i < count; i++){
+    const t = WEB_FLOW_TPL[i % WEB_FLOW_TPL.length];
+    const path = t.paths[i % t.paths.length];
+    const url = t.scheme ? t.scheme + '://' + t.host + path : path;
+    out.push({
+      seq: seed++,   /* v3.18：会话 3 复用前 4 条历史事务，所以这里沿用递增序号 */
+      time: '21:10:03.' + (100 + (i * 37) % 800),
+      app: t.app,
+      proto: t.proto,
+      stack: t.stack,
+      src: '127.0.0.1:' + (51440 + (i * 13) % 900),
+      dst: t.host ? t.host + ':443' : 'example.org:443',
+      len: 240 + (i * 211) % 1600,
+      owner: 'exact',
+      late: false,
+      method: t.method,
+      url: url,
+      dir: i % 4 === 3 ? 'in' : 'out',
+      status: i % 13 === 0 ? 'blocked' : i % 13 === 7 ? 'modified' : 'pass'
+    });
+  }
+  return out;
+}
+WEB_SEED.push.apply(WEB_SEED, genWebSeed(42));
 
 /* 通道/会话切换只换「指向」，包本身不搬家；克隆用于重新开始与新建会话，避免共享引用 */
 function clonePacket(p){ return Object.assign({}, p); }

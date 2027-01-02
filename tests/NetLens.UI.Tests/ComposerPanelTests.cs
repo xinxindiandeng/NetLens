@@ -49,6 +49,26 @@ public sealed class ComposerPanelTests
     }
 
     [Fact]
+    public void RepeatAndInterval_ParseDefaultsAndRejectsOutOfRange()
+    {
+        Assert.True(ComposerInput.TryParseRepeatAndInterval(null, null, out var repeat, out var interval, out var error));
+        Assert.Null(error);
+        Assert.Equal(1, repeat);
+        Assert.Equal(TimeSpan.Zero, interval);
+
+        Assert.True(ComposerInput.TryParseRepeatAndInterval(" 5 ", " 250 ", out repeat, out interval, out error));
+        Assert.Equal(5, repeat);
+        Assert.Equal(TimeSpan.FromMilliseconds(250), interval);
+
+        Assert.False(ComposerInput.TryParseRepeatAndInterval("0", null, out _, out _, out var repeatError));
+        Assert.Contains("1–1000", repeatError!, StringComparison.Ordinal);
+        Assert.False(ComposerInput.TryParseRepeatAndInterval(null, "600001", out _, out _, out var intervalError));
+        Assert.Contains("0–600000", intervalError!, StringComparison.Ordinal);
+        Assert.False(ComposerInput.TryParseRepeatAndInterval("x", null, out _, out _, out var intError));
+        Assert.Contains("需要整数", intError!, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Draft_ParsesUdpTargetAndHexPayload()
     {
         var ok = ComposerInput.TryBuildDraft("udp", "[::1]:9000", "48 65-6c6c6f", "3", "20", out var draft, out var error);

@@ -14,6 +14,7 @@ using NetLens.Kernel.Contracts;
 using NetLens.Kernel.Models;
 using NetLens.Kernel.Primitives;
 using NetLens.Services.Replay;
+using NetLens.UI.Services;
 
 /// <summary>发送器面板的一个输入字段。</summary>
 /// <param name="Label">字段名。</param>
@@ -56,8 +57,10 @@ internal sealed record ComposerSpec(string Id, string Title, bool Http, IReadOnl
             new ComposerField("URL", "http://example.com/path"),
             new ComposerField("头", "每行一条 Name: Value", Multiline: true),
             new ComposerField("体", "请求体（UTF-8）", Multiline: true),
+            new ComposerField("次数", "1–1000，缺省 1"),
+            new ComposerField("间隔毫秒", "0–600000，缺省 0"),
         ],
-        "按 ReplayService 以明文 http 新建连接发送（无 TLS 客户端、不回抓响应）；https 请走代理抓包。");
+        "按 ReplayService 以明文 http 新建连接发送（无 TLS 客户端、https 请走代理抓包）；可循环多次，收到回包后可「查看响应」。");
 
     /// <summary>按面板 Id 取定义；未登记的面板返回 <c>null</c>（仍走纯不可用页）。</summary>
     /// <param name="panelId">面板 Id。</param>
@@ -204,6 +207,32 @@ internal static class ComposerInput
         }
 
         var repeat = 1;
+        TimeSpan interval;
+        if (!TryParseRepeatAndInterval(repeatText, intervalText, out repeat, out interval, out error))
+        {
+            return false;
+        }
+
+        draft = new ComposerDraft(transport, host, port, payload, repeat, interval);
+        return true;
+    }
+
+    /// <summary>解析次数与间隔（空 = 缺省 1 次 / 0 毫秒）。</summary>
+    /// <param name="repeatText">次数文本。</param>
+    /// <param name="intervalText">间隔毫秒文本。</param>
+    /// <param name="repeat">发送次数。</param>
+    /// <param name="interval">发送间隔。</param>
+    /// <param name="error">失败原因（中文）。</param>
+    public static bool TryParseRepeatAndInterval(
+        string? repeatText,
+        string? intervalText,
+        out int repeat,
+        out TimeSpan interval,
+        out string? error)
+    {
+        repeat = 1;
+        interval = TimeSpan.Zero;
+        error = null;
         if (!string.IsNullOrWhiteSpace(repeatText) && !int.TryParse(repeatText.Trim(), out repeat))
         {
             error = $"次数非法：{repeatText}（需要整数）。";
@@ -216,20 +245,20 @@ internal static class ComposerInput
             return false;
         }
 
-        var interval = 0;
-        if (!string.IsNullOrWhiteSpace(intervalText) && !int.TryParse(intervalText.Trim(), out interval))
+        var intervalMs = 0;
+        if (!string.IsNullOrWhiteSpace(intervalText) && !int.TryParse(intervalText.Trim(), out intervalMs))
         {
             error = $"间隔非法：{intervalText}（需要整数毫秒）。";
             return false;
         }
 
-        if (interval is < 0 or > 600_000)
+        if (intervalMs is < 0 or > 600_000)
         {
-            error = $"间隔非法：{interval}（应在 0–600000 毫秒）。";
+            error = $"间隔非法：{intervalMs}（应在 0–600000 毫秒）。";
             return false;
         }
 
-        draft = new ComposerDraft(transport, host, port, payload, repeat, TimeSpan.FromMilliseconds(interval));
+        interval = TimeSpan.FromMilliseconds(intervalMs);
         return true;
     }
 
@@ -395,6 +424,8 @@ internal sealed class ComposerPanel
     private static readonly Endpoint DefaultSource = new(IPAddress.Any, 0);
 
     private readonly ComposerSpec _spec;
+    private readonly MainWindow _host;
+    private readonly UiServices _ui;
     private readonly ComposerService? _composer;
     private readonly ReplayService? _replay;
     private readonly ManageSenderSchemesUseCase? _schemes;
@@ -402,16 +433,33 @@ internal sealed class ComposerPanel
     private readonly StackPanel? _schemeList;
     private readonly TextBlock? _schemeStatus;
     private readonly TextBlock _status;
+    private readonly Border? _responseButton;
     private readonly List<TextBox> _inputs = [];
+    private CancellationTokenSource? _sendCts;
+    private bool _stopRequested;
+    private ReplayHttpResponse? _lastResponse;
+    private string? _lastResponseTarget;
 
     /// <summary>构建发送器面板。</summary>
+    /// <param name="host">主窗口（状态提示、弹窗宿主）。</param>
+    /// <param name="ui">UI 服务（文件选择：方案导入 / 导出）。</param>
     /// <param name="spec">面板定义。</param>
     /// <param name="composer">发送器服务（TCP/UDP；未装配为 <c>null</c>）。</param>
     /// <param name="replay">重放服务（HTTP；未装配为 <c>null</c>）。</param>
-    /// <param name="schemes">发送方案管理用例（可选；提供时 TCP/UDP 面板可保存 / 填入 / 删除方案）。</param>
-    public ComposerPanel(ComposerSpec spec, ComposerService? composer, ReplayService? replay, ManageSenderSchemesUseCase? schemes = null)
+    /// <param name="schemes">发送方案管理用例（可选；提供时 TCP/UDP 面板可保存 / 填入 / 删除 / 导入 / 导出方案）。</param>
+    public ComposerPanel(
+        MainWindow host,
+        UiServices ui,
+        ComposerSpec spec,
+        ComposerService? composer,
+        ReplayService? replay,
+        ManageSenderSchemesUseCase? schemes = null)
     {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(ui);
         ArgumentNullException.ThrowIfNull(spec);
+        _host = host;
+        _ui = ui;
         _spec = spec;
         _composer = composer;
         _replay = replay;
@@ -454,6 +502,21 @@ internal sealed class ComposerPanel
         _status = Ui.Text(ReadyText(), 10.5, palette.Muted, ellipsis: true, mono: true);
         _status.TextWrapping = TextWrapping.Wrap;
         actions.Children.Add(Button("发送", SendAsync, accent: true));
+        actions.Children.Add(Button("停止", () =>
+        {
+            StopSend();
+            return Task.CompletedTask;
+        }));
+        if (spec.Http)
+        {
+            _responseButton = Button("查看响应", () =>
+            {
+                ShowResponse();
+                return Task.CompletedTask;
+            });
+            actions.Children.Add(_responseButton);
+        }
+
         actions.Children.Add(Button("清空", () =>
         {
             foreach (var box in _inputs)
@@ -499,6 +562,8 @@ internal sealed class ComposerPanel
                 schemeActions.Children.Add(_schemeName);
                 schemeActions.Children.Add(Button("保存当前为方案", SaveSchemeAsync, accent: true));
                 schemeActions.Children.Add(Button("刷新方案", ReloadSchemesAsync));
+                schemeActions.Children.Add(Button("导入…", ImportSchemesAsync));
+                schemeActions.Children.Add(Button("导出…", ExportSchemesAsync));
                 body.Children.Add(schemeActions);
                 body.Children.Add(_schemeList);
                 body.Children.Add(_schemeStatus);
@@ -550,6 +615,20 @@ internal sealed class ComposerPanel
 
     private Task SendAsync() => _spec.Http ? SendHttpAsync() : SendPacketAsync();
 
+    /// <summary>停止当前发送（TCP/UDP 或 HTTP 循环）：取消在途请求，状态行如实标注。</summary>
+    private void StopSend()
+    {
+        if (_sendCts is null)
+        {
+            Status("当前没有正在进行的发送。");
+            return;
+        }
+
+        _stopRequested = true;
+        _sendCts.Cancel();
+        Status("已请求停止：正在中断当前发送…");
+    }
+
     private async Task SendPacketAsync()
     {
         if (_composer is not { } composer)
@@ -572,31 +651,44 @@ internal sealed class ComposerPanel
         }
 
         Status($"正在解析 {draft!.Host} …");
+        _stopRequested = false;
         using var cts = new CancellationTokenSource(SendTimeout);
-        var result = await composer.SendAsync(
-            new ComposerSendRequest(
-                draft.Transport,
-                draft.Host,
-                draft.Port,
-                Convert.ToHexString(draft.Payload),
-                draft.RepeatCount,
-                (int)draft.Interval.TotalMilliseconds),
-            cts.Token).ConfigureAwait(true);
-        if (!result.IsSuccess)
+        _sendCts = cts;
+        try
         {
-            Status($"发送失败：{result.Error!.Message}", failed: true);
-            return;
-        }
+            var result = await composer.SendAsync(
+                new ComposerSendRequest(
+                    draft.Transport,
+                    draft.Host,
+                    draft.Port,
+                    Convert.ToHexString(draft.Payload),
+                    draft.RepeatCount,
+                    (int)draft.Interval.TotalMilliseconds),
+                cts.Token).ConfigureAwait(true);
+            if (!result.IsSuccess)
+            {
+                Status($"发送失败：{result.Error!.Message}", failed: true);
+                return;
+            }
 
-        var receipt = result.Value!;
-        var text = $"已发送 {receipt.SentCount} 次 / {receipt.BytesSent} 字节 / {receipt.Elapsed.TotalMilliseconds:F0} ms → {draft.Host}:{draft.Port}";
-        if (receipt.FailedCount > 0)
+            var receipt = result.Value!;
+            var text = $"已发送 {receipt.SentCount} 次 / {receipt.BytesSent} 字节 / {receipt.Elapsed.TotalMilliseconds:F0} ms → {draft.Host}:{draft.Port}";
+            if (receipt.FailedCount > 0)
+            {
+                Status($"{text}；失败 {receipt.FailedCount} 次：{receipt.Error?.Message}", failed: true);
+                return;
+            }
+
+            Status(text);
+        }
+        catch (OperationCanceledException)
         {
-            Status($"{text}；失败 {receipt.FailedCount} 次：{receipt.Error?.Message}", failed: true);
-            return;
+            Status(_stopRequested ? "已停止发送。" : "已中止：单次发送超过 30 秒未完成。", failed: true);
         }
-
-        Status(text);
+        finally
+        {
+            _sendCts = null;
+        }
     }
 
     private async Task SendHttpAsync()
@@ -613,33 +705,135 @@ internal sealed class ComposerPanel
             return;
         }
 
-        Status("正在发送（明文 http，单次）…");
-        using var cts = new CancellationTokenSource(SendTimeout);
-        var result = await replay.ResendRequestAsync(new ReplayResendRequest(request!), cts.Token).ConfigureAwait(true);
-        if (!result.IsSuccess || result.Send is not { } receipt)
+        if (!ComposerInput.TryParseRepeatAndInterval(Value(4), Value(5), out var repeat, out var interval, out error))
         {
-            Status($"发送失败：{result.Error?.Message ?? result.Summary?.Warning ?? "未知原因"}", failed: true);
+            Status(error!, failed: true);
             return;
         }
 
-        var text = $"已发送 {receipt.SentCount} 次 / {receipt.BytesSent} 字节 / {receipt.Elapsed.TotalMilliseconds:F0} ms → {result.Target}";
-        if (result.Response is { } response)
+        _stopRequested = false;
+        using var stopCts = new CancellationTokenSource();
+        _sendCts = stopCts;
+        var startedAt = DateTimeOffset.UtcNow;
+        var sent = 0;
+        long bytes = 0;
+        string? target = null;
+        ReplayHttpResponse? lastResponse = null;
+        string? failure = null;
+        try
         {
-            var preview = string.IsNullOrEmpty(response.BodyPreview) ? "无正文" : OneLine(response.BodyPreview);
-            text += $"；响应 {response.StatusCode} {response.ReasonPhrase}（{response.BodyBytes} 字节{(response.Truncated ? "，已截断" : string.Empty)}）：{preview}";
+            for (var index = 0; index < repeat; index++)
+            {
+                if (index > 0 && interval > TimeSpan.Zero)
+                {
+                    await Task.Delay(interval, stopCts.Token).ConfigureAwait(true);
+                }
+
+                Status($"正在发送 {index + 1}/{repeat} …");
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(stopCts.Token);
+                attemptCts.CancelAfter(SendTimeout);
+                var result = await replay.ResendRequestAsync(new ReplayResendRequest(request!), attemptCts.Token).ConfigureAwait(true);
+                if (!result.IsSuccess || result.Send is not { } receipt)
+                {
+                    failure = result.Error?.Message ?? result.Summary?.Warning ?? "未知原因";
+                    break;
+                }
+
+                sent++;
+                bytes += receipt.BytesSent;
+                if (result.Target is { } endpoint)
+                {
+                    target = endpoint.ToString();
+                }
+
+                lastResponse = result.Response ?? lastResponse;
+            }
         }
-        else
+        catch (OperationCanceledException)
         {
-            text += "（未回包或响应无法解析）";
+            failure = _stopRequested ? "已停止发送。" : "单次发送超过 30 秒未完成。";
+        }
+        finally
+        {
+            _sendCts = null;
         }
 
-        if (receipt.FailedCount > 0)
+        _lastResponse = lastResponse;
+        _lastResponseTarget = target;
+        if (_responseButton is not null)
         {
-            Status($"{text}；失败 {receipt.FailedCount} 次：{receipt.Error?.Message}", failed: true);
+            _responseButton.Opacity = lastResponse is null ? 0.55 : 1;
+        }
+
+        var elapsed = (DateTimeOffset.UtcNow - startedAt).TotalMilliseconds;
+        var text = $"已发送 {sent}/{repeat} 次 / {bytes} 字节 / {elapsed:F0} ms → {target ?? "（未确定目标）"}";
+        if (lastResponse is { } response)
+        {
+            var preview = string.IsNullOrEmpty(response.BodyPreview) ? "无正文" : OneLine(response.BodyPreview);
+            text += $"；最后响应 {response.StatusCode} {response.ReasonPhrase}（{response.BodyBytes} 字节{(response.Truncated ? "，已截断" : string.Empty)}）：{preview}";
+        }
+        else if (sent > 0)
+        {
+            text += "（对端未回包或响应无法解析）";
+        }
+
+        if (failure is not null)
+        {
+            Status($"{text}；中止原因：{failure}", failed: true);
             return;
         }
 
         Status(text);
+    }
+
+    /// <summary>查看最近一次 HTTP 响应：状态行 + 响应头 + 正文预览（只读窗口，可复制）。</summary>
+    private void ShowResponse()
+    {
+        if (_lastResponse is not { } response)
+        {
+            Status("还没有可查看的响应：先点「发送」并成功收到回包。", failed: true);
+            return;
+        }
+
+        var body = new TextBox
+        {
+            Text = BuildResponseText(response, _lastResponseTarget),
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            FontFamily = Ui.MonoFont,
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.NoWrap,
+        };
+        var window = new Window
+        {
+            Title = "发送器 · 响应查看",
+            Width = 760,
+            Height = 540,
+            Background = Ui.P.Surface,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new Border { Padding = new Thickness(12), Child = body },
+        };
+        _ = window.ShowDialog(_host);
+    }
+
+    /// <summary>拼装响应查看文本（状态行 / 响应头 / 正文预览）。</summary>
+    private static string BuildResponseText(ReplayHttpResponse response, string? target)
+    {
+        var text = new StringBuilder();
+        text.Append("目标：").AppendLine(target ?? "-");
+        text.Append("状态：").Append(response.StatusCode).Append(' ').AppendLine(response.ReasonPhrase ?? string.Empty);
+        text.Append("正文：").Append(response.BodyBytes).Append(" 字节").AppendLine(response.Truncated ? "（已按上限截断）" : string.Empty);
+        text.AppendLine();
+        text.AppendLine("响应头：");
+        foreach (var header in response.Headers)
+        {
+            text.Append("  ").Append(header.Key).Append(": ").AppendLine(header.Value);
+        }
+
+        text.AppendLine();
+        text.AppendLine("正文预览：");
+        text.Append(response.BodyPreview ?? "（无正文）");
+        return text.ToString();
     }
 
     /// <summary>状态行只显示一行：换行与连续空白压成单个空格，过长截断。</summary>
@@ -775,6 +969,77 @@ internal sealed class ComposerPanel
         catch (Exception ex)
         {
             _schemeStatus.Text = "⚠ 保存发送方案失败：" + ex.Message;
+        }
+    }
+
+    /// <summary>导入发送方案文件（与 config/composer-schemes.json 同格式；整批校验失败不写入任何方案）。</summary>
+    private async Task ImportSchemesAsync()
+    {
+        if (_schemes is null || _schemeStatus is null)
+        {
+            return;
+        }
+
+        var picked = await _ui.Files.PickOpenAsync(new UiFilePickerOptions("导入发送方案（.json）", ["*.json"])).ConfigureAwait(true);
+        if (picked.Count == 0)
+        {
+            return;
+        }
+
+        string text;
+        try
+        {
+            text = await File.ReadAllTextAsync(picked[0]).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            _schemeStatus.Text = "⚠ 读取方案文件失败：" + ex.Message;
+            return;
+        }
+
+        var result = await _schemes.ImportJsonAsync(new ImportSenderSchemesCommand(text), CancellationToken.None).ConfigureAwait(true);
+        if (!result.IsSuccess)
+        {
+            _schemeStatus.Text = "⚠ 导入发送方案失败：" + (result.Error?.Message ?? "未知原因");
+            return;
+        }
+
+        await ReloadSchemesAsync().ConfigureAwait(true);
+        if (_schemeStatus is not null)
+        {
+            _schemeStatus.Text = $"已导入 {result.Value} 个发送方案 · {Path.GetFileName(picked[0])}。";
+        }
+    }
+
+    /// <summary>导出全部发送方案到 JSON 文件（与方案文件同格式，可直接回灌「导入…」）。</summary>
+    private async Task ExportSchemesAsync()
+    {
+        if (_schemes is null || _schemeStatus is null)
+        {
+            return;
+        }
+
+        var path = await _ui.Files.PickSaveAsync(new UiFilePickerOptions("导出发送方案（.json）", ["*.json"])).ConfigureAwait(true);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        var result = await _schemes.ExportJsonAsync(CancellationToken.None).ConfigureAwait(true);
+        if (!result.IsSuccess)
+        {
+            _schemeStatus.Text = "⚠ 导出发送方案失败：" + (result.Error?.Message ?? "未知原因");
+            return;
+        }
+
+        try
+        {
+            await File.WriteAllTextAsync(path, result.Value ?? "[]").ConfigureAwait(true);
+            _schemeStatus.Text = $"已导出方案文件 · {Path.GetFileName(path)}。";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            _schemeStatus.Text = "⚠ 写入方案文件失败：" + ex.Message;
         }
     }
 

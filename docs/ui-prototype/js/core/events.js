@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.23）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* 事件委托、键盘快捷键、字节选区、直达参数与初始化
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化）；按加载顺序共享全局作用域 */
 /* =========================================================================
@@ -510,6 +515,14 @@ document.addEventListener('input', e => {
     render();
     return;
   }
+  const mq = t.closest('[data-role="m-query"]');
+  if (mq){
+    /* v3.17：移动端搜索词，列表与「显示 N / M」随输入即时更新 */
+    if (composing) return;
+    state.mQuery = mq.value;
+    render();
+    return;
+  }
   const ck = t.closest('[data-role="cmdk-q"]');
   if (ck){
     if (composing) return;
@@ -535,6 +548,20 @@ document.addEventListener('input', e => {
 document.addEventListener('keydown', e => {
   const t = e.target;
   const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+
+  /* v3.21：改键捕获优先于其它按键（Esc 取消 / 单独修饰键忽略 / 组合走 TrySet） */
+  if (state.rebind){ shortcutCaptureKey(e); return; }
+
+  /* v3.21：全局快捷键按当前映射分发（改键立即生效；Ctrl 与 ⌘ 等价）。
+   * 模态对话框 / 复杂面板弹窗打开时不抢键（改键弹窗已在上面单独处理），Esc 仍由下方逐层关闭逻辑处理 */
+  if (!state.dialog && !state.panelDialog && e.key !== 'Escape'){
+    const sc = shortcutMatchEvent(e);
+    if (sc){
+      e.preventDefault();
+      shortcutRun(sc);
+      return;
+    }
+  }
 
   /* 查看器查找框 / 备注输入框的局部按键（先于全局处理，避免 Enter 误触菜单、Esc 直接关查看器） */
   if (t && t.closest){
@@ -569,14 +596,7 @@ document.addEventListener('keydown', e => {
     }
   }
 
-  /* v3.14：命令面板 Ctrl/⌘+K 开关；打开时 ↑/↓ 选择、Enter 执行、Esc 关闭（IME 组合中不执行） */
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'k' || e.key === 'K')){
-    if (!META[state.platform].desktop) return;
-    e.preventDefault();
-    state.cmdOpen = !state.cmdOpen; state.cmdQuery = ''; state.cmdIndex = 0;
-    render();
-    return;
-  }
+  /* v3.14：命令面板（Ctrl/⌘+K 开关已由 v3.21 全局快捷键映射分发）；打开时 ↑/↓ 选择、Enter 执行、Esc 关闭 */
   if (state.cmdOpen){
     if (e.key === 'Escape'){ e.preventDefault(); state.cmdOpen = false; state.cmdQuery = ''; render(); return; }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp'){
@@ -637,6 +657,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape'){
     if (state.menuGroup){ state.menuGroup = null; render(); return; }   /* v3.5：先收工具二级菜单 */
     if (state.dialog){ state.dialog = null; render(); return; }
+    if (state.panelDialog){ state.panelDialog = null; render(); return; }   /* v3.23：复杂面板弹窗（先于底层浮层） */
     if (state.mobilePanel){ state.mobilePanel = null; render(); return; }
     if (state.binv.open){
       /* Esc 逐层关闭：查找条 → 备注编辑 → 查看器 */
@@ -649,12 +670,18 @@ document.addEventListener('keydown', e => {
     return;
   }
 
-  /* 参考软件快捷键（§26.4 主工具栏）：F4 配置 / F5 启动 / F6 停止 / F7 重新开始 / F8 发送 / F9 停止发送 */
+  /* 参考软件快捷键（§26.4 主工具栏）：F4 配置 / F6 停止 / F7 重新开始 / F8 发送 / F9 停止发送
+   * （F5 当前页刷新已归入 v3.21 全局快捷键表，由 UiShortcutMap 默认键位分发，可改键） */
   if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey){
     const k = e.key;
     if (k === 'F4'){ e.preventDefault(); state.dialog = 'capture'; render(); return; }
-    if (k === 'F5'){ e.preventDefault(); state.capturing = true; render(); toast('已开始采集（F5）'); return; }
-    if (k === 'F6'){ e.preventDefault(); state.capturing = false; render(); toast('已停止采集（F6）'); return; }
+    if (k === 'F6'){
+      e.preventDefault();
+      state.capturing = false;
+      if (!readonlySession()) CHANNELS[state.captureMode].capturing = false;   /* v3.22：同步通道态，切走再回来仍是停止 */
+      render(); toast('已停止采集（F6）');
+      return;
+    }
     if (k === 'F7'){ e.preventDefault(); restartCapture(); return; }
     if (k === 'F8'){ e.preventDefault(); doPanelAction('sender-start', { dataset:{} }); return; }
     if (k === 'F9'){ e.preventDefault(); doPanelAction('sender-stop', { dataset:{} }); return; }
@@ -711,8 +738,13 @@ document.addEventListener('keydown', e => {
     if (th === 'dark' || th === 'light' || th === 'system'){ state.themePref = th; if (th !== 'system') state.theme = th; }
     const ac = q.get('accent');   if (ac && ACCENT_PRESETS.some(a => a.id === ac)) state.accent = ac;
     /* v3.0 直达：&panel=composer 切右侧功能坞；&dialog=capture 打开配置；移动端 &panel 打开全屏面板
-     * v3.1 增量：&dialog=sessions 会话管理 / &dialog=config&cfg=storage 配置中心指定页签 */
-    const pn = q.get('panel');    if (pn && PANEL_BY_ID[pn]) state.dockPanel = pn;
+     * v3.1 增量：&dialog=sessions 会话管理 / &dialog=config&cfg=storage 配置中心指定页签
+     * v3.23：&panel 指向复杂面板（承载面 dialog）时直接以弹窗打开，便于评审发直达链接 */
+    const pn = q.get('panel');
+    if (pn && PANEL_BY_ID[pn]){
+      if (META[state.platform].desktop && PANEL_BY_ID[pn].surface === 'dialog') state.panelDialog = pn;
+      else { state.dockPanel = pn; if (META[state.platform].desktop) state.dockOpen = true; }   /* v3.25：轻量面板深链展开右侧功能坞（原先只写 dockPanel 看不到） */
+    }
     const dg = q.get('dialog');   if (dg && ['capture','proxy','upstream','about','sessions','config','nic'].includes(dg)) state.dialog = dg;
     const ct = q.get('cfg');      if (ct && CFG_TABS.some(t => t[0] === ct)) state.cfgTab = ct;
     /* v3.3 直达：&mode=nic|app|web 切通道（加载该通道当前会话）；&sess=3 直达指定会话 */

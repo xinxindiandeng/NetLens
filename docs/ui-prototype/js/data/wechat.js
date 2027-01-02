@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.21）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* v3.9 微信与小程序工作台（UI 规范 §32）：演示数据 + 纯函数
  * 纯函数：不读 state、不改入参；页面渲染（js/pages/wechat.js）与 tests/wechat.check.js 共用同一份实现。
  * 注意：本页是一个独立页面（四页签），不是第四条抓包通道（PAGE_CHANNEL 仍只有 nic/app/web）。 */
@@ -168,7 +173,16 @@ const WX_FLOW = [
   { seq: 3104, time: '21:11:02.515', method: 'POST', proto: 'TLS 1.2', host: 'szextshort.weixin.qq.com', path: '/cgi-bin/micromsg-bin/getprofile', status: 0, size: 512, owner: 'high', kind: 'TLS', decrypt: '未解密', decryptable: false, reason: '证书固定 / 握手失败（WX-2002）；不提供绕过入口' },
   { seq: 3105, time: '21:11:02.640', method: 'GET', proto: 'TLS 1.3', host: 'service.weixin.qq.com', path: '/wxapp/cart/count', status: 0, size: 428, owner: 'exact', kind: '小程序', appid: 'wx7f3a9c2e1b4d6a80', version: '2.14.0', decrypt: '未解密', decryptable: false, reason: '未匹配到 TLS 密钥（WX-2001）；可加载 Key Log' },
   { seq: 3106, time: '21:11:02.704', method: '—', proto: 'TLS 1.3', host: '101.91.37.22:443', path: '—', status: 0, size: 312, owner: 'inferred', kind: '未知', decrypt: '未解密', decryptable: false, reason: '非微信协议特征，不尝试解码' },
-  { seq: 3107, time: '21:11:02.811', method: 'POST', proto: 'TLS 1.3', host: 'api.weixin.qq.com', path: '/v1/profile', status: 200, size: 598, owner: 'high', kind: 'MMTLS', decrypt: '仅元数据', decryptable: false, reason: 'MMTLS 已加密（协议设计），仅解析密文帧元数据；不破解、不 MITM' }
+  { seq: 3107, time: '21:11:02.811', method: 'POST', proto: 'TLS 1.3', host: 'api.weixin.qq.com', path: '/v1/profile', status: 200, size: 598, owner: 'high', kind: 'MMTLS', decrypt: '仅元数据', decryptable: false, reason: 'MMTLS 已加密（协议设计），仅解析密文帧元数据；不破解、不 MITM' },
+  /* v3.18：流量扩量（7 → 15 条）：只补 MMTLS / TLS / 未知三类，小程序仍为 3 条，故「关联」分组不变 */
+  { seq: 3108, time: '21:11:02.902', method: 'POST', proto: 'TLS 1.3', host: 'api.weixin.qq.com', path: '/v1/heartbeat', status: 200, size: 276, owner: 'high', kind: 'MMTLS', decrypt: '仅元数据', decryptable: false, reason: 'MMTLS 已加密（协议设计），仅解析密文帧元数据；不破解、不 MITM' },
+  { seq: 3109, time: '21:11:03.014', method: 'GET', proto: 'TLS 1.3', host: 'long.weixin.qq.com', path: '/cgi-bin/getip', status: 200, size: 184, owner: 'high', kind: 'MMTLS', decrypt: '仅元数据', decryptable: false, reason: 'MMTLS 已加密（协议设计），仅解析密文帧元数据；不破解、不 MITM' },
+  { seq: 3110, time: '21:11:03.126', method: 'POST', proto: 'TLS 1.3', host: 'api.weixin.qq.com', path: '/v1/message/sync', status: 200, size: 1024, owner: 'high', kind: 'MMTLS', decrypt: '仅元数据', decryptable: false, reason: 'MMTLS 已加密（协议设计），仅解析密文帧元数据；不破解、不 MITM' },
+  { seq: 3111, time: '21:11:03.238', method: 'POST', proto: 'TLS 1.2', host: 'szextshort.weixin.qq.com', path: '/cgi-bin/micromsg-bin/newsync', status: 0, size: 468, owner: 'high', kind: 'TLS', decrypt: '未解密', decryptable: false, reason: '证书固定 / 握手失败（WX-2002）；不提供绕过入口' },
+  { seq: 3112, time: '21:11:03.350', method: 'POST', proto: 'TLS 1.2', host: 'szshort.weixin.qq.com', path: '/cgi-bin/micromsg-bin/uploadmsgimg', status: 0, size: 1536, owner: 'high', kind: 'TLS', decrypt: '未解密', decryptable: false, reason: '未匹配到 TLS 密钥（WX-2001）；可加载 Key Log' },
+  { seq: 3113, time: '21:11:03.462', method: 'GET', proto: 'TLS 1.3', host: 'res.wx.qq.com', path: '/connect/zh_CN/htmledition/js/a.js', status: 200, size: 96, owner: 'exact', kind: 'TLS', decrypt: '未解密', decryptable: false, reason: '未匹配到 TLS 密钥（WX-2001）；可加载 Key Log' },
+  { seq: 3114, time: '21:11:03.574', method: '—', proto: 'TLS 1.3', host: '101.91.37.22:443', path: '—', status: 0, size: 240, owner: 'inferred', kind: '未知', decrypt: '未解密', decryptable: false, reason: '非微信协议特征，不尝试解码' },
+  { seq: 3115, time: '21:11:03.686', method: '—', proto: 'QUIC', host: '183.3.226.35:443', path: '—', status: 0, size: 1320, owner: 'unknown', kind: '未知', decrypt: '未解密', decryptable: false, reason: 'UDP 443 未解密（未配置 QUIC 密钥），仅显示元数据' }
 ];
 
 /* 存储与保留策略（§32.1 / §32.3 v3.12）：默认值对应 wx_settings.retention_v1 */

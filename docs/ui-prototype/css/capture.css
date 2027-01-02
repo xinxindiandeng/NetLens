@@ -1,3 +1,4 @@
+/* [原型样式 · 仅演示] 令牌唯一来源 design/tokens/platform-tokens.json；客户端实现见 docs/ui-spec/README.md */
 /* 抓包模式与协议自适应组件（v3.2）
  * 模式分段、网卡表、协议上下文 chips、占比条、协议工具组
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
@@ -305,3 +306,7 @@
 .mt-delete{background:rgba(239,68,68,.14);color:#DC2626}
 .mt-patch{background:rgba(139,92,246,.16);color:#7C3AED}
 .c-pid{font-family:var(--font-mono);font-size:9.5px;color:var(--tk-muted)}
+/* v3.23：工具二级菜单里「弹窗」标记（复杂面板：内容多且复杂，点了以模态弹窗打开） */
+.pm-tag{display:inline-flex;align-items:center;height:15px;margin-left:auto;padding:0 4px;border:1px solid var(--tk-border);border-radius:3px;background:var(--tk-surface-alt);color:var(--tk-muted);font-size:8.5px;font-style:normal;font-weight:500;letter-spacing:.02em;white-space:nowrap}
+.pmenu-item.on .pm-tag{background:var(--tk-surface);color:var(--tk-text)}
+.pmenu-pop .pmenu-item>span{flex:1}

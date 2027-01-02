@@ -41,12 +41,12 @@ ok(WX_PACKAGES.some(p => p.status === 'failed' && p.error === 'WX-3004' && !!p.e
 ok(WX_PACKAGES.some(p => p.status === 'unpacking' && p.progress > 0 && !!p.stage), '解包中包带阶段与进度');
 
 // 4. 流量分类与解码门禁
-ok(WX_FLOW.length === 7 && wxFilterFlow(WX_FLOW, 'all').length === 7, '流量全量 7 条');
-ok(wxFilterFlow(WX_FLOW, 'MMTLS').length === 2 && wxFilterFlow(WX_FLOW, '小程序').length === 3, '分类计数：MMTLS 2 / 小程序 3');
+ok(WX_FLOW.length === 15 && wxFilterFlow(WX_FLOW, 'all').length === WX_FLOW.length, '流量全量 ' + WX_FLOW.length + ' 条（v3.18 扩量后 ≥ 15）');
+ok(wxFilterFlow(WX_FLOW, 'MMTLS').length === 5 && wxFilterFlow(WX_FLOW, '小程序').length === 3, '分类计数：MMTLS 5 / 小程序 3');
 ok(WX_FLOW.filter(r => r.kind === 'MMTLS').every(r => !wxRowDecryptable(r) && r.decrypt === '仅元数据'), 'MMTLS 行仅元数据且不可解密（无解密按钮）');
 ok(WX_FLOW.filter(r => r.decrypt === '已解密').every(r => wxRowDecryptable(r) && r.layers.length >= 3 && !!r.keySource), '已解密行有分层 chips 与密钥来源');
 ok(WX_FLOW.filter(r => r.decrypt === '未解密' && r.kind !== 'MMTLS').every(r => !!r.reason), '未解密行给出原因（不提供绕过）');
-ok(wxFlowCounts(WX_FLOW).all === 7, '分类计数合计 = 全量');
+ok(wxFlowCounts(WX_FLOW).all === WX_FLOW.length, '分类计数合计 = 全量');
 
 // 5. 关联
 const L = wxLinks(WX_FLOW, WX_PACKAGES);

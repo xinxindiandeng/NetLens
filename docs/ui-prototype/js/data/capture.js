@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.21）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* 三通道抓包：网卡（Wireshark 式）/ 应用（Fatbeans 式）/ Web（代理 MITM）
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化）；按加载顺序共享全局作用域 */
 
@@ -32,8 +37,10 @@ const NIC_CFG = {
   snaplen:262144,     // 快照长度（字节）
   buffer:128,         // 内核缓冲（MB）
   immediate:true,     // 立即模式（低延迟）
-  bpfPreset:'http',
-  bpf:'tcp port 80'
+  /* v3.19：默认预设改为「全部流量」——原型打开就能看到动态流量；
+   * 「仅 HTTP / 仅 HTTPS / 仅 DNS …」仍在预设列表里一键切换（引擎按 bpf 过滤并计数） */
+  bpfPreset:'all',
+  bpf:''
 };
 
 const BPF_PRESETS = [

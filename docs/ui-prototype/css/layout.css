@@ -1,3 +1,4 @@
+/* [原型样式 · 仅演示] 令牌唯一来源 design/tokens/platform-tokens.json；客户端实现见 docs/ui-spec/README.md */
 /* 桌面布局：标题栏 / 侧栏 / 目标条 / 包表格 / 详情 / 状态栏
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
 /* ============ 桌面窗口通用（--tk-* 由 JS 按平台/主题注入） ============ */
@@ -11,6 +12,22 @@
 }
 .titlebar{flex:0 0 auto;position:relative;display:flex;align-items:center;background:var(--tk-header);border-bottom:1px solid var(--tk-border);user-select:none}
 .win-body{flex:1;min-height:0;display:flex}
+/* v3.17：标题栏窗口控件真实生效——最大化铺满舞台 / 最小化收成标题条 / 关闭后占位 */
+.deck-max{align-items:stretch}
+.win-max{width:100%;min-width:0;height:706px;border-radius:0;box-shadow:none}
+.win-min{height:auto}
+.win-min-hint{
+  display:flex;align-items:center;gap:12px;justify-content:center;
+  padding:18px;color:var(--tk-muted);background:var(--tk-bg);font-size:12px;
+}
+.win-closed{
+  width:min(1300px,100%);min-width:1000px;height:706px;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:10px;text-align:center;
+  background:var(--tk-bg);color:var(--tk-text);border-radius:var(--win-radius);
+  box-shadow:0 24px 70px rgba(0,0,0,.5),0 0 0 1px rgba(255,255,255,.08);
+}
+.win-closed b{font-size:15px}
+.win-closed p{margin:0;max-width:420px;color:var(--tk-muted);font-size:12px;line-height:1.7}
 .main{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--tk-bg)}
 .main-content{flex:1;min-height:0;overflow:hidden;position:relative}
 
@@ -108,6 +125,8 @@
 .own-unknown{background:var(--st-unk-bg);color:var(--st-unk-fg)}
 .tag{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:999px;background:rgba(127,127,127,.14);color:var(--tk-muted);font-size:10.5px;font-weight:600;white-space:nowrap}
 .late-tag{display:inline-flex;align-items:center;height:19px;padding:0 6px;border-radius:999px;background:var(--st-late-bg);color:var(--st-late-fg);font-size:10px;font-weight:700;white-space:nowrap;flex:0 0 auto}
+/* v3.17：书签标记（列表序号后 ★，由右键「加/移除书签」真实切换） */
+.bm-tag{color:var(--tk-accent);font-size:10.5px;line-height:1}
 
 /* 桌面抓包工作台 */
 .ws{display:grid;grid-template-columns:minmax(0,1fr) 264px;gap:10px;height:100%;min-height:0;padding:10px 12px}

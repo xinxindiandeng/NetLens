@@ -60,7 +60,7 @@ ok(appAdded.every(p => p.late ? p.seq >= seqBefore : p.seq > seqBefore), '新包
 ok(new Set(appAdded.filter(p => !p.late).map(p => p.seq)).size === appAdded.filter(p => !p.late).length, '非迟到包序号互不相同');
 ok(appAdded.filter(p => p.late).every(p => typeof p.lateMs === 'number'), '迟到包带 lateMs，且只追加到尾部');
 
-// 3. 网卡通道：BPF 生效（模板里没有 ARP → 全部被过滤，计数增加但不入列）
+// 3. 网卡通道：BPF 生效（v3.20 起模板里有真的 ARP 流，故只断言「入队的一定是 ARP，其余被筛掉」）
 loadChannel('nic');
 state.capturing = true;
 NIC_CFG.bpf = 'arp';
@@ -68,11 +68,12 @@ const nicBefore = PACKETS.length;
 CAP_ENGINE.stats.nic.filtered = 0;
 for (let i = 0; i < 4; i++) engineStep();
 ok(CAP_ENGINE.stats.nic.filtered > 0, 'BPF「arp」拦下了不匹配的包（' + CAP_ENGINE.stats.nic.filtered + ' 条）');
-ok(PACKETS.length === nicBefore, '被 BPF 过滤的包不进入会话');
+ok(PACKETS.slice(nicBefore).every(p => p.proto === 'ARP'), '被 BPF 过滤的包不进入会话（入队新包只有 ARP，' + (PACKETS.length - nicBefore) + ' 条）');
 NIC_CFG.bpf = 'tcp port 80';
 CAP_ENGINE.stats.nic.filtered = 0;
+const nic80Before = PACKETS.length;
 for (let i = 0; i < 6; i++) engineStep();
-ok(PACKETS.slice(nicBefore).every(p => /:80$/.test(p.dst)), 'BPF「tcp port 80」放过的包目的端口都是 80');
+ok(PACKETS.slice(nic80Before).every(p => /:80$/.test(p.dst)), 'BPF「tcp port 80」放过的包目的端口都是 80');
 NIC_CFG.bpf = '';
 for (let i = 0; i < 2; i++) engineStep();
 ok(PACKETS.length > nicBefore, '清空 BPF 后恢复采集（' + (PACKETS.length - nicBefore) + ' 条新包）');
@@ -91,8 +92,8 @@ const webBefore = PACKETS.length;
 for (let i = 0; i < 4; i++) engineStep();
 const webAdded = PACKETS.slice(webBefore);
 ok(webAdded.length > 0, 'Web 通道采集到新包');
-ok(webAdded.every(p => ENGINE_WEB_PROTOS.indexOf(p.proto) >= 0), 'Web 通道协议限定在 ' + ENGINE_WEB_PROTOS.join('/'));
-ok(webAdded.every(p => p.src.indexOf('127.0.0.1:') === 0 && /^https?:\\/\\//.test(p.url)), 'Web 包源地址是本地代理端口、URL 带 scheme');
+ok(webAdded.every(p => WEB_FLOW_TPL.some(t => t.proto === p.proto)), 'Web 通道协议取自流模板（' + [...new Set(WEB_FLOW_TPL.map(t => t.proto))].join(' / ') + '）');
+ok(webAdded.every(p => p.src.indexOf('127.0.0.1:') === 0 && (/^(https?|wss?):\\/\\//.test(p.url) || /^CONNECT /.test(p.url))), 'Web 包源地址是本地代理端口、URL 带 scheme 或为 CONNECT 隧道');
 
 // 6. 应用通道未选应用：自动暂停并提示一次
 loadChannel('app');

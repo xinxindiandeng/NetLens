@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.24）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* 全局 state、上下文菜单形态、字节备注、令牌变量映射
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化）；按加载顺序共享全局作用域 */
 /* 各端上下文菜单/字节查看器形态（供右侧“设计规范”面板展示，与 §24.3 对齐） */
@@ -49,9 +54,17 @@ const state = {
   revealDecrypted:false, // 解密明文默认关闭（B5：显式开启 + 水印）
   /* v3.0：工作台（面板 / 筛选 / 列表页签 / 本地服务 / 对话框） */
   dockPanel:'detail',
+  panelDialog:null,          // v3.23：当前以模态弹窗打开的复杂面板 id（承载面 dialog；与 dialog 互斥，见 §26.3.1）
+  /* v3.24：面板内容增强——弹窗面板的选中项与运行态（原型内存，不跨刷新保留） */
+  followFlow:null,           // 追踪流：选中的流 key（null = 默认取最忙的一条流）
+  codegenLang:'curl',        // 代码生成：当前语言 curl | python | js | go
+  codegenSeq:null,           // 代码生成：来源请求序号（null = 当前会话首条带方法的请求）
+  replaySel:0,               // 批量重放：选中的方案下标
+  replayRun:null,            // 批量重放：运行态 { running, sent, total, status }
+  valueSel:null,             // v3.25：取值器：选中的值 id（null = 清单第一项）
   pktTab:'bytes',
   listTab:'packets',
-  filter:{ dir:'all', proto:'all', method:'all', status:'all' },
+  filter:{ dir:'all', proto:'all', method:'all', status:'all', app:'all' },
   breakpoint:'off',          // off | http | all
   captureLimit:0,            // 0 = 无限制（仅 UI 显示上限）
   batchSel:[],
@@ -80,6 +93,7 @@ const state = {
   nicPage:1,                 // 网卡数据包表当前页（1 起；分页只影响显示，不改序号）
   nicPageSize:100,           // 每页条数（50 / 100 / 200）
   nicInspect:true,           // 网卡底部协议解析树 + Hex/ASCII 字节面板是否展开
+  nicInspectPane:'hex',      // v3.22：底部面板右侧内容：hex（原始帧字节）| seq（当前流 TCP 序列表）
   dockOpen:false,            // 网卡页右侧功能坞抽屉是否展开（默认收起，菜单选面板时展开）
   /* v3.13：应用 / Web 工作台对齐网卡布局（左侧分类导航 / 过滤表达式 / 分页 / 底部请求详情）；
    * 系统进程选择对话框（获取系统进程：搜索 / 分组 / 多选 / 全选） */
@@ -131,7 +145,19 @@ const state = {
   cmdOpen:false,
   cmdQuery:'',
   cmdIndex:0,
-  cmdRecent:loadCmdRecent()  // v3.15：最近执行的命令（最多 5 条，命令面板「最近使用」分组）；v3.16：localStorage 跨刷新保留
+  cmdRecent:loadCmdRecent(),  // v3.15：最近执行的命令（最多 5 条，命令面板「最近使用」分组）；v3.16：localStorage 跨刷新保留
+  /* v3.17：标题栏窗口控件与移动端列表筛选（全部在原型内真实生效，不只是提示） */
+  winMin:false,              // 最小化：窗口收成标题条，点「还原」恢复
+  winMax:false,              // 最大化：窗口铺满舞台（再次点击还原）
+  winClosed:false,           // 关闭：舞台显示「已关闭」占位，可重新打开
+  mSearch:false,             // 移动端搜索条是否展开
+  mQuery:'',                 // 移动端搜索词（序号 / 协议 / URL / 应用）
+  mOwner:'all',              // 移动端归属筛选 all | owned（Exact+High） | unowned（Inferred+Unknown）
+  mMore:false,               // 移动端「更多操作」动作表是否展开
+  /* v3.21：快捷键改键（对齐 src UiShortcutMap / ConfigPage）+ 界面缩放（UiZoom） */
+  rebind:null,               // 改键捕获中的命令 { id, label }；非 null 时模态拦截按键
+  shortcutStatus:'',         // 配置中心「快捷键」卡片状态行（改键 / 恢复默认 / 拒绝原因）；空 = 显示汇总
+  zoom:1                     // 界面缩放（0.8 / 0.9 / 1.0 / 1.1 / 1.25 / 1.5，Ctrl+= / Ctrl+- / Ctrl+0）
 };
 /* 选区备注存储（原型内存：键 = pktId:source；正式实现经 ManagePacketNotesUseCase → INoteStore） */
 const BIN_NOTES = new Map();

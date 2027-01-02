@@ -1,3 +1,4 @@
+/* [原型样式 · 仅演示] 令牌唯一来源 design/tokens/platform-tokens.json；客户端实现见 docs/ui-spec/README.md */
 /* 包查看器：上下文菜单、Hex/文本字节视图、查找条、选区备注
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
 /* =========================================================================

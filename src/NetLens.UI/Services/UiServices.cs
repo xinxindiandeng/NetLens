@@ -425,6 +425,9 @@ internal sealed class ShortcutService : IShortcutService
     }
 
     /// <inheritdoc />
+    public void Reset() => _bindings.Clear();
+
+    /// <inheritdoc />
     public IReadOnlyList<UiShortcutConflict> Validate() =>
     [
         .. _bindings

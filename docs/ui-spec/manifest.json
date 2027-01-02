@@ -1,0 +1,4111 @@
+{
+  "schema": "netlens.ui-spec/1",
+  "layer": "description",
+  "normative": true,
+  "generatedBy": "tools/ui-spec.js（自动生成，勿手改；改原型后重跑）",
+  "prototype": {
+    "entry": "docs/ui-prototype/netlens-ui-platforms.html",
+    "version": "3.25",
+    "role": "ui-demo（视觉与交互演示，非规范；模拟逻辑禁止照搬）"
+  },
+  "authority": [
+    {
+      "rank": 1,
+      "path": "docs/UI设计与交互规范-v3.8.md",
+      "role": "规范正文：交互规则 / 事件码 / 验收条款（唯一规范）"
+    },
+    {
+      "rank": 2,
+      "path": "docs/ui-spec/",
+      "role": "实现契约：页面 / 面板 / 动作 / 字段 / 反误判清单（本目录，实现前先读）"
+    },
+    {
+      "rank": 3,
+      "path": "src/NetLens.UI/",
+      "role": "现状实现：Avalonia 客户端控件树与 ViewModel（与规范冲突时按规范改代码）"
+    },
+    {
+      "rank": 4,
+      "path": "docs/ui-prototype/",
+      "role": "UI 演示：只看视觉与交互，mock 模拟逻辑禁止照搬"
+    }
+  ],
+  "counts": {
+    "screens": 6,
+    "dialogs": 9,
+    "panels": 63,
+    "dockPanels": 34,
+    "dialogPanels": 29,
+    "actions": 229,
+    "actionSections": 17,
+    "fields": 69
+  },
+  "screens": [
+    {
+      "id": "SCR-WORKSPACE",
+      "page": "workspace",
+      "title": "抓包工作台（网卡通道）",
+      "channel": "nic",
+      "desktop": true,
+      "route": "netlens-ui-platforms.html?platform=windows&page=workspace",
+      "spec": "§26.2 / §28.1 / §29.2 / §29.6",
+      "src": [
+        "src/NetLens.UI/CapturePage.cs",
+        "src/NetLens.UI/PanelWorkbenchPage.cs"
+      ],
+      "prototypeImpl": "js/pages/desktop.js / js/pages/wechat.js / js/pages/mobile.js"
+    },
+    {
+      "id": "SCR-APPS",
+      "page": "apps",
+      "title": "应用抓包（应用通道）",
+      "channel": "app",
+      "desktop": true,
+      "route": "netlens-ui-platforms.html?platform=windows&page=apps",
+      "spec": "§26.2 / §28.1 / §29.2 / §29.6",
+      "src": [
+        "src/NetLens.UI/TxnWorkbenchPage.cs",
+        "src/NetLens.UI/AppPickerDialog.cs"
+      ],
+      "prototypeImpl": "js/pages/desktop.js / js/pages/wechat.js / js/pages/mobile.js"
+    },
+    {
+      "id": "SCR-WEB",
+      "page": "web",
+      "title": "Web 抓包（Web 通道）",
+      "channel": "web",
+      "desktop": true,
+      "route": "netlens-ui-platforms.html?platform=windows&page=web",
+      "spec": "§26.2 / §29.2 / §29.6",
+      "src": [
+        "src/NetLens.UI/TxnWorkbenchPage.cs"
+      ],
+      "prototypeImpl": "js/pages/desktop.js / js/pages/wechat.js / js/pages/mobile.js"
+    },
+    {
+      "id": "SCR-DIAG",
+      "page": "diag",
+      "title": "归属诊断",
+      "channel": null,
+      "desktop": true,
+      "route": "netlens-ui-platforms.html?platform=windows&page=diag",
+      "spec": "§23.1 / §26.2",
+      "src": [
+        "src/NetLens.UI/DiagPage.cs"
+      ],
+      "prototypeImpl": "js/pages/desktop.js / js/pages/wechat.js / js/pages/mobile.js"
+    },
+    {
+      "id": "SCR-WECHAT",
+      "page": "wechat",
+      "title": "微信与小程序工作台",
+      "channel": null,
+      "desktop": true,
+      "route": "netlens-ui-platforms.html?platform=windows&page=wechat",
+      "spec": "§32",
+      "src": [
+        "src/NetLens.UI/WeChatPage.cs"
+      ],
+      "prototypeImpl": "js/pages/desktop.js / js/pages/wechat.js / js/pages/mobile.js"
+    },
+    {
+      "id": "SCR-MOBILE",
+      "page": "workspace|apps|diag|tools|wechat",
+      "title": "移动端外壳（Android / iOS / 鸿蒙）",
+      "channel": null,
+      "desktop": false,
+      "route": "netlens-ui-platforms.html?platform=android",
+      "spec": "§23.1（形态 A–E）/ §23.5 / §29.7",
+      "src": [],
+      "prototypeImpl": "js/pages/mobile.js"
+    }
+  ],
+  "dialogs": [
+    {
+      "id": "DLG-CAPTURE",
+      "dialog": "capture",
+      "title": "捕获配置",
+      "src": [
+        "src/NetLens.UI/ConfigPage.cs"
+      ],
+      "spec": "§27.3"
+    },
+    {
+      "id": "DLG-PROXY",
+      "dialog": "proxy",
+      "title": "代理服务器配置",
+      "src": [
+        "src/NetLens.UI/ConfigPage.cs"
+      ],
+      "spec": "§27.3 / §29.6"
+    },
+    {
+      "id": "DLG-UPSTREAM",
+      "dialog": "upstream",
+      "title": "二级代理",
+      "src": [
+        "src/NetLens.UI/ConfigPage.cs"
+      ],
+      "spec": "§27.3"
+    },
+    {
+      "id": "DLG-NIC",
+      "dialog": "nic",
+      "title": "网卡与捕获过滤器",
+      "src": [
+        "src/NetLens.UI/ConfigPage.cs",
+        "src/NetLens.UI/CapturePage.cs"
+      ],
+      "spec": "§28.1"
+    },
+    {
+      "id": "DLG-PROCS",
+      "dialog": "procs",
+      "title": "系统进程",
+      "src": [
+        "src/NetLens.UI/AppPickerDialog.cs"
+      ],
+      "spec": "§28.1 / §26.4.2"
+    },
+    {
+      "id": "DLG-SESSIONS",
+      "dialog": "sessions",
+      "title": "会话管理",
+      "src": [
+        "src/NetLens.UI/LibraryPage.cs",
+        "src/NetLens.UI/MainWindow.cs"
+      ],
+      "spec": "§27.2"
+    },
+    {
+      "id": "DLG-CONFIG",
+      "dialog": "config",
+      "title": "配置中心",
+      "src": [
+        "src/NetLens.UI/ConfigPage.cs"
+      ],
+      "spec": "§27.3"
+    },
+    {
+      "id": "DLG-HTTP-RESPONSE",
+      "dialog": "http-response",
+      "title": "发送器 · 响应查看",
+      "src": [
+        "src/NetLens.UI/ComposerPanel.cs"
+      ],
+      "spec": "§26.4.6"
+    },
+    {
+      "id": "DLG-ABOUT",
+      "dialog": "about",
+      "title": "关于 NetLens",
+      "src": [
+        "src/NetLens.UI/MainWindow.cs"
+      ],
+      "spec": "§26.4.18"
+    }
+  ],
+  "panels": [
+    {
+      "id": "detail",
+      "title": "详情",
+      "group": "classify",
+      "channel": "all",
+      "mobile": true,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": "detail",
+      "srcFile": "src/NetLens.UI/PanelWorkbenchPage.cs",
+      "note": ""
+    },
+    {
+      "id": "packet",
+      "title": "封包",
+      "group": "classify",
+      "channel": "all",
+      "mobile": true,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": "packet",
+      "srcFile": "src/NetLens.UI/PanelWorkbenchPage.cs",
+      "note": ""
+    },
+    {
+      "id": "toolbox",
+      "title": "工具箱",
+      "group": "tool",
+      "channel": "all",
+      "mobile": true,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": "toolbox",
+      "srcFile": "src/NetLens.UI/ToolboxPage.cs",
+      "note": ""
+    },
+    {
+      "id": "log",
+      "title": "运行日志",
+      "group": "tool",
+      "channel": "all",
+      "mobile": true,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": "log",
+      "srcFile": "src/NetLens.UI/LogPanel.cs",
+      "note": ""
+    },
+    {
+      "id": "protocols",
+      "title": "协议分层",
+      "group": "classify",
+      "channel": "nic",
+      "mobile": true,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "endpoints",
+      "title": "端点统计",
+      "group": "classify",
+      "channel": "nic",
+      "mobile": true,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "conv",
+      "title": "会话与流",
+      "group": "classify",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "resolve",
+      "title": "名称解析",
+      "group": "classify",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "expert",
+      "title": "专家信息",
+      "group": "analyze",
+      "channel": "nic",
+      "mobile": true,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "iograph",
+      "title": "吞吐与 IO",
+      "group": "analyze",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "protodist",
+      "title": "协议分布",
+      "group": "analyze",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "follow",
+      "title": "追踪流",
+      "group": "analyze",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": null,
+      "srcFile": "src/NetLens.UI/FollowStreamWindow.cs",
+      "note": "独立窗口，不是工作台注册面板"
+    },
+    {
+      "id": "editpkt",
+      "title": "编辑封包",
+      "group": "modify",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": null,
+      "srcFile": "src/NetLens.UI/PacketModifyDialog.cs",
+      "note": "改包对话框；注册面板以 WorkspacePanelCatalog 为准"
+    },
+    {
+      "id": "dedup",
+      "title": "去重与标注",
+      "group": "modify",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "composer",
+      "title": "构造发送",
+      "group": "send",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": "composer",
+      "srcFile": "src/NetLens.UI/ComposerPanel.cs",
+      "note": ""
+    },
+    {
+      "id": "replay",
+      "title": "批量重放",
+      "group": "send",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "nic",
+      "title": "网卡与过滤器",
+      "group": "service",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "geo",
+      "title": "地址与地理库",
+      "group": "service",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "nicca",
+      "title": "证书与解密",
+      "group": "service",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": "src/NetLens.UI/TlsCertificateChainWindow.cs",
+      "note": "证书链窗口（演示映射）"
+    },
+    {
+      "id": "pcap",
+      "title": "存储与导出",
+      "group": "service",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "decoder",
+      "title": "解码器",
+      "group": "tool",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": "decoder",
+      "srcFile": "src/NetLens.UI/DecoderPanel.cs",
+      "note": ""
+    },
+    {
+      "id": "pcapfile",
+      "title": "文件与命令行",
+      "group": "tool",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "lua",
+      "title": "插件与脚本",
+      "group": "tool",
+      "channel": "nic",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "applist",
+      "title": "应用与进程",
+      "group": "classify",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "listfilter",
+      "title": "列表过滤",
+      "group": "classify",
+      "channel": "app",
+      "mobile": true,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "appstats",
+      "title": "应用流量",
+      "group": "classify",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "values",
+      "title": "取值器",
+      "group": "analyze",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": "values",
+      "srcFile": "src/NetLens.UI/ValuesPanel.cs",
+      "note": ""
+    },
+    {
+      "id": "compare",
+      "title": "封包比对",
+      "group": "analyze",
+      "channel": "app",
+      "mobile": true,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": "compare",
+      "srcFile": "src/NetLens.UI/ComparePanel.cs",
+      "note": ""
+    },
+    {
+      "id": "appexpert",
+      "title": "专家信息",
+      "group": "analyze",
+      "channel": "app",
+      "mobile": false,
+      "body": "expert",
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "apptime",
+      "title": "时序与耗时",
+      "group": "analyze",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "intercept",
+      "title": "拦截器",
+      "group": "modify",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": "intercept",
+      "srcFile": "src/NetLens.UI/RuleShellPanel.cs",
+      "note": ""
+    },
+    {
+      "id": "modifier",
+      "title": "修改器",
+      "group": "modify",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": "modifier",
+      "srcFile": "src/NetLens.UI/RuleShellPanel.cs",
+      "note": ""
+    },
+    {
+      "id": "responder",
+      "title": "回复器",
+      "group": "modify",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": "responder",
+      "srcFile": "src/NetLens.UI/RuleShellPanel.cs",
+      "note": ""
+    },
+    {
+      "id": "redirect",
+      "title": "重定向",
+      "group": "modify",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": "redirect",
+      "srcFile": "src/NetLens.UI/RuleShellPanel.cs",
+      "note": ""
+    },
+    {
+      "id": "appsend",
+      "title": "封包发送",
+      "group": "send",
+      "channel": "app",
+      "mobile": false,
+      "body": "composer",
+      "surface": "dialog",
+      "srcPanel": "composer",
+      "srcFile": "src/NetLens.UI/ComposerPanel.cs",
+      "note": "body 别名 → composer"
+    },
+    {
+      "id": "http",
+      "title": "HTTP 发送器",
+      "group": "send",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": "http-composer",
+      "srcFile": "src/NetLens.UI/ComposerPanel.cs",
+      "note": "同「HTTP 发送器」，参数配方见 §26.4.6"
+    },
+    {
+      "id": "scheme",
+      "title": "发送方案",
+      "group": "send",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "forwarder",
+      "title": "转发器",
+      "group": "service",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": "forwarder",
+      "srcFile": "src/NetLens.UI/ForwarderPanel.cs",
+      "note": ""
+    },
+    {
+      "id": "proxy2",
+      "title": "二级代理",
+      "group": "service",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "webhook",
+      "title": "WebHook",
+      "group": "service",
+      "channel": "app",
+      "mobile": true,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": "webhook",
+      "srcFile": "src/NetLens.UI/WebHookPanel.cs",
+      "note": ""
+    },
+    {
+      "id": "mcp",
+      "title": "AI-MCP",
+      "group": "service",
+      "channel": "app",
+      "mobile": true,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": "mcp",
+      "srcFile": "src/NetLens.UI/McpPanel.cs",
+      "note": ""
+    },
+    {
+      "id": "api",
+      "title": "API 与中控",
+      "group": "service",
+      "channel": "app",
+      "mobile": true,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": "api",
+      "srcFile": "src/NetLens.UI/ApiPanel.cs",
+      "note": ""
+    },
+    {
+      "id": "codec",
+      "title": "编解码插件",
+      "group": "tool",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "publish",
+      "title": "打包与授权",
+      "group": "tool",
+      "channel": "app",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "websess",
+      "title": "会话分类",
+      "group": "classify",
+      "channel": "web",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "webfilter",
+      "title": "过滤器",
+      "group": "classify",
+      "channel": "web",
+      "mobile": true,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "webws",
+      "title": "WS / SSE 流",
+      "group": "classify",
+      "channel": "web",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "waterfall",
+      "title": "时间线与瀑布",
+      "group": "analyze",
+      "channel": "web",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "webstats",
+      "title": "状态与耗时",
+      "group": "analyze",
+      "channel": "web",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "webcompare",
+      "title": "请求比对",
+      "group": "analyze",
+      "channel": "web",
+      "mobile": false,
+      "body": "compare",
+      "surface": "dialog",
+      "srcPanel": "compare",
+      "srcFile": "src/NetLens.UI/ComparePanel.cs",
+      "note": "body 别名 → compare"
+    },
+    {
+      "id": "webvalues",
+      "title": "取值器",
+      "group": "analyze",
+      "channel": "web",
+      "mobile": false,
+      "body": "values",
+      "surface": "dialog",
+      "srcPanel": "values",
+      "srcFile": "src/NetLens.UI/ValuesPanel.cs",
+      "note": "body 别名 → values"
+    },
+    {
+      "id": "webbreak",
+      "title": "断点",
+      "group": "modify",
+      "channel": "web",
+      "mobile": false,
+      "body": "intercept",
+      "surface": "dialog",
+      "srcPanel": "intercept",
+      "srcFile": "src/NetLens.UI/RuleShellPanel.cs",
+      "note": "body 别名 → intercept"
+    },
+    {
+      "id": "webrewrite",
+      "title": "重写规则",
+      "group": "modify",
+      "channel": "web",
+      "mobile": false,
+      "body": "modifier",
+      "surface": "dialog",
+      "srcPanel": "modifier",
+      "srcFile": "src/NetLens.UI/RuleShellPanel.cs",
+      "note": "body 别名 → modifier"
+    },
+    {
+      "id": "webmock",
+      "title": "Mock 回复",
+      "group": "modify",
+      "channel": "web",
+      "mobile": false,
+      "body": "responder",
+      "surface": "dialog",
+      "srcPanel": "responder",
+      "srcFile": "src/NetLens.UI/RuleShellPanel.cs",
+      "note": "body 别名 → responder"
+    },
+    {
+      "id": "webrdr",
+      "title": "重定向",
+      "group": "modify",
+      "channel": "web",
+      "mobile": false,
+      "body": "redirect",
+      "surface": "dialog",
+      "srcPanel": "redirect",
+      "srcFile": "src/NetLens.UI/RuleShellPanel.cs",
+      "note": "body 别名 → redirect"
+    },
+    {
+      "id": "webhttp",
+      "title": "HTTP 发送/API 测试",
+      "group": "send",
+      "channel": "web",
+      "mobile": false,
+      "body": "http",
+      "surface": "dialog",
+      "srcPanel": "http-composer",
+      "srcFile": "src/NetLens.UI/ComposerPanel.cs",
+      "note": "body 别名 → http"
+    },
+    {
+      "id": "collection",
+      "title": "集合与环境",
+      "group": "send",
+      "channel": "web",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "mockserver",
+      "title": "Mock 服务器",
+      "group": "service",
+      "channel": "web",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "upstream",
+      "title": "上游与代理",
+      "group": "service",
+      "channel": "web",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "webca",
+      "title": "证书与 HTTPS",
+      "group": "service",
+      "channel": "web",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "webforward",
+      "title": "转发器",
+      "group": "service",
+      "channel": "web",
+      "mobile": false,
+      "body": "forwarder",
+      "surface": "dialog",
+      "srcPanel": "forwarder",
+      "srcFile": "src/NetLens.UI/ForwarderPanel.cs",
+      "note": "body 别名 → forwarder"
+    },
+    {
+      "id": "webexport",
+      "title": "导入导出",
+      "group": "tool",
+      "channel": "web",
+      "mobile": false,
+      "body": null,
+      "surface": "dock",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    },
+    {
+      "id": "codegen",
+      "title": "代码生成",
+      "group": "tool",
+      "channel": "web",
+      "mobile": false,
+      "body": null,
+      "surface": "dialog",
+      "srcPanel": null,
+      "srcFile": null,
+      "note": "仅原型演示（客户端 WorkspacePanelCatalog 未注册同名面板）"
+    }
+  ],
+  "srcOnlyPanels": [
+    {
+      "panel": "stats",
+      "title": "流量统计",
+      "file": "src/NetLens.UI/PanelWorkbenchPage.cs",
+      "note": "原型无同名 id；三通道统计散在 protodist / appstats / webstats / iograph"
+    },
+    {
+      "panel": "knowledge",
+      "title": "知识助手",
+      "file": "src/NetLens.UI/KnowledgePanel.cs",
+      "note": "v3.70 新增，原型未画"
+    },
+    {
+      "panel": "analysis",
+      "title": "AI 分析",
+      "file": "src/NetLens.UI/AnalysisInsightPanel.cs",
+      "note": "v3.90 新增，原型未画"
+    },
+    {
+      "panel": "ai",
+      "title": "AI Provider",
+      "file": "src/NetLens.UI/AiProviderPanel.cs",
+      "note": "原型无同名 id；配置入口在原型先用对话框示意"
+    },
+    {
+      "panel": "update",
+      "title": "更新",
+      "file": "src/NetLens.UI/UpdatePanel.cs",
+      "note": "原型无同名 id"
+    },
+    {
+      "panel": "home",
+      "title": "主页",
+      "file": "src/NetLens.UI/PanelWorkbenchPage.cs",
+      "note": "原型无同名 id"
+    }
+  ],
+  "actionSections": [
+    {
+      "key": "shell",
+      "title": "壳层 · 导航 · 窗口 · 主题",
+      "count": 19,
+      "src": [
+        "src/NetLens.UI/MainWindow.cs",
+        "src/NetLens.UI/ShellChrome.cs",
+        "src/NetLens.UI/UiTheme.cs",
+        "src/NetLens.UI/UiZoom.cs",
+        "src/NetLens.UI/CommandPalette.cs"
+      ],
+      "spec": "§26.2 / §27.1 / §30",
+      "surface": "外壳栏（平台 / 页面 / 主题 / 强调色）、左侧图标轨、顶栏、命令面板、窗口控件、Toast",
+      "note": ""
+    },
+    {
+      "key": "capture",
+      "title": "采集控制与通道开关",
+      "count": 11,
+      "src": [
+        "src/NetLens.UI/CapturePage.cs",
+        "src/NetLens.UI/TxnWorkbenchPage.cs",
+        "src/NetLens.UI/CaptureViewModel.cs"
+      ],
+      "spec": "§28.1 / §29.2 / §29.3 / §29.4",
+      "surface": "主工具栏（开始 / 停止 / 挂机 / 重开 / 清空 / 断点 / 捕获过滤）、状态栏服务开关、导入文件",
+      "note": ""
+    },
+    {
+      "key": "session",
+      "title": "会话管理",
+      "count": 6,
+      "src": [
+        "src/NetLens.UI/LibraryPage.cs",
+        "src/NetLens.UI/MainWindow.cs"
+      ],
+      "spec": "§27.2 / §29.5",
+      "surface": "会话管理对话框 / 页面（切换 / 新建 / 保存 / 导出 / 导入 / 删除）",
+      "note": ""
+    },
+    {
+      "key": "dialog",
+      "title": "对话框 · 配置中心 · 快捷键改键",
+      "count": 22,
+      "src": [
+        "src/NetLens.UI/ConfigPage.cs",
+        "src/NetLens.UI/AppPickerDialog.cs",
+        "src/NetLens.UI/LibraryPage.cs",
+        "src/NetLens.UI/UiShortcutMap.cs"
+      ],
+      "spec": "§27.3 / §28.1 / §30",
+      "surface": "捕获配置 / 代理 / 二级代理 / 网卡 / 系统进程 / 会话管理 / 配置中心 / 改键弹窗",
+      "note": ""
+    },
+    {
+      "key": "workspace",
+      "title": "工作台通用（选中 / 详情 / 导出 / 复制）",
+      "count": 6,
+      "src": [
+        "src/NetLens.UI/CapturePage.cs",
+        "src/NetLens.UI/TxnWorkbenchPage.cs",
+        "src/NetLens.UI/LibraryPage.cs",
+        "src/NetLens.UI/MainWindow.cs"
+      ],
+      "spec": "§26.2 / §29.6",
+      "surface": "包列表选中与详情面板、导出 HAR / 诊断快照 / 面板文本、复制面板文本",
+      "note": ""
+    },
+    {
+      "key": "nic",
+      "title": "网卡工作台（easytshark 风格四视图）",
+      "count": 11,
+      "src": [
+        "src/NetLens.UI/CapturePage.cs"
+      ],
+      "spec": "§29.6 / §28.1",
+      "surface": "左侧选择列表（网卡）、左侧分类导航、过滤表达式、数据包 / 通信会话 / 统计分析 / 进程分析、底部协议解析树与字节面板",
+      "note": ""
+    },
+    {
+      "key": "txn",
+      "title": "应用 / Web 工作台（请求表四视图）",
+      "count": 7,
+      "src": [
+        "src/NetLens.UI/TxnWorkbenchPage.cs"
+      ],
+      "spec": "§29.6 / §28.1",
+      "surface": "左侧分类导航、过滤表达式、请求列表 / 应用·域名会话 / 统计分析 / 拦截改写、批量解码、底部请求详情",
+      "note": ""
+    },
+    {
+      "key": "packet-view",
+      "title": "包详情 · 字节查看器 · 上下文菜单",
+      "count": 22,
+      "src": [
+        "src/NetLens.UI/PacketDetailWindow.cs",
+        "src/NetLens.UI/HexDumpFormatter.cs",
+        "src/NetLens.UI/HexTextView.cs",
+        "src/NetLens.UI/ContextMenuView.cs",
+        "src/NetLens.UI/PacketContextMenu.cs"
+      ],
+      "spec": "§24.1 / §24.2 / §24.3",
+      "surface": "二进制 / 文本查看器（行号、标尺、查找、选区备注、来源切换、颜色带）、右键 / 长按上下文菜单",
+      "note": ""
+    },
+    {
+      "key": "sender",
+      "title": "发送器 / HTTP 发送器",
+      "count": 14,
+      "src": [
+        "src/NetLens.UI/ComposerPanel.cs"
+      ],
+      "spec": "§26.4.5 / §26.4.6",
+      "surface": "TCP / UDP 发送器（方案 / 次数 / 间隔 / 启停）、HTTP 发送器（方法 / URL / 头 / 体 / 次数 / 间隔 / 响应查看）",
+      "note": ""
+    },
+    {
+      "key": "rules",
+      "title": "规则面板与拦截改写队列",
+      "count": 7,
+      "src": [
+        "src/NetLens.UI/RuleShellPanel.cs",
+        "src/NetLens.UI/RulePanelMapping.cs"
+      ],
+      "spec": "§26.4.3 / §26.4.4 / §26.4.7 / §26.4.9 / §26.4.17",
+      "surface": "拦截器 / 修改器 / 回复器 / 重定向 / 转发规则表、拦截队列放行与丢弃",
+      "note": ""
+    },
+    {
+      "key": "toolbox",
+      "title": "工具箱与协议工具",
+      "count": 19,
+      "src": [
+        "src/NetLens.UI/ToolboxPage.cs",
+        "src/NetLens.UI/HexDumpFormatter.cs"
+      ],
+      "spec": "§26.4.13 / §28.2",
+      "surface": "协议工具箱（按协议自适应工具）、编解码 / 提取 / 正则 / 进制 / 密码 / 时间戳 / 查找",
+      "note": ""
+    },
+    {
+      "key": "panels-analyze",
+      "title": "分析类面板（解码 / 比对 / 取值 / 统计 / 日志）",
+      "count": 14,
+      "src": [
+        "src/NetLens.UI/DecoderPanel.cs",
+        "src/NetLens.UI/ComparePanel.cs",
+        "src/NetLens.UI/ValuesPanel.cs",
+        "src/NetLens.UI/LogPanel.cs",
+        "src/NetLens.UI/PanelWorkbenchPage.cs"
+      ],
+      "spec": "§26.4.8 / §26.4.10 / §26.4.11 / §26.4.12 / §26.4.14",
+      "surface": "解码器、封包比对、取值器、流量统计、运行日志",
+      "note": ""
+    },
+    {
+      "key": "services",
+      "title": "本地服务与自动化（API / MCP / WebHook / 转发器）",
+      "count": 5,
+      "src": [
+        "src/NetLens.UI/ApiPanel.cs",
+        "src/NetLens.UI/McpPanel.cs",
+        "src/NetLens.UI/WebHookPanel.cs",
+        "src/NetLens.UI/ForwarderPanel.cs"
+      ],
+      "spec": "§26.4.15 / §26.4.16 / §26.4.17 / §26.4.18",
+      "surface": "API 与中控、MCP、WebHook、转发器面板",
+      "note": ""
+    },
+    {
+      "key": "panels-content",
+      "title": "面板内容件（指标条 / 双栏 / 清单 / 代码块 / 字段校验）",
+      "count": 13,
+      "src": [
+        "src/NetLens.UI/PanelWorkbenchPage.cs",
+        "src/NetLens.UI/WorkspacePanelCatalog.cs"
+      ],
+      "spec": "§26.3.2",
+      "surface": "弹窗面板的内容型交互：追踪流（选流 / 复制重组）、代码生成（语言页签 / 来源请求 / 复制）、批量重放（方案切换 / 启停）、编辑封包（字段校验 / 发送 / 恢复）、Mock 服务器（服务开关 / 规则增删启停）；以及声明式面板的指标条与操作入口（左清单选中项：`follow-pick` / `codegen-pick` / `replay-pick` / `value-pick` / `decoder-pick`）",
+      "note": ""
+    },
+    {
+      "key": "wechat",
+      "title": "微信与小程序工作台",
+      "count": 43,
+      "src": [
+        "src/NetLens.UI/WeChatPage.cs"
+      ],
+      "spec": "§32（§32.1 门控 / §32.9 状态机）",
+      "surface": "环境条、四页签（流量 / 小程序包 / 源码 / 关联）、解码侧栏、存储面板、画像对话框、合规门控",
+      "note": ""
+    },
+    {
+      "key": "mobile",
+      "title": "移动端原型（只读子集）",
+      "count": 6,
+      "src": [],
+      "spec": "§23.1 / §23.5 / §29.7",
+      "surface": "移动端顶栏 / 搜索 / 分段筛选 / 更多动作表 / 底部 TabBar / 面板 Sheet",
+      "note": "客户端当前桌面宿主不含移动端 UI；移动端接入形态见 §23.1、§23.5 与 §29.7"
+    },
+    {
+      "key": "sim",
+      "title": "原型演示控制条（演示外壳，非产品 UI）",
+      "count": 4,
+      "src": [],
+      "spec": "—（演示约定见 prototype-vs-src.md MOCK-11）",
+      "surface": "浏览器外壳顶部「演示控制 · 非产品 UI」条：暂停 / 继续模拟、单步一轮、倍速、重置会话",
+      "note": "非产品 UI：只存在于 docs/ui-prototype 的演示外壳（MOCK-02 / MOCK-11），实现客户端时不要照搬；真实采集启停见 capture 域与 §28.1，客户端没有「演示倍速 / 重置快照」控件"
+    }
+  ],
+  "actions": [
+    {
+      "act": "accent",
+      "domain": "shell",
+      "usedIn": [
+        "js/core/render.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "api-token",
+      "domain": "services",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "apply-apps",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/pages/desktop.js",
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-close",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-copy",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-draft",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-find-close",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-find-mode",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-find-next",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-find-open",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-find-prev",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-note-add",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-note-cancel",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-note-jump",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-note-save",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-query",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-save",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-sel-action",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bin-set",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/bin-viewer.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "bpf-preset",
+      "domain": "capture",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/panels/protocol-panels.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "breakpoint",
+      "domain": "capture",
+      "usedIn": [
+        "js/components/workspace-chrome.js",
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "capture-clear",
+      "domain": "capture",
+      "usedIn": [
+        "js/components/workspace-chrome.js",
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "capture-pause",
+      "domain": "capture",
+      "usedIn": [
+        "js/components/workspace-chrome.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "capture-restart",
+      "domain": "capture",
+      "usedIn": [
+        "js/components/workspace-chrome.js",
+        "js/panels/protocol-panels.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "capture-start",
+      "domain": "capture",
+      "usedIn": [
+        "js/components/workspace-chrome.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "capture-stop",
+      "domain": "capture",
+      "usedIn": [
+        "js/components/workspace-chrome.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "cfg-reset",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "cfg-save",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "cfg-tab",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "clear-apps",
+      "domain": "dialog",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "close-apps",
+      "domain": "dialog",
+      "usedIn": [
+        "js/pages/desktop.js",
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "close-detail",
+      "domain": "workspace",
+      "usedIn": [
+        "js/pages/desktop.js",
+        "js/pages/mobile.js",
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "cmdk-close",
+      "domain": "shell",
+      "usedIn": [
+        "js/components/workspace-chrome.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "cmdk-open",
+      "domain": "shell",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "cmdk-run",
+      "domain": "shell",
+      "usedIn": [
+        "js/components/workspace-chrome.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "codegen-copy",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "codegen-pick",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "compare-hide",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "compare-run",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "compare-swap",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "copy-panel-text",
+      "domain": "workspace",
+      "usedIn": [
+        "js/panels/panel-renderers.js",
+        "js/panels/protocol-panels.js",
+        "js/panels/spec-panels.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "ctx-close",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/context-menu.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "ctx-item",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/context-menu.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "decoder-pick",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "decoder-run",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "dialog-close",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "dialog-save",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "dock-close",
+      "domain": "shell",
+      "usedIn": [
+        "js/components/workspace-chrome.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "dock-open",
+      "domain": "shell",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "edit-reset",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "edit-send",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "export-diag",
+      "domain": "workspace",
+      "usedIn": [
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "export-har",
+      "domain": "workspace",
+      "usedIn": [
+        "js/pages/desktop.js",
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "export-panel-text",
+      "domain": "workspace",
+      "usedIn": [
+        "js/panels/protocol-panels.js",
+        "js/panels/spec-panels.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "extract-run",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "find-run",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "follow-copy",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "follow-pick",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "fwd-test",
+      "domain": "services",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "goto-panel",
+      "domain": "shell",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "hex-byte",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/packet-bytes.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "hex-char",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/packet-bytes.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "http-add",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "http-clear",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "http-resp-copy",
+      "domain": "sender",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "http-response",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "http-send",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "http-stop",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "import-file",
+      "domain": "capture",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "log-clear",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "log-export",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "m-more",
+      "domain": "mobile",
+      "usedIn": [
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "m-more-close",
+      "domain": "mobile",
+      "usedIn": [
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "m-owner",
+      "domain": "mobile",
+      "usedIn": [
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "m-search",
+      "domain": "mobile",
+      "usedIn": [
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "mcp-copy",
+      "domain": "services",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "mobile-panel",
+      "domain": "mobile",
+      "usedIn": [
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "mobile-panel-close",
+      "domain": "mobile",
+      "usedIn": [
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "mock-add",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "mock-del",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "mock-svc",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "mock-toggle",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "nic-apply",
+      "domain": "nic",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "nic-find",
+      "domain": "nic",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "nic-flow-open",
+      "domain": "nic",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "nic-flow-pick",
+      "domain": "nic",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "nic-inspect-pane",
+      "domain": "nic",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "nic-inspect-toggle",
+      "domain": "nic",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "nic-nav",
+      "domain": "nic",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "nic-pick",
+      "domain": "nic",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "nic-query-chip",
+      "domain": "nic",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "nic-query-clear",
+      "domain": "nic",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "nic-select",
+      "domain": "nic",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/panels/protocol-panels.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "open-bin",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/core/ui-kit.js",
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "open-dialog",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/components/workspace-chrome.js",
+        "js/pages/desktop.js",
+        "js/pages/mobile.js",
+        "js/panels/protocol-panels.js",
+        "js/panels/spec-panels.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "open-menu",
+      "domain": "packet-view",
+      "usedIn": [
+        "js/pages/desktop.js",
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "open-picker",
+      "domain": "dialog",
+      "usedIn": [
+        "js/panels/spec-panels.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "page",
+      "domain": "shell",
+      "usedIn": [
+        "js/pages/desktop.js",
+        "js/pages/mobile.js",
+        "js/panels/spec-panels.js",
+        "netlens-ui-platforms.html"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "panel",
+      "domain": "shell",
+      "usedIn": [
+        "js/components/workspace-chrome.js",
+        "js/core/ui-kit.js",
+        "js/panels/panel-renderers.js",
+        "js/panels/protocol-panels.js",
+        "js/panels/spec-panels.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "picker-refresh",
+      "domain": "shell",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "platform",
+      "domain": "shell",
+      "usedIn": [
+        "netlens-ui-platforms.html"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "pmenu",
+      "domain": "shell",
+      "usedIn": [
+        "js/components/workspace-chrome.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "proc-clear",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "proc-group",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "proc-refresh",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "proc-select-all",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "proto-focus",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "proto-tool",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "proto-tool-copy",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "proto-tool-fill",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "proto-tool-run",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "pwd-run",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "queue-drop",
+      "domain": "rules",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "queue-pass",
+      "domain": "rules",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "radix-run",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "regex-run",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "remove-app",
+      "domain": "dialog",
+      "usedIn": [
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "replay-pick",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "replay-run",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "replay-stop",
+      "domain": "panels-content",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "rule-add",
+      "domain": "rules",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "rule-del",
+      "domain": "rules",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "rule-io",
+      "domain": "rules",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "rule-io-in",
+      "domain": "rules",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "rule-toggle",
+      "domain": "rules",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "select-packet",
+      "domain": "workspace",
+      "usedIn": [
+        "js/core/ui-kit.js",
+        "js/pages/desktop.js",
+        "js/pages/mobile.js",
+        "js/panels/panel-renderers.js",
+        "js/panels/protocol-panels.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "sender-add",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sender-add-raw",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sender-clear",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sender-del",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sender-scheme-export",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sender-scheme-import",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sender-start",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sender-stop",
+      "domain": "sender",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sess-del",
+      "domain": "session",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sess-export-id",
+      "domain": "session",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sess-import",
+      "domain": "session",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sess-new",
+      "domain": "session",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sess-save",
+      "domain": "session",
+      "usedIn": [
+        "js/components/workspace-chrome.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sess-switch",
+      "domain": "session",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "shortcut-cancel",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "shortcut-rebind",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "shortcut-reset",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sim-reset",
+      "domain": "sim",
+      "usedIn": [
+        "netlens-ui-platforms.html"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sim-speed",
+      "domain": "sim",
+      "usedIn": [
+        "netlens-ui-platforms.html"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sim-step",
+      "domain": "sim",
+      "usedIn": [
+        "netlens-ui-platforms.html"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "sim-toggle",
+      "domain": "sim",
+      "usedIn": [
+        "netlens-ui-platforms.html"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "stats-off",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "stats-reset",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "svc-toggle",
+      "domain": "capture",
+      "usedIn": [
+        "js/pages/desktop.js",
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "theme",
+      "domain": "shell",
+      "usedIn": [
+        "netlens-ui-platforms.html"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "toast",
+      "domain": "shell",
+      "usedIn": [
+        "js/core/ui-kit.js",
+        "js/panels/panel-renderers.js",
+        "js/panels/spec-panels.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "toggle-app",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "toggle-capture",
+      "domain": "capture",
+      "usedIn": [
+        "js/pages/mobile.js"
+      ],
+      "handledIn": [
+        "js/core/events.js"
+      ]
+    },
+    {
+      "act": "toggle-picker",
+      "domain": "shell",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "tool-base64",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "tool-base64d",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "tool-copy",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "tool-group",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "tool-run",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "tool-tab",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "tool-unzip",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "tool-zip",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "ts-run",
+      "domain": "toolbox",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "txn-batch",
+      "domain": "txn",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "txn-find",
+      "domain": "txn",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "txn-group-pick",
+      "domain": "txn",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "txn-inspect-toggle",
+      "domain": "txn",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "txn-nav",
+      "domain": "txn",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "txn-query-chip",
+      "domain": "txn",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "txn-query-clear",
+      "domain": "txn",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "upstream-add",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "upstream-del",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "upstream-toggle",
+      "domain": "dialog",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "value-add",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "value-del",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "value-eval",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "value-io",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "value-pick",
+      "domain": "panels-analyze",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "web-toggle",
+      "domain": "capture",
+      "usedIn": [
+        "js/panels/spec-panels.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "webhook-restore",
+      "domain": "services",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "webhook-test",
+      "domain": "services",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "win-close",
+      "domain": "shell",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "win-max",
+      "domain": "shell",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "win-min",
+      "domain": "shell",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "win-restore",
+      "domain": "shell",
+      "usedIn": [
+        "js/pages/desktop.js"
+      ],
+      "handledIn": [
+        "js/core/actions.js"
+      ]
+    },
+    {
+      "act": "wx-appid-save",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-cache-clear",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-capture",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-compare-close",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-compare-open",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-compare-with",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-consent-agree",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-consent-cancel",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-copy",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-decode-view",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-delete-open",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-diff-jump",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-discover",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-enable",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-export",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-file-pick",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-flow-kind",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-flow-pick",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-import-dir",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-import-file",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-include-unchanged",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-keylog",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-link-open",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-link-run",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-noop",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-pkg-pick",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-profile-apply",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-profile-close",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-profile-open",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-profile-validate",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-refresh",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-retention-save",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-risk-jump",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-source-mode",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-storage-close",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-storage-del",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-storage-del-cancel",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-storage-del-confirm",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-storage-goto-import",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-storage-open",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-tab",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-unpack",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "act": "wx-unpack-cancel",
+      "domain": "wechat",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ],
+      "handledIn": [
+        "js/pages/wechat.js"
+      ]
+    }
+  ],
+  "fields": [
+    {
+      "field": "api.loopback",
+      "root": "API_CFG",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "api.port",
+      "root": "API_CFG",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "appear.animations",
+      "root": "APPEAR_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "appear.density",
+      "root": "APPEAR_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "appear.theme",
+      "root": "APPEAR_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "appear.zebra",
+      "root": "APPEAR_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "cap.defaultMode",
+      "root": "CAP_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "cap.forceTcp",
+      "root": "CAP_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "cap.scope",
+      "root": "CAP_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "captureLimit",
+      "root": "state",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "compare.left",
+      "root": "COMPARE",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "compare.right",
+      "root": "COMPARE",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "decTest.input",
+      "root": "DEC_TEST",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "edit.payload",
+      "root": "EDIT_CFG",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "edit.ttl",
+      "root": "EDIT_CFG",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "edit.win",
+      "root": "EDIT_CFG",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "fwd.conc",
+      "root": "FWD_CFG",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "fwd.queue",
+      "root": "FWD_CFG",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "fwd.target",
+      "root": "FWD_CFG",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "http.body",
+      "root": "HTTP_SENDER",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "http.count",
+      "root": "HTTP_SENDER",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "http.headers",
+      "root": "HTTP_SENDER",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "http.intervalMs",
+      "root": "HTTP_SENDER",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "http.method",
+      "root": "HTTP_SENDER",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "http.url",
+      "root": "HTTP_SENDER",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "logQuery",
+      "root": "state",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "mcp.port",
+      "root": "MCP_CFG",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "mock.port",
+      "root": "MOCK_CFG",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "nic.bpf",
+      "root": "NIC_CFG",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/panels/protocol-panels.js"
+      ]
+    },
+    {
+      "field": "nic.buffer",
+      "root": "NIC_CFG",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/panels/protocol-panels.js"
+      ]
+    },
+    {
+      "field": "nic.immediate",
+      "root": "NIC_CFG",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/panels/protocol-panels.js"
+      ]
+    },
+    {
+      "field": "nic.promisc",
+      "root": "NIC_CFG",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/panels/protocol-panels.js"
+      ]
+    },
+    {
+      "field": "nic.snaplen",
+      "root": "NIC_CFG",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/panels/protocol-panels.js"
+      ]
+    },
+    {
+      "field": "privacy.crashReport",
+      "root": "PRIVACY_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "privacy.maskHeaders",
+      "root": "PRIVACY_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "privacy.redactTokens",
+      "root": "PRIVACY_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "privacy.revealWatermark",
+      "root": "PRIVACY_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "privacy.telemetry",
+      "root": "PRIVACY_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "proxy.bypass",
+      "root": "PROXY_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "proxy.http",
+      "root": "PROXY_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "proxy.socks5",
+      "root": "PROXY_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "proxy.upstream",
+      "root": "PROXY_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "proxy.upstreamAddr",
+      "root": "PROXY_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "sender.count",
+      "root": "SENDER",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "sender.iMax",
+      "root": "SENDER",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "sender.iMin",
+      "root": "SENDER",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "sender.scheme",
+      "root": "SENDER",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "storage.autoSave",
+      "root": "STORAGE_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "storage.dir",
+      "root": "STORAGE_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "storage.fmt",
+      "root": "STORAGE_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "storage.includePayload",
+      "root": "STORAGE_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "storage.maxSize",
+      "root": "STORAGE_CFG",
+      "usedIn": [
+        "js/components/dialogs.js"
+      ]
+    },
+    {
+      "field": "tool.extract",
+      "root": "TOOL",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "tool.input",
+      "root": "TOOL",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "tool.keyword",
+      "root": "TOOL",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "tool.pwdLen",
+      "root": "TOOL",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "tool.radix",
+      "root": "TOOL",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "tool.regex",
+      "root": "TOOL",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "tool.regexText",
+      "root": "TOOL",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "tool.ts",
+      "root": "TOOL",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "tool.upper",
+      "root": "TOOL",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "webhook.req",
+      "root": "WEBHOOK_CFG",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "webhook.res",
+      "root": "WEBHOOK_CFG",
+      "usedIn": [
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "webhook.url",
+      "root": "WEBHOOK_CFG",
+      "usedIn": [
+        "js/components/dialogs.js",
+        "js/panels/panel-renderers.js"
+      ]
+    },
+    {
+      "field": "wx.appid",
+      "root": "WX_FORM",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "field": "wx.profile",
+      "root": "WX_FORM",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "field": "wx.retCacheMB",
+      "root": "WX_FORM",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "field": "wx.retDays",
+      "root": "WX_FORM",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ]
+    },
+    {
+      "field": "wx.retMax",
+      "root": "WX_FORM",
+      "usedIn": [
+        "js/pages/wechat.js"
+      ]
+    }
+  ],
+  "forbidden": [
+    {
+      "id": "MOCK-01",
+      "prototype": "js/data/*.js（SEED_PACKETS / genNicSeed / WX_FLOW / RULE_DB …）",
+      "why": "演示数据生成器，不是数据模型或接口契约",
+      "instead": "真实数据来自会话库（SQLite `packets` 表）与各服务用例；UI 读 ViewModel / `TrafficQueryService`"
+    },
+    {
+      "id": "MOCK-02",
+      "prototype": "js/core/capture-engine.js（setInterval + 随机模板追加包）",
+      "why": "浏览器里模拟抓包节奏，没有采集、归并、归属语义",
+      "instead": "`ICaptureService` / `CaptureEngine`（WinDivert · AF_PACKET · 代理）+ `TimestampMerger`"
+    },
+    {
+      "id": "MOCK-03",
+      "prototype": "`PACKETS.push(...)` / 全局 `state` / `CHANNELS` 内存数组",
+      "why": "单页演示的内存状态，刷新即还原（除 localStorage 两项）",
+      "instead": "`XxxViewModel : ObservableObject` + `BatchObservableCollection` + 服务用例落库"
+    },
+    {
+      "id": "MOCK-04",
+      "prototype": "`toast(...)` 作为动作的主要效果（只弹提示无副作用）",
+      "why": "原型没有后端；真实动作必须落到用例并改变持久状态",
+      "instead": "命令 → 用例 → 服务；提示只是 `INotificationService` 的用户反馈（Toast 规格见 global.md）"
+    },
+    {
+      "id": "MOCK-05",
+      "prototype": "`localStorage`（`netlens.cmdRecent.v1` / `netlens.uiShortcuts.v1`）",
+      "why": "浏览器存储只是演示跨刷新保留",
+      "instead": "`SettingsService` / `ISettingsStore` 落盘（快捷键覆盖、命令面板最近使用）"
+    },
+    {
+      "id": "MOCK-06",
+      "prototype": "`setTimeout` / 700ms 假延迟 / `Date.now()`",
+      "why": "演示异步与耗时",
+      "instead": "`async/await` + `CancellationToken`；耗时来自真实操作（长任务可取消、UI 不做 >100 ms 同步工作）"
+    },
+    {
+      "id": "MOCK-07",
+      "prototype": "`data-act` / `data-field` / `data-role` / `data-scroll` 选择器与「全量重渲染」",
+      "why": "浏览器事件委托与重绘机制",
+      "instead": "C# 命令（`RelayCommand` / `AsyncCommand`）与绑定属性；控件树增量更新"
+    },
+    {
+      "id": "MOCK-08",
+      "prototype": "原型 CSS 尺寸（px / 行高 / 圆角）与 `body.style.zoom`",
+      "why": "DOM 像素值不等于桌面端布局约束；缩放只是整页 CSS zoom",
+      "instead": "Avalonia 布局 + `design/tokens/platform-tokens.json` 令牌 + `UiTheme` / `UiZoom`（6 档）"
+    },
+    {
+      "id": "MOCK-09",
+      "prototype": "`js/pages/spec.js` 右侧「设计规范」面板与面板 `dp-hint` 文案",
+      "why": "原型自带的说明性 UI，不是规范条款",
+      "instead": "规范以《UI 设计与交互规范》对应章节为准；描述层索引见 README"
+    },
+    {
+      "id": "MOCK-10",
+      "prototype": "原型 `js/data/tokens.js` 的令牌副本",
+      "why": "只是 `design/tokens/platform-tokens.json` 的展示副本",
+      "instead": "令牌唯一来源 `design/tokens/platform-tokens.json`；副本一致性由 `tests/contrast.check.js` 校验"
+    },
+    {
+      "id": "MOCK-11",
+      "prototype": "`js/data/tcp-seq.js`（相对序号 / 重传 / 乱序 / 零窗口的哈希模拟）与演示控制条（`sim-*`、`engineSetSpeed`、`engineResetSession`、`SESSION_BASE` 快照）",
+      "why": "浏览器的确定性演示：相对序号以每方向首包为 0，重传 / 乱序 / 零窗口由 FNV-1a 哈希规则决定，不是真实 TCP 重组判定；控制条只改演示定时器与内存快照",
+      "instead": "协议树解析出真实 seq / ack / win / flags（§23 协议树、工具箱「序列号分析」），重传与乱序由 `TcpReassembler`（抓包内核）判定；采集启停走 `ICaptureService` / `CaptureEngine`，客户端没有「倍速 / 单步 / 重置快照」产品控件"
+    },
+    {
+      "id": "MOCK-12",
+      "prototype": "`state.panelDialog` / `openPanel(id)` / `PANEL_SURFACE_DIALOG` / `renderPanelDialog`（把复杂面板塞进模态弹窗）",
+      "why": "原型「单页 + 全局 state + 全量重绘」的承载面演示手法，不是客户端 API；弹窗 px 宽度与 z-index 只是浏览器布局近似",
+      "instead": "面板放置走 `WorkspacePanelPlacement`（Dock / ToolWindow / MobileSheet）+ `PanelWorkbenchPage` 路由；复杂面板以对话框窗口 / 工具窗承载，按 §26.3.1 的承载面分类（`panels.md` 承载面列）"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+/* [原型样式 · 仅演示] 令牌唯一来源 design/tokens/platform-tokens.json；客户端实现见 docs/ui-spec/README.md */
 /* 对话框：捕获 / 代理 / 二级代理 / 关于 / 应用选择器 / 归属诊断
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
 /* 对话框（捕获配置 / 代理 / 二级代理 / 关于） */
@@ -12,6 +13,13 @@
 .dlg-body .mini-table .mono{overflow:visible;text-overflow:clip}
 .dlg-foot{flex:0 0 auto;display:flex;gap:8px;justify-content:flex-end;padding:10px 14px 12px;border-top:1px solid var(--tk-divider)}
 .dlg-note{font-size:10.5px;color:var(--tk-muted);line-height:1.5}
+/* v3.21：改键捕获弹窗（z 高于配置中心）与发送器响应查看 */
+.dlg.rebind-dlg{z-index:24;width:400px}
+.rebind-hint{margin:4px 0 0;font-size:12.5px;color:var(--tk-text);line-height:1.55}
+.rebind-hint b{color:var(--tk-accent-text)}
+.rebind-wait{display:flex;align-items:center;gap:7px;margin-top:4px;padding:12px;border:1px dashed var(--tk-border);border-radius:var(--ctrl-radius);background:var(--tk-surface-alt);font-size:11.5px;color:var(--tk-muted);font-family:var(--font-mono)}
+.rebind-dlg kbd{font-family:var(--font-mono);font-size:10px;padding:1px 5px;border:1px solid var(--tk-border);border-radius:4px;background:var(--tk-surface-alt);color:var(--tk-text)}
+.resp-view{margin:0;padding:10px 12px;border:1px solid var(--tk-border);border-radius:var(--ctrl-radius);background:var(--tk-surface-alt);color:var(--tk-text);font-size:11px;line-height:1.6;white-space:pre-wrap;word-break:break-word;max-height:52vh;overflow:auto}
 .chk{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--tk-text)}
 .chk input{width:13px;height:13px;accent-color:var(--tk-accent)}
 
@@ -136,3 +144,17 @@
 .cmdk-foot{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:6px 12px;border-top:1px solid var(--tk-divider);font-size:9.5px;color:var(--tk-muted);white-space:nowrap;overflow:hidden}
 .cmdk-foot kbd{font-family:var(--font-mono);font-size:9px;border:1px solid var(--tk-border);border-radius:4px;padding:0 4px;margin-right:3px}
 .cmdk-foot .cmdk-count{margin-left:auto}
+
+/* v3.23：复杂面板弹窗（承载面 dialog，§26.3.1）——比普通对话框更宽，内容多时在窗口内纵向 / 横向滚动 */
+.dlg.panel-dlg{width:min(920px, calc(100% - 72px));max-height:calc(100% - 48px)}
+.dlg.panel-dlg .dlg-head{gap:7px;padding-bottom:9px;border-bottom:1px solid var(--tk-divider)}
+.dlg.panel-dlg .dlg-head>svg{flex:0 0 auto;opacity:.8}
+.panel-dlg-title{font-size:13px;font-weight:600}
+.dlg.panel-dlg .dlg-head .tag{height:17px;font-size:9px;padding:0 6px;margin-left:0}
+.dlg-kind{display:inline-flex;align-items:center;height:17px;padding:0 6px;border:1px solid var(--tk-border);border-radius:3px;background:var(--tk-surface-alt);color:var(--tk-muted);font-size:9px;font-weight:500;white-space:nowrap}
+.panel-dlg-body{padding:10px 16px 14px;gap:8px}
+/* 弹窗头已给出标题与分组：隐藏面板体自带的重复标题行（动态状态仍在按钮 / 状态条 / 标签列上） */
+.panel-dlg-body>.dp-title{display:none}
+.panel-dlg .dlg-foot{align-items:center}
+.panel-dlg-note{margin-right:auto;max-width:580px}
+@media (max-width:720px){.dlg.panel-dlg{width:calc(100% - 24px);max-height:calc(100% - 24px)}}

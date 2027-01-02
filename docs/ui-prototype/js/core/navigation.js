@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.23）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* 平台/页面切换、应用选择与生效
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化）；按加载顺序共享全局作用域 */
 function setPlatform(v){
@@ -8,7 +13,7 @@ function setPlatform(v){
   /* 工具页是移动端专属：切到桌面端回落到工作台，避免内容与导航不一致 */
   if (isDesktop && state.page === 'tools') state.page = 'workspace';
   if (!isDesktop && state.page === 'web') state.page = 'workspace';   /* v3.5：移动端无 Web 代理页 */
-  if (!isDesktop) state.mobilePanel = null;
+  if (!isDesktop){ state.mobilePanel = null; state.panelDialog = null; }   /* v3.23：移动端没有右侧功能坞与面板弹窗，统一走全屏 Sheet */
   if (isDesktop !== wasDesktop){
     state.detailOpen = isDesktop && !!PAGE_CHANNEL[state.page];
     state.detailId = isDesktop && PACKETS.length ? PACKETS[0].seq : null;
@@ -31,6 +36,7 @@ function setPage(v){
   state.page = v;
   state.appQuery = '';
   state.mobilePanel = null;
+  state.panelDialog = null;                /* v3.23：切页关闭复杂面板弹窗 */
   state.menuGroup = null;
   state.appPicker = false;
   /* v3.5：一页一条通道——进页面即换到该页通道（各通道自己的采集开关与会话都保留） */
@@ -41,7 +47,8 @@ function setPage(v){
     }
     loadChannel(PAGE_CHANNEL[v]);
     const cur = PANEL_BY_ID[state.dockPanel];
-    if (!cur || !panelVisible(cur)) state.dockPanel = 'detail';   /* 该通道不可用的面板自动回落到详情 */
+    /* 该通道不可用的面板、或承载面是弹窗的面板，自动回落到详情（轻量面板常驻右侧功能坞） */
+    if (!cur || !panelVisible(cur) || cur.surface === 'dialog') state.dockPanel = 'detail';
   }
   if (META[state.platform].desktop){
     if (PAGE_CHANNEL[v]){

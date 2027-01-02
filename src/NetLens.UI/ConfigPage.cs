@@ -28,6 +28,9 @@ internal sealed class ConfigPage
     private readonly TextBlock _appCount;
     private readonly List<(UiAppearance Value, Border Root, TextBlock Label)> _appearanceChips = [];
     private readonly List<(string Id, Border Root, TextBlock Label)> _panelChips = [];
+    private readonly Grid _shortcutGrid = new() { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"), ColumnSpacing = 8 };
+    private readonly List<(UiShortcutDefinition Definition, TextBlock Gesture)> _shortcutRows = [];
+    private readonly TextBlock _shortcutStatus;
 
     /// <summary>构建配置中心页。</summary>
     /// <param name="capture">抓包视图模型。</param>
@@ -47,6 +50,8 @@ internal sealed class ConfigPage
         _bpf = ValueText();
         _maxPackets = ValueText();
         _appCount = ValueText();
+        _shortcutStatus = Ui.Text(string.Empty, 10.5, palette.Muted);
+        _shortcutStatus.TextWrapping = TextWrapping.Wrap;
 
         var stack = Ui.VStack(12);
         stack.Margin = new Thickness(16);
@@ -81,6 +86,9 @@ internal sealed class ConfigPage
         AddKv(kv, 5, "外观主题", BuildAppearanceChips());
         env.Children.Add(kv);
         stack.Children.Add(Ui.Card(env));
+
+        // 快捷键（F284）：默认键位只读展示 + 改键（捕获新组合、落盘、即时生效）
+        stack.Children.Add(BuildShortcutCard());
 
         // 工作台面板（§26.3）：面板由各工作台页显式注册，这里只管显隐
         var panelCard = Ui.VStack(8);
@@ -215,6 +223,138 @@ internal sealed class ConfigPage
         {
             StyleChip(root, label, value == _ui.Theme.Appearance);
         }
+    }
+
+    /// <summary>快捷键卡片（F284）：每条命令一行「名称 / 当前手势 / 改键 / 恢复默认」+ 状态行。</summary>
+    private Border BuildShortcutCard()
+    {
+        var palette = Ui.P;
+        var card = Ui.VStack(8);
+        card.Children.Add(Ui.Text("快捷键", 11, palette.Muted, FontWeight.SemiBold));
+        var hint = Ui.Text(
+            "点「改键」后按下新组合（Esc 取消）；无修饰键的字母 / 数字键不会被接受。改键立即生效并记忆到 %LocalAppData%\\NetLens\\ui-shortcuts.json。",
+            10.5,
+            palette.Muted);
+        hint.TextWrapping = TextWrapping.Wrap;
+        card.Children.Add(hint);
+
+        foreach (var definition in UiShortcutMap.Defaults)
+        {
+            var row = _shortcutGrid.RowDefinitions.Count;
+            _shortcutGrid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            var label = Ui.Text(definition.Label, 10.5, palette.Text);
+            var gesture = Ui.Text(UiShortcutMap.GestureOf(definition.Id), 10.5, palette.Text, mono: true);
+            var rebind = ChipButton("改键", () => _ = _host.RunSafeAsync(() => RebindAsync(definition)));
+            var reset = ChipButton("恢复默认", () => ResetShortcut(definition));
+            Place(label, row, 0);
+            Place(gesture, row, 1);
+            Place(rebind, row, 2);
+            Place(reset, row, 3);
+            _shortcutRows.Add((definition, gesture));
+        }
+
+        card.Children.Add(_shortcutGrid);
+        card.Children.Add(_shortcutStatus);
+        UpdateShortcutRows();
+        return Ui.Card(card);
+    }
+
+    private void Place(Control control, int row, int column)
+    {
+        Grid.SetRow(control, row);
+        Grid.SetColumn(control, column);
+        _shortcutGrid.Children.Add(control);
+    }
+
+    private static Border ChipButton(string text, Action action) =>
+        Ui.Clickable(
+            Ui.Text(text, 10.5, Ui.P.Muted),
+            action,
+            border: Ui.P.Border,
+            radius: 999,
+            padding: new Thickness(8, 2, 8, 2));
+
+    /// <summary>改键：捕获新组合后写入映射（非法组合 / 冲突在原位提示，不静默生效）。</summary>
+    private async Task RebindAsync(UiShortcutDefinition definition)
+    {
+        var captured = await CaptureAsync(definition.Label).ConfigureAwait(true);
+        if (captured is not { } keys)
+        {
+            return;
+        }
+
+        if (!UiShortcutMap.TrySet(definition.Id, keys.Key, keys.Modifiers, out var error))
+        {
+            _shortcutStatus.Text = "⚠ " + error;
+            return;
+        }
+
+        _host.RefreshShortcutRegistry();
+        UpdateShortcutRows();
+        _shortcutStatus.Text = $"已改键：{definition.Label} → {UiShortcutMap.GestureOf(definition.Id)}（立即生效）。";
+    }
+
+    /// <summary>恢复一条命令的默认键位。</summary>
+    private void ResetShortcut(UiShortcutDefinition definition)
+    {
+        UiShortcutMap.Reset(definition.Id);
+        _host.RefreshShortcutRegistry();
+        UpdateShortcutRows();
+        _shortcutStatus.Text = $"已恢复默认：{definition.Label} → {UiShortcutMap.GestureOf(definition.Id)}。";
+    }
+
+    /// <summary>模态捕获下一个按键组合（Esc 取消；单独按修饰键忽略；关窗视为取消）。</summary>
+    private Task<(Key Key, KeyModifiers Modifiers)?> CaptureAsync(string label)
+    {
+        var window = new Window
+        {
+            Title = "改键",
+            Width = 400,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = Ui.P.Surface,
+        };
+        var hint = Ui.Text($"请按下新的快捷键组合：{label}\n按 Esc 取消。", 11, Ui.P.Text);
+        hint.TextWrapping = TextWrapping.Wrap;
+        window.Content = new Border { Padding = new Thickness(18), Child = hint };
+        var tcs = new TaskCompletionSource<(Key Key, KeyModifiers Modifiers)?>();
+        window.KeyDown += (_, e) =>
+        {
+            if (e.Key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift
+                or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin)
+            {
+                return;
+            }
+
+            e.Handled = true;
+            tcs.TrySetResult(e.Key == Key.Escape ? null : (e.Key, e.KeyModifiers));
+            window.Close();
+        };
+        window.Closed += (_, _) => tcs.TrySetResult(null);
+        _ = window.ShowDialog(_host);
+        return tcs.Task;
+    }
+
+    /// <summary>刷新快捷键行的手势文本与状态行（已改键手势用强调色标注）。</summary>
+    private void UpdateShortcutRows()
+    {
+        var customized = 0;
+        foreach (var (definition, gesture) in _shortcutRows)
+        {
+            gesture.Text = UiShortcutMap.GestureOf(definition.Id);
+            var changed = UiShortcutMap.IsCustomized(definition.Id);
+            gesture.Foreground = changed ? Ui.P.AccentText : Ui.P.Text;
+            if (changed)
+            {
+                customized++;
+            }
+        }
+
+        _shortcutStatus.Text = customized == 0
+            ? $"共 {_shortcutRows.Count.ToString(CultureInfo.InvariantCulture)} 条全局快捷键，全部为默认键位。"
+            : $"共 {_shortcutRows.Count.ToString(CultureInfo.InvariantCulture)} 条全局快捷键，其中 {customized.ToString(CultureInfo.InvariantCulture)} 条已改键。";
     }
 
     /// <summary>切换面板显隐（§26.3）；每个工作台至少保留一个可见面板，否则拒绝并提示。</summary>

@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.23）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* 对话框：二级代理行、配置中心分节、会话管理、捕获/代理/关于
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化）；按加载顺序共享全局作用域 */
 const UPSTREAM = [
@@ -62,7 +67,7 @@ function cfgPane(tab){
       + dlgRow('遥测', '<select class="inp" data-field="privacy.telemetry">'
         + [['off','关闭（默认）'],['basic','仅匿名启动计数']].map(([v,l]) => '<option value="' + v + '" ' + (PRIVACY_CFG.telemetry === v ? 'selected' : '') + '>' + l + '</option>').join('')
         + '</select>')
-      + '<div class="dp-actions"><button class="btn" data-act="toast" data-msg="原型示意：打开证书管理（平台证书安装流程见 §23）">证书管理…</button></div>'
+      + '<div class="dp-actions"><button class="btn" data-act="goto-panel" data-value="nicca">证书管理…</button></div>'
       + '<p class="cfg-note">关闭脱敏只影响显示与导出，不改变抓包；诊断包永不包含 token 与解密密钥。</p>';
   }
   if (tab === 'appear'){
@@ -75,12 +80,30 @@ function cfgPane(tab){
       + '<p class="cfg-note">外观由设计令牌生成（§23.6）；原型仅记录选择，不做主题重绘。</p>';
   }
   if (tab === 'keys'){
-    return '<table class="tiny-table"><thead><tr><th style="width:104px">快捷键</th><th>行为</th></tr></thead><tbody>'
-      + [['F4','打开配置中心'],['F5','开始采集'],['F6','停止采集'],['F7','重新开始（二次确认）'],['F8 / F9','发送 / 停止发送'],
-        ['Ctrl+K','搜索（包 / 规则 / 应用）'],['Ctrl+Shift+B','字节与文本查看器'],['Shift+F10','上下文菜单'],['Esc','关闭当前浮层']]
-        .map(([k,v]) => '<tr><td class="mono">' + k + '</td><td>' + v + '</td></tr>').join('')
+    /* v3.21：快捷键卡片（对齐 src ConfigPage.BuildShortcutCard）：8 条全局命令可改键 / 恢复默认 +
+     * 状态行；下方保留页内固定快捷键（不参与改键）对照表 */
+    const rows = SHORTCUT_DEFAULTS.map(d => {
+      const gesture = shortcutGestureOf(d.id);
+      const custom = shortcutIsCustomized(d.id);
+      return '<div class="sc-row' + (custom ? ' custom' : '') + '" data-shortcut="' + d.id + '">'
+        + '<span class="sc-label">' + esc(d.label) + '</span>'
+        + '<span class="sc-gesture mono" title="' + (custom ? '已改键（覆盖默认 ' + esc(shortcutFormat(d.key, d.mods)) + '）' : '默认键位') + '">' + esc(gesture) + '</span>'
+        + '<button class="btn sc-btn" data-act="shortcut-rebind" data-id="' + d.id + '" title="点「改键」后按下新组合（Esc 取消）">改键</button>'
+        + '<button class="btn sc-btn" data-act="shortcut-reset" data-id="' + d.id + '" title="恢复默认 ' + esc(shortcutFormat(d.key, d.mods)) + '" ' + (custom ? '' : 'disabled') + '>恢复默认</button>'
+        + '</div>';
+    }).join('');
+    const status = state.shortcutStatus || shortcutSummaryText();
+    return '<h5 class="dp-hint" style="margin:0">快捷键</h5>'
+      + '<p class="cfg-note" style="margin:0">点「改键」后按下新组合（Esc 取消）；无修饰键的字母 / 数字键不会被接受。改键立即生效并记忆到 localStorage（模拟 %LocalAppData%\\NetLens\\ui-shortcuts.json）。</p>'
+      + '<div class="sc-grid">' + rows + '</div>'
+      + '<div class="sc-status' + (/^⚠/.test(status) ? ' warn' : '') + '" role="status">' + esc(status) + '</div>'
+      + '<h5 class="dp-hint" style="margin:8px 0 0">页内与固定快捷键（不参与改键）</h5>'
+      + '<table class="tiny-table"><thead><tr><th style="width:104px">快捷键</th><th>行为</th></tr></thead><tbody>'
+      + [['F4','打开配置中心'],['F6','停止采集'],['F7','重新开始（二次确认）'],['F8 / F9','发送 / 停止发送'],
+        ['Ctrl+F','字节查看器内查找'],['F3 / Shift+F3','下一处 / 上一处'],['Ctrl+Shift+B','字节与文本查看器'],['Shift+F10','上下文菜单'],['Esc','关闭当前浮层（改键时为取消）']]
+        .map(([k, v]) => '<tr><td class="mono">' + k + '</td><td>' + v + '</td></tr>').join('')
       + '</tbody></table>'
-      + '<p class="cfg-note">改键后续版本提供；与系统快捷键冲突时以系统为准并提示（CFG-2002）。</p>';
+      + '<p class="cfg-note">全局命令 8 条与 src UiShortcutMap 默认表一致；与其它命令冲突或非法组合在原位提示、不静默生效（CFG-2002）。</p>';
   }
   return '<p style="margin:0;font-size:12px"><b>NetLens</b> · v3.6 原型（架构 §26 工作台 + §27 会话/配置 + §28 抓包形态 + §29 三通道隔离/一页一通道/通道工具目录）</p>'
     + '<p class="cfg-note">MIT 许可：无账号体系、无会员/支付；Npcap 需用户自装，WinDivert 按 §22 合规分发。</p>'
@@ -129,8 +152,45 @@ function procDialogBody(){
     + (selNames.length ? esc(selNames.join('、')) : '未选择（应用通道采集需要至少 1 个目标）') + '</div>';
 }
 
+/* v3.21：改键捕获弹窗（对齐 src ConfigPage.CaptureAsync）：请按下新的快捷键组合，Esc 取消 */
+function renderRebindDialog(){
+  const r = state.rebind;
+  if (!r) return '';
+  return '<div class="modal-mask" data-act="shortcut-cancel" style="z-index:23"></div>'
+    + '<section class="dlg rebind-dlg" role="dialog" aria-modal="true" aria-label="改键">'
+    + '<div class="dlg-head">改键<button class="icon-btn" data-act="shortcut-cancel" aria-label="取消改键">' + ic('x', 13) + '</button></div>'
+    + '<div class="dlg-body">'
+    + '<p class="rebind-hint">请按下新的快捷键组合：<b>' + esc(r.label) + '</b></p>'
+    + '<p class="dlg-note">按 <kbd>Esc</kbd> 取消；单独按 Ctrl / Shift / Alt 会被忽略；无修饰键的字母 / 数字键不会被接受。</p>'
+    + '<div class="rebind-wait" aria-live="polite">' + ic('pulse', 13) + '<span>等待按键…</span></div>'
+    + '</div>'
+    + '<div class="dlg-foot"><span class="cfg-dirty">改键后立即生效并写入本地记忆</span>'
+    + '<button class="btn" data-act="shortcut-cancel">取消（Esc）</button></div></section>';
+}
+
+/* v3.23：复杂面板弹窗（承载面 = dialog，§26.3.1「内容多且复杂 → 弹窗」）——
+ * 与右侧功能坞共用同一个 renderPanelBody(id)，不存在第二套面板内容；
+ * 弹窗更宽（.dlg.panel-dlg，上限 920 px）、内容在 .dlg-body 内纵向滚动，便于查看与修改。
+ * 同一时刻只渲染一个模态：普通对话框（state.dialog）优先于面板弹窗（state.panelDialog）。 */
+function renderPanelDialog(){
+  const def = PANEL_BY_ID[state.panelDialog];
+  if (!def) return '';
+  return '<div class="modal-mask" data-act="dialog-close" style="z-index:21"></div>'
+    + '<section class="dlg panel-dlg" role="dialog" aria-modal="true" aria-label="' + esc(def.title) + '">'
+    + '<div class="dlg-head">' + ic(def.icon, 14) + '<span class="panel-dlg-title">' + esc(def.title) + '</span>'
+    + '<span class="tag">' + esc(GROUP_NAME[def.group] || def.group) + '</span>'
+    + '<span class="dlg-kind" title="按承载面规则（§26.3.1）：内容多且复杂的面板以弹窗打开">复杂面板 · 弹窗</span>'
+    + '<button class="icon-btn" data-act="dialog-close" aria-label="关闭">' + ic('x', 13) + '</button></div>'
+    + '<div class="dlg-body panel-dlg-body" data-scroll="paneldlg">' + renderPanelBody(def.id) + '</div>'
+    + '<div class="dlg-foot"><span class="dlg-note panel-dlg-note">内容较多或含编辑/对照的面板以弹窗打开，宽度按屏宽自适应（上限 920 px）；内容过长在窗口内滚动。Esc、点遮罩或「关闭」返回原右侧面板。</span>'
+    + '<button class="btn primary" data-act="dialog-close">关闭</button></div></section>';
+}
+
 function renderDialogs(){
-  if (!state.dialog) return '';
+  if (!state.dialog && !state.rebind && !state.panelDialog) return '';
+  const rebind = renderRebindDialog();
+  /* v3.23：没有顶层对话框时，复杂面板弹窗占用模态位（与普通对话框互斥，先关顶层再关面板弹窗） */
+  if (!state.dialog) return (state.panelDialog ? renderPanelDialog() : '') + rebind;
   const mask = '<div class="modal-mask" data-act="dialog-close" style="z-index:21"></div>';
   let title = '', body = '', foot = '';
   if (state.dialog === 'capture'){
@@ -234,6 +294,16 @@ function renderDialogs(){
       + '<button class="btn" data-act="cfg-reset">恢复默认</button>'
       + '<button class="btn" data-act="dialog-close">取消</button>'
       + '<button class="btn primary" data-act="cfg-save">保存</button>';
+  } else if (state.dialog === 'http-response'){
+    /* v3.21：发送器 · 响应查看（对齐 src ComposerPanel.ShowResponse：只读窗口，状态行 / 响应头 / 正文预览） */
+    title = '发送器 · 响应查看';
+    const last = HTTP_SENDER.last;
+    body = last
+      ? '<div class="resp-view mono">' + esc(httpResponseText(last)) + '</div>'
+        + '<p class="dlg-note">只读窗口：响应只保存在本次内存，不写入日志或会话；正文预览按上限截断时会标注。</p>'
+      : '<p class="dlg-note">还没有可查看的响应：先点「发送」并成功收到回包。</p>';
+    foot = '<button class="btn" data-act="http-resp-copy" ' + (last ? '' : 'disabled') + '>复制全部</button>'
+      + '<button class="btn primary" data-act="dialog-close">关闭</button>';
   } else {
     title = '关于 NetLens';
     body = '<p style="margin:0;font-size:12px"><b>NetLens</b> · v3.6 原型（架构 §26 工作台 + §27 会话/配置 + §28 抓包形态 + §29 三通道隔离/一页一通道/通道工具目录）</p>'
@@ -242,8 +312,8 @@ function renderDialogs(){
       + '<p class="dlg-note">本页为 UI 评审用零依赖原型，不进入发布产物。</p>';
     foot = '<button class="btn primary" data-act="dialog-close">关闭</button>';
   }
-  const wide = state.dialog === 'config' || state.dialog === 'sessions' || state.dialog === 'nic' || state.dialog === 'procs';
+  const wide = state.dialog === 'config' || state.dialog === 'sessions' || state.dialog === 'nic' || state.dialog === 'procs' || state.dialog === 'http-response';
   return mask + '<section class="dlg' + (wide ? ' wide' : '') + (state.dialog === 'procs' ? ' procs' : '') + '" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">'
     + '<div class="dlg-head">' + esc(title) + '<button class="icon-btn" data-act="dialog-close" aria-label="关闭">' + ic('x', 13) + '</button></div>'
-    + '<div class="dlg-body">' + body + '</div><div class="dlg-foot">' + foot + '</div></section>';
+    + '<div class="dlg-body">' + body + '</div><div class="dlg-foot">' + foot + '</div></section>' + rebind;
 }

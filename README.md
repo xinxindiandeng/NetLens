@@ -114,7 +114,9 @@ src/
   NetLens.UI/                   桌面宿主（Avalonia 12.1.6 + TKCode.Arc 1.1.0）
 tests/                          15 个测试工程（单元 + 端到端 + 全链路 + 架构守护）
 assets/                         netlens.ico / netlens.png（由 tools/gen-app-icon.py 生成）
-docs/                           架构、UI、依赖选型、事件码等设计文档
+docs/                           架构、UI 规范、UI 描述层（ui-spec）、依赖选型、事件码等设计文档
+docs/ui-spec/                   UI 描述层（客户端 UI 实现契约入口 README.md；生成物禁止手改）
+docs/ui-prototype/              UI 演示层（HTML 原型，非规范、不参与构建）
 docs/adr/                       架构决策记录
 reports/                        项目完整度报告与全链路测试 / 性能审计报告
 tools/                          doc-lint、应用图标生成、GeoIP 库构建等脚本
@@ -133,7 +135,8 @@ tools/                          doc-lint、应用图标生成、GeoIP 库构建�
 | [docs/架构审计报告-v3.9.md](docs/架构审计报告-v3.9.md) | 架构审计与复核（当前内容 v6.45：完整度、文档一致性、遗留项） |
 | [docs/依赖选型预研与依据.md](docs/依赖选型预研与依据.md) | 依赖与许可证依据（A/B/C 证据等级） |
 | [docs/adr/](docs/adr) | 架构决策记录（桌面技术栈、Arc 接入） |
-| [docs/ui-prototype/](docs/ui-prototype) | HTML 交互原型（仅原型，不参与构建与发布） |
+| [docs/ui-spec/](docs/ui-spec) | UI 描述层：客户端 UI 实现契约（页面 / 面板 / 动作 / 字段 / 反误判；`node tools/ui-spec.js --check` 校验） |
+| [docs/ui-prototype/](docs/ui-prototype) | UI 演示层：HTML 交互原型（非规范、不参与构建与发布；实现客户端 UI 前先读 `docs/ui-spec/README.md`） |
 | [reports/全链路测试与性能审计报告-2026-12-31.md](reports/全链路测试与性能审计报告-2026-12-31.md) | 全链路测试、性能 / 线程调度 / 安全 / 并发 / GC / 延迟审计与实测指标 |
 
 `docs/` 中描述的能力远多于当前代码实现；主文档 §2.1 模块表已增「落地状态」列，§5 服务表与 §6.1 用例表标明规划/已落地口径（当前：模块工程 23 个（已落地 17 / 部分 6 / 规划 0）、服务 38 + UI 8 = 46（核心 38/38 已落地 + UI 领域服务 8）、用例文档口径 53 + 11 = 64（`Application/UseCases` 实测 54 个 UseCase 类）、功能档位 133 已落地 / 208 部分 / 4 规划（折算 68.7%）），差异与复核见《架构审计报告》§9–§38；以代码与测试为准确认实际范围。

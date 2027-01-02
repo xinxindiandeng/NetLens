@@ -15,6 +15,10 @@ public sealed record SaveSenderSchemeCommand(SenderSchemeDto Scheme);
 /// <param name="Id">方案标识。</param>
 public sealed record DeleteSenderSchemeCommand(string Id);
 
+/// <summary>导入发送方案命令。</summary>
+/// <param name="Json">方案 JSON 文本（与 <c>config/composer-schemes.json</c> 同格式）。</param>
+public sealed record ImportSenderSchemesCommand(string Json);
+
 /// <summary>用例：发送方案列出、保存与删除（§6.1 表尾 <c>ManageSenderSchemesUseCase</c>）。</summary>
 public sealed class ManageSenderSchemesUseCase
 {
@@ -84,6 +88,34 @@ public sealed class ManageSenderSchemesUseCase
             {
                 token.ThrowIfCancellationRequested();
                 return Task.FromResult(Result<bool>.Success(_composer.DeleteScheme(command.Id)));
+            },
+            ct);
+    }
+
+    /// <summary>导出全部发送方案为 JSON 文本（与方案文件同格式，可直接回灌导入）。</summary>
+    /// <param name="ct">取消令牌。</param>
+    public Task<Result<string>> ExportJsonAsync(CancellationToken ct) =>
+        _runner.RunAsync(
+            "export-sender-schemes",
+            token =>
+            {
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(Result<string>.Success(_composer.ExportSchemesJson()));
+            },
+            ct);
+
+    /// <summary>导入发送方案（整批校验后保存）；JSON 非法 / 条目非法返回结构化失败，不写入任何方案。</summary>
+    /// <param name="command">导入命令。</param>
+    /// <param name="ct">取消令牌。</param>
+    public Task<Result<int>> ImportJsonAsync(ImportSenderSchemesCommand command, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        return _runner.RunAsync(
+            "import-sender-schemes",
+            token =>
+            {
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(Result<int>.Success(_composer.ImportSchemes(command.Json)));
             },
             ct);
     }

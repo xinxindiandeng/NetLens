@@ -1,3 +1,4 @@
+/* [原型样式 · 仅演示] 令牌唯一来源 design/tokens/platform-tokens.json；客户端实现见 docs/ui-spec/README.md */
 /* 移动端：六平台手机壳、状态卡、工具页、Tabbar、底部抽屉
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化），顺序由 index 入口的 <link> 决定 */
 /* ============ 移动端（手机壳） ============ */
@@ -96,6 +97,18 @@
 .pc-flow{flex:1;min-width:0;font-family:var(--font-mono);font-size:10.5px;color:var(--tk-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pc-len{font-family:var(--font-mono);font-size:10.5px;color:var(--tk-muted);flex:0 0 auto;font-variant-numeric:tabular-nums}
 .m-footnote{padding:14px 4px 6px;font-size:10.5px;line-height:1.5;color:var(--tk-muted);text-align:center}
+/* v3.17：移动端搜索条（顶栏搜索入口展开）与「更多操作」动作表 */
+.m-search-bar{display:flex;align-items:center;gap:8px;padding:8px 0 2px;color:var(--tk-muted)}
+.m-search-bar .inp{flex:1;min-width:0;height:34px}
+.m-empty{padding:26px 10px;text-align:center;color:var(--tk-muted);font-size:11.5px;line-height:1.7}
+.ms-list .sheet-row{
+  display:flex;align-items:center;gap:11px;width:100%;min-height:50px;padding:0 12px;
+  background:transparent;border:0;border-bottom:1px solid var(--tk-divider);
+  color:var(--tk-text);font-family:var(--font-ui);font-size:14px;text-align:left;cursor:pointer;
+}
+.ms-list .sheet-row:last-child{border-bottom:0}
+.ms-list .sheet-row:active{background:var(--tk-hover)}
+.ms-list .sheet-row svg{color:var(--tk-accent);flex:0 0 auto}
 
 /* v3.0 移动端：工具页与面板子集（只读面板明确标注） */
 .m-toolbar{display:flex;gap:7px;overflow-x:auto;padding:8px 0 2px;scrollbar-width:none}

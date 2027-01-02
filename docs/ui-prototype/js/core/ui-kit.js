@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.22）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* 通用工具与原子组件：转义/格式化/图标/徽标/令牌应用/详情投影
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化）；按加载顺序共享全局作用域 */
 function esc(s){
@@ -159,8 +164,60 @@ function detailNote(pkt){
 function detailActions(pkt){
   return '<div class="detail-actions">'
     + '<button class="btn primary" data-act="open-bin" data-id="' + pkt.seq + '" style="flex:1 0 100%;display:inline-flex;align-items:center;justify-content:center;gap:5px">' + ic('cube', 13) + '查看二进制与文本</button>'
-    + '<button class="btn" data-act="toast" data-msg="原型示意：打开备注编辑器（§14.3 PacketNote）">添加备注</button>'
-    + '<button class="btn" data-act="toast" data-msg="原型示意：AI 协助分析（§12）">AI 分析</button>'
-    + '<button class="btn" data-act="toast" data-msg="原型示意：生成改包草案（§13，经 ModificationService 校验）">改包草案</button>'
+    + '<button class="btn" data-act="open-bin" data-id="' + pkt.seq + '">添加备注</button>'
+    + '<button class="btn" data-act="toast" data-msg="AI 协助分析（§12）：需在设置里配置模型；不可用时降级为离线特性解读，原型未建模">AI 分析</button>'
+    + '<button class="btn" data-act="panel" data-value="editpkt">改包草案</button>'
     + '</div>';
+}
+
+/* v3.22：TCP 序列表（演示模拟）——按端点对从当前会话 PACKETS 取同一流，交给纯函数 tcpSeqRows 逐包推进相对 seq/ack。
+ * 渲染成可点击的表格：点行即选中该包（select-packet），详情 / 协议树随之切换。 */
+function tcpSeqViewOf(pkt){
+  if (!pkt || typeof tcpSeqCapable !== 'function' || !tcpSeqCapable(pkt)) return null;
+  const key = tcpFlowKey(pkt);
+  const flow = tcpFlowPackets(PACKETS, key);
+  const rows = tcpSeqRows(flow, key);
+  let cur = -1;
+  for (let i = 0; i < rows.length; i++){ if (rows[i].pkt === pkt || rows[i].pkt.seq === pkt.seq){ cur = i; break; } }
+  return { key:key, rows:rows, cur:cur, summary:tcpSeqSummary(rows) };
+}
+function tcpSeqRowOf(pkt){
+  const v = tcpSeqViewOf(pkt);
+  return v && v.cur >= 0 ? v.rows[v.cur] : null;
+}
+function tcpSeqTable(pkt){
+  if (!pkt || typeof tcpSeqCapable !== 'function') return '';
+  if (!tcpSeqCapable(pkt)){
+    return '<div class="seq-wrap seq-empty"><b>TCP 序列表</b><p>当前包不是 TCP 报文（' + esc(pkt.proto || '—') + '）：UDP / QUIC / ARP / ICMP 等无 TCP 序列号。</p></div>';
+  }
+  const v = tcpSeqViewOf(pkt);
+  if (!v || !v.rows.length) return '';
+  if (v.cur < 0) v.cur = 0;
+  const MAX = 24;
+  const start = v.rows.length > MAX ? Math.max(0, Math.min(v.cur - Math.floor(MAX / 2), v.rows.length - MAX)) : 0;
+  const slice = v.rows.slice(start, start + MAX);
+  const sm = v.summary;
+  const range = v.rows.length > MAX ? ' · 显示第 ' + (start + 1) + '–' + (start + slice.length) + ' 行（共 ' + v.rows.length + ' 行）' : '';
+  const head = '<div class="seq-head"><b>TCP 序列表</b><span class="tag">相对序号</span><span class="seq-flow mono" title="' + esc(v.key) + '">' + esc(v.key) + '</span></div>';
+  const sum = '<div class="seq-sum">' + v.rows.length + ' 个 TCP 包 · 重传 ' + sm.retrans + ' · 乱序 ' + sm.ooo + ' · 补缺口 ' + sm.fill
+    + ' · 零窗口 ' + sm.zero + ' · 窗口更新 ' + sm.winupd + range + '</div>';
+  const rows = slice.map((r, i) => {
+    const on = (start + i) === v.cur;
+    return '<tr class="seq-row' + (on ? ' on' : '') + '" data-act="select-packet" data-id="' + r.pkt.seq + '" title="点击选中包 #' + r.pkt.seq + '">'
+      + '<td class="mono">' + r.index + '</td>'
+      + '<td class="mono">#' + r.pkt.seq + '</td>'
+      + '<td class="mono">' + r.relSeq + '</td>'
+      + '<td class="mono">' + r.relAck + '</td>'
+      + '<td class="mono">' + r.payload + '</td>'
+      + '<td class="mono">' + r.win + '</td>'
+      + '<td class="mono">' + esc(r.flags) + '</td>'
+      + '<td>' + (r.marks.length ? '<span class="seq-mark sm-' + r.markKey + '">' + esc(r.markText) + '</span>' : '正常') + '</td>'
+      + '</tr>';
+  }).join('');
+  const table = '<table class="tiny-table seq-table" aria-label="TCP 序列表">'
+    + '<thead><tr><th style="width:26px">#</th><th style="width:52px">包</th><th style="width:64px">相对 Seq</th><th style="width:64px">相对 Ack</th>'
+    + '<th style="width:46px">载荷</th><th style="width:56px">窗口</th><th style="width:54px">标志</th><th>标记</th></tr></thead>'
+    + '<tbody>' + rows + '</tbody></table>';
+  const note = '<div class="seq-note">相对序号以每方向首包为 0；重传 / 乱序 / 零窗口为演示模拟（正式实现取协议树真实 seq/ack，见 §23 与工具箱「序列号分析」）。</div>';
+  return '<div class="seq-wrap">' + head + sum + '<div class="seq-scroll">' + table + '</div>' + note + '</div>';
 }

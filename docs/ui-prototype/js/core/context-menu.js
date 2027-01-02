@@ -1,3 +1,8 @@
+/* ────────────────────────────────────────────────────────────────
+ * [原型模拟层 · 非规范] docs/ui-prototype（UI 演示层 · v3.23）
+ * 本文件是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / localStorage / toast / 全量重渲染），
+ * 不是客户端实现依据；实现客户端 UI 请先读 docs/ui-spec/README.md（页面 / 面板 / 动作 / 字段契约 + 反误判）。
+ * ──────────────────────────────────────────────────────────────── */
 /* 上下文菜单：模型、命令路由、六端渲染
  * 拆分自 netlens-ui-platforms.html（v3.2 工程化）；按加载顺序共享全局作用域 */
 function packetMenuItems(pkt){
@@ -63,6 +68,16 @@ function closeMenu(doRender){
   state.menu = { open:false, pktId:null, kind:'packet', x:0, y:0, trigger:'SecondaryClick', items:[], hl:-1 };
   if (doRender !== false) render();
 }
+/* v3.17：把包映射到快捷筛选维度（与 workPkts 的 HTTPS / WS / HTTP 判定保持一致） */
+function filterProtoOf(p){
+  const s = (p.proto + ' ' + p.stack + ' ' + p.url).toUpperCase();
+  if (/WEBSOCKET|\bWSS?:\/\//.test(s)) return 'WS';
+  if (/HTTPS|TLS|SSL/.test(s)) return 'HTTPS';
+  if (/HTTP/.test(s)) return 'HTTP';
+  if (/UDP|QUIC|MDNS|DNS/.test(s)) return 'UDP';
+  if (/TCP|SSH/.test(s)) return 'TCP';
+  return 'all';
+}
 function runMenuCommand(it){
   const m = state.menu, pkt = PACKETS.find(p => p.seq === m.pktId);
   if (!pkt){ closeMenu(); return; }
@@ -75,22 +90,73 @@ function runMenuCommand(it){
   switch (it.id){
     case 'packet.open.detail': state.detailId = pkt.seq; state.detailOpen = true; closeMenu(); break;
     case 'packet.binary.open': closeMenu(); openBin(pkt.seq, 'raw'); break;
-    case 'packet.bookmark.toggle': closeMenu(); toast('原型示意：已切换书签 #' + pkt.seq); break;
+    case 'packet.bookmark.toggle':
+      /* v3.17：真实切换书签并回写行内标记（列表序号后 ★） */
+      pkt.bookmark = !pkt.bookmark;
+      closeMenu(false); render();
+      toast((pkt.bookmark ? '已添加书签 #' : '已移除书签 #') + pkt.seq + (pkt.bookmark ? '（列表序号后显示 ★）' : ''));
+      break;
     case 'packet.copy.summary': copyText('#' + pkt.seq + ' ' + pkt.time + ' ' + appOf(pkt).name + ' ' + pkt.proto + ' ' + pkt.src + ' → ' + pkt.dst + ' ' + pkt.len + ' B', '已复制包摘要（原型示意）'); closeMenu(); break;
     case 'packet.copy.hex': copyPkt(pkt, 'hex'); closeMenu(); break;
     case 'packet.copy.text': copyPkt(pkt, 'text'); closeMenu(); break;
     case 'packet.copy.carray': copyPkt(pkt, 'carray'); closeMenu(); break;
     case 'packet.copy.base64': copyPkt(pkt, 'base64'); closeMenu(); break;
-    case 'packet.copy.curl': toast('已复制 curl 命令（原型示意）'); closeMenu(); break;
-    case 'packet.note.add': closeMenu(); toast('原型示意：打开备注编辑器（§14.3 PacketNote）'); break;
+    case 'packet.copy.curl': {
+      /* v3.17：复用工具箱的 curl 生成器（授权头脱敏，只复制不发请求） */
+      const cmd = /^https?:\/\//.test(pkt.url) || (pkt.method && pkt.method !== '—') ? curlCommand(pkt) : '';
+      if (!cmd){ toast('仅解码成功的 HTTP 请求可生成 curl'); closeMenu(); break; }
+      copyText(cmd, '已复制 curl 命令（授权头已脱敏，不发起请求）');
+      closeMenu();
+      break;
+    }
+    case 'packet.note.add':
+      /* v3.17：备注落在字节范围上，先打开字节视图再选中范围（§14.3 PacketNote） */
+      closeMenu(false);
+      openBin(pkt.seq, 'raw');
+      toast('已在字节视图打开 #' + pkt.seq + '：选中范围后点「选区备注」即可添加备注（§14.3）');
+      break;
     case 'packet.knowledge.query': closeMenu(); toast('原型示意：打开知识助手面板（§14.4，离线引用式回答）'); break;
     case 'packet.trait.explain': closeMenu(); toast('原型示意：包特性解读（离线知识库 · 带证据引用）'); break;
     case 'packet.analyze.ai': closeMenu(); toast('原型示意：AI 协助分析（§12；不可用时降级离线）'); break;
-    case 'packet.modify.draft': closeMenu(); toast('原型示意：打开改包工作台并预填草案（§13，仅草案不执行）'); break;
-    case 'packet.filter.app': closeMenu(); toast('已按应用筛选：' + appOf(pkt).name + '（原型示意）'); break;
-    case 'packet.filter.proto': closeMenu(); toast('已按协议筛选：' + pkt.proto + '（原型示意）'); break;
-    case 'session.follow': closeMenu(); toast('原型示意：追踪所属流（FlowStreamViewModel）'); break;
-    case 'packet.export.selected': closeMenu(); toast('原型示意：导出所选包（ExportDataUseCase）'); break;
+    case 'packet.modify.draft': {
+      /* v3.17：按当前通道打开对应改包面板（仅草案，不执行） */
+      const panel = state.captureMode === 'web' ? 'webrewrite' : state.captureMode === 'app' ? 'modifier' : 'editpkt';
+      closeMenu(false);
+      openPanel(panel);                       /* v3.23：改包面板内容多 → 按承载面规则以弹窗打开 */
+      toast('已打开改包面板（#' + pkt.seq + ' 草案 · 仍需校验 / 预览 / 确认，默认不执行）');
+      break;
+    }
+    case 'packet.filter.app': {
+      /* v3.17：真筛：写入 filter.app（同一条再点取消），与其它筛选维度叠加 */
+      const id = pkt.app || 'unknown';
+      const on = state.filter.app === id;
+      state.filter.app = on ? 'all' : id;
+      closeMenu(false); render();
+      toast(on ? '已取消应用筛选（恢复显示全部应用）' : '已按应用筛选：' + appOf(pkt).name + '（再右键该包可取消）');
+      break;
+    }
+    case 'packet.filter.proto': {
+      const f = filterProtoOf(pkt);
+      const on = state.filter.proto === f;
+      state.filter.proto = on ? 'all' : f;
+      closeMenu(false); render();
+      toast(on ? '已取消协议筛选' : '已按协议筛选：' + (f === 'all' ? pkt.proto + '（无对应筛选项，保持全部）' : f));
+      break;
+    }
+    case 'session.follow': {
+      /* v3.17：网卡通道打开「追踪流」面板；应用 / Web 通道暂无流视图，明确说明 */
+      closeMenu(false);
+      if (state.captureMode !== 'nic'){ render(); toast('追踪流属于网卡通道：请切换到网卡工作台后使用'); break; }
+      openPanel('follow');                    /* v3.23：追踪流是长文本视图 → 弹窗（客户端为独立窗口） */
+      toast('已打开「追踪流」：' + pkt.proto + ' #' + pkt.seq);
+      break;
+    }
+    case 'packet.export.selected':
+      /* v3.17：导出该包为单条 HAR（本地生成，仅元数据） */
+      closeMenu(false);
+      downloadText('netlens-pkt-' + pkt.seq + '.har', harOf([pkt]), 'application/json');
+      render();
+      break;
     case 'payload.binary.open': closeMenu(); openBin(pkt.seq, state.binv.source || 'raw', true); break;
     case 'payload.copy.hex': copySel('hex'); break;
     case 'payload.copy.hex.offsets': copySel('hexoffsets'); break;
@@ -104,7 +170,14 @@ function runMenuCommand(it){
       else { render(); toast('请先打开二进制与文本视图并选择字节/字符，再添加选区备注'); }
       break;
     }
-    case 'payload.modify.draft': closeMenu(); toast('原型示意：用选区预填改包草案 ReplaceRange（§13.4，仍需校验/预览/确认）'); break;
+    case 'payload.modify.draft': {
+      /* v3.17：与包级草案一致，按通道打开改包面板（选区作为 ReplaceRange 预填） */
+      const panel = state.captureMode === 'web' ? 'webrewrite' : state.captureMode === 'app' ? 'modifier' : 'editpkt';
+      closeMenu(false);
+      openPanel(panel);                       /* v3.23：同上，按承载面以弹窗打开 */
+      toast('已打开改包面板：用当前选区预填 ReplaceRange（§13.4 · 仍需校验 / 预览 / 确认）');
+      break;
+    }
     case 'payload.find.next': closeMenu(false); findNextFromSelection(); break;
     default: closeMenu(); break;
   }

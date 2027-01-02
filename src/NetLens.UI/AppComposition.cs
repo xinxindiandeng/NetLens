@@ -30,6 +30,8 @@ using NetLens.Modules.TShark;
 using NetLens.Modules.Toolbox;
 using NetLens.Modules.Update;
 using NetLens.Modules.WeChat;
+using NetLens.Modules.DeviceBridge;
+using NetLens.Services.Device;
 using NetLens.Services.Ai;
 using NetLens.Services.Ai.Tools;
 using NetLens.Services.Analysis;
@@ -379,6 +381,20 @@ public static class AppComposition
         registry.AddSingleton<IPacketFormatHub>(ctx => new PluginFormatHub(ctx.Get<PacketFormatRegistry>(), ctx.Get<PluginManager>()));
         registry.AddSingleton<PacketAnalyzerRegistry>(ctx => new PacketAnalyzerRegistry(ctx.Get<PluginManager>()));
         registry.AddSingleton<IPacketAnalyzerRegistry>(ctx => ctx.Get<PacketAnalyzerRegistry>());
+
+        // 设备桥（M11）：移动配对邀请、证书门户、ADB 代理与统一设备注册表；UI「设备配对」卡片按需生成二维码。
+        registry.AddSingleton<DevicePairingService>(ctx => new DevicePairingService(ctx.Get<IClock>()));
+        registry.AddSingleton<IDevicePairing>(ctx => ctx.Get<DevicePairingService>());
+        registry.AddSingleton<CertificatePortalService>(ctx => new CertificatePortalService(ctx.Get<IClock>()));
+        registry.AddSingleton<DeviceRegistryService>(_ => new DeviceRegistryService());
+        registry.AddSingleton<AdbDeviceManager>(ctx => new AdbDeviceManager(new AdbClient(), ctx.Get<ILogSink>()));
+        registry.AddSingleton<DeviceService>(ctx => new DeviceService(
+            ctx.Get<IDevicePairing>(),
+            ctx.Get<CertificatePortalService>(),
+            ctx.Get<AdbDeviceManager>(),
+            ctx.Get<DeviceRegistryService>(),
+            ctx.Get<ILogSink>(),
+            ctx.Get<IClock>()));
     }
 
     private static void RegisterSchedulingAndUpdate(ComponentRegistry registry, string databasePath)

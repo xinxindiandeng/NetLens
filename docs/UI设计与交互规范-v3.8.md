@@ -1,9 +1,9 @@
-# NetLens UI 设计与交互规范 v3.130（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
+# NetLens UI 设计与交互规范 v3.140（多平台 · 界面信息架构 · 工作台视图 · MVVM 与组件库 · 微信与小程序工作台）
 
 > 本文档是 NetLens 的**界面与交互规格**，自《架构设计-v2-内核模块服务应用UI.md》拆出，**章节号沿用原文**（§23 / §24 / §26 / §27 / §28 / §29，§25 为结束标记；v3.10 新增 §30 / §31；v3.11 新增 §32；v3.12 §32 增补状态机与手动画像 / 对比 / 存储入口；v3.13 补齐 §32 原型同步；v3.14 §23.1 增补移动端接入形态 A–E；v3.15 版本对齐，无界面内容变更），所有历史交叉引用无需改写。
 > 范围：六端平台形态与跨端 UI 设计系统、上下文菜单与包字节查看、工作台信息架构与面板注册、布局 / 会话 / 配置中心、双模式抓包与协议自适应工具箱、三通道隔离与三张工作台分类视图（网卡 easytshark / 应用 FatbeansCreater / Web Reqable）、**UI 实现架构（MVVM + 13 个界面服务）、TKCode.Arc 组件库接入，以及微信与小程序工作台（§32）**。
 > 不在本文范围：内核契约、模块、服务、应用层、日志与异常、许可证、依赖选型 → 见《架构设计-v2-内核模块服务应用UI.md》**§0–§22、§30**。
-> 实现载体：`docs/ui-prototype/netlens-ui-platforms.html`（v3.16，零构建，`node docs/ui-prototype/tests/channels.check.js` / `toolbox.check.js` / `wechat.check.js` / `contrast.check.js` 四个自检）。
+> 实现载体：客户端实现依据＝**描述层** `docs/ui-spec/`（入口 `docs/ui-spec/README.md`：页面 / 面板 / 动作 / 字段契约 + 原型 vs 客户端反误判清单；生成物由 `node tools/ui-spec.js` 从原型抽取事实，`node tools/ui-spec.js --check` 校验）；UI 参考原型 `docs/ui-prototype/netlens-ui-platforms.html`（v3.24，**UI 演示层，非实现依据**；零构建，`node docs/ui-prototype/tests/channels.check.js` / `toolbox.check.js` / `wechat.check.js` / `contrast.check.js` / `buttons.check.js` / `seq.check.js` / `surface.check.js` / `content.check.js` 八个自检）。
 
 > **版本索引**（UI 专项版本线；v3.16–v3.37 与架构主文档各自演进、同号可能不同义；v3.38–v3.70 跨层条目已回填主文档版本记录，细节以主文档为准）
 > - **v2.8**：多平台支持与跨端 UI 规范（§23）。
@@ -99,6 +99,16 @@
 > - **v3.128**：**自适应布局 + 书签存储 + 应用维度过滤 + acme.tls-tools 证书链/PEM 导出 + 内嵌坞紧凑高度**（代码：`NetLens.Kernel` / `NetLens.Modules.Storage` / `NetLens.Modules.Filtering` / `NetLens.Services` / `NetLens.Application` / `NetLens.UI` / `tests`）：① **自适应布局**：`Ui.BuildColumns<T>` 改为按权重分配星号列（`StarUnitWeight = 120`），`Ui.TableList` 横向滚动改 `Auto`（列最小宽仍放不下时退化横滚，避免直接裁掉尾列）；`MainWindow.UpdateDockWidth` 详情坞 36% 封顶、`UpdatePickerWidth` 选择器 20% 夹 170–228、`BuildToolbar` 左组改 `WrapPanel` 换行；`FilterBar` chips 横向滚动 + 滚轮横滚；`LibraryPage.BuildLeftPanel` 重写为 13 行 Grid（`leftHost` 固定 300 宽替代 `leftScroll`）；`TxnWorkbenchPage.UpdateInspectHeight` 矮窗（`height < 600`）36% 夹 140–220；`PanelWorkbenchPage` 列权重化（`1*,4.2*`、`1.1*,3.2*`）。② **书签存储**：schema v4 新增 `packet_bookmarks(packet_id PK, created_at_ns, FK → packets ON DELETE CASCADE)`；新增 `IBookmarkStore` / `SqlitePacketBookmarkStore`（单连接 + 锁，切换事务先删后插、缺包 `KeyNotFoundException`）/ `PacketBookmarkService`（校验、错误映射、`BIN-1006`）/ `ManagePacketBookmarksUseCase`；`PacketMenuData.IsBookmarked` + `PacketMenuHooks.ToggleBookmark: Func<Task<bool?>>`，三页面右键先查状态再 `ToggleAsync`，`PacketBookmarkUi` 统一提示（`BIN-1006`，成功/失败中文通知），替换原置灰「添加书签」。③ **应用维度过滤**：`BuiltInFilterFields` 增 `app.name` / `app.id` / `app.pid` / `app.path`（读 `PacketOwnership`）与协议存在性字段 `icmpv6` / `websocket`；`TxnFilter` 增 `app` / `app.name` / `app.pid` / `app.path`（`app.id` 仅显示过滤器）；新增 `FilterExpressionBuilder.ByApp` / `ProtocolKeyword`（`Http1→http`、`Http2→http2`、`Http3→http3`、`Tls→tls` 等映射 + 字符串转义），右键「按应用筛选 / 按协议筛选」写入显示过滤器表达式并应用。④ **acme.tls-tools 插件本体**：新增 `TlsCertificateChain.Parse` / `ToPem` 与 `TlsCertificateInfo`（扫描 TLS 1.2 / 1.3 Certificate 握手记录，`X509CertificateLoader` 解析主题 / 颁发者 / 序列号 / 有效期 / 签名算法 / 公钥 / SAN / CA / SHA-256 指纹 / PEM）；新增 `TlsCertificateChainWindow`（证书卡列表、复制 PEM、导出 PEM…）；`PacketContextMenu` 的 `acme.tls.chain` / `acme.tls.export-pem` 改为真实解析与 `SaveTextFileAsync` 导出（`BIN-1007`，无证书 / 仅加密握手时中文提示，不再提示插件未安装）；`MainWindow` 新增 `Bookmarks` 与 `SaveTextFileAsync`。⑤ **测试与复核**：新增 `BookmarkAndTlsToolsTests`（5 项）、`SqliteStorageTests` 书签级联用例、`EvaluationTests` 应用归属过滤、`TxnFilterTests` 应用维度过滤、`PacketContextMenuTests` 书签 / TLS 能力与 `FilterExpressionBuilder` 用例；全量 **1334/1334**（UI 测试 258），实机复核书签切换、按应用筛选、TLS 证书链窗口与复制 PEM，`node tools/doc-lint.js` 通过。
 > - **v3.129**：**字节查看器「重组流」来源接入**（代码：`NetLens.Kernel` / `NetLens.Services` / `NetLens.Application` / `NetLens.UI` / `tests`）：① **服务层**：`PacketBinaryViewService.ResolveReassembledStreamAsync` 取代 `Unavailable` 占位——经 `PacketInspectionService` 新增的 `internal Store` / `Pipeline` 按 `PacketQuery(FlowId)` 分页读同流包，用 `NetLens.Modules.Flows` 的 `TcpStreamTracker` 逐段重放 `TransportPayload.TryReadTcpSegment` 读出的 TCP 段（与 `FollowStreamService` / `TcpReassembler` 同一 `dataSeq = Sequence + (IsSyn ? 1 : 0)` 口径），正向 / 反向各自成流（0 = 该方向流起点），保留窗口上限 `MaxReassembledStreamBytes = 1 MB`（`AppendCapped` 总长照累加、缓冲封顶）；目标包贡献区间按 32 位回绕安全差值 `unchecked((int)(dataSeq - baseSeq))` 定位，乱序（`OutOfOrder`）/ 重传 / 缺口数（`Gaps.Count`）/ 超限 / 反向在 `SourceNote` 逐条标注，无流归属 / 非 TCP / 无会话 / 无流包记录 / 读不到 TCP 段 / 纯控制段空载荷按 B4 返回 `Unavailable` + 中文原因。② **契约**：`ByteRegionKind` 新增 `PacketContribution`（重组流来源标「本包」区间）；`GetWindowAsync` 对自定义分区走 `ClipRegions` 裁剪到当前窗口、取代协议分区 `BuildRegions`；`ByteWindow` 与 `PacketHexDto` 新增 `int? FocusOffset`（来源建议聚焦的来源内偏移，重组流 = 本包贡献起点），`GetPacketHexUseCase` 透传。③ **界面**：`DetailDock` 来源下拉「重组流」解禁（删除 `ReassembledStream => (false, "尚未接入")`）；图例 `本包` 用 `AccentSoft` 色块；`LoadHexAsync(applyFocus)` 在换包 / 换来源 / 首次进字节页时应用 `FocusOffset`——不在当前窗口先按 `WindowStartFor` 翻到含该偏移的那一窗（递归仍带 `applyFocus`），在窗内则经 `Dispatcher.Post(…, DispatcherPriority.Background)` 等新转储布局完成后 `ScrollToRow` 滚到本包起始行（否则会被旧 Extent 钳回）；手动翻窗（`ShiftWindowAsync`）与备注跳转（`SelectNoteAsync`）不带 `applyFocus`，不把用户拉回聚焦窗。④ **测试与实机**：新增 `ReassembledStream_ReplaysOutOfOrderAndRetransmittedSegments_MarksContributionAndNotes`（乱序 / 重传 / 反向 / 分窗裁剪 / `FocusOffset`）与 `ReassembledStream_NonTcpAndControlSegments_ReturnReasonWithoutBytes`；`TransportPayload_…` 与 `ToolUseCaseTests.PacketHex_…` 中重组流断言由「不可用」改为「可用」（非 TCP / 空载荷才不可用）；Release 全量 **1336/1336**（较 v3.128 的 1334 +2；UI 258 / Services 658），构建 0 警告 0 错误。实机复核（Windows 桌面）：`samples/demo.pcap` TCP 包 #1 切「重组流」得 `流内偏移 0x0000（73 B，正向，0 = 流起点） · 流总长 73 B`、图例 `本包 · 0x0000–0x0048（73 B）`；DNS 包 #2 显示「仅 TCP 流支持重组流（UDP 为数据报，无重组流）。」；6×1200 B 流第 6 包（贡献 0x1770）切「重组流」自动翻到 `窗口 0x1000–0x1C1F` 并滚到行 119（`00000770`，即本包起始行），图例 `本包 · 0x0770–0x0C1F（1200 B）`（图例偏移相对窗口起点）；点「◀ 上窗」回到 `窗口 0x0000–0x0FFF` 且不跳走；`node tools/doc-lint.js` 通过。
 > - **v3.130**：**包详情区与协议树视觉改版**（代码：`NetLens.UI` / `tests`，纯视图层，无契约与行为变化）：① **头部卡片**：`DetailDock` 协议树视图头部改为 30px 主色浅底图标 + 14.5 号「包 #N」标题 + 协议 / 结论 / 方向三枚胶囊（外边距 6）+ 描边胶囊「复制详情」（新增 `copy` 矢量图标）；元信息改为 `SurfaceAlt` 描边圆角键值卡（左列 时间 / 长度 / 结论，右列 流 / 方向 / 专家，列间 1px 竖线；时间 / 流 / 长度用等宽字，结论按语义着色——放行绿 / 改包琥珀 / 拦截·丢弃红，专家非零时琥珀色加粗）。② **页签与树工具条**：「协议树 / 字节」改胶囊页签（`TabChip` + `StyleTab`：激活 `AccentSoft` 底 + `AccentText` 半粗字，非激活仅悬停给中性底色；树视图与字节视图两处头部同步）；树面板改为白底 1px 描边圆角卡 + 浅底头部带，右侧新增统计「N 个协议 · M 个字段[ · K 条专家]」（`ProtocolTreeView.Count` 纯函数）与带 `expand` / `collapse` 矢量图标的「全展开」「全折叠」小胶囊，坞宽 < 430px 自动隐藏统计避免挤压。③ **协议树结构化渲染**（`ProtocolTreeView`；`ProtocolTreeRow` 增 `Field` / `Expert` DTO 引用，`Flatten` / `Text` 纯文本列格式不变）：协议节点行整行可点击折叠（悬停 `Hover` 底色）、矢量箭头按展开态旋转 90°（叶子节点 4px 圆点占位）、过滤名徽标按协议层级取色（`LayerKey`：链路 `TagSlate` / 网络 `TagBlue` / 传输 `TagAmber` / TLS·QUIC `TagPurple` / 应用 `TagGreen`）、标题半粗 + 摘要弱化 + 右侧 `off N · len M` 等宽元信息；字段行保留可选中文本（`SelectableTextBlock` + `Inlines`：过滤名 `AccentText` 半粗、` = ` 弱化、值加粗、`（中文名，类型，off=… len=…）` 9.5 号弱化），层级缩进 13px 并画 1px 导线，文本起点与节点徽标左对齐；专家行按严重级着色（错误 `Bad` / 警告 `Inf` / 提示 `Hi` / 对话 `Unk`：低饱和 tint 底 + 胶囊标签 + 同色系可选中文本）；回落纯文本改 `Muted` 色。④ **测试与实机**：`ProtocolTreeViewTests` 新增 `Flatten_CarriesFieldAndExpertDto_ForStructuredRendering`、`Count_WalksWholeTree_IgnoringCollapseState` 与 `LayerKey` 14 组映射；Release 全量 **1352/1352**（较 v3.129 的 1336 +16），构建 0 警告 0 错误。实机复核（Windows 桌面 780×566 详情窗，`stream-big.pcap` 会话 #4 包 #6）：初开默认展开 `eth` / `ip`、`tcp` 折叠；点击 `ip` 节点行整行折叠（箭头 `▾`→`▸`、悬停底色）；「全展开」25 字段全显且统计显示「3 个协议 · 25 个字段」；切「字节」页签胶囊激活态正确、切回树保留折叠状态；`node tools/doc-lint.js` 通过。
+> - **v3.131**：**UI 原型占位按钮全部接线为真实交互（原型升 v3.17）**（原型：`docs/ui-prototype`，客户端代码不变）：① **桌面标题栏**：Windows 最小化 / 最大化 / 关闭真实生效——最小化收成标题条并给「还原窗口」，最大化铺满舞台（再点还原），关闭后舞台显示「已关闭」占位并可重新打开；Linux 主菜单与 macOS 搜索图标改开命令面板（等价 Ctrl+K），macOS 分享导出当前过滤为 HAR（本地生成，仅元数据与请求行，不含载荷 / 凭据）。② **右键菜单 13 项**：书签切换落回包对象并在列表序号后显示 ★；「复制为 curl」复用工具箱生成器（授权头脱敏、不发起请求）；按应用 / 按协议筛选写入 `state.filter`（再点取消，与其它维度叠加）；追踪流打开功能坞「追踪流」；导出所选包为单条 HAR；添加备注与改包草案按通道打开字节视图 / 改包面板（网卡 `editpkt` · 应用 `modifier` · Web `webrewrite`）。③ **详情动作条**：添加备注 → 字节视图、改包草案 → 改包面板；AI 分析保留提示并写明「需配置模型 · 原型未建模」。④ **移动端**：顶栏搜索展开输入框按序号 / 协议 / URL / 应用过滤（`data-role="m-query"`），iOS 分段「全部 / 已归属 / 未归属」真实筛选（Exact + High / Inferred + Unknown），Android · HarmonyOS「更多」弹出底部动作表，诊断导出为 JSON 快照下载。⑤ **面板导出**：协议分层的「复制表格」与专家信息的「导出」改为真实剪贴板 / 文本下载（取 `.dock-body` 纯文本）。⑥ **验证**：新增 `docs/ui-prototype/tests/buttons.check.js`（静态校验 200 个 `data-act` 全部有处理器，并断言应用 / 归属 / 搜索筛选与 HAR / 诊断快照行为），五个原型自检全绿；无头 Chrome 实测标题栏三键、书签 ★ 增删、移动端搜索过滤（显示 33 / 33 → 9 / 38）与「更多」动作表，控制台 0 报错。
+> - **v3.132**：**UI 原型演示数据扩量（原型升 v3.18：网卡 203 包 / Web 48 事务 / 应用 100 包 / 微信 15 条流量）**（原型：`docs/ui-prototype`）：① **网卡**：`js/data/packets.js` 新增 `NIC_FLOW_TPL`（15 个流模板：Chrome ×2 / 微信 ×2 / 钉钉 ×2 / Edge / VS Code / SSH / 更新服务 / OneDrive + mDNS / DNS / ARP / ICMPv6 无主 4 类）与 `genNicSeed(188)`，序号 1048–1235 保序递增、时间与源端口单调、归属 `exact` / `high` / `inferred` / `unknown` 与状态 `pass` / `blocked` / `modified` / `sent` 按分布铺开，尾部追加 3 条迟到包（复用序号 + `lateMs`，验证 A9 水位归并），网卡会话 12 → **203 包**；② **Web**：`WEB_FLOW_TPL`（HTTP/2 微信 GET / POST、WebSocket 钉钉、HTTP/1.1 明文、TLS 1.3 CONNECT 隧道等 7 模板）与 `genWebSeed(42)`，6 → **48 事务 / 7 个域名**；③ **应用通道**由 `SEED_PACKETS` 派生（四类目标应用），9 → **100 包**，分页 / 滚动 / 列宽与「仅含目标应用」约束仍成立；④ **微信工作台** `WX_FLOW` 7 → **15 条**（只补 MMTLS / TLS / 未知，小程序仍 3 条，故「关联」分组 2 组 / 3 条与解码门禁断言不变）；⑤ **补齐偏空数据集**：`LOGS` 9 → 24 行（采集 / 归属 / 规则 / 存储 / 面板 / 转发全链路事件）、`RULE_DB` 7 → 12 条（拦截 4 / 修改 3 / 回复 2 / 重定向 2 / 转发 3）、`INTERCEPT_QUEUE` 2 → 5 条（后 3 条取自真实 `blocked` 包）、`VALUES` 3 → 6 条、`DECODERS` 5 → 8 条、`SENDER.items` 2 → 5 条；⑥ **专家信息**改为 `buildExtraExperts()` 从扩量包中挑选真实异常（拦截 / 改写 / 迟到 / SSH / NDP），ARP 条目包号改指真实 ARP 包（原 `seq:1284` 指向不存在的包，点击行无包可跳）；⑦ **自检**：`tests/channels.check.js` 与 `tests/wechat.check.js` 的硬编码数量断言改为按数据推导（网卡包数 = `SEED_PACKETS.length`、应用包数 = 四应用过滤长度、域名会话数 = 唯一主机数、拦截 / HTTP2 计数同源），五个原型自检与 `node tools/doc-lint.js` 全绿；无头浏览器实测网卡列表 221–222 条（含实时追加）、应用 / Web 工作台与微信流量表渲染正常，控制台 0 报错。
+> - **v3.133**：**修复应用 / Web 工作台列表空数据（原型升 v3.19）**（原型：`docs/ui-prototype`）：① **根因**：`workPkts()`（`js/core/helpers.js`）的「按应用筛选」判断写作 `if (f.app !== 'all' && (p.app || 'unknown') !== f.app) return false;`，而 `CHANNELS[mode].filter`（`js/data/panel-data.js`）与「清空筛选」动作（`js/core/actions.js`）构造的 filter 对象只有 `dir` / `proto` / `method` / `status` 四个键——`loadChannel()` 把 `state.filter` 换成该对象后 `f.app` 为 `undefined`，`undefined !== 'all'` 成立且没有包的 `app` 等于 `undefined`，于是整片列表被剔除：应用页（100 包）与 Web 页（48 事务）都显示「共 0 条」，启动采集后新包同样不可见。② **修复**：判断改为 `if (f.app && f.app !== 'all' && …)`（缺键按「不过滤」处理，只处理这一处共享投影，不逐页打补丁）；启动 / 停止 / 挂机 / 重启与过滤表达式（`txnQueryFilter` / `nicQueryFilter`）链路本身正常，未改动。③ **回归检查**：`tests/channels.check.js` 新增三通道断言——默认筛选下 `workPkts().length === PACKETS.length`（nic 203 / app 100 / web 48）、写入 `filter.app = 'chrome'` 后只剩 chrome 包（nic 29 / app 29 / web 21），并把 `js/core/helpers.js` 纳入自检加载清单。④ **实测**：应用页 100 条 → 点「启动」5 秒后 116 条（新包正常入队）→「停止」生效；Web 页 50 条 → 过滤表达式 `method == GET` 后 31 条；控制台 0 报错；五个原型自检与 `node tools/doc-lint.js` 全绿。
+> - **v3.134**：**动态抓包模拟（原型升 v3.20）**（原型：`docs/ui-prototype`）：① **模板同源**：`js/core/capture-engine.js` 删除自带的 8 条 `ENGINE_TEMPLATES` / `ENGINE_WEB_PROTOS` / `engineAppPool()`，改由 `engineTemplates()` 按通道取 data 层流模板——网卡 `NIC_FLOW_TPL` 全量（含 mDNS / DNS / ARP / ICMPv6 无主流，`owner` 天然 `unknown`）、应用只取 `app ∈ state.selectedApps` 的流（无勾选时退化为全部有主流量、归属恒 `exact`）、Web 取 `WEB_FLOW_TPL`（HTTP/2 · WebSocket · 明文 HTTP/1.1 · CONNECT 隧道），新包与历史包来自同一批流量。② **时间接续**：`engineNextTime()` 解析当前通道数组最后一个包的 `HH:MM:SS.mmm` 并递增 12–712 ms（跨秒 / 分自动进位，解析失败回落系统时钟）——原来直接用 `engineClock()`，种子固定在 21:04 / 21:10，新包会显示成机器当前时间、看起来时间倒流。③ **速率分通道**：每轮 1–3 包（网卡，内核态全量）/ 1–2 包（应用、Web，进程与代理侧）。④ **状态分布**：新包按 5% `blocked` / 7% `modified` 产出，拦截改写队列在抓包过程中不再恒空。⑤ **默认 BPF 预设**：`NIC_CFG.bpfPreset` 由 `http`（`tcp port 80`）改为 `all`（空表达式），原型打开即见动态流量；同时给 `NIC_FLOW_TPL` 补 2 条 80 端口明文 HTTP 流（`neverssl.com` / `updates.example.com`），切回「仅 HTTP」预设时仍有包可看，被筛掉的包继续计入状态栏「BPF 过滤 N」。⑥ **自检**：`tests/channels.check.js` 新增 6.6 段——网卡 5 轮新增 > 0、URL 无 `undefined`、时间格式与种子一致且单调不减、字段完整、`filtered` 计数增长且「仅 HTTP」入队包目的端口都是 80、停止后 3 轮 0 新增、应用通道新包只属于已勾选应用、Web 新包带 scheme 或为 CONNECT；`tests/toolbox.check.js` 的 Web 协议断言改为按 `WEB_FLOW_TPL` 推导。⑦ **实测**：网卡「启动」8 秒 252 → 287 条、应用 99 → 120 条、Web 49 → 74 条，停止后不再增长；Web 列表时间 21:10:02.113 → 21:10:15.512 单调递增（非机器时钟）；五个原型自检与 `node tools/doc-lint.js` 全绿。
+> - **v3.135**：**原型对齐 src 最新 UI 代码（原型升 v3.21：快捷键改键 · Toast 浮条 · 发送器次数/停止/响应查看/方案导入导出）**（原型：`docs/ui-prototype`，客户端代码不变）：① **全局快捷键改键（对齐 `UiShortcutMap` / `ConfigPage.BuildShortcutCard` / `MainWindow.RegisterShortcuts` / `UiZoom`）**：新增 `js/data/shortcuts.js`（8 条默认表与 src 同 Id / 同顺序：`sessions.import` Ctrl+O · `sessions.export` Ctrl+E · `page.refresh` F5 · `flow.follow` Ctrl+Shift+F · `command.palette` Ctrl+K · `zoom.in` Ctrl+= · `zoom.out` Ctrl+- · `zoom.reset` Ctrl+0）；配置中心「快捷键」页改为快捷键卡片——逐条「名称 / 当前手势（等宽，改键后强调色）/ 改键 / 恢复默认（未改键置灰）」+ 状态行（「共 8 条全局快捷键，全部为默认键位」/「其中 N 条已改键」），下方保留页内固定快捷键对照表（移除已迁入全局表的 F5 / Ctrl+K）；点「改键」弹出模态捕获窗（`rebind-dlg`，z 高于配置中心）：单独按修饰键忽略等待、Esc 取消、无修饰键字母数字与 Esc 与其它命令重复三路拒绝并**原位** `⚠` 提示（文案与 src `TrySet` 一致）、合法组合立即生效并把覆盖写入 `localStorage`（`netlens.uiShortcuts.v1`，重开恢复，不可用时静默降级）；`events.js` 每次按键按当前映射分发（Ctrl 与 ⌘ 等价），`shortcutRun` 真实触发会话管理 / 会话导出 / 页面刷新 / 打开追踪流 / 命令面板开关 / 六档界面缩放（0.8–1.5，`body.style.zoom`），改键后旧键位立即失效。② **Toast 浮条（对齐 `MainWindow.OnNotified`）**：`toast(msg, level)` 改为右下角堆叠宿主（`.toast-host` + `.toast-card`），最多同屏 3 条、4 秒自动移除、四级配色（info 中性 / success 绿 / warning 琥珀 / error 红），日志面板历史不变；发送器校验失败 / 改键被拒 / 停止等路径按级别提示。③ **发送器（对齐 `ComposerPanel`）**：HTTP 发送器新增「次数（1–1000）/ 间隔毫秒（0–600000）」输入与同文案校验（方法含空格、URL 非完整地址、非明文 http、头缺冒号、次数 / 间隔非整数或越界），发送改为循环模拟（进度 `i/n` → 状态行「已发送 x/n 次 / N 字节 / T ms → host；最后响应 200 OK（34 字节）：…」）、「停止」请求中止并在状态行标 `中止原因：已停止发送。`、「查看响应」打开只读窗口（`.resp-view`：目标 / 状态 / 正文 / 响应头 / 正文预览 + 复制全部）、「清空」重置表单；发送完成用 `appendSentPacket` 追加列表尾部包（修复原 `newPacket` 未定义的缺陷）；TCP 发送器方案区新增「导入… / 导出…」JSON（整批校验失败不写入、导出可回灌导入）并补次数 / 间隔校验与状态行。④ **验证**：`tests/buttons.check.js` 新增快捷键改键段（8 条默认表 · 无修饰键拒绝 · 冲突拒绝并指明占用命令 · Esc 不可绑定 · 成功改键与汇总 · localStorage 重载恢复 · 捕获流程含非法组合与 Esc 取消 · 恢复默认 · 事件匹配 Ctrl+K / ⌘+K / F5 / Ctrl+O / 裸字母不命中）；`node docs/ui-prototype/tests/*.check.js` 五个自检（208 个 `data-act` 全部有处理器）与 `node tools/doc-lint.js` 全绿；无头 Chrome 实测配置中心快捷键卡片 8 行、改键 Ctrl+Shift+Y 生效且旧键失效、冲突 / 非法拒绝、Ctrl+= 缩放 110% 与 Ctrl+0 复位、Toast 最多 3 条分级、HTTP 发送 2/2 次与查看响应窗口、停止中止原因、TCP 方案导出与发送追加包，控制台 0 报错。
+> - **v3.136**：**原型 UI 层与描述层拆分（原型 v3.21 不变，客户端代码不变）**（`docs/ui-spec/` · `docs/ui-prototype/` · `tools/ui-spec.js`）：① **动因**：原型是浏览器演示代码（mock 数据 / 全局 state / 模拟抓包 / `localStorage` / toast / 全量重渲染），直接读原型 JS 会把演示手法误判为客户端实现要求；按模型读代码习惯拆为「短入口 → 索引 → 字典」，稳定 ID 可 grep。② **描述层 `docs/ui-spec/`（实现前先读）**：手写入口 `README.md`（权威顺序 4 级、按任务最短路径、ID 约定、7 条红线、维护命令）、`screens.md`（6 页面 `SCR-WORKSPACE` / `SCR-APPS` / `SCR-WEB` / `SCR-DIAG` / `SCR-WECHAT` / `SCR-MOBILE`，各含区域表 / 状态与门控 / 关键 `data-act` / 防误判）、`global.md`（桌面外壳 / 平台矩阵 / 主题与缩放 / 8 条快捷键与改键规则 / 命令面板 19 动作 / Toast / 9 对话框 `DLG-CAPTURE`…`DLG-ABOUT` / 全局防误判）、`prototype-vs-src.md`（判断准则 + `MOCK-01`…`MOCK-10` 十类演示手法 → 客户端落点 + 可照抄白名单 + PR 前 6 问）、`changelog.md`（原型 v3.10–v3.21 变更自 HTML 头注释外置）；生成物 `manifest.json`（`schema: netlens.ui-spec/1`）、`panels.md`（63 面板，含客户端 23 注册面板映射与 6 个仅客户端面板）、`actions.md`（210 个 `data-act` 分 15 域：承载界面 / 客户端落点 / 规范锚点）、`fields.md`（65 个 `data-field`）——生成物只由原型抽取，不手改。③ **工具 `tools/ui-spec.js`（零依赖 Node）**：`node tools/ui-spec.js` 从原型 `js/**` 与 HTML 抽取 `PANEL_DEFS` / `data-act` / `data-field` / `data-dialog` 与 `case` 处理器生成 4 个生成物；`--check` 校验生成物与原型逐字节一致、每个原型 JS/CSS 含非规范 banner（`原型模拟层 · 非规范` / `原型样式 · 仅演示`）、HTML 头注释已瘦身并指向描述层、`docs/ui-prototype/README.md` 与 `docs/ui-spec/` 必需文件齐全、`SCR-*` / `DLG-*` 锚点与 `MOCK-01..10` 齐全。④ **原型层（UI 演示层）**：30 个 `js/**` 加非规范 banner（`tests/` 跳过）、8 个 `css/**` 加演示 banner、HTML 头注释由 19 行版本长注释改为短头（指向描述层与 `changelog.md`）、新增 `docs/ui-prototype/README.md`（`normative: false`、深链参数表、自检命令、四层关系表）。⑤ **验证**：`node tools/ui-spec.js --check` 通过（210 动作 / 65 字段 / 63 面板 / 6 页面 / 9 对话框）；原型五个自检全绿；`node tools/doc-lint.js` 通过。
+> - **v3.137**：**原型 v3.22：浏览器演示控制条 + TCP 序列表模拟（客户端代码不变）**（原型：`docs/ui-prototype`；描述层：`docs/ui-spec/`）：① **演示控制条**（外壳 `sim-bar`，标注「非产品 UI」，`MOCK-11`）：暂停 / 继续模拟、单步一轮（`engineStep(true)`）、倍速 1× / 2× / 4× / 0.5×（`engineSetSpeed`：间隔 800 / 400 / 200 / 1600 ms 并重建定时器）、重置会话（`engineResetSession`：以启动快照 `SESSION_BASE` 克隆恢复当前会话、清模拟统计，历史只读会话拒绝）；状态摘要显示通道 · 采集态 · 间隔 · 本轮新增包 / 字节与 BPF 过滤数；补上缺失的 `restartCapture()`（主工具栏「重开」/ F7 / 配置中心「应用并重新开始」共用），F6 停止同步通道采集态。② **TCP 序列表模拟**（`js/data/tcp-seq.js` 纯函数，新增 §29.6.1 契约）：端点对归流、每方向首包相对序号 0、相对确认号 = 反方向连续收到字节数，FNV-1a 哈希确定性产出重传 / 乱序 / 零窗口 / 窗口更新，补缺口按连续游标交付并合并缓冲乱序段；入口为包详情、右坞面板、移动端详情抽屉与网卡底部面板「字节 / 序列表」页签（`nic-inspect-pane`），协议树 TCP 分支改用相对 Seq / Ack / 标志 / 窗口 / 载荷 / 序列标记，工具箱「序列号分析」带入当前流。③ **种子与描述层**：网卡种子补 12 个服务端回程包（203 → 215，应用通道 99 → 111），使序列表可演示双向 Ack 推进；描述层新增 `MOCK-11`、`actions.md` 215 个 / 16 域（新增 `sim` 演示控制域，客户端无对应）、`screens.md` / `global.md` 的页签与入口索引、`changelog.md` v3.22。④ **验证**：新增 `tests/seq.check.js`（确定性 / 前缀稳定 / 各标记规则 / 汇总一致 / 渲染 / 控制条引擎行为），原型六个自检全绿（buttons 209 个 `data-act`），`node tools/ui-spec.js --check` 与 `node tools/doc-lint.js` 通过。
+> - **v3.138**：**原型 v3.23：面板承载面分流（内容少留右侧功能坞、内容多且复杂用弹窗）**（原型：`docs/ui-prototype`；描述层：`docs/ui-spec/`；客户端代码不变）：① **规则（新增 §26.3.1）**：内容少的面板（只读表 / 少量开关）留右侧功能坞（`dock`）；内容多且复杂的以模态弹窗（`dialog`）承载——判定五维（多行文本 / 代码 / 请求体编辑或大段输出、内部多页签、列表 + 详细编辑 / 发送 / 测试复合、并排对照、单列表格需横向滚动），原型 63 面板 = 34 功能坞 + 29 弹窗（`PANEL_SURFACE_DIALOG`，各通道功能坞页签：网卡 15 / 应用 13 / Web 10），名单见 `panels.md`「承载面」列与 `manifest.json` 的 `panels[].surface` / `counts.dockPanels` / `counts.dialogPanels`。② **统一入口与交互**：`openPanel(id)` 按 `surface` 分流（桌面 `dialog` → `state.panelDialog` 模态弹窗，否则 `dockPanel` + `dockOpen`），`data-act="panel"` / 命令面板 `panel:<id>` / `goto-panel` / 深链 `?panel=<id>` / 右键改包·追踪流 / 快捷键 `flow.follow` 全部经它；工具二级菜单对复杂面板标「弹窗」徽标（`.pm-tag`），功能坞页签只列轻量面板（`dockPanels()`），`dockPanel` 指向复杂面板时回落 `detail`；弹窗复用 `renderPanelBody(id)`（标题栏：图标 + 面板名 + 分组 + 「复杂面板 · 弹窗」小标 + 关闭；体内隐藏 `.dp-title`、`data-scroll="paneldlg"`；脚注 + 关闭），与 `state.dialog` 互斥、全局快捷键在弹窗打开时不触发（Esc 除外）、`dialog-close` / Esc / 遮罩逐层关闭。③ **移动端不生效**：无右侧功能坞与弹窗，`mobile:true` 面板从工具页以底部全屏 Sheet（`mobilePanel`）打开。④ **描述层与自检**：`tools/ui-spec.js` 抽取 `PANEL_SURFACE_DIALOG` 并生成承载面列；新增 `docs/ui-spec/prototype-vs-src.md` `MOCK-12`（`state.panelDialog` / `openPanel` 不得照抄，客户端落点为 `WorkspacePanelPlacement` + `PanelWorkbenchPage` 路由 + `IDialogService` 窗口宿主）、`global.md` §7「面板弹窗」、`screens.md` 各页功能坞 / 浮层 / 防误判、`changelog.md` v3.23；新增原型自检 `tests/surface.check.js`（109 条断言）。⑤ **验证**：原型七个自检全绿（buttons / channels / toolbox / wechat / contrast / seq / surface 共 486 条 ok）；`node tools/ui-spec.js --check`（215 动作 / 65 字段 / 63 面板 / 6 页面 / 9 对话框 + 承载面列）与 `node tools/doc-lint.js` 通过；无头 Chrome 冒烟——工具菜单「发送」组 2 项均带「弹窗」徽标、点「构造发送」打开 `panel-dlg`（宽 920 px、体内标题隐藏、发送器内容与面板体一致）、遮罩 / Esc / 关闭逐层生效、功能坞页签 15 个且不含复杂面板、深链 `?panel=composer` 直达弹窗，控制台 0 报错。
+> - **v3.139**：**原型 v3.24：面板内容增强（指标条 + 左清单右主体）**（原型：`docs/ui-prototype`；描述层：`docs/ui-spec/`；客户端代码不变）：① **通用内容件（新增 §26.3.2）**：`helpers.js` 增 `kpiRow(items)`（顶部指标卡行：值 + 标签 + 可选注）、`dpCols(side, main)`（弹窗面板双栏：左清单 + 右主体，≤720 px 叠单列）、`dpItem(on, act, value, title, sub)`（清单项按钮，选中态 `.on`），`components.css` 配套 `.kpi-row` / `.kpi` / `.dp-cols` / `.dp-item` / `.flow-head` / `.flow-list` / `.flow-msg` / `.code-head` / `.code-block` / `.edit-target` / `.edit-table` / `.chk-val` / `.tiny-table tr.off`。② **声明式面板补全**：`specPanel(def)` 支持 `kpis`（标题后插入指标条）；27 个 `PANEL_SPECS` 面板各补 2–4 个能从表格 / 数据算出的指标与 ≥1 个操作入口（`ACT_COPY` 复制面板文本 / `ACT_EXPORT(file)` 导出 / `ACT_OPEN(id, label)` 跳关联面板或打开固定对话框）；声明式面板内容顺序固定为「标题 → 指标条 → 说明 → 主内容 → 注记 → 操作」。③ **5 个弹窗面板改专用渲染**（从 `PANEL_SPECS` 移入 `PANEL_BODY`）：`follow` 追踪流（流列表 + 端点 / 4 指标 / 双向消息，未解出应用层时只标元数据、不伪造明文）、`codegen` 代码生成（来源请求列表 + curl / Python / JavaScript / Go 页签，片段不含 Cookie / Authorization）、`editpkt` 编辑封包（目标包 + TTL / Window / Payload 行内校验，任一失败禁用发送）、`replay` 批量重放（方案列表 + 进度条与启停）、`mockserver` Mock 服务器（端口 + 服务开关 + 规则增删启停）；新增 14 个动作处理器（`follow-pick` / `follow-copy` / `codegen-pick` / `codegen-lang` / `codegen-copy` / `replay-pick` / `replay-run` / `replay-stop` / `edit-send` / `edit-reset` / `mock-svc` / `mock-toggle` / `mock-add` / `mock-del`，其中 10 个为静态 `data-act` 进生成物，另 4 个经 `dpItem` / `seg` 动态绑定），演示数据 `REPLAY_SCHEMES` / `MOCK_RULES` / `MOCK_CFG` / `EDIT_CFG`（`FIELD_ROOTS` 增 `edit` / `mock` 字段根）与 `state.followFlow` / `codegenLang` / `codegenSeq` / `replaySel` / `replayRun`。④ **描述层与自检**：`tools/ui-spec.js` 新增动作域 `panels-content`（前缀 `follow` / `codegen` / `replay` / `edit` / `mock`）；新增原型自检 `tests/content.check.js`（60 条断言）；生成物 `225 动作 / 69 字段 / 63 面板 / 17 域`；`global.md` §7「面板内容件」、`screens.md` 各页防误判、`changelog.md` v3.24。⑤ **验证**：原型八个自检全绿（buttons / channels / toolbox / wechat / contrast / seq / surface / content 共 546 条 ok）；`node tools/ui-spec.js --check`（225 动作 / 69 字段 / 63 面板 / 6 页面 / 9 对话框）与 `node tools/doc-lint.js` 通过；无头 Chrome 冒烟 0 报错（`conv` 功能坞 4 指标 + 2 操作、`follow` 选流后消息条数随流变化、`codegen` 切 Python、`mockserver` 增删规则与启停、`editpkt` 越界标红并禁用发送、通过后追加发送包、`replay` 运行与停止）。
+> - **v3.140**：**原型 v3.25：面板内容补全（全量面板指标条 + 取值器 / 解码器左清单右主体）**（原型：`docs/ui-prototype`；描述层：`docs/ui-spec/`；客户端代码不变）：① **全量指标条**：`panel-renderers.js` / `protocol-panels.js` 的专用渲染面板在标题下补 `kpiRow`——三通道 63 个面板（可见 71 项）全部有 2–4 个从当前数据算出的指标：详情（长度 / 方向 / 归属 / 状态）、封包（长度 / 方向 / 归属）、数据流量（包 / 总字节 / 峰值桶 / 平均包长）、规则面板共用（规则 / 启用 / 停用，拦截器加「待决」队列数）、发送器（方案包 / 循环 / 已发 / 失败）、HTTP 发送器（方法 / 目标 / 次数 / 间隔）、封包比对（未运行：左侧 / 右侧字节 + 待比对；运行后：差异 / 相同 / 行 / 显示）、工具箱（当前协议 / 协议族 / 协议工具 / 当前组）、日志（显示 / 总计 / 警告 / 错误）、网卡（网卡 / 在线 / 当前 / 快照）、协议分层（协议 / 包 / 字节 / 应用层）、端点（端点 / 远端 / 本机 / 总字节）、专家（条目 / 错误 / 警告 / 提示）、AI-MCP（服务 / 端口 / 协议）、本地 API（服务 / 端口 / 端点 / 仅回环）、WebHook（服务 / 接管域 / 回调）、转发器（服务 / 并发 / 队列 / 丢弃）、编辑封包（目标包 / 字段 / 校验通过 / 状态）。② **双栏扩到 7 个弹窗面板**：`values` 取值器（左清单 `value-pick`：6 个取值项；右主体 4 指标 + 来源卡 + 重新求值 `value-eval` / 删除 `value-del` / 复制）、`decoder` 解码器（左清单 `decoder-pick`：8 个解码器；右主体 4 指标 + 说明卡 + 测试区 `decTest.input` / `decoder-run`）；新增 `.dp-card`（来源 / 说明卡）与 `state.valueSel`。③ **修复**：`decoder-run` 的编解码方向取自按钮 `data-dir`（原先恒用 `DEC_TEST.dir`，导致「编码」按钮与解码等效）；`value-add` 新增后选中新项、`value-del` 删除选中项后回落清单第一项；弹窗内「复制 / 导出面板文本」优先取 `.panel-dlg-body`（原先回落到弹窗底下的功能坞）；深链 `?panel=<dock 面板>` 展开右侧功能坞。④ **描述层**：`tools/ui-spec.js` 动作抽取补扫 `dpItem(on, '<act>', …)` 的第二个参数（动作 225 → 229：`follow-pick` / `codegen-pick` / `replay-pick` / `decoder-pick` / `value-pick` 入表）；`global.md` §7「面板内容件」补「来源卡」「指标口径」两行与 v3.25 覆盖说明；`panels.md` / `actions.md` / `manifest.json` 重建。⑤ **验证**：`tests/content.check.js` 新增第 10–12 节（全量面板 2–4 指标卡、各专用面板指标文案、比对前后指标切换、取值器 / 解码器双栏的选择 / 求值 / 新增 / 删除 / 编解码方向）；8 个原型自检全绿，`node tools/ui-spec.js --check` 通过，`node tools/doc-lint.js` 通过；无头浏览器实机核对取值器 / 解码器双栏、详情 / 拦截器 / 工具箱 / HTTP 发送器 / 封包比对指标条。
 > - **v3.97**：**F199 桌面多选网卡（目标条网卡 chips 可多选）**：`CaptureViewModel` 新增有序多选 `SelectedInterfaces` 与 `ToggleInterfaceSelection(iface)`——点击 chip 选中 / 取消，**至少保留一张**（只剩一张时点击不生效，避免空选择退回自动选卡）；`SelectedInterface` 保留为主选读写入口（赋值即重置为单张、`null` 清空）。目标条网卡 chips 选中态按 `SelectedInterfaces` 判定，右侧摘要多选时显示「A + B」（单选仍显示地址）；网卡页页脚同步显示「A + B」；`BuildStartRequest` 选中 >1 张时填 `Interfaces` 走多源归并，单张仍只传 `Interface`，应用模式不带网卡选择；`CaptureViewModelTests` +1（多选进请求、回退单张、最后一张不可取消、应用模式不带网卡），全量 **1176/1176**。
 > - **v3.96**：**`MainViewModel.PacketRows` 切换批量集合（无界面元素变更）**：库页 / 工作台共用的包列表 DTO 集合改 `BatchObservableCollection<PacketRowDto>`，`LoadPacketsAsync` 由「清空 + 逐条 `Add`」改为 `ReplaceAll` + `Flush`，一整页（默认 `PacketPageSize` 条）只发一条 `Reset`，选中态与右键菜单逻辑不变；`AiAssistantViewModel` 在代码库中不存在（AI 侧为 `AiService` + `AnalysisInsightPanelViewModel`，无消息集合），原计划项结案；其余面板小集合（协议树、下拉选项等）保持 `ObservableCollection<T>`——它们一次性整体重建而非高频追加，批量窗口只会增加刷新延迟。
 > - **v3.95**：**F299 扩展（其余高频视图集合切换）**：`CapturePage`（`_packetRows` / `_flowRows` / `_statRows` / `_processRows`）、`TxnWorkbenchPage`（`_reqRows` / `_groupRows` / `_statRows` / `_blockRows`）、`LogPanel`（`_rows`）由 `ObservableCollection<T>` 改为 `BatchObservableCollection<T>`——每轮刷新把 N 条追加合并为一条多元素 `Add`，批次末尾 `Flush()` 冲刷尾批；`MainViewModel.PacketRows` 与各面板小集合未切换（详见主文档 §7.1 落地现状）。同时代理侧 HTTPS 解密内 HTTP/1.1 请求接入 WebHook 决策闸（拒绝回 403，不新增界面元素）。
@@ -112,11 +122,12 @@
 
 | 文档 | 内容 | 版本 |
 |---|---|---|
-| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.130（文件名保留 v3.8） |
+| 本文档 | §23 多平台 · §24 上下文菜单与字节查看 · §26 工作台 · §27 布局/会话/配置 · §28 双模式抓包 · §29 三通道隔离 · §30 MVVM 与界面服务 · §31 TKCode.Arc 接入 · §32 微信与小程序工作台 | v3.140（文件名保留 v3.8） |
+| [docs/ui-spec](./ui-spec/README.md) | UI 描述层（客户端 UI 实现契约入口：页面 / 面板 / 动作 / 字段 / 原型 vs 客户端反误判；生成物由 `tools/ui-spec.js` 产出） | 原型 v3.24 基线 |
 | 《[架构设计-v2-内核模块服务应用UI.md](./架构设计-v2-内核模块服务应用UI.md)》 | §0–§22、§30：内核/模块/服务/应用/装配/日志/依赖/合规/微信与小程序（§30） | v3.108 |
 | 《[功能归属总表](./功能归属总表.md)》《[事件码总表](./事件码总表.md)》 | F01–F345 归属 / 事件码前缀与码段 | v3.103 / v3.95 |
 | 《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》 | 微信/小程序：事实基础 · 格式 · 解密画像 · 工作流 · 解码矩阵 · 安全 · 测试 · 来源 | v1.3 |
-| 《[编程与架构规范.md](./编程与架构规范.md)》 | 编码 · 契约 · 日志 · 测试 · CI 门禁 · 文档关系 | v1.6 |
+| 《[编程与架构规范.md](./编程与架构规范.md)》 | 编码 · 契约 · 日志 · 测试 · CI 门禁 · 文档关系 | v1.7 |
 | 《[架构审计报告-v3.9.md](./架构审计报告-v3.9.md)》 | 审计发现 · 文档去重盘点 · 优化执行记录 | v6.38 |
 
 - **平台与设计系统**：§23 多平台支持与跨端 UI 规范（形态 · 能力矩阵 · 抽象契约 · 设计令牌 · 分发与测试）
@@ -902,6 +913,118 @@ public interface IWorkspacePanelStateStore
 | 面板工作台 | `PanelWorkbenchPage` + `PanelWorkbenchViewModel`（`ShellPage.Panels`，侧栏「面板工作台」）：左栏 7 组折叠（`CollapsedGroups`）与显隐记忆，右栏三态（loading / empty / error），激活面板与分组折叠写 `config/workspace.json` | 面板切换写 `WKS-1001`（Debug），不可用写 `WKS-2002`（Warn）；`detail` / `packet` 复用 `DetailDock` + 封包选择器；`home` / `stats` / `compare` / `log` / `toolbox` / `decoder`（v3.44） / `values`（v3.44）为真实内容，`intercept` / `modifier` / `responder` / `redirect`（v3.48 壳、v3.60 接真实规则存储）为规则面板，`composer` / `http-composer`（v3.61）为真实发送，`api` / `mcp` / `update`（v3.63）为真实服务控制与状态，`ai`（v3.64）为 AI Provider 设置，`webhook` / `forwarder`（v3.65）为 WebHook / 转发器真实控制与规则管理 |
 | 操作入口 | 配置中心「工作台面板」分区（按 Region 分组芯片开关，芯片容器 `WrapPanel` 换行）+ 面板工作台左栏点击激活 | 关掉某 Region 最后一个可见面板时拒绝并提示 `UI-2001`（每个工作台至少一个面板）；工作台面板可全部隐藏并在右栏提示到配置中心重新勾选 |
 | 未做 | 移动端面板布局与 `MobileAvailable` 子集渲染；布局跨设备同步；WebHook 规则匹配引擎（`WebHookRuleEngine` / 抓包管线挂钩）与转发器抓包管线自动入队（面板已支持手动入队 / 测试与规则管理） | 能力键未接线时 `Resolve` 返回 `RequiresCapability`；`decoder` / `values` 两个键已在 v3.44 接线（`WorkspacePanelCatalog.Features`）；`WorkspaceLayoutService` 的布局落盘为 `config/workspace.json`，`UiLayout` 的 `ui-layout.json` 仅保留页签面板开关兼容 |
+
+### 26.3.1 面板承载面：功能坞 vs 弹窗（`v3.138`，原型 v3.23）
+
+> **规则**：内容少的面板放**右侧功能坞**（`dock`）；内容多、结构复杂的面板用**模态弹窗**（`dialog`）承载，便于查看与修改。承载面分类是契约（`panels.md`「承载面」列 / `manifest.json` 的 `panels[].surface`），具体承载控件由客户端决定。
+
+**判定维度**（命中任一 → 弹窗）：
+
+| # | 维度 | 例子 |
+|---|---|---|
+| 1 | 多行文本 / 代码 / 请求体编辑，或大段输出 | 发送器 `composer` / HTTP 发送器 `http` / 修改器 `modifier` / 转发器 `forwarder` |
+| 2 | 面板内部有多个页签 / 子视图 | 封包 `packet`（五页签）/ 工具箱 `toolbox` / 解码器 `decoder` |
+| 3 | 列表 + 详细编辑 / 发送 / 测试的复合操作 | 拦截器 `intercept` / 回复器 `responder` / Mock 服务器 `mockserver` / 发送方案 `scheme` |
+| 4 | 并排对照（双栏 diff / 两路数据） | 封包比对 `compare` / 请求比对 `webcompare` / 追踪流 `follow` |
+| 5 | 单列表格需要横向滚动（列多） | 集合与环境 `collection` / 批量重放 `replay` / 代码生成 `codegen` |
+
+**清单**（原型 63 面板 = 34 功能坞 + 29 弹窗；按通道，全量见 `panels.md`）：
+
+| 通道 | 功能坞（`dock`） | 弹窗（`dialog`） |
+|---|---|---|
+| 三通道共用（4 个） | `detail` 详情、`log` 日志 | `packet` 封包、`toolbox` 工具箱 |
+| 网卡（专属 19 + 共用 4；功能坞页签 15，可见弹窗 8） | 专属 13：`protocols` 协议分层、`endpoints` 端点统计、`conv` 会话与流、`resolve` 名称解析、`expert` 专家信息、`iograph` 吞吐与 IO、`protodist` 协议分布、`dedup` 去重与标注、`geo` 地址与地理库、`nicca` 证书与解密、`pcap` 存储与导出、`pcapfile` 文件与命令行、`lua` 插件与脚本 | 专属 6：`follow` 追踪流、`editpkt` 编辑封包、`composer` 构造发送、`replay` 批量重放、`nic` 网卡与过滤器、`decoder` 解码器 |
+| 应用（专属 21 + 共用 4；功能坞页签 13，可见弹窗 12） | 专属 11：`applist` 应用与进程、`listfilter` 列表过滤、`appstats` 应用流量、`appexpert` 专家信息、`apptime` 时序与耗时、`proxy2` 二级代理、`webhook`、`mcp`、`api`、`codec` 编解码插件、`publish` 打包与授权 | 专属 10：`values` 取值器、`compare` 封包比对、`intercept` 拦截器、`modifier` 修改器、`responder` 回复器、`redirect` 重定向、`appsend` 封包发送、`http` HTTP 发送器、`scheme` 发送方案、`forwarder` 转发器 |
+| Web（专属 19 + 共用 4；功能坞页签 10，可见弹窗 13） | 专属 8：`websess` 会话分类、`webfilter` 过滤器、`webws` WS / SSE 流、`waterfall` 时间线与瀑布、`webstats` 状态与耗时、`upstream` 上游与代理、`webca` 证书与 HTTPS、`webexport` 导入导出 | 专属 11：`webcompare` 请求比对、`webvalues` 取值器、`webbreak` 断点、`webrewrite` 重写规则、`webmock` Mock 回复、`webrdr` 重定向、`webhttp` HTTP 发送/API 测试、`collection` 集合与环境、`mockserver` Mock 服务器、`webforward` 转发器、`codegen` 代码生成 |
+
+> 说明：「功能坞页签」= 共用 2（`detail` / `log`）+ 通道专属轻量面板；「可见弹窗」= 共用 2（`packet` / `toolbox`）+ 通道专属弹窗面板（三通道合计 63 = 34 功能坞 + 29 弹窗）。
+
+> 说明：`nic`（面板）是网卡通道的「网卡与过滤器」演示面板，与固定对话框 `DLG-NIC`（`data-dialog="nic"`）不是同一对象；「客户端 23 个注册面板」与「原型 63 个演示面板」的映射见 `panels.md`。
+
+**交互约定**（原型对齐项）：
+
+| 项 | 约定 |
+|---|---|
+| 统一入口 | 打开面板统一走 `openPanel(id)`：桌面平台且 `surface === 'dialog'` → 模态弹窗（`state.panelDialog`）；否则 → 右侧功能坞（`state.dockPanel` + `state.dockOpen`）。入口动作 `panel`、命令面板 `panel:<id>`、`goto-panel`、深链 `?panel=<id>`、右键（改包 / 追踪流）与快捷键 `flow.follow` 全部经它分流 |
+| 工具二级菜单 | 复杂面板项右侧带「弹窗」徽标（`.pm-tag`），`title` 说明「内容较多：以弹窗打开，便于查看与修改」；当前激活（弹窗或功能坞）项高亮 |
+| 功能坞页签 | 只列当前通道的轻量面板（`dockPanels()`）；当前 `dockPanel` 指向复杂面板或不可见时回落 `detail` |
+| 弹窗结构 | 标题栏（面板图标 + 面板名 + 分组标签 + 「复杂面板 · 弹窗」小标 + 关闭）、体（复用 `renderPanelBody(id)`，隐藏体内 `.dp-title`，`data-scroll="paneldlg"` 记忆滚动）、脚（说明「Esc、点遮罩或『关闭』返回原右侧面板」+「关闭」）；宽 `min(920px, calc(100% - 72px))`、最大高 `calc(100% - 48px)`，≤720 px 视口 `calc(100% - 24px)` |
+| 互斥与关闭 | `panelDialog` 与普通对话框 `dialog` 互斥（开弹窗清 `dialog`）；任一弹窗打开时全局快捷键不触发（Esc 除外）；`dialog-close` / Esc 逐层：先关 `dialog` / 改键窗，再关 `panelDialog`；点遮罩关闭 |
+| 移动端 | 承载面区分**不生效**：移动端无右侧功能坞与面板弹窗，`mobile:true` 面板一律从工具页以底部全屏 Sheet（`mobilePanel`）打开（§29.7 / W5） |
+
+**客户端落点**：
+
+| 项 | 落点 |
+|---|---|
+| 承载面字段 | `WorkspacePanelCatalog.cs` 的 `Placement` 参数 → `WorkspacePanelPlacement`（`Dock` / `Primary` / `ToolWindow` / `MobileSheet`，`src/NetLens.Kernel/Workspaces/WorkspacePanel.cs`）；现状 23 个注册面板全部 `Dock` |
+| 弹窗宿主 | 复杂面板以对话框窗口 / 工具窗（`ToolWindow`）承载：`PanelWorkbenchPage.cs` / `PanelWorkbenchViewModel.cs` 按 `Placement` 路由；窗口栈与 `IDialogService`（`src/NetLens.UI/Services/UiServiceContracts.cs`，现仅 `ConfirmAsync` / `AlertAsync`）需扩展面板窗口宿主；关闭走窗口命令，不维护 `panelDialog` 字段（`MOCK-12`） |
+| 功能坞 | 右侧 Dock 只放轻量面板；工具菜单对复杂面板标「弹窗」并直接打开窗口；`ShellChromeViewModel` / `PanelWorkbenchPage` 的 `OpenPanelInWorkbench` 按 `Placement` 分流（对齐原型 `openPanel` 语义，不抄 state 写法） |
+| 移动端 | `MobileAvailable` + `MobileSheet`（与 §26.3 W5 一致），不新增弹窗概念 |
+| 验收 | `panels.md` 承载面列与本节判定维度一致；复杂面板不出现在右侧功能坞页签；Esc / 遮罩 / 关闭逐层；移动端无弹窗 |
+
+### 26.3.2 面板内容结构（`v3.139` / `v3.140`，原型 v3.24 / v3.25）
+
+> **规则**：面板（功能坞或弹窗）都要有可读的内容层次：**先给指标，再给主体，最后给动作**。内容少的声明式面板用「指标条 + 一张表」；内容多且需在多个对象间切换的弹窗面板用「左清单 + 右主体」双栏，让用户在同一面板里选对象、看细节、做修改。
+
+**内容层次**（自上而下，缺项跳过）：
+
+| # | 层 | 作用 | 原型实现 |
+|---|---|---|---|
+| 1 | 标题 | 面板图标 + 名称 + 分组（弹窗时由弹窗标题栏承担，体内 `.dp-title` 隐藏） | `.dp-title` / `renderPanelDialog` |
+| 2 | 指标条 | 2–4 个**能从当前数据算出来**的数字（不带假趋势、不做按钮） | `kpiRow([[标签, 值, 注?], …])` |
+| 3 | 说明 | 一句话说明这块数据是什么、口径是什么 | `.dp-hint` |
+| 4 | 主内容 | 声明式面板 = 一张表；弹窗面板 = 双栏（左清单 + 右主体） | `.tiny-table` / `dpCols(side, main)` |
+| 5 | 注记 | 口径 / 限制 / 风险提示（如「载荷未解出只显示元数据」） | `.note-strip` |
+| 6 | 动作 | 复制 / 导出 / 跳关联面板 / 打开对话框；弹窗面板为行内真实操作 | `.dp-actions` / 面板内按钮 |
+
+**内容件**：
+
+| 内容件 | 原型类 / 函数 | 用法约定 | 客户端落点 |
+|---|---|---|---|
+| 指标条 | `.kpi-row` / `.kpi` / `kpiRow(items)` | 2–4 项，值必须是当前表格 / 数据算出的数字或确定的运行态；查询无结果显示「—」而非 0 | `PanelWorkbenchPage` 各面板顶部指标区（只读文本 / 数值控件） |
+| 双栏 | `.dp-cols` / `dpCols(side, main)` | 只用于「多选一」的弹窗面板（左清单 176–236 px、右主体自适应；≤720 px 视口叠单列；左清单最大高 340 px） | 面板视图内两列 `Grid`（移动端单列 / Sheet） |
+| 清单项 | `.dp-item(.on)` / `dpItem(on, act, value, title, sub)` | 一行一个对象（主标题 + 副标题），选中态 `.on`；点击切换右主体 | 列表控件 + 选中项 ViewModel 属性 |
+| 代码块 | `.code-block > pre` / `.code-head` / `seg` | 等宽只读代码，语言页签用分段控件；示例文本不含 Cookie / Authorization 等凭据 | 只读文本控件 + 复制命令（`IClipboardService`） |
+| 字段校验 | `.edit-table` / `.chk-val.ok` / `.chk-val.bad` | 字段行内校验，失败项标红并给出规则；**任一失败禁用提交**，提交时不发送 | `PanelWorkbenchPage` 校验器（与拦截器 / 修改器共用），失败按 `WKS-2002` 级提示 |
+| 状态行 | `.send-status(.warn)`（`⚠` 前缀为告警） | 操作结果 / 正常拒绝原因，保留在上一次操作之后（不弹窗打断） | 状态文本绑定 |
+
+**弹窗面板的栏位与动作**（7 个专用内容面板）：
+
+| 面板 | 左栏 | 右主体 | 动作 |
+|---|---|---|---|
+| 追踪流 `follow` | 流列表（端点 / 协议 / 包数 / 大小；默认选包数最多的流，取前 12 条） | 端点对 + 4 指标（包 / 字节 / 方向 / 时长）+ 双向消息（方向 / 序号 / 时间 / 长度 / 载荷；未解出应用层时标「只显示元数据」） | 选流 `follow-pick`、复制重组 `follow-copy`、查看封包、跳编辑封包 |
+| 代码生成 `codegen` | 来源请求列表（方法 + URL，最多 10 条） | 语言页签（curl / Python / JavaScript / Go）+ 4 指标（语言 / 方法 / 来源 / 变量）+ 代码块 | 选请求 `codegen-pick`、切语言 `codegen-lang`、复制 `codegen-copy` |
+| 编辑封包 `editpkt` | 目标包（`state.detailId`，含封包选择 / 字节查看入口） | TTL / Window / Payload 三行编辑 + 三项校验结果（TTL 1–255 整数、Window 0–65535 整数、Payload 1–64 字节且同步 Content-Length） | 发送 `edit-send`（任一失败禁用）、恢复默认 `edit-reset` |
+| 批量重放 `replay` | 方案列表（循环 / 次数 / 包数） | 4 指标（包 / 循环 / 次数 / 间隔）+ 包清单 + 运行进度条 + 启停 | 选方案 `replay-pick`、开始 `replay-run`、停止 `replay-stop`、保存方案 |
+| Mock 服务器 `mockserver` | 监听端口 + 服务开关 + 新增规则 | 4 指标（服务 / 规则 / 启用 / 命中）+ 规则表（名称 / 方法 / 路径 / 响应 / 延迟 / 命中 / 操作），停用规则整行降透明度 | 开关 `mock-svc`、规则启停 `mock-toggle`、新增 `mock-add`、删除 `mock-del`、Mock 回复 / HTTP 发送器入口 |
+| 取值器 `values`（`webvalues` 同） | 取值清单（`value-pick`：名称 + 种类 · 类型 · 结果，最多 6 项；空清单给创建提示） | 4 指标（当前结果 / 类型 / 来源 / 清单）+ 来源卡（表达式或偏移来源 + 求值规则）+ 重新求值 / 删除 / 复制 | 选值 `value-pick`、重新求值 `value-eval`、删除 `value-del`、添加表达式 `value-add`、导入导出 `value-io` |
+| 解码器 `decoder` | 解码器清单（`decoder-pick`：名称 + 类型 · 版本，8 个） | 4 指标（当前 / 类型 / 版本 / 类别）+ 说明卡（名称 · 类型 + 描述）+ 测试输入 `decTest.input` + 解码 / 编码输出 | 选解码器 `decoder-pick`、解码 `decoder-run`（`data-dir="decode"`）、编码 `decoder-run`（`data-dir="encode"`） |
+
+**声明式面板**（27 个 `PANEL_SPECS` 面板）：每个必须给 `kpis`（2–4 项）与 `acts`（≥1 项）；`acts` 只用三种入口：`ACT_COPY`（复制面板文本）、`ACT_EXPORT(file)`（导出当前表为文本 / CSV）、`ACT_OPEN(id, label)`（跳关联面板或打开固定对话框）。不写 `PANEL_SPECS` 的面板走专用渲染（`PANEL_BODY`），不得留空白壳。
+
+**客户端落点**：
+
+| 项 | 落点 |
+|---|---|
+| 内容视图 | `PanelWorkbenchPage.cs` 各面板视图按本节层次组织（指标区 → 主体 → 动作区）；指标值来自服务 DTO 聚合，不在 UI 侧造数（`MOCK-01`） |
+| 指标数据 | 用已有查询结果计算（包 / 流 / 字节 / 命中 / 规则数等）；查询未返回时显示「—」 |
+| 校验与发送 | TTL / Window / Payload 校验放 ViewModel / 领域服务；失败不调用发送用例，状态行给出原因；发送成功后原包保留在会话中（新包追加尾部，对齐 §28 发送链路） |
+| 演示数据 | `REPLAY_SCHEMES` / `MOCK_RULES` / `MOCK_CFG` / `EDIT_CFG` 与 `state.followFlow` / `codegenLang` / `codegenSeq` / `replaySel` / `replayRun` 全属 `MOCK-01` / `MOCK-06`（`setTimeout` 模拟进度），客户端以真实服务用例与可取消任务替代 |
+| 验收 | 每个声明式面板有 ≥2 个指标与 ≥1 个可用操作；5 个弹窗面板左清单可选、右主体随之变化；校验失败提交按钮禁用；重放进度可取消；Mock 规则可增删启停 |
+
+**内容件补全（`v3.140`，原型 v3.25）**——把同一套内容层次补到其余专用渲染面板，并再扩两个双栏面板：
+
+| 项 | 约定 |
+|---|---|
+| 全量指标条 | 三通道 63 个面板（可见 71 项）标题下均有 2–4 个指标卡（`kpiRow`），值一律由当前数据即时计算（计数 / 合计 / 极值 / 状态枚举）；不写装饰性趋势、不做按钮；查询无结果写「—」而不是 0 |
+| 专用面板指标口径 | 详情（长度 / 方向 / 归属 / 状态）· 封包（长度 / 方向 / 归属）· 数据流量（包 / 总字节 / 峰值桶 / 平均包长）· 规则四件（规则 / 启用 / 停用，拦截器加「待决」）· 发送器（方案包 / 循环 / 已发 / 失败）· HTTP 发送器（方法 / 目标 host / 次数 / 间隔）· 封包比对（未运行：左侧 / 右侧 / 待比对；运行后：差异 / 相同 / 行 / 显示）· 工具箱（当前协议 / 协议族 / 协议工具 / 当前组）· 日志（显示 / 总计 / 警告 / 错误）· 网卡（网卡 / 在线 / 当前 / 快照）· 协议分层（协议 / 包 / 字节 / 应用层）· 端点（端点 / 远端 / 本机 / 总字节）· 专家（条目 / 错误 / 警告 / 提示）· AI-MCP（服务 / 端口 / 协议）· 本地 API（服务 / 端口 / 端点 / 仅回环）· WebHook（服务 / 接管域 / 回调）· 转发器（服务 / 并发 / 队列 / 丢弃）· 编辑封包（目标包 / 字段 / 校验通过 / 状态） |
+| 双栏（7 个） | `follow` / `editpkt` / `replay` / `mockserver` / `codegen`（`v3.139`）+ `values` 取值器（左清单 `value-pick`：主标题 + 种类 · 类型 · 结果；右主体：当前结果 / 类型 / 来源 / 清单 4 指标 + 来源卡 + 重新求值 `value-eval` / 删除 `value-del` / 复制）+ `decoder` 解码器（左清单 `decoder-pick`：名称 + 类型 · 版本；右主体：当前 / 类型 / 版本 / 类别 4 指标 + 说明卡 + 测试区 `decTest.input` / `decoder-run`） |
+| 来源卡 | `.dp-card`：标题 + 等宽来源（表达式 / 偏移来源 / 解码器描述）+ 口径说明；只读，不放可编辑控件 |
+| 选中项维护 | 清单选中态由状态记住（`state.valueSel` / `followFlow` / `codegenSeq` / `replaySel` / `DEC_TEST.id`）；新增项自动选中，删除选中项后回落清单第一项 |
+| 复制 / 导出范围 | 弹窗面板内「复制 / 导出面板文本」取弹窗自身内容（`.panel-dlg-body`），不回落到底下的功能坞 |
+| 描述层同步 | `tools/ui-spec.js` 抽取动作时一并扫描 `dpItem(on, '<act>', …)` 的第二个参数；`follow-pick` / `codegen-pick` / `replay-pick` / `value-pick` / `decoder-pick` 均在 `actions.md` 的 `panels-content` / `panels-analyze` 域登记 |
+
+验收（`v3.140`）：三通道全部可见面板都有 2–4 个指标卡（`tests/content.check.js` 第 10 节）；取值器 / 解码器左清单可点选、右主体随之变化、新增 / 删除 / 求值 / 编解码方向真实生效（第 11–12 节）；弹窗内复制 / 导出只取弹窗内容；`?panel=<dock 面板>` 展开右侧功能坞。
 
 ### 26.4 逐面板功能与按钮清单（工作台 22 面板）
 
@@ -1780,6 +1903,19 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 | 解密 | 需密钥/服务端配合（§24 B5） | 同网卡 | 代理侧可解，需 CA 已信任（`WEB_CFG.httpsDecrypt`） |
 | 互不影响 | 独占包集合与采集开关 | 独占包集合与采集开关 | 独占包集合与采集开关 |
 
+### 29.6.1 TCP 序列表视图（`v3.137`，原型 v3.22）
+
+> 序列表是「协议树解析结果」的表格视图（§23 协议树 / §24.1 包详情），不是第二套 TCP 重组实现；原型里的确定性模拟只作演示（`docs/ui-spec/prototype-vs-src.md` `MOCK-11`）。
+
+| 项 | 契约 |
+|---|---|
+| 入口 | 包详情、右坞面板、移动端详情抽屉随详情区块展示；网卡底部面板右侧「字节 / 序列表」两页签（`nic-inspect-pane`，默认「字节」） |
+| 列 | # / 包 / 相对 Seq / 相对 Ack / 载荷 / 窗口 / 标志 / 标记；最多展示当前流 24 行并让当前包居中，摘要给出总行数与重传 / 乱序 / 补缺口 / 零窗口 / 窗口更新计数 |
+| 数据来源 | 真实 `seq` / `ack` / `win` / `flags` 取自协议树解析结果（§23）；重传 / 乱序 / 缺口由 `TcpReassembler` 判定；**不得**照搬原型 `js/data/tcp-seq.js` 的相对序号与哈希规则 |
+| 空态 | 非 TCP（UDP / QUIC / ARP / ICMP 等）显示「当前包不是 TCP 报文（协议）：无 TCP 序列号」 |
+| 交互 | 行点击走 `select-packet` 选中对应包，当前包所在行高亮；切换选中包只移动高亮，不改列表顺序与包序号（§29.3） |
+| 演示约定 | 原型种子含双向流（客户端 → 服务端 + 服务端回程）；演示控制条（暂停 / 单步 / 倍速 / 重置会话）是非产品 UI，不得作为客户端需求（`MOCK-11`） |
+
 ### 29.7 失败、降级与事件码
 
 | 事件码 | 触发 | 处置 |
@@ -2045,7 +2181,7 @@ loadChannel(mode, sessionId?):                  # 切换/直达
 
 ### 29.15 桌面客户端复刻原型 v3.16（`v3.116`）
 
-> 结论：原型（`docs/ui-prototype/netlens-ui-platforms.html` v3.16）是视觉与交互的唯一基准；桌面客户端（`src/NetLens.UI`，手写 Avalonia 控件树 + MVVM）按同一套外壳尺寸、令牌与交互复刻，不维护第二套视觉。原型改版时先改原型与自检，再按本节映射落到控件树。
+> 结论：原型（`docs/ui-prototype/netlens-ui-platforms.html` v3.17）是视觉与交互的唯一基准；桌面客户端（`src/NetLens.UI`，手写 Avalonia 控件树 + MVVM）按同一套外壳尺寸、令牌与交互复刻，不维护第二套视觉。原型改版时先改原型与自检，再按本节映射落到控件树。
 
 | 概念 | 桌面实现（`src/NetLens.UI`） | 说明 |
 |---|---|---|
@@ -2529,6 +2665,6 @@ public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
 
 ## 25. 文档结束标记（UI 设计与交互）
 
-> 本文档为 NetLens **UI 与交互规范**（v3.130），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
+> 本文档为 NetLens **UI 与交互规范**（v3.140），承载 §23 多平台与跨端 UI、§24 上下文菜单与包字节查看、§26 工作台信息架构与面板、§27 布局 / 会话 / 配置中心、§28 双模式抓包与协议自适应工具箱、§29 三通道隔离与工作台视图（CH1–CH25、`NIC-3001`/`NIC-3002`、`TXN-3101`/`TXN-3102`）、§30 UI 实现架构（MVVM · 13 个界面服务）、§31 TKCode.Arc 组件库接入、§32 微信与小程序工作台（v3.12 增补状态机与手动画像 / 对比 / 存储入口；v3.13 原型同步补齐）。
 > 内核 / 模块 / 服务 / 应用层契约、日志与异常、许可证与依赖选型见《架构设计-v2-内核模块服务应用UI.md》§0–§22、§30；微信/小程序格式与合规细节见《[微信与小程序抓包解包解码.md](./微信与小程序抓包解包解码.md)》；若与其他文档冲突，以两侧文档各自的不变量（§21 / §29 / §30）为准。
-> UI 参考原型：`docs/ui-prototype/netlens-ui-platforms.html`（v3.16，入口薄壳 + `css/` 8 个 + `js/` 29 个 + `tests/channels.check.js` / `toolbox.check.js` / `wechat.check.js` / `contrast.check.js`，零构建）；§32 微信工作台原型同步已补齐（验收第 15 项，`?page=wechat` 视图与 `tests/wechat.check.js`）。
+> UI 实现契约（**描述层**）：`docs/ui-spec/`（入口 `README.md`；`manifest.json` 为机器可读清单；`node tools/ui-spec.js --check` 校验与原型一致）；UI 参考原型（**演示层，非实现依据**）：`docs/ui-prototype/netlens-ui-platforms.html`（v3.24，入口薄壳 + `css/` 8 个 + `js/` 31 个 + `tests/channels.check.js` / `toolbox.check.js` / `wechat.check.js` / `contrast.check.js` / `buttons.check.js` / `seq.check.js` / `surface.check.js` / `content.check.js`，零构建）；§32 微信工作台原型同步已补齐（验收第 15 项，`?page=wechat` 视图与 `tests/wechat.check.js`）。
